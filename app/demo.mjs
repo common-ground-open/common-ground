@@ -22,19 +22,24 @@ import { fileURLToPath } from 'node:url';
 import {
   createWorkspaceStore,
   reconcileCsvPair,
+  loadFolderFiles,
+  deconstructFolder,
   stageDecisionProposal,
   verifyAllMemberReceipts
 } from './core.mjs';
-import { renderReconcileViewHtml } from './view.mjs';
+import { renderReconcileViewHtml, renderDeconstructionViewHtml } from './view.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const MCP_PATH = path.join(__dirname, 'mcp.mjs');
 
 let saveViewPath = null;
+let saveMapPath = null;
 for (let i = 2; i < process.argv.length; i++) {
   if (process.argv[i] === '--save-view' && process.argv[i + 1]) {
     saveViewPath = path.resolve(process.argv[++i]);
+  } else if (process.argv[i] === '--save-map' && process.argv[i + 1]) {
+    saveMapPath = path.resolve(process.argv[++i]);
   }
 }
 
@@ -48,8 +53,33 @@ try {
   store.ensureWorkspace(localKey);
 
   console.log('\n==============================================================');
-  console.log('  COMMON GROUND — 3-Second Plain-Code & Signed Receipt Demo');
+  console.log('  COMMON GROUND — Plain-Code Deconstruction & Signed Receipt Demo');
   console.log('==============================================================\n');
+
+  // Act 0: Multi-Format Subfolder Deconstruction (12 Architectures · 10 Folders)
+  const multiDir = path.join(ROOT, 'examples', 'multi-format-org');
+  const multiLoaded = loadFolderFiles(multiDir);
+  const deconstructed = deconstructFolder(multiLoaded.files, { rootName: multiLoaded.rootName });
+  assert.equal(deconstructed.summary.filesCount, 13);
+  assert.equal(deconstructed.summary.formats.length, 12);
+  assert.equal(deconstructed.summary.costImpact.annualizedCents, 270000);
+  assert.equal(deconstructed.summary.exceptionsCount, 1);
+  assert.ok(deconstructed.edges.some(e => e.dimension === 'value_overlap'), 'must infer value-overlap joins across legacy headers');
+
+  console.log('[0/4] Multi-Format Folder Deconstruction (0 AI calls · 12 architectures)');
+  console.log(`      Scanned:              ${deconstructed.summary.filesCount} files across ${deconstructed.summary.foldersCount} folders (${deconstructed.summary.formats.join(', ')})`);
+  console.log(`      Inferred schema map:  ${deconstructed.summary.linksCount} cross-format threads -> ${deconstructed.summary.entitiesCount} unified entities`);
+  console.log(`      Cross-format catches: ${deconstructed.summary.findingsCount} open (${deconstructed.summary.costImpact.monthlyFormatted}/mo = ${deconstructed.summary.costImpact.annualizedFormatted}/yr) · ${deconstructed.summary.exceptionsCount} excused in MD\n`);
+
+  if (saveMapPath) {
+    const mapHtml = renderDeconstructionViewHtml(deconstructed, {
+      defaultView: 'map',
+      skipLanding: false,
+      title: 'Common Ground — Portable Deconstruction Interface'
+    });
+    fs.writeFileSync(saveMapPath, mapHtml, 'utf8');
+    console.log(`      Saved portable Deconstruction Interface -> ${saveMapPath}\n`);
+  }
 
   // Act 1: Renewal Seat Leak (Hard Dollar Savings)
   const leakDir = path.join(ROOT, 'examples', 'renewal-seat-leak');
@@ -135,8 +165,8 @@ try {
 
   console.log('Next steps:');
   console.log('  1. Point OpenCode / Claude Desktop at: node app/mcp.mjs (see README.md)');
-  console.log('  2. Grant your own exports folder:      node app/mcp.mjs --grant ./examples/renewal-seat-leak');
-  console.log('  3. Save interactive HTML report:       node app/demo.mjs --save-view demo-report.html\n');
+  console.log('  2. Grant your own exports folder:      node app/mcp.mjs --grant ./examples/multi-format-org');
+  console.log('  3. Save portable Deconstruction HTML:  node app/demo.mjs --save-map common-ground-portable.html\n');
 } finally {
   fs.rmSync(tmpBase, { recursive: true, force: true });
 }

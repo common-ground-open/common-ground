@@ -24,7 +24,8 @@ import zlib from 'node:zlib';
 
 export const VALID_ADDONS = new Set(['files', 'decisions', 'redact']);
 export const VALID_ROLES = new Set(['founder', 'member', 'auditor']);
-export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.yaml', '.yml', '.log', '.js', '.ts', '.py', '.html', '.css', '.xml']);
+export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.yaml', '.yml', '.xml', '.ini', '.toml', '.sql', '.log', '.eml', '.js', '.ts', '.py', '.html', '.css']);
+export const OFFICE_EXTS = new Set(['.docx', '.xlsx']);
 export const IMG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build']);
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
@@ -78,13 +79,15 @@ export function secretLint(text) {
   return { clean: hits.length === 0, hits };
 }
 
-/* ===================== Minimal DOCX Text Extractor (stdlib zlib) ===================== */
-export function extractDocxText(buf) {
+/* ===================== Minimal Zero-Dep ZIP / DOCX / XLSX Extractors (stdlib zlib) ===================== */
+export function extractZipEntries(buf) {
+  const entries = new Map();
+  if (!Buffer.isBuffer(buf) || buf.length < 22) return entries;
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
     if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
   }
-  if (eocd < 0) return '';
+  if (eocd < 0) return entries;
   const cdOffset = buf.readUInt32LE(eocd + 16);
   const cdCount = buf.readUInt16LE(eocd + 10);
   let pos = cdOffset;
@@ -98,27 +101,197 @@ export function extractDocxText(buf) {
     const localOff = buf.readUInt32LE(pos + 42);
     const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
     pos += 46 + nameLen + extraLen + commentLen;
-    if (name === 'word/document.xml') {
-      const lNameLen = buf.readUInt16LE(localOff + 26);
-      const lExtraLen = buf.readUInt16LE(localOff + 28);
-      const dataStart = localOff + 30 + lNameLen + lExtraLen;
-      const slice = buf.subarray(dataStart, dataStart + compSize);
-      const xml = (method === 8 ? zlib.inflateRawSync(slice) : slice).toString('utf8');
-      return xml
-        .replace(/<\/w:p>/g, '\n')
-        .replace(/<[^>]+>/g, '')
-        .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
-        .replace(/\n{3,}/g, '\n\n').trim();
+    if (name.endsWith('/') || localOff + 30 > buf.length) continue;
+    const lNameLen = buf.readUInt16LE(localOff + 26);
+    const lExtraLen = buf.readUInt16LE(localOff + 28);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > buf.length) continue;
+    const slice = buf.subarray(dataStart, dataStart + compSize);
+    try {
+      const data = method === 8 ? zlib.inflateRawSync(slice) : method === 0 ? slice : null;
+      if (data) entries.set(name, data);
+    } catch { /* skip corrupt entry */ }
+  }
+  return entries;
+}
+
+export function extractDocxText(buf) {
+  const entries = extractZipEntries(buf);
+  const docBuf = entries.get('word/document.xml');
+  if (!docBuf) return '';
+  return docBuf.toString('utf8')
+    .replace(/<\/w:p>/g, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/\n{3,}/g, '\n\n').trim();
+}
+
+export function parseDocxTables(buf) {
+  const entries = extractZipEntries(buf);
+  const docBuf = entries.get('word/document.xml');
+  if (!docBuf) return { headers: [], records: [], structurePath: 'word.document' };
+  const xml = docBuf.toString('utf8');
+  const unesc = s => String(s || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  const tables = xml.match(/<w:tbl[\s\S]*?<\/w:tbl>/g) || [];
+  const records = [];
+  const headerSet = new Set();
+  let rowIdx = 1;
+  for (const tbl of tables) {
+    const trs = tbl.match(/<w:tr[\s\S]*?<\/w:tr>/g) || [];
+    const matrix = trs.map(tr => {
+      const tcs = tr.match(/<w:tc[\s\S]*?<\/w:tc>/g) || [];
+      return tcs.map(tc => {
+        const runs = [];
+        const re = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
+        let m;
+        while ((m = re.exec(tc)) !== null) runs.push(unesc(m[1]));
+        return runs.join('').trim();
+      });
+    }).filter(r => r.some(Boolean));
+    if (matrix.length < 2) continue;
+    const headers = matrix[0].map((h, i) => h || `col_${i + 1}`);
+    headers.forEach(h => headerSet.add(h));
+    for (const r of matrix.slice(1)) {
+      const obj = {};
+      headers.forEach((h, i) => { obj[h] = r[i] ?? ''; });
+      records.push(Object.assign(obj, { __row: ++rowIdx }));
     }
   }
-  return '';
+  return { headers: [...headerSet], records, structurePath: tables.length ? 'word.table[]' : 'word.text' };
+}
+
+function xlsxColIndex(cellRef) {
+  const letters = String(cellRef || '').replace(/[^A-Z]/gi, '').toUpperCase();
+  let idx = 0;
+  for (let i = 0; i < letters.length; i++) idx = idx * 26 + (letters.charCodeAt(i) - 64);
+  return Math.max(0, idx - 1);
+}
+
+export function parseXlsxSheets(buf) {
+  const entries = extractZipEntries(buf);
+  const unesc = s => String(s || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+
+  // 1. Shared strings table
+  const sharedStrings = [];
+  const ssBuf = entries.get('xl/sharedStrings.xml');
+  if (ssBuf) {
+    const ssXml = ssBuf.toString('utf8');
+    const siRe = /<si[\s\S]*?<\/si>/g;
+    let m;
+    while ((m = siRe.exec(ssXml)) !== null) {
+      const parts = [];
+      const tRe = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
+      let tm;
+      while ((tm = tRe.exec(m[0])) !== null) parts.push(unesc(tm[1]));
+      sharedStrings.push(parts.join(''));
+    }
+  }
+
+  // 2. Map workbook sheet names -> xml targets
+  const relMap = new Map();
+  const relsBuf = entries.get('xl/_rels/workbook.xml.rels');
+  if (relsBuf) {
+    const rXml = relsBuf.toString('utf8');
+    const rRe = /<Relationship\b[^>]*>/g;
+    let rm;
+    while ((rm = rRe.exec(rXml)) !== null) {
+      const id = (rm[0].match(/\bId="([^"]+)"/) || [])[1];
+      const target = (rm[0].match(/\bTarget="([^"]+)"/) || [])[1];
+      if (id && target) {
+        const clean = target.replace(/^\/+/, '');
+        relMap.set(id, clean.startsWith('xl/') ? clean : `xl/${clean}`);
+      }
+    }
+  }
+
+  const sheetSpecs = [];
+  const wbBuf = entries.get('xl/workbook.xml');
+  if (wbBuf) {
+    const wbXml = wbBuf.toString('utf8');
+    const sRe = /<sheet\b[^>]*>/g;
+    let sm;
+    let fallbackIdx = 1;
+    while ((sm = sRe.exec(wbXml)) !== null) {
+      const name = unesc((sm[0].match(/\bname="([^"]+)"/) || [])[1] || `Sheet${fallbackIdx}`);
+      const rid = (sm[0].match(/\br:id="([^"]+)"/) || [])[1];
+      const target = (rid && relMap.get(rid)) || `xl/worksheets/sheet${fallbackIdx}.xml`;
+      if (entries.has(target)) sheetSpecs.push({ name, target });
+      fallbackIdx++;
+    }
+  }
+  if (!sheetSpecs.length) {
+    for (const k of [...entries.keys()].filter(x => /^xl\/worksheets\/sheet\d+\.xml$/i.test(x)).sort()) {
+      sheetSpecs.push({ name: path.basename(k, '.xml'), target: k });
+    }
+  }
+
+  const sheets = [];
+  for (const spec of sheetSpecs) {
+    const xml = entries.get(spec.target).toString('utf8');
+    const rows = [];
+    const rowRe = /<row\b([^>]*)>([\s\S]*?)<\/row>/g;
+    let rm;
+    while ((rm = rowRe.exec(xml)) !== null) {
+      const rNum = Number((rm[1].match(/\br="(\d+)"/) || [])[1] || (rows.length + 1));
+      const cells = [];
+      const cRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+      let cm;
+      while ((cm = cRe.exec(rm[2])) !== null) {
+        const attrs = cm[1];
+        const body = cm[2];
+        const ref = (attrs.match(/\br="([A-Z]+\d+)"/i) || [])[1];
+        const type = (attrs.match(/\bt="([^"]+)"/) || [])[1] || '';
+        const colIdx = ref ? xlsxColIndex(ref) : cells.length;
+        let val = '';
+        if (type === 'inlineStr') {
+          const parts = [];
+          const tRe = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
+          let tm;
+          while ((tm = tRe.exec(body)) !== null) parts.push(unesc(tm[1]));
+          val = parts.join('');
+        } else {
+          const vm = body.match(/<v>([\s\S]*?)<\/v>/);
+          const rawV = vm ? unesc(vm[1]) : '';
+          val = type === 's' ? (sharedStrings[Number(rawV)] ?? '') : rawV;
+        }
+        cells[colIdx] = String(val).trim();
+      }
+      if (cells.some(c => c !== undefined && c !== '')) rows.push({ rNum, cells });
+    }
+    if (!rows.length) continue;
+    const headers = rows[0].cells.map((h, i) => (h && h.trim()) || `Col_${i + 1}`);
+    const records = rows.slice(1).map(r => {
+      const obj = {};
+      headers.forEach((h, i) => { obj[h] = r.cells[i] ?? ''; });
+      return Object.assign(obj, { __row: r.rNum });
+    });
+    const preview = [headers.join('\t'), ...records.slice(0, 14).map(r => headers.map(h => r[h]).join('\t'))].join('\n');
+    sheets.push({ name: spec.name, headers, records, structurePath: `sheet:${spec.name}`, rawPreview: preview });
+  }
+  return sheets;
 }
 
 /* ===================== Deterministic CSV Parser & Reconciliation (Zero AI) ===================== */
+function detectCsvDelimiter(src) {
+  const firstLine = src.split(/\r?\n/)[0] || '';
+  let inQ = false;
+  const counts = { ',': 0, ';': 0, '|': 0 };
+  for (let i = 0; i < firstLine.length; i++) {
+    const ch = firstLine[i];
+    if (ch === '"') inQ = !inQ;
+    else if (!inQ && counts[ch] !== undefined) counts[ch]++;
+  }
+  if (counts[','] > 0) return ',';
+  if (counts[';'] > 0) return ';';
+  if (counts['|'] > 0) return '|';
+  return ',';
+}
+
 export function parseCsv(text) {
   const rows = [];
   let row = [], cur = '', inQ = false;
   const src = String(text || '').replace(/^\uFEFF/, '');
+  const delim = detectCsvDelimiter(src);
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     if (inQ) {
@@ -127,7 +300,7 @@ export function parseCsv(text) {
       else cur += ch;
     } else if (ch === '"') {
       inQ = true;
-    } else if (ch === ',') {
+    } else if (ch === delim) {
       row.push(cur.trim()); cur = '';
     } else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && src[i + 1] === '\n') i++;
@@ -498,20 +671,27 @@ export function createWorkspaceStore(dataDir, localDir) {
       selectedModel: { provider: 'offline', model: 'offline' },
       ollamaUrl: 'http://127.0.0.1:11434',
       lmStudioUrl: 'http://127.0.0.1:1234',
-      keys: { anthropic: '', openai: '', gemini: '', openrouter: '' }
+      proxyUrl: '',
+      keys: { anthropic: '', openai: '', gemini: '', openrouter: '', proxy: '' }
     });
-    if (!cfg.keys) cfg.keys = { anthropic: '', openai: '', gemini: '', openrouter: '' };
+    if (!cfg.keys) cfg.keys = { anthropic: '', openai: '', gemini: '', openrouter: '', proxy: '' };
+    if (cfg.proxyUrl === undefined) cfg.proxyUrl = '';
     if (!Array.isArray(cfg.enabledAddons)) cfg.enabledAddons = [];
     return cfg;
   }
   const saveLocalConfig = cfg => writeJsonAtomic(path.join(localDir, 'compute.json'), cfg, 0o600);
+
+  function effectiveProxyUrl(cfg) {
+    return String((cfg && cfg.proxyUrl) || process.env.CG_PROXY_URL || process.env.OPENAI_BASE_URL || '').trim().replace(/\/+$/, '');
+  }
 
   function effectiveKey(cfg, name) {
     const envMap = {
       anthropic: process.env.ANTHROPIC_API_KEY,
       openai: process.env.OPENAI_API_KEY,
       gemini: process.env.GEMINI_API_KEY,
-      openrouter: process.env.OPENROUTER_API_KEY
+      openrouter: process.env.OPENROUTER_API_KEY,
+      proxy: process.env.CG_PROXY_KEY || (effectiveProxyUrl(cfg) ? process.env.OPENAI_API_KEY : '')
     };
     return (cfg.keys && cfg.keys[name]) || envMap[name] || '';
   }
@@ -648,7 +828,7 @@ export function createWorkspaceStore(dataDir, localDir) {
   const saveConnectors = list => writeJsonAtomic(path.join(dataDir, 'sources', 'connectors.json'), list, 0o644);
 
   return {
-    dataDir, localDir, ensureDeviceKey, getLocalConfig, saveLocalConfig, effectiveKey, maskKey,
+    dataDir, localDir, ensureDeviceKey, getLocalConfig, saveLocalConfig, effectiveProxyUrl, effectiveKey, maskKey,
     ensureWorkspace, getWorkspace, saveWorkspace, listMembers, enrollMember, listMemberReceipts, writeMemberReceipt,
     listProposals, getProposal, saveProposal,
     listThreads, getThread, saveThread, getConnectors, saveConnectors
@@ -879,7 +1059,7 @@ export function listAllowedFiles(connectors, query = '') {
       if (ent.isDirectory()) { walk(conn, rootReal, full, depth + 1); continue; }
       if (!ent.isFile()) continue;
       const ext = path.extname(ent.name).toLowerCase();
-      if (!TEXT_EXTS.has(ext) && !IMG_EXTS.has(ext) && ext !== '.docx') continue;
+      if (!TEXT_EXTS.has(ext) && !IMG_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) continue;
       const rel = path.relative(rootReal, full);
       if (q && !rel.toLowerCase().includes(q) && !ent.name.toLowerCase().includes(q)) continue;
       let st;
@@ -921,10 +1101,1059 @@ export function readAllowedFile(connectors, sourceId, relPath) {
     return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'image', hash, size: st.size, dataUrl: `data:${mime};base64,${raw.toString('base64')}` };
   }
   if (ext === '.docx') {
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'docx', hash, size: st.size, text: extractDocxText(raw).slice(0, 24000) };
+    const tables = parseDocxTables(raw);
+    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'docx', hash, size: st.size, text: extractDocxText(raw).slice(0, 24000), tables, rawBuf: raw };
+  }
+  if (ext === '.xlsx') {
+    const sheets = parseXlsxSheets(raw);
+    const text = sheets.map(s => `### Sheet: ${s.name}\n${s.rawPreview}`).join('\n\n').slice(0, 24000);
+    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'xlsx', hash, size: st.size, text, sheets, rawBuf: raw };
   }
   if (TEXT_EXTS.has(ext)) {
     return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8').slice(0, 24000) };
   }
   throw Object.assign(new Error('Unsupported file type'), { status: 415 });
+}
+
+/* ===================== Multi-Format Deconstruction Engine (Zero AI, Zero Deps) ===================== */
+
+function flattenObject(obj, prefix = '', out = {}) {
+  if (!obj || typeof obj !== 'object') return out;
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v === null || v === undefined) {
+      out[key] = '';
+    } else if (Array.isArray(v)) {
+      out[key] = v.every(x => x === null || typeof x !== 'object')
+        ? v.join(', ')
+        : JSON.stringify(v);
+    } else if (typeof v === 'object') {
+      flattenObject(v, key, out);
+    } else {
+      out[key] = String(v);
+    }
+  }
+  return out;
+}
+
+export function parseTsv(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() !== '');
+  if (!lines.length) return { headers: [], records: [] };
+  const headers = lines[0].split('\t').map(h => h.trim());
+  const records = lines.slice(1).map((line, idx) => {
+    const cols = line.split('\t').map(c => c.trim());
+    const obj = {};
+    headers.forEach((h, cIdx) => { obj[h] = cols[cIdx] ?? ''; });
+    return Object.assign(obj, { __row: idx + 2 });
+  });
+  return { headers, records };
+}
+
+export function parseJsonRecords(text) {
+  let parsed;
+  try { parsed = JSON.parse(String(text || '').replace(/^\uFEFF/, '')); }
+  catch { return { headers: [], records: [], structurePath: 'invalid-json' }; }
+
+  let bestArr = null;
+  let bestPath = '$';
+  function visit(node, p) {
+    if (Array.isArray(node)) {
+      const objs = node.filter(x => x && typeof x === 'object' && !Array.isArray(x));
+      if (objs.length && (!bestArr || objs.length > bestArr.length)) {
+        bestArr = objs;
+        bestPath = `${p}[]`;
+      }
+      return;
+    }
+    if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) visit(v, p === '$' ? k : `${p}.${k}`);
+    }
+  }
+  visit(parsed, '$');
+
+  const sourceList = bestArr || (parsed && typeof parsed === 'object' ? [parsed] : []);
+  const headerSet = new Set();
+  const records = sourceList.map((item, idx) => {
+    const flat = flattenObject(item);
+    for (const k of Object.keys(flat)) headerSet.add(k);
+    return Object.assign(flat, { __row: idx + 1 });
+  });
+  return { headers: [...headerSet], records, structurePath: bestArr ? bestPath : 'root' };
+}
+
+export function parseJsonlRecords(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const headerSet = new Set();
+  const records = [];
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        const flat = flattenObject(obj);
+        for (const k of Object.keys(flat)) headerSet.add(k);
+        records.push(Object.assign(flat, { __row: i + 1 }));
+      }
+    } catch { /* skip malformed line */ }
+  }
+  return { headers: [...headerSet], records, structurePath: 'lines[]' };
+}
+
+function decodeXmlEntities(s) {
+  return String(s || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+export function parseXmlRecords(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const clean = src.replace(/<\?[\s\S]*?\?>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+  const rootMatch = clean.match(/<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>([\s\S]*)<\/\1>/);
+  if (!rootMatch) return { headers: [], records: [], structurePath: 'xml' };
+  const rootTag = rootMatch[1];
+  const inner = rootMatch[2];
+  const innerStart = clean.indexOf(inner);
+
+  const tagCounts = new Map();
+  const childRe = /<([A-Za-z_][\w:.-]*)(\s[^>]*)?>([\s\S]*?)<\/\1>/g;
+  const blocks = [];
+  let m;
+  while ((m = childRe.exec(inner)) !== null) {
+    const tag = m[1];
+    tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
+    const absIdx = innerStart + m.index;
+    const lineNo = clean.slice(0, absIdx).split(/\r?\n/).length;
+    blocks.push({ tag, attrs: m[2] || '', body: m[3] || '', lineNo });
+  }
+  if (!blocks.length) return { headers: [], records: [], structurePath: rootTag };
+
+  let bestTag = blocks[0].tag;
+  let bestCount = 0;
+  for (const [t, c] of tagCounts.entries()) {
+    if (c > bestCount) { bestTag = t; bestCount = c; }
+  }
+
+  const headerSet = new Set();
+  const records = [];
+  for (const b of blocks.filter(x => x.tag === bestTag)) {
+    const obj = {};
+    const attrRe = /([A-Za-z_][\w:.-]*)\s*=\s*"([^"]*)"/g;
+    let am;
+    while ((am = attrRe.exec(b.attrs)) !== null) {
+      obj[am[1]] = decodeXmlEntities(am[2].trim());
+      headerSet.add(am[1]);
+    }
+    const leafRe = /<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>([^<]*)<\/\1>/g;
+    let lm;
+    while ((lm = leafRe.exec(b.body)) !== null) {
+      obj[lm[1]] = decodeXmlEntities(lm[2].trim());
+      headerSet.add(lm[1]);
+    }
+    if (Object.keys(obj).length) {
+      records.push(Object.assign(obj, { __row: b.lineNo }));
+    }
+  }
+  return { headers: [...headerSet], records, structurePath: `${rootTag}.${bestTag}[]` };
+}
+
+function unquoteScalar(v) {
+  const s = String(v || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+export function parseYamlRecords(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const records = [];
+  const headerSet = new Set();
+  let section = 'root';
+  let cur = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = raw.match(/^\s*/)[0].length;
+
+    if (indent === 0 && /^[A-Za-z0-9_.-]+\s*:\s*$/.test(trimmed)) {
+      if (cur) { records.push(cur); cur = null; }
+      section = trimmed.replace(/:\s*$/, '');
+      continue;
+    }
+
+    const listItem = raw.match(/^\s*-\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+    if (listItem) {
+      if (cur) records.push(cur);
+      const k = listItem[1].trim();
+      const v = unquoteScalar(listItem[2]);
+      cur = { [k]: v, __row: i + 1 };
+      headerSet.add(k);
+      continue;
+    }
+
+    const kv = raw.match(/^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+    if (kv && cur) {
+      const k = kv[1].trim();
+      const v = unquoteScalar(kv[2]);
+      cur[k] = v;
+      headerSet.add(k);
+      continue;
+    }
+
+    const rootKv = raw.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.+)$/);
+    if (rootKv) {
+      if (cur) { records.push(cur); cur = null; }
+      headerSet.add('key');
+      headerSet.add('value');
+      records.push({ key: rootKv[1].trim(), value: unquoteScalar(rootKv[2]), __row: i + 1 });
+    }
+  }
+  if (cur) records.push(cur);
+  return { headers: [...headerSet], records, structurePath: section !== 'root' ? `${section}[]` : 'yaml' };
+}
+
+export function parseIniRecords(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const records = [];
+  let section = 'default';
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('#')) continue;
+    const sec = trimmed.match(/^\[([^\]]+)\]$/);
+    if (sec) { section = sec[1].trim(); continue; }
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      const key = trimmed.slice(0, eq).trim();
+      const value = unquoteScalar(trimmed.slice(eq + 1));
+      records.push({ section, key, value, __row: i + 1 });
+    }
+  }
+  return { headers: records.length ? ['section', 'key', 'value'] : [], records, structurePath: '[sections]' };
+}
+
+export function parseMarkdownTables(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const records = [];
+  const headerSet = new Set();
+  let heading = '';
+
+  const splitRow = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^#{1,6}\s+/.test(trimmed)) {
+      heading = trimmed.replace(/^#{1,6}\s+/, '').trim();
+      continue;
+    }
+    if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1].trim())) {
+      const headers = splitRow(trimmed);
+      headers.forEach(h => headerSet.add(h));
+      i += 2;
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        const cols = splitRow(lines[i]);
+        const obj = {};
+        headers.forEach((h, idx) => { obj[h] = cols[idx] ?? ''; });
+        records.push(Object.assign(obj, { __row: i + 1 }));
+        i++;
+      }
+      i--;
+    }
+  }
+  return { headers: [...headerSet], records, structurePath: heading ? `md-table (${heading})` : 'md-table' };
+}
+
+function splitSqlTuples(valuesBody) {
+  const tuples = [];
+  let inQ = false, depth = 0, cur = '';
+  for (let i = 0; i < valuesBody.length; i++) {
+    const ch = valuesBody[i];
+    if (inQ) {
+      cur += ch;
+      if (ch === "'" && valuesBody[i + 1] === "'") { cur += "'"; i++; }
+      else if (ch === "'") inQ = false;
+    } else if (ch === "'") {
+      inQ = true; cur += ch;
+    } else if (ch === '(') {
+      if (depth === 0) cur = '';
+      else cur += ch;
+      depth++;
+    } else if (ch === ')') {
+      depth--;
+      if (depth === 0) tuples.push(cur);
+      else cur += ch;
+    } else if (depth > 0) {
+      cur += ch;
+    }
+  }
+  return tuples;
+}
+
+function parseSqlTupleCells(tupleStr) {
+  const cells = [];
+  let inQ = false, cur = '';
+  for (let i = 0; i < tupleStr.length; i++) {
+    const ch = tupleStr[i];
+    if (inQ) {
+      if (ch === "'" && tupleStr[i + 1] === "'") { cur += "'"; i++; }
+      else if (ch === "'") inQ = false;
+      else cur += ch;
+    } else if (ch === "'") {
+      inQ = true;
+    } else if (ch === ',') {
+      const v = cur.trim();
+      cells.push(/^null$/i.test(v) ? '' : v);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  const last = cur.trim();
+  cells.push(/^null$/i.test(last) ? '' : last);
+  return cells;
+}
+
+export function parseSqlRecords(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const schemas = new Map();
+  const createRe = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"[]?([A-Za-z_][\w.-]*)[`"\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+  let cm;
+  while ((cm = createRe.exec(src)) !== null) {
+    const tbl = cm[1];
+    const cols = [];
+    for (const ln of cm[2].split(/\r?\n/)) {
+      const tr = ln.trim().replace(/,$/, '');
+      if (!tr || /^(PRIMARY|FOREIGN|UNIQUE|KEY|INDEX|CONSTRAINT|CHECK|--)/i.test(tr)) continue;
+      const m = tr.match(/^[`"[]?([A-Za-z_][\w]*)[`"\]]?\s+/);
+      if (m) cols.push(m[1]);
+    }
+    if (cols.length) schemas.set(tbl.toLowerCase(), cols);
+  }
+
+  const headerSet = new Set();
+  const records = [];
+  let primaryTable = '';
+  const insRe = /INSERT\s+INTO\s+[`"[]?([A-Za-z_][\w.-]*)[`"\]]?\s*(?:\(([^)]*)\))?\s*VALUES\s*([\s\S]*?);/gi;
+  let im;
+  while ((im = insRe.exec(src)) !== null) {
+    const tbl = im[1];
+    if (!primaryTable) primaryTable = tbl;
+    const cols = im[2]
+      ? im[2].split(',').map(c => c.trim().replace(/^[`"[]|[`"\]]$/g, ''))
+      : (schemas.get(tbl.toLowerCase()) || []);
+    const baseLine = src.slice(0, im.index).split(/\r?\n/).length;
+    const tuples = splitSqlTuples(im[3]);
+    tuples.forEach((tup, tIdx) => {
+      const vals = parseSqlTupleCells(tup);
+      const rowHeaders = cols.length ? cols : vals.map((_, i) => `col_${i + 1}`);
+      const obj = {};
+      rowHeaders.forEach((hd, i) => { headerSet.add(hd); obj[hd] = vals[i] ?? ''; });
+      records.push(Object.assign(obj, { __row: baseLine + tIdx }));
+    });
+  }
+  return { headers: [...headerSet], records, structurePath: primaryTable ? `sql:${primaryTable}[]` : 'sql' };
+}
+
+export function parseLogRecords(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const headerSet = new Set();
+  const records = [];
+  for (let i = 0; i < lines.length; i++) {
+    const tr = lines[i].trim();
+    if (!tr || tr.startsWith('#')) continue;
+    const obj = {};
+    const tsMatch = tr.match(/^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)\s+/);
+    if (tsMatch) { obj.timestamp = tsMatch[1]; headerSet.add('timestamp'); }
+    const kvRe = /\b([A-Za-z_][\w.-]*)=("([^"]*)"|'([^']*)'|([^\s]+))/g;
+    let km;
+    let foundKv = false;
+    while ((km = kvRe.exec(tr)) !== null) {
+      foundKv = true;
+      const k = km[1];
+      const v = km[3] ?? km[4] ?? km[5] ?? '';
+      obj[k] = v;
+      headerSet.add(k);
+    }
+    if (!foundKv) {
+      const em = tr.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+      const ip = tr.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+      const as = tr.match(/\b[A-Z]{2,5}-\d{3,6}\b/);
+      if (em) { obj.email = em[0]; headerSet.add('email'); }
+      if (ip) { obj.ip = ip[0]; headerSet.add('ip'); }
+      if (as) { obj.asset = as[0]; headerSet.add('asset'); }
+      obj.message = tr.slice(0, 160);
+      headerSet.add('message');
+    }
+    if (Object.keys(obj).length) records.push(Object.assign(obj, { __row: i + 1 }));
+  }
+  return { headers: [...headerSet], records, structurePath: 'log-events[]' };
+}
+
+export function parseEmlRecord(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const parts = src.split(/\r?\n\r?\n/);
+  const headText = parts[0] || '';
+  const bodyText = parts.slice(1).join('\n\n').trim();
+  const hdrs = {};
+  let lastKey = '';
+  for (const ln of headText.split(/\r?\n/)) {
+    if (/^\s+/.test(ln) && lastKey) {
+      hdrs[lastKey] = (hdrs[lastKey] + ' ' + ln.trim()).trim();
+      continue;
+    }
+    const idx = ln.indexOf(':');
+    if (idx > 0) {
+      lastKey = ln.slice(0, idx).trim().toLowerCase();
+      hdrs[lastKey] = ln.slice(idx + 1).trim();
+    }
+  }
+  const emailMatches = [...new Set((src.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(x => x.toLowerCase()))];
+  const ccMatches = [...new Set((src.match(/\bCC-\d+\b/gi) || []).map(x => x.toUpperCase()))];
+  const assetMatches = [...new Set((src.match(/\b(?!CC-|OFF-)[A-Z]{2,5}-\d{3,6}\b/g) || []))];
+  const fromAddr = ((hdrs.from || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [hdrs.from || ''])[0].toLowerCase();
+  const base = {
+    from: fromAddr,
+    to: hdrs.to || '',
+    date: hdrs.date || '',
+    subject: hdrs.subject || '(no subject)',
+    cost_center: ccMatches[0] || '',
+    asset_tag: assetMatches[0] || '',
+    mentioned_emails: emailMatches.join(', '),
+    excerpt: bodyText.replace(/\s+/g, ' ').slice(0, 220)
+  };
+  const records = [Object.assign({ ...base, person: fromAddr || emailMatches[0] || '' }, { __row: 1 })];
+  for (const em of emailMatches.filter(e => e !== fromAddr).slice(0, 8)) {
+    records.push(Object.assign({ ...base, person: em }, { __row: 1 }));
+  }
+  return {
+    headers: ['person', 'from', 'to', 'date', 'subject', 'cost_center', 'asset_tag', 'excerpt'],
+    records,
+    structurePath: 'rfc822:email'
+  };
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const COST_CENTER_RE = /^CC-\d+/i;
+const ASSET_TAG_RE = /^[A-Z]{2,5}-\d{3,6}$/;
+
+function detectFieldDimension(header, values) {
+  const nh = normHeader(header);
+  const nonEmpty = values.filter(v => v !== '');
+  const emailHits = nonEmpty.filter(v => EMAIL_RE.test(v)).length;
+  if (emailHits > 0 && emailHits >= Math.ceil(nonEmpty.length * 0.5)) return 'person';
+  if (/^(email|account|person|assigned_to|subject|owner_email|billing_contact|user_email|profile_email)$/.test(nh)) return 'person';
+
+  const ccHits = nonEmpty.filter(v => COST_CENTER_RE.test(v)).length;
+  if (ccHits > 0 && ccHits >= Math.ceil(nonEmpty.length * 0.5)) return 'cost_center';
+  if (/cost_center/.test(nh)) return 'cost_center';
+
+  const assetHits = nonEmpty.filter(v => ASSET_TAG_RE.test(v) && !COST_CENTER_RE.test(v) && !/^OFF-/i.test(v)).length;
+  if (assetHits > 0 && assetHits >= Math.ceil(nonEmpty.length * 0.5)) return 'asset';
+  if (/^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) return 'asset';
+
+  if (/(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd)/.test(nh)) {
+    const moneyHits = nonEmpty.filter(v => parseMoneyCents(v) !== null).length;
+    if (moneyHits > 0) return 'money';
+  }
+  if (/(^|_)(status|state|action)$/.test(nh)) return 'status';
+  return 'attribute';
+}
+
+function classifyFileRole(rel, format, fieldDims) {
+  const low = rel.toLowerCase();
+  const dims = new Set(Object.values(fieldDims));
+  if (format === 'EML' || /\.eml$/.test(low)) return 'email';
+  if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) return 'security_log';
+  if (format === 'SQL') return 'database';
+  if (/exception|waiver|contractor/.test(low)) return 'exception';
+  if (format === 'INI' || /policy|threshold|config|rule/.test(low)) return 'policy';
+  if (/offboard|ticket|incident|itsm/.test(low)) return 'offboarding';
+  if (/budget|approver|ledger|catalog|service|department/.test(low)) return 'catalog';
+  if (/billing|seat|invoice|vendor/.test(low) && dims.has('person') && dims.has('money')) return 'billing';
+  if (/sso|identity|directory|hr/.test(low) && dims.has('person')) return 'identity';
+  if (/inventory|endpoint|device|hardware|asset/.test(low) && dims.has('asset')) return 'inventory';
+  if (dims.has('person') && dims.has('money')) return 'billing';
+  if (dims.has('asset')) return 'inventory';
+  return 'reference';
+}
+
+export function loadFolderFiles(rootDir, maxFiles = 60) {
+  const realRoot = fs.realpathSync(rootDir);
+  if (!fs.statSync(realRoot).isDirectory()) {
+    throw Object.assign(new Error(`Not a directory: ${rootDir}`), { status: 400 });
+  }
+  const files = [];
+  function walk(dir, depth) {
+    if (depth > 4 || files.length >= maxFiles) return;
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (files.length >= maxFiles) break;
+      if (ent.name.startsWith('.') || SKIP_DIRS.has(ent.name)) continue;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) { walk(full, depth + 1); continue; }
+      if (!ent.isFile()) continue;
+      const ext = path.extname(ent.name).toLowerCase();
+      if (!TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) continue;
+      const st = fs.statSync(full);
+      if (st.size > 5 * 1024 * 1024) continue;
+      const raw = fs.readFileSync(full);
+      const rel = path.relative(realRoot, full).replace(/\\/g, '/');
+      const hash = 'sha256:' + sha256(raw).toString('hex');
+      if (ext === '.xlsx') {
+        const sheets = parseXlsxSheets(raw);
+        files.push({ name: ent.name, rel, ext, size: st.size, hash, sheets, rawBuf: raw });
+      } else if (ext === '.docx') {
+        files.push({ name: ent.name, rel, ext, size: st.size, hash, text: extractDocxText(raw), tables: parseDocxTables(raw), rawBuf: raw });
+      } else {
+        files.push({ name: ent.name, rel, ext, size: st.size, hash, text: raw.toString('utf8') });
+      }
+    }
+  }
+  walk(realRoot, 0);
+  return { rootName: path.basename(realRoot), files };
+}
+
+function parseFileToEntries(f) {
+  const rel = String(f.rel || f.name || 'file.txt').replace(/\\/g, '/');
+  const ext = (f.ext || path.extname(rel)).toLowerCase();
+
+  if (ext === '.xlsx') {
+    const sheets = Array.isArray(f.sheets) ? f.sheets : (Buffer.isBuffer(f.rawBuf) ? parseXlsxSheets(f.rawBuf) : []);
+    if (sheets.length) {
+      return sheets.map(sh => ({
+        rel: `${rel}#${sh.name}`,
+        folder: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.',
+        name: `${path.basename(rel)} · ${sh.name}`,
+        ext,
+        format: 'XLSX',
+        parsed: { headers: sh.headers, records: sh.records, structurePath: sh.structurePath },
+        rawPreview: sh.rawPreview,
+        hash: f.hash,
+        size: f.size
+      }));
+    }
+  }
+
+  if (ext === '.docx') {
+    const parsed = f.tables || (Buffer.isBuffer(f.rawBuf) ? parseDocxTables(f.rawBuf) : { headers: [], records: [], structurePath: 'word.text' });
+    return [{
+      rel,
+      folder: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.',
+      name: path.basename(rel),
+      ext,
+      format: 'DOCX',
+      parsed,
+      rawPreview: String(f.text || '').split(/\r?\n/).slice(0, 18).join('\n'),
+      hash: f.hash,
+      size: f.size
+    }];
+  }
+
+  const text = String(f.text || '');
+  let format = 'TEXT';
+  let parsed = { headers: [], records: [], structurePath: 'text' };
+
+  if (ext === '.csv') {
+    format = 'CSV';
+    parsed = { ...parseCsv(text), structurePath: 'rows[]' };
+  } else if (ext === '.tsv') {
+    format = 'TSV';
+    parsed = { ...parseTsv(text), structurePath: 'tab-rows[]' };
+  } else if (ext === '.json') {
+    format = 'JSON';
+    parsed = parseJsonRecords(text);
+  } else if (ext === '.jsonl' || ext === '.ndjson') {
+    format = 'JSONL';
+    parsed = parseJsonlRecords(text);
+  } else if (ext === '.xml') {
+    format = 'XML';
+    parsed = parseXmlRecords(text);
+  } else if (ext === '.yaml' || ext === '.yml') {
+    format = 'YAML';
+    parsed = parseYamlRecords(text);
+  } else if (ext === '.ini' || ext === '.toml') {
+    format = ext === '.toml' ? 'TOML' : 'INI';
+    parsed = parseIniRecords(text);
+  } else if (ext === '.md') {
+    format = 'MD';
+    parsed = parseMarkdownTables(text);
+  } else if (ext === '.sql') {
+    format = 'SQL';
+    parsed = parseSqlRecords(text);
+  } else if (ext === '.eml') {
+    format = 'EML';
+    parsed = parseEmlRecord(text);
+  } else if (ext === '.log' || ext === '.txt') {
+    format = ext === '.log' ? 'LOG' : 'TEXT';
+    parsed = parseLogRecords(text);
+  }
+
+  return [{
+    rel,
+    folder: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.',
+    name: rel.includes('/') ? rel.slice(rel.lastIndexOf('/') + 1) : rel,
+    ext,
+    format,
+    parsed,
+    rawPreview: text.split(/\r?\n/).slice(0, 18).join('\n'),
+    hash: f.hash,
+    size: f.size || Buffer.byteLength(text, 'utf8')
+  }];
+}
+
+function stripRowMeta(rec) {
+  const out = {};
+  for (const [k, v] of Object.entries(rec || {})) {
+    if (k !== '__row') out[k] = v;
+  }
+  return out;
+}
+
+export function deconstructFolder(fileList, options = {}) {
+  const rootName = String(options.rootName || 'workspace-drop');
+  const parsedFiles = [];
+  const folderMap = new Map();
+
+  let fileSeq = 1;
+  for (let i = 0; i < (fileList || []).length; i++) {
+    const f = fileList[i];
+    for (const item of parseFileToEntries(f)) {
+      const { rel, folder, name, ext, format, parsed, rawPreview } = item;
+      const hash = item.hash || ('sha256:' + sha256(Buffer.from(String(f.text || rawPreview || ''), 'utf8')).toString('hex'));
+
+      const fieldDims = {};
+      const joinFields = {};
+      for (const h of parsed.headers) {
+        const vals = parsed.records.map(r => String(r[h] ?? '').trim());
+        const dim = detectFieldDimension(h, vals);
+        fieldDims[h] = dim;
+        if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) {
+          joinFields[dim] = h;
+        }
+      }
+      const role = classifyFileRole(rel, format, fieldDims);
+      const id = `file-${fileSeq++}`;
+      const moneyField = parsed.headers.find(h => fieldDims[h] === 'money') || null;
+      const statusField = parsed.headers.find(h => fieldDims[h] === 'status') || null;
+
+      const entry = {
+        id,
+        rel,
+        folder,
+        name,
+        ext,
+        format,
+        role,
+        structurePath: parsed.structurePath,
+        hash,
+        size: item.size || Buffer.byteLength(String(rawPreview || ''), 'utf8'),
+        recordCount: parsed.records.length,
+        headers: parsed.headers,
+        fieldDims,
+        joinFields,
+        moneyField,
+        statusField,
+        records: parsed.records.slice(0, 200).map(r => ({ line: r.__row, fields: stripRowMeta(r) })),
+        rawPreview: rawPreview || ''
+      };
+      parsedFiles.push(entry);
+
+      if (!folderMap.has(folder)) {
+        folderMap.set(folder, { path: folder, fileIds: [], formats: new Set(), recordCount: 0 });
+      }
+      const fm = folderMap.get(folder);
+      fm.fileIds.push(id);
+      fm.formats.add(format);
+      fm.recordCount += entry.recordCount;
+    }
+  }
+
+  const folders = [...folderMap.values()]
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .map(f => ({ path: f.path, fileIds: f.fileIds, fileCount: f.fileIds.length, formats: [...f.formats], recordCount: f.recordCount }));
+
+  // Build value sets per file & dimension + unified entity index
+  const fileDimValues = new Map();
+  const entityMap = new Map();
+
+  for (const pf of parsedFiles) {
+    const dimSets = {};
+    for (const [dim, field] of Object.entries(pf.joinFields)) {
+      const vals = new Set();
+      for (const rec of pf.records) {
+        const rawVal = String(rec.fields[field] ?? '').trim();
+        if (!rawVal) continue;
+        const normVal = dim === 'person' ? rawVal.toLowerCase() : rawVal.toUpperCase();
+        vals.add(normVal);
+        const eKey = `${dim}:${normVal}`;
+        if (!entityMap.has(eKey)) {
+          entityMap.set(eKey, {
+            id: `ent-${entityMap.size + 1}`,
+            key: dim === 'person' ? normVal : rawVal,
+            normKey: normVal,
+            dimension: dim,
+            sources: []
+          });
+        }
+        entityMap.get(eKey).sources.push({
+          fileId: pf.id,
+          rel: pf.rel,
+          folder: pf.folder,
+          name: pf.name,
+          format: pf.format,
+          role: pf.role,
+          line: rec.line,
+          citation: `[line ${rec.line} · ${pf.rel}]`,
+          matchedField: field,
+          fields: rec.fields
+        });
+      }
+      dimSets[dim] = vals;
+    }
+    fileDimValues.set(pf.id, dimSets);
+  }
+
+  // Infer cross-format join edges (semantic dimensions + value-overlap fingerprinting for ugly legacy headers)
+  const edges = [];
+  const dimsOrder = ['person', 'asset', 'cost_center'];
+  const genericWords = new Set(['active', 'inactive', 'suspended', 'deployed', 'returned', 'true', 'false', 'yes', 'no', 'pro', 'info', 'warn', 'error', 'engineering', 'operations', 'field systems', 'internal', 'production', 'edge', 'former', 'maintainer', 'lead', 'engineer', 'specialist', 'offboard_complete']);
+
+  const colValSets = new Map();
+  for (const pf of parsedFiles) {
+    const cols = new Map();
+    for (const hd of pf.headers) {
+      const dm = pf.fieldDims[hd];
+      if (dm === 'money' || dm === 'status' || dm === 'person' || dm === 'asset' || dm === 'cost_center') continue;
+      const vals = new Set();
+      for (const r of pf.records) {
+        const raw = String(r.fields[hd] ?? '').trim();
+        if (!raw || raw.length < 3 || /^\$?\d+(\.\d+)?$/.test(raw)) continue;
+        const low = raw.toLowerCase();
+        if (genericWords.has(low)) continue;
+        vals.add(low);
+      }
+      if (vals.size >= 2) cols.set(hd, vals);
+    }
+    colValSets.set(pf.id, cols);
+  }
+
+  for (let i = 0; i < parsedFiles.length; i++) {
+    for (let j = i + 1; j < parsedFiles.length; j++) {
+      const a = parsedFiles[i];
+      const b = parsedFiles[j];
+      const aSets = fileDimValues.get(a.id) || {};
+      const bSets = fileDimValues.get(b.id) || {};
+      for (const dim of dimsOrder) {
+        if (!aSets[dim] || !bSets[dim]) continue;
+        const shared = [...aSets[dim]].filter(v => bSets[dim].has(v)).sort();
+        if (shared.length > 0) {
+          edges.push({
+            id: `edge-${edges.length + 1}`,
+            fromId: a.id,
+            toId: b.id,
+            fromRel: a.rel,
+            toRel: b.rel,
+            fromFormat: a.format,
+            toFormat: b.format,
+            dimension: dim,
+            fromField: a.joinFields[dim],
+            toField: b.joinFields[dim],
+            sharedCount: shared.length,
+            sharedKeys: shared.slice(0, 25)
+          });
+        }
+      }
+
+      // Value-overlap fingerprinting across unmatched columns (catches legacy names like emp_ref <-> uid, ip <-> ip)
+      const aCols = colValSets.get(a.id) || new Map();
+      const bCols = colValSets.get(b.id) || new Map();
+      for (const [af, av] of aCols.entries()) {
+        for (const [bf, bv] of bCols.entries()) {
+          const shared = [...av].filter(v => bv.has(v)).sort();
+          const minSize = Math.min(av.size, bv.size);
+          if (shared.length >= 2 && shared.length / Math.max(1, minSize) >= 0.35) {
+            edges.push({
+              id: `edge-${edges.length + 1}`,
+              fromId: a.id,
+              toId: b.id,
+              fromRel: a.rel,
+              toRel: b.rel,
+              fromFormat: a.format,
+              toFormat: b.format,
+              dimension: 'value_overlap',
+              fromField: af,
+              toField: bf,
+              sharedCount: shared.length,
+              sharedKeys: shared.slice(0, 25)
+            });
+            if (!a.joinFields.value_overlap) a.joinFields.value_overlap = af;
+            if (!b.joinFields.value_overlap) b.joinFields.value_overlap = bf;
+          }
+        }
+      }
+    }
+  }
+
+  // Unified entities sorted by richness (most cross-format links first)
+  const entities = [...entityMap.values()].map(e => {
+    const fileSet = new Set(e.sources.map(s => s.fileId));
+    const fmtSet = new Set(e.sources.map(s => s.format));
+    return {
+      ...e,
+      fileCount: fileSet.size,
+      formats: [...fmtSet],
+      fileIds: [...fileSet]
+    };
+  }).sort((a, b) => (b.fileCount - a.fileCount) || a.key.localeCompare(b.key));
+
+  // Deterministic cross-format contradiction & exception analysis (0 AI calls)
+  const findings = [];
+  let recoverableMonthlyCents = 0;
+
+  const billingFiles = parsedFiles.filter(f => f.role === 'billing' && f.joinFields.person);
+  const identityFiles = parsedFiles.filter(f => f.role === 'identity' && f.joinFields.person);
+  const offboardFiles = parsedFiles.filter(f => f.role === 'offboarding' && f.joinFields.person);
+  const inventoryFiles = parsedFiles.filter(f => f.role === 'inventory' && f.joinFields.asset);
+  const exceptionFiles = parsedFiles.filter(f => f.role === 'exception' && f.joinFields.person);
+
+  const inactiveRe = /^(suspended|inactive|disabled|terminated|offboarded|revoked)$/i;
+  const activeRe = /^(active|enabled|deployed|assigned)$/i;
+
+  const identityByPerson = new Map();
+  for (const f of identityFiles) {
+    for (const r of f.records) {
+      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+      if (k) identityByPerson.set(k, { file: f, rec: r, status: f.statusField ? String(r.fields[f.statusField] || '') : '' });
+    }
+  }
+
+  const offboardByPerson = new Map();
+  for (const f of offboardFiles) {
+    for (const r of f.records) {
+      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+      if (k) offboardByPerson.set(k, { file: f, rec: r });
+    }
+  }
+
+  const exceptionByPerson = new Map();
+  for (const f of exceptionFiles) {
+    for (const r of f.records) {
+      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+      if (k) exceptionByPerson.set(k, { file: f, rec: r });
+    }
+  }
+
+  function personSources(email) {
+    const ent = entityMap.get(`person:${email}`);
+    return ent ? ent.sources : [];
+  }
+
+  // 1. Billing vs Identity + Offboarding + Markdown Exceptions + Duplicate lines
+  for (const bf of billingFiles) {
+    const seenCounts = new Map();
+    for (const rec of bf.records) {
+      const person = String(rec.fields[bf.joinFields.person] || '').trim().toLowerCase();
+      if (!person) continue;
+      const cents = bf.moneyField ? parseMoneyCents(rec.fields[bf.moneyField]) : null;
+      const seatStatus = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
+      const count = (seenCounts.get(person) || 0) + 1;
+      seenCounts.set(person, count);
+
+      if (count === 2) {
+        const srcs = personSources(person);
+        if (cents !== null) recoverableMonthlyCents += cents;
+        findings.push({
+          id: `find-${findings.length + 1}`,
+          kind: 'duplicate_seat',
+          severity: 'conflict',
+          label: 'Duplicate Billing Line',
+          entityKey: person,
+          dimension: 'person',
+          costCents: cents,
+          summary: `${person} is billed twice in ${bf.rel}${cents ? ` (+${fmtUsd(cents)}/mo extra)` : ''}`,
+          fileIds: [...new Set(srcs.map(s => s.fileId))],
+          formats: [...new Set(srcs.map(s => s.format))],
+          citations: srcs.filter(s => s.fileId === bf.id).map(s => s.citation),
+          sources: srcs,
+          defaultOpts: {
+            a: `Remove duplicate seat line for ${person} and request ${cents ? fmtUsd(cents) + '/mo ' : ''}credit`,
+            b: `Keep both lines (intentional dual allocation for ${person})`,
+            c: `Defer — confirm with department cost-center owner`
+          }
+        });
+        continue;
+      }
+      if (count > 2) continue;
+
+      const idEntry = identityByPerson.get(person);
+      const offEntry = offboardByPerson.get(person);
+      const excEntry = exceptionByPerson.get(person);
+      const isBilledActive = !seatStatus || activeRe.test(seatStatus);
+
+      if (isBilledActive && ((idEntry && inactiveRe.test(idEntry.status)) || offEntry)) {
+        const srcs = personSources(person);
+        if (cents !== null) recoverableMonthlyCents += cents;
+        const whyParts = [];
+        if (idEntry && inactiveRe.test(idEntry.status)) whyParts.push(`${idEntry.file.format} ${idEntry.status}`);
+        if (offEntry) whyParts.push(`${offEntry.file.format} offboarding closed`);
+        findings.push({
+          id: `find-${findings.length + 1}`,
+          kind: 'offboarded_billed',
+          severity: 'conflict',
+          label: 'Offboarded Account Billed Active',
+          entityKey: person,
+          dimension: 'person',
+          costCents: cents,
+          summary: `${person} is billed ${seatStatus || 'Active'} in ${bf.format} (${cents ? fmtUsd(cents) + '/mo' : 'seat'}) while ${whyParts.join(' & ')}`,
+          fileIds: [...new Set(srcs.map(s => s.fileId))],
+          formats: [...new Set(srcs.map(s => s.format))],
+          citations: srcs.map(s => s.citation),
+          sources: srcs,
+          defaultOpts: {
+            a: `Cancel ${person}'s seat in vendor billing (${cents ? fmtUsd(cents) + '/mo' : 'reclaim'}) and log receipt`,
+            b: `Keep seat active temporarily and document retention exception`,
+            c: `Defer — confirm final revocation date with IT & Finance`
+          }
+        });
+      } else if (identityFiles.length > 0 && !idEntry) {
+        const srcs = personSources(person);
+        if (excEntry) {
+          findings.push({
+            id: `find-${findings.length + 1}`,
+            kind: 'verified_exception',
+            severity: 'exception',
+            label: 'Documented Exception',
+            entityKey: person,
+            dimension: 'person',
+            costCents: null,
+            summary: `${person} is absent from ${identityFiles[0].format} directory, but excused in ${excEntry.file.rel} (${excEntry.rec.fields['Exception Type'] || 'approved exception'})`,
+            fileIds: [...new Set(srcs.map(s => s.fileId))],
+            formats: [...new Set(srcs.map(s => s.format))],
+            citations: srcs.map(s => s.citation),
+            sources: srcs,
+            defaultOpts: {
+              a: `Keep exception active through approved expiry date`,
+              b: `Revoke exception early and remove seat (${cents ? fmtUsd(cents) + '/mo' : 'seat'})`,
+              c: `Defer — verify renewal window with sponsor`
+            }
+          });
+        } else {
+          if (cents !== null) recoverableMonthlyCents += cents;
+          findings.push({
+            id: `find-${findings.length + 1}`,
+            kind: 'ghost_seat',
+            severity: 'conflict',
+            label: 'Ghost Billed Seat',
+            entityKey: person,
+            dimension: 'person',
+            costCents: cents,
+            summary: `${person} is billed in ${bf.format} (${cents ? fmtUsd(cents) + '/mo' : 'seat'}) with no record in ${identityFiles[0].format} SSO or exception notes`,
+            fileIds: [...new Set(srcs.map(s => s.fileId))],
+            formats: [...new Set(srcs.map(s => s.format))],
+            citations: srcs.map(s => s.citation),
+            sources: srcs,
+            defaultOpts: {
+              a: `Remove ghost seat for ${person} and reclaim ${cents ? fmtUsd(cents) + '/mo' : 'cost'}`,
+              b: `Add ${person} to renewal-exceptions.md as an authorized external seat`,
+              c: `Defer — verify account owner with department lead`
+            }
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Unreturned Hardware Drift (XML/TSV inventory vs JSON SSO / JSONL offboarding)
+  for (const inv of inventoryFiles) {
+    for (const rec of inv.records) {
+      const asset = String(rec.fields[inv.joinFields.asset] || '').trim();
+      const status = inv.statusField ? String(rec.fields[inv.statusField] || '') : '';
+      const person = inv.joinFields.person ? String(rec.fields[inv.joinFields.person] || '').trim().toLowerCase() : '';
+      if (!asset || !activeRe.test(status)) continue;
+      const idEntry = person ? identityByPerson.get(person) : null;
+      const offEntry = person ? offboardByPerson.get(person) : null;
+      if ((idEntry && inactiveRe.test(idEntry.status)) || offEntry) {
+        const assetEnt = entityMap.get(`asset:${asset.toUpperCase()}`);
+        const combined = [...(assetEnt ? assetEnt.sources : []), ...(person ? personSources(person) : [])];
+        const dedup = [];
+        const seenCit = new Set();
+        for (const s of combined) {
+          const k = `${s.fileId}:${s.line}`;
+          if (!seenCit.has(k)) { seenCit.add(k); dedup.push(s); }
+        }
+        findings.push({
+          id: `find-${findings.length + 1}`,
+          kind: 'hardware_drift',
+          severity: 'drift',
+          label: 'Unreturned Hardware',
+          entityKey: `${asset}${person ? ' · ' + person : ''}`,
+          dimension: 'asset',
+          costCents: null,
+          summary: `${asset} (${rec.fields.model || 'device'}) is still marked ${status} in ${inv.format} even though ${person} is offboarded/suspended`,
+          fileIds: [...new Set(dedup.map(s => s.fileId))],
+          formats: [...new Set(dedup.map(s => s.format))],
+          citations: dedup.map(s => s.citation),
+          sources: dedup,
+          defaultOpts: {
+            a: `Open hardware retrieval & remote lock for ${asset} (${person})`,
+            b: `Update ${inv.name} status to Returned (physical intake confirmed)`,
+            c: `Defer — confirm device handoff with manager`
+          }
+        });
+      }
+    }
+  }
+
+  const formats = [...new Set(parsedFiles.map(f => f.format))];
+  const conflictFindings = findings.filter(f => f.severity !== 'exception');
+  const exceptionFindings = findings.filter(f => f.severity === 'exception');
+  const annualizedCents = recoverableMonthlyCents * 12;
+
+  const summary = {
+    rootName,
+    foldersCount: folders.length,
+    filesCount: parsedFiles.length,
+    formats,
+    recordsCount: parsedFiles.reduce((acc, f) => acc + f.recordCount, 0),
+    linksCount: edges.length,
+    entitiesCount: entities.length,
+    findingsCount: conflictFindings.length,
+    exceptionsCount: exceptionFindings.length,
+    costImpact: recoverableMonthlyCents > 0 ? {
+      monthlyCents: recoverableMonthlyCents,
+      annualizedCents,
+      monthlyFormatted: fmtUsd(recoverableMonthlyCents),
+      annualizedFormatted: fmtUsd(annualizedCents)
+    } : null
+  };
+
+  const md = [
+    `### Multi-Format Folder Deconstruction — \`${rootName}\` (Plain Code · 0 AI Calls)`,
+    `- **Scanned:** ${summary.filesCount} files across ${summary.foldersCount} folders · **${summary.formats.length} architectures** (${summary.formats.join(', ')}) · **${summary.recordsCount} records**`,
+    `- **Inferred Cross-Format Links:** ${summary.linksCount} schema edges connecting ${summary.entitiesCount} unified entities`,
+    summary.costImpact
+      ? `- **Recoverable Spend:** **${summary.costImpact.monthlyFormatted}/mo** (**${summary.costImpact.annualizedFormatted}/yr** annualized · integer cents) across ${summary.findingsCount} flagged items (${summary.exceptionsCount} documented exception excused)`
+      : `- **Cross-Format Findings:** ${summary.findingsCount} flagged items (${summary.exceptionsCount} documented exception)`,
+    '',
+    '#### Flagged Findings & Exceptions',
+    ...findings.map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary} — ${f.citations.slice(0, 3).join(' ')}`)
+  ].join('\n');
+
+  return {
+    rootName,
+    computedBy: 'plain-code (0 AI calls)',
+    summary,
+    folders,
+    files: parsedFiles,
+    edges,
+    entities,
+    findings,
+    markdown: md
+  };
 }

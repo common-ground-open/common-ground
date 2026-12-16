@@ -751,3 +751,5 @@ render();
 </html>
 `;
 }
+
+export { renderDeconstructionViewHtml } from './deconstruct_view.mjs';

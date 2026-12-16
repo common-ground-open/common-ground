@@ -1,0 +1,11 @@
+Account,Plan,Monthly USD,Seat Status,Cost Center,Department
+alder@example.invalid,Pro,$45,Active,CC-410,Engineering
+birch@example.invalid,Pro,$45,Active,CC-420,Operations
+maple@example.invalid,Pro,$45,Active,CC-430,Field Systems
+oak@example.invalid,Pro,$45,Active,CC-410,Engineering
+oak@example.invalid,Pro,$45,Active,CC-410,Engineering
+cedar@example.invalid,Pro,$45,Active,CC-410,Engineering
+elm@example.invalid,Pro,$45,Active,CC-420,Operations
+spruce@example.invalid,Pro,$45,Active,CC-430,Field Systems
+rowan@example.invalid,Pro,$45,Active,CC-420,Operations
+hazel@example.invalid,Pro,$45,Active,CC-410,Engineering

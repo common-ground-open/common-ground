@@ -28,13 +28,17 @@ import {
   grantSourceFolder,
   allowedConnectorsForMember,
   listAllowedFiles,
-  readAllowedFile
+  readAllowedFile,
+  loadFolderFiles,
+  deconstructFolder
 } from './core.mjs';
+import { renderDeconstructionViewHtml } from './view.mjs';
 
 export { jcs };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_PATH = path.join(__dirname, 'ui.html');
+const DEMO_MULTI_DIR = path.resolve(__dirname, '..', 'examples', 'multi-format-org');
 
 async function fetchWithTimeout(url, opts = {}, ms = 1400) {
   const ac = new AbortController();
@@ -43,9 +47,44 @@ async function fetchWithTimeout(url, opts = {}, ms = 1400) {
   finally { clearTimeout(t); }
 }
 
+function proxyEndpoint(baseUrl, suffix) {
+  const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  if (/\/v\d+$/i.test(clean)) return `${clean}${suffix}`;
+  return `${clean}/v1${suffix}`;
+}
+
 async function discoverModels(store, skipProbes = false) {
   const cfg = store.getLocalConfig();
   const groups = [];
+  const proxyUrl = store.effectiveProxyUrl(cfg);
+  const proxyKey = store.effectiveKey(cfg, 'proxy');
+  if (proxyUrl) {
+    const hdrs = proxyKey ? { Authorization: `Bearer ${proxyKey}` } : {};
+    let loaded = false;
+    for (const candidate of [proxyEndpoint(proxyUrl, '/models'), `${proxyUrl}/models`]) {
+      try {
+        const r = await fetchWithTimeout(candidate, { headers: hdrs }, 2400);
+        if (r.ok) {
+          const j = await r.json();
+          const rawList = Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : []);
+          const models = rawList
+            .map(m => (typeof m === 'string' ? m : (m && (m.id || m.name))))
+            .filter(Boolean)
+            .slice(0, 60)
+            .map(id => ({ provider: 'proxy', model: String(id), label: String(id), local: /^http:\/\/(127\.0\.0\.1|localhost)/i.test(proxyUrl) }));
+          if (models.length) {
+            groups.push({ id: 'proxy', name: 'OpenAI-Compatible Proxy', local: /^http:\/\/(127\.0\.0\.1|localhost)/i.test(proxyUrl), models });
+            loaded = true;
+            break;
+          }
+        }
+      } catch { /* try fallback path */ }
+    }
+    if (!loaded && cfg.selectedModel && cfg.selectedModel.provider === 'proxy' && cfg.selectedModel.model) {
+      groups.push({ id: 'proxy', name: 'OpenAI-Compatible Proxy', local: false, models: [{ provider: 'proxy', model: cfg.selectedModel.model, label: cfg.selectedModel.model, local: false }] });
+    }
+  }
   if (!skipProbes) {
     try {
       const r = await fetchWithTimeout(`${cfg.ollamaUrl || 'http://127.0.0.1:11434'}/api/tags`, {}, 1200);
@@ -111,6 +150,20 @@ async function callLLM(store, { provider, model, messages, contextSummary }) {
     if (!r.ok) throw new Error(`Ollama error (${r.status})`);
     const j = await r.json();
     return (j.message && j.message.content) || '(empty Ollama response)';
+  }
+  if (provider === 'proxy') {
+    const proxyUrl = store.effectiveProxyUrl(cfg);
+    if (!proxyUrl) throw new Error('Missing OpenAI-compatible proxy URL');
+    const hdrs = { 'Content-Type': 'application/json' };
+    const key = store.effectiveKey(cfg, 'proxy');
+    if (key) hdrs.Authorization = `Bearer ${key}`;
+    const r = await fetchWithTimeout(proxyEndpoint(proxyUrl, '/chat/completions'), {
+      method: 'POST', headers: hdrs,
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: sysPrompt }, ...chatMsgs] })
+    }, 60000);
+    if (!r.ok) throw new Error(`Proxy error (${r.status})`);
+    const j = await r.json();
+    return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '(empty proxy response)';
   }
   if (provider === 'lmstudio' || provider === 'openai' || provider === 'openrouter') {
     const endpoint = provider === 'lmstudio'
@@ -220,6 +273,42 @@ export function createCommonGroundServer(options = {}) {
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/deconstruct') {
+        if (!checkHost(req)) return sendJson(res, 403, { error: 'Forbidden host' });
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        let model;
+        if (mine.length) {
+          const listed = listAllowedFiles(mine).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60);
+          const loaded = listed.map(f => readAllowedFile(mine, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
+          model = loaded.length
+            ? deconstructFolder(loaded, { rootName: mine.length === 1 ? mine[0].label : 'granted-sources' })
+            : null;
+        }
+        if (!model && fs.existsSync(DEMO_MULTI_DIR)) {
+          const demoLoaded = loadFolderFiles(DEMO_MULTI_DIR);
+          model = deconstructFolder(demoLoaded.files, { rootName: demoLoaded.rootName });
+        }
+        if (!model) model = deconstructFolder([], { rootName: 'workspace' });
+        const html = renderDeconstructionViewHtml(model, {
+          defaultView: 'map',
+          skipLanding: false,
+          liveToken: sessionToken,
+          title: 'Common Ground — Deconstruction Studio'
+        });
+        const buf = Buffer.from(html, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': buf.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Referrer-Policy': 'no-referrer',
+          'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+        });
+        res.end(buf);
+        return;
+      }
+
       if (!url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'Not found' });
       if (!checkAuth(req)) return sendJson(res, 403, { error: 'Unauthorized localhost request' });
 
@@ -238,11 +327,13 @@ export function createCommonGroundServer(options = {}) {
           selectedModel: cfg.selectedModel,
           ollamaUrl: cfg.ollamaUrl,
           lmStudioUrl: cfg.lmStudioUrl,
+          proxyUrl: store.effectiveProxyUrl(cfg),
           keysMasked: {
             anthropic: store.maskKey(store.effectiveKey(cfg, 'anthropic')),
             openai: store.maskKey(store.effectiveKey(cfg, 'openai')),
             gemini: store.maskKey(store.effectiveKey(cfg, 'gemini')),
-            openrouter: store.maskKey(store.effectiveKey(cfg, 'openrouter'))
+            openrouter: store.maskKey(store.effectiveKey(cfg, 'openrouter')),
+            proxy: store.maskKey(store.effectiveKey(cfg, 'proxy'))
           },
           members,
           connectors: myConnectors,
@@ -268,8 +359,12 @@ export function createCommonGroundServer(options = {}) {
         }
         if (typeof b.ollamaUrl === 'string' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(b.ollamaUrl.trim())) cfg.ollamaUrl = b.ollamaUrl.trim();
         if (typeof b.lmStudioUrl === 'string' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(b.lmStudioUrl.trim())) cfg.lmStudioUrl = b.lmStudioUrl.trim();
+        if (typeof b.proxyUrl === 'string') {
+          const cleanProxy = b.proxyUrl.trim().replace(/\/+$/, '');
+          if (cleanProxy === '' || /^https?:\/\/[^\s]+$/i.test(cleanProxy)) cfg.proxyUrl = cleanProxy;
+        }
         if (b.keys && typeof b.keys === 'object') {
-          for (const k of ['anthropic', 'openai', 'gemini', 'openrouter']) {
+          for (const k of ['anthropic', 'openai', 'gemini', 'openrouter', 'proxy']) {
             if (typeof b.keys[k] === 'string') cfg.keys[k] = b.keys[k].trim();
           }
         }
@@ -337,6 +432,38 @@ export function createCommonGroundServer(options = {}) {
         }
         const record = signDecisionReceipt(store, localKey, b);
         return sendJson(res, 200, { ok: true, record, verification: verifyAllMemberReceipts(store) });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/deconstruct') {
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        const sourceId = url.searchParams.get('sourceId') || '';
+        const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
+        const listed = listAllowedFiles(scoped).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60);
+        const loaded = listed.map(f => readAllowedFile(scoped, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
+        const rootName = scoped.length === 1 ? scoped[0].label : 'granted-sources';
+        return sendJson(res, 200, deconstructFolder(loaded, { rootName }));
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/deconstruct-chat') {
+        const b = await readBody(req);
+        const text = String(b.text || '').trim();
+        if (!text) return sendJson(res, 400, { error: 'Message text required' });
+        const cfg = store.getLocalConfig();
+        const sel = (b.selectedModel && b.selectedModel.provider) ? b.selectedModel : (cfg.selectedModel || { provider: 'offline', model: 'offline' });
+        if (!sel.provider || sel.provider === 'offline') {
+          return sendJson(res, 200, { mode: 'offline', reply: null });
+        }
+        const history = Array.isArray(b.history)
+          ? b.history.slice(-12).map(m => ({ role: m.role === 'user' ? 'user' : 'ai', text: String(m.text || '').slice(0, 1200) }))
+          : [{ role: 'user', text }];
+        const lens = String(b.roleLens || 'leadership').slice(0, 40);
+        const wsSummary = String(b.workspaceContext || '').slice(0, 6000);
+        const contextSummary = [
+          `Active Role Lens: ${lens}. Encourage curiosity, surface sharp follow-up questions grounded in the data, and cite exact files/lines when present.`,
+          wsSummary
+        ].filter(Boolean).join('\n\n');
+        const reply = await callLLM(store, { provider: sel.provider, model: sel.model, messages: history, contextSummary });
+        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/chat') {

@@ -1,0 +1,14 @@
+From: alder@example.invalid
+To: birch@example.invalid, maple@example.invalid
+Date: Mon, 14 Dec 2026 16:10:00 +0000
+Subject: Q4 Renewal Hold - CC-410 Seats, LT-4410 Follow-up & Contractor Exception
+
+Team,
+
+Before we sign the Q4 vendor renewal, please check finance/renewal-budget.xlsx against the latest billing export.
+CC-410 is currently over its approved 4-seat target while cedar@example.invalid still shows active billing and deployed workstation LT-4410.
+
+Note: hazel@example.invalid is our approved Q1 migration contractor and should stay active per ops/notes/renewal-exceptions.md.
+
+Let's review the options before Friday.
+- Alder

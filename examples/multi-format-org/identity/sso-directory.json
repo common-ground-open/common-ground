@@ -1,0 +1,106 @@
+{
+  "tenant": "common-ground-synthetic",
+  "exported_at": "2026-12-15T00:00:00Z",
+  "directory": {
+    "users": [
+      {
+        "uid": "u-101",
+        "profile": {
+          "email": "alder@example.invalid",
+          "display_name": "Alder",
+          "department": "Engineering"
+        },
+        "access": {
+          "state": "Active",
+          "mfa": true,
+          "role": "maintainer"
+        },
+        "cost_center": "CC-410"
+      },
+      {
+        "uid": "u-102",
+        "profile": {
+          "email": "birch@example.invalid",
+          "display_name": "Birch",
+          "department": "Operations"
+        },
+        "access": {
+          "state": "Active",
+          "mfa": true,
+          "role": "lead"
+        },
+        "cost_center": "CC-420"
+      },
+      {
+        "uid": "u-103",
+        "profile": {
+          "email": "maple@example.invalid",
+          "display_name": "Maple",
+          "department": "Field Systems"
+        },
+        "access": {
+          "state": "Active",
+          "mfa": true,
+          "role": "specialist"
+        },
+        "cost_center": "CC-430"
+      },
+      {
+        "uid": "u-104",
+        "profile": {
+          "email": "oak@example.invalid",
+          "display_name": "Oak",
+          "department": "Engineering"
+        },
+        "access": {
+          "state": "Active",
+          "mfa": true,
+          "role": "engineer"
+        },
+        "cost_center": "CC-410"
+      },
+      {
+        "uid": "u-105",
+        "profile": {
+          "email": "cedar@example.invalid",
+          "display_name": "Cedar",
+          "department": "Engineering"
+        },
+        "access": {
+          "state": "Suspended",
+          "mfa": false,
+          "role": "former"
+        },
+        "cost_center": "CC-410"
+      },
+      {
+        "uid": "u-106",
+        "profile": {
+          "email": "elm@example.invalid",
+          "display_name": "Elm",
+          "department": "Operations"
+        },
+        "access": {
+          "state": "Suspended",
+          "mfa": false,
+          "role": "former"
+        },
+        "cost_center": "CC-420"
+      },
+      {
+        "uid": "u-107",
+        "profile": {
+          "email": "larch@example.invalid",
+          "display_name": "Larch",
+          "department": "Field Systems"
+        },
+        "access": {
+          "state": "Suspended",
+          "mfa": false,
+          "role": "former"
+        },
+        "cost_center": "CC-430"
+      }
+    ]
+  }
+}

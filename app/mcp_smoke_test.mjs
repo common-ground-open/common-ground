@@ -101,7 +101,9 @@ try {
   client.notify('notifications/initialized');
 
   const tools = await client.request('tools/list');
-  assert.equal(tools.result.tools.length, 8);
+  assert.equal(tools.result.tools.length, 10);
+  const toolNames = new Set(tools.result.tools.map(t => t.name));
+  assert.ok(toolNames.has('cg_deconstruct_folder') && toolNames.has('cg_render_deconstruction_view'));
   const resources = await client.request('resources/list');
   assert.equal(resources.result.resources.length, 3);
   const prompts = await client.request('prompts/list');
@@ -316,7 +318,40 @@ try {
   assert.equal(listPropsRes.status, 0, listPropsRes.stderr);
   assert.ok(listPropsRes.stdout.includes(prop2.result.structuredContent.proposal.id));
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (10/10 stdio + Streamable HTTP MCP, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
+  // 11. Multi-format subfolder deconstruction (cg_deconstruct_folder & cg_render_deconstruction_view)
+  const multiDir = path.join(__dirname, '..', 'examples', 'multi-format-org');
+  const grantMulti = spawnSync(process.execPath, [MCP_PATH, '--grant', multiDir, '--label', 'Multi Format Demo'], { env, encoding: 'utf8' });
+  assert.equal(grantMulti.status, 0, grantMulti.stderr);
+  const deRes = await client.request('tools/call', {
+    name: 'cg_deconstruct_folder',
+    arguments: { sourceId: 'multi-format-demo' }
+  });
+  const deData = deRes.result.structuredContent;
+  assert.equal(deData.summary.filesCount, 13);
+  assert.equal(deData.summary.formats.length, 12);
+  assert.equal(deData.summary.costImpact.annualizedCents, 270000);
+  assert.equal(deData.summary.exceptionsCount, 1);
+  assert.ok(deData.edges.length >= 20, 'must infer cross-format schema join threads');
+  assert.ok(deData.edges.some(e => e.dimension === 'value_overlap' && e.fromField === 'emp_ref' && e.toField === 'uid'), 'must infer legacy SQL emp_ref <-> JSON uid via value-overlap');
+  assert.ok(deData.files.some(f => f.format === 'XLSX' && f.rel.includes('#Budget')) && deData.files.some(f => f.format === 'XLSX' && f.rel.includes('#Approvers')), 'must unpack multi-sheet .xlsx workbooks');
+  assert.ok(deData.files.some(f => f.format === 'EML'), 'must parse .eml email records');
+
+  const mapRes = await client.request('tools/call', {
+    name: 'cg_render_deconstruction_view',
+    arguments: { sourceId: 'multi-format-demo', title: 'Deconstruct <script>bad()</script>' }
+  });
+  const mh = mapRes.result.structuredContent.html;
+  assert.equal(mapRes.result.structuredContent.mimeType, 'text/html');
+  assert.ok(!mh.includes('<script>bad()</script>'), 'raw title script must be escaped');
+  assert.ok(mh.includes("connect-src 'none'"), 'strict CSP required on portable map');
+  assert.ok(mh.includes('scrollbar-gutter:stable'), 'scrollbar-gutter:stable required on portable map');
+  assert.ok(mh.includes('table-layout:fixed'), 'table-layout:fixed required on portable map');
+  assert.ok(mh.includes('Architecture Treemap'), 'proportional architecture treemap must be rendered');
+  assert.ok(mh.includes('chatPane'), 'post-import text chat pane must be present');
+  assert.ok(mh.includes('Reconstructed Action Pack') && mh.includes('Vendor Email') && mh.includes('Clean CSV Patch'), 'Action Pack agency outputs must be present');
+  assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();

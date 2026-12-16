@@ -1,35 +1,60 @@
 # Common Ground
 
-**Plain-code data verification and human-signed decisions for AI workflows — zero dependencies, zero cloud lock-in, works inside OpenCode, Open WebUI, and Claude Desktop.**
+**A portable deconstruction interface for disjointed data.**
 
-Most AI tools make you choose between letting an LLM guess at spreadsheet math or adopting yet another bloated platform. **Common Ground** sits quietly *between* the systems you already have (ITSM, inventory, billing, spreadsheets):
-
-- **Plain code checks the numbers (0 AI math):** Row-level CSV reconciliation, exact integer-cents cost variance, duplicate-key warnings, and `[row N · file.csv]` citations.
-- **AI proposes, humans sign:** Over MCP, an AI agent can inspect read-only exports, surface mismatches, and stage `a / b / c` decision proposals — it can **never** read your local Ed25519 key or sign a receipt.
-- **Swappable AI host (`stdio` + Streamable HTTP):** Plug `app/mcp.mjs` into **OpenCode**, **Claude Desktop**, **Cherry Studio**, or **Open WebUI** (`--http`), or run the minimal built-in local web workspace (`node app/server.mjs`).
-- **Starts solo, compounds with your team:** One folder (`CG_DATA_DIR`) of immutable per-member JSON files works on a laptop, a shared SMB/NAS file server, or an internal VM with zero database migration. Private signing keys and API keys stay strictly on each person's machine (`~/.common-ground/local/`).
+Drop a copy of the spreadsheets, emails, exports, configs, and logs you touch every week into one folder. Common Ground maps how they connect across formats, opens a role-aware chat once import finishes to surface the questions worth asking, and turns human `a / b / c` decisions into ready-to-execute outputs — with **zero external dependencies** and **zero cloud upload**.
 
 ---
 
-## Try It in 3 Seconds (Zero Config, Zero `npm install`)
+## Try It in 10 Seconds
 
-Requires **Node 18+**. See the full plain-code renewal seat leak (**`$270/mo` = `$3,240/yr`**), ITSM vs. inventory drift check, human-only Ed25519 signing fence, and 1-byte tamper catch right in your terminal:
+### 1. Zero-Install Portable Edition (No Node, No Python, No Network)
+Try it immediately in your browser — **https://common-ground-open.github.io/common-ground/** — or download and open [`common-ground-portable.html`](common-ground-portable.html) offline:
+- Click **Run 12-Format Demo Import** to watch a synthetic multi-subfolder drop deconstruct live, **or** drag-and-drop a folder of your own working files (`.xlsx`, `.docx`, `.eml`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, `.md`).
+- Runs 100% locally in your browser (`connect-src 'none'`). Nothing leaves your machine.
 
+### 2. Local Web App + Existing Proxy / Local LLM (Node 18+)
+Already have an OpenAI-compatible proxy key (e.g., LiteLLM, Open WebUI, vLLM), Ollama, or LM Studio? Launch the zero-dep local server and open **`http://127.0.0.1:4174/deconstruct`**:
+
+```sh
+node app/server.mjs
+```
+
+Click **`Proxy ▾`** in the Chat header (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`) to auto-fetch `GET /v1/models` and select directly from your available models (such as `qwen*`), while keeping keys strictly machine-local in `~/.common-ground/local/compute.json`.
+
+### 3. 3-Second Terminal Walkthrough (Node 18+)
 ```sh
 node app/demo.mjs
 ```
-
-Want to inspect the self-contained interactive **Summary / Table / Cards** HTML report in your browser?
+Proves 12-architecture folder deconstruction, integer-cents cost math (0 AI math), ITSM vs. inventory drift, the human-only Ed25519 signing fence, and 1-byte tamper detection in an isolated temp directory. Regenerate the portable HTML anytime via:
 
 ```sh
-node app/demo.mjs --save-view demo-report.html
+node app/demo.mjs --save-map common-ground-portable.html
 ```
 
 ---
 
-## 60-Second MCP Setup (OpenCode, Claude Desktop, Open WebUI)
+## How It Works: Deconstruction → Curiosity → Agency
 
-Requires **Node 18+**. Clone once and point your AI host at `app/mcp.mjs`:
+1. **Deconstruct (12+ Architectures, Zero ETL):**
+   - Recursively parses multi-sheet binary **`.xlsx`** workbooks, **`.docx`** Word tables, **`.eml`** email threads, auto-delimited **`.csv`** (`,` / `;` / `|`), **`.tsv`**, nested **`.json`**, **`.jsonl`**, **`.xml`**, **`.yaml`**, **`.sql`** dumps, **`.log`** streams, **`.ini`**, and **`.md`** tables.
+   - Connects silos automatically via semantic keys (`email`, `asset_tag`, `cost_center`) **and value-overlap fingerprinting** — linking ugly legacy headers like `erp_allocations.emp_ref ↔ sso_directory.uid` or `endpoints.ip ↔ vpn-auth.log.ip` without manual mapping.
+   - Renders a **Proportional Architecture Treemap** + **3-Column X-Ray Flow Map** inside a single Finder/Explorer navigation bar (`←` Back, `↑` Up, `⌂` Home, clickable breadcrumbs, full-pane drill-down).
+
+2. **Ask Better Questions (Post-Import Chat & Role Lenses):**
+   - Text chat stays out of the way during import and slides open once your map is ready.
+   - Auto-detects a starting **Role Lens** (`Leadership`, `Budget`, `Helpdesk`, `Inventory`, `Infra Ops`) from the mix of files detected — framing starter questions around the contradictions and connections in your actual folder, with live `Context:` pills as you click around the map.
+
+3. **Take Verifiable Action (5-Tab Action Pack + Human-Only Signing):**
+   - Click any finding to inspect stitched multi-format evidence side-by-side and choose **`a / b / c`**.
+   - Open **Actions** to synthesize 5 live outputs in plain code from your choices: **Vendor Credit Email**, **Owner-Routed ITSM Tickets** (enriched from XML IPs, JSONL tickets, and YAML/TSV cost-center owners), **Clean CSV Patch + Line Diff**, **Executive Brief (Markdown)**, and **RFC-0001 Decision Receipts**.
+   - **Hard Signing Fence:** AI agents can inspect read-only sources and stage proposals, but can **never** access your local Ed25519 private key or sign a receipt.
+
+---
+
+## Slot Into What You Already Use (MCP — OpenCode, Open WebUI, Claude Desktop)
+
+Don't want another chat app? Run `app/mcp.mjs` so your existing AI host keeps its configured proxy keys and models while gaining all **10 plain-code Common Ground tools**:
 
 ### OpenCode (`opencode.json`) — `stdio`
 ```json
@@ -67,23 +92,14 @@ CG_MCP_TOKEN=replace-with-local-secret node app/mcp.mjs --http
 ```
 Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → MCP (Streamable HTTP)** with your Bearer token.
 
----
-
-## Ready-to-Run 60-Second Demos (`examples/`)
-
-Both packs use 100% synthetic data (`example.invalid`) — see [`examples/README.md`](examples/README.md):
-
-1. **[`examples/renewal-seat-leak/`](examples/renewal-seat-leak/)** (`identity-active.csv` vs. `vendor-billing.csv`): Plain code flags 6 excess seats (2 offboarded, 3 missing from directory, 1 duplicate line) = **`$270.00/mo` (`$3,240.00/yr` annualized)** with exact row citations.
-2. **[`examples/itsm-inventory-drift/`](examples/itsm-inventory-drift/)** (`itsm-offboarding.csv` vs. `inventory-assigned.csv`): Catches closed offboarding tickets whose assets remain Active in inventory plus owner mismatches — leaving both systems of record 100% untouched.
-
-### MCP Surface (8 Tools · 3 Resources · 2 Prompts)
-- **Read-only sources & plain-code checks:** `cg_status`, `cg_list_sources`, `cg_read_file` (`realpath`-jailed), `cg_reconcile_csv` (row diff + integer-cents cost math + Markdown citation table).
-- **User-shaped interactive views:** `cg_render_view` emits a self-contained, strict-CSP (`connect-src 'none'`) interactive **Summary / Table / Cards** HTML artifact (zero external URLs, XSS-escaped) ready for Open WebUI Artifacts or local viewing.
-- **Multi-member verification:** `cg_list_members`, `cg_verify_receipts` (offline `RFC-0001` Ed25519 + hash-chain check catching 1-byte tampering).
-- **Human-only signing boundary & terminal setup CLI:** `cg_propose_decision` stages a `pending_human_approval` card with `secret-lint` scanning; humans manage folders, members, and signing straight from the terminal:
+### MCP Surface (10 Tools · 3 Resources · 2 Prompts)
+- **Multi-format deconstruction:** `cg_deconstruct_folder` (12 architectures + value-overlap joins in plain code), `cg_render_deconstruction_view` (portable interactive Treemap + Flow Map + Action Pack HTML).
+- **Read-only sources & CSV diff:** `cg_status`, `cg_list_sources`, `cg_read_file` (`realpath`-jailed, 5 MB cap), `cg_reconcile_csv`, `cg_render_view`.
+- **Team verification & human-only signing:** `cg_list_members`, `cg_propose_decision` (secret-linted `a / b / c` staging), `cg_verify_receipts` (offline `RFC-0001` Ed25519 + hash-chain verifier catching 1-byte tampering).
+- **Terminal setup & sign-off CLI:**
   ```sh
   node app/mcp.mjs --whoami
-  node app/mcp.mjs --grant ./examples/renewal-seat-leak --label "Renewal Exports"
+  node app/mcp.mjs --grant ./examples/multi-format-org --label "Org Drop"
   node app/mcp.mjs --enroll "Alder" --role member --pubkey ed25519:...
   node app/mcp.mjs --proposals
   node app/mcp.mjs --approve <proposal-id> --choose b --rationale "Optional local-only note"
@@ -92,16 +108,13 @@ Both packs use 100% synthetic data (`example.invalid`) — see [`examples/README
 
 ---
 
-## Optional Built-In Local Web Workspace
+## Synthetic Demo Packs (`examples/`)
 
-Don't have OpenCode or Open WebUI installed? Run the minimal zero-Docker web UI sharing the exact same `app/core.mjs` engine and `CG_DATA_DIR`:
+All sample data is 100% synthetic (`example.invalid`, RFC 5737 `TEST-NET` IPs) — see [`examples/README.md`](examples/README.md):
 
-```sh
-node app/server.mjs
-# Open http://127.0.0.1:4174 in your browser
-```
-
-Starts blank with `+ New thread`, `⊕ Add-ons` (0 enabled by default: Shared Files & CSV, Team Decisions & Receipts, Screenshot Redactor), `＋ Members`, and `⚙ Settings` (auto-detects local Ollama / LM Studio + optional BYO API keys).
+1. **[`examples/multi-format-org/`](examples/multi-format-org/)** *(Flagship 12-Architecture Drop)*: 10 subfolders mixing `.xlsx` (2 sheets), `.eml`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, and `.md`. Plain code infers 96 cross-format threads (including `emp_ref ↔ uid` and `ip ↔ ip`), flags `$225.00/mo` (`$2,700.00/yr`) excess seats + 2 unreturned devices hitting VPN logs, and honors 1 contractor exception confirmed in email & Markdown.
+2. **[`examples/renewal-seat-leak/`](examples/renewal-seat-leak/)**: Two-file CSV reconciliation flagging 6 excess seats = `$270.00/mo` (`$3,240.00/yr`) with row citations.
+3. **[`examples/itsm-inventory-drift/`](examples/itsm-inventory-drift/)**: Read-only drift check between offboarding tickets and assigned hardware without touching either system of record.
 
 ---
 
@@ -114,7 +127,7 @@ python3 verify.py          # Linux / macOS
 python verify.py           # Windows
 ```
 
-Verifies syntax across `app/core.mjs`, `app/mcp.mjs`, `app/server.mjs`, and `app/ui.html`; zero external UI URLs; loopback token + `Origin` guards; Streamable HTTP Bearer auth; private-key isolation from `CG_DATA_DIR`; `realpath` path-traversal blocking; integer-cents CSV reconciliation; human-only signing boundary over MCP; multi-member Ed25519 signing; and 1-byte tamper detection.
+Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs in `app/ui.html`, `--save-view`, `--save-map`, and `common-ground-portable.html`; loopback token + `Origin` guards; OpenAI-compatible proxy model discovery & machine-local key isolation; Streamable HTTP Bearer auth; `realpath` path-traversal blocking; 12-architecture deconstruction (including `.xlsx`, `.eml`, `.sql`, `.log`, and value-overlap joins); human-only signing boundary; multi-member Ed25519 verification; and 1-byte tamper detection.
 
 ---
 

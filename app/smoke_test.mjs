@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createCommonGroundServer, jcs } from './server.mjs';
@@ -158,7 +159,64 @@ try {
   assert.equal(chatRes.thread.msgs.length, 2);
   assert.ok(fs.existsSync(path.join(sharedDir, 'threads', `${chatRes.thread.id}.json`)));
 
-  console.log('OK: app/smoke_test.mjs passed (10/10 security, SMB/VM key isolation, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 11. OpenAI-compatible Proxy auto-discovery (e.g. Qwen models), live /deconstruct studio & /api/deconstruct-chat
+  const mockProxy = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== 'Bearer proxy-test-key-synthetic') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/v1/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'qwen2.5-coder:32b' }, { id: 'qwen3:14b' }] }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Proxy Qwen response grounded in deconstructed map.' } }] }));
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise(r => mockProxy.listen(0, '127.0.0.1', r));
+  try {
+    const pPort = mockProxy.address().port;
+    const cfgSave = await fetch(`${url}/api/config`, {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${pPort}/v1`, keys: { proxy: 'proxy-test-key-synthetic' } })
+    });
+    assert.equal(cfgSave.status, 200);
+
+    // Ensure proxy key never enters shared CG_DATA_DIR
+    const sharedText = JSON.stringify(fs.readdirSync(sharedDir));
+    assert.ok(!sharedText.includes('compute.json'));
+
+    const modelsRes = await (await fetch(`${url}/api/models`, { headers: { 'X-CG-Token': token } })).json();
+    const proxyGroup = modelsRes.groups.find(g => g.id === 'proxy');
+    assert.ok(proxyGroup && proxyGroup.models.some(m => m.model === 'qwen2.5-coder:32b'), 'must auto-discover proxy models');
+
+    const deconPage = await fetch(`${url}/deconstruct`);
+    assert.equal(deconPage.status, 200);
+    const deconHtml = await deconPage.text();
+    assert.ok(deconHtml.includes('Deconstruction Studio') && deconHtml.includes('ROLE_LENSES'), 'live /deconstruct studio must render');
+
+    const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({
+        text: 'What questions does this folder raise?',
+        roleLens: 'leadership',
+        selectedModel: { provider: 'proxy', model: 'qwen2.5-coder:32b' },
+        workspaceContext: 'Workspace: multi-format-org'
+      })
+    })).json();
+    assert.equal(liveChat.mode, 'live');
+    assert.equal(liveChat.model, 'qwen2.5-coder:32b');
+    assert.ok(liveChat.reply.includes('Proxy Qwen response'));
+  } finally {
+    await new Promise(r => mockProxy.close(r));
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (11/11 security, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
