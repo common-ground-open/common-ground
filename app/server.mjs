@@ -537,6 +537,66 @@ export function createCommonGroundServer(options = {}) {
         return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply });
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/suggest-views') {
+        const b = await readBody(req, 256 * 1024);
+        const cfg = store.getLocalConfig();
+        const sel = (b.selectedModel && b.selectedModel.provider) ? b.selectedModel : (cfg.selectedModel || { provider: 'offline', model: 'offline' });
+        if (!sel.provider || sel.provider === 'offline') {
+          return sendJson(res, 200, { mode: 'offline', suggestion: null });
+        }
+        const rawFiles = Array.isArray(b.schemaProfile) ? b.schemaProfile.slice(0, 25) : [];
+        const cleanProfile = rawFiles.map(f => ({
+          fileId: String(f.fileId || '').slice(0, 40),
+          name: String(f.name || '').slice(0, 80),
+          format: String(f.format || '').slice(0, 16),
+          role: String(f.role || '').slice(0, 32),
+          recordCount: Math.max(0, Number(f.recordCount) || 0),
+          headers: Array.isArray(f.headers) ? f.headers.slice(0, 24).map(x => String(x).slice(0, 48)) : [],
+          numericCols: Array.isArray(f.numericCols) ? f.numericCols.slice(0, 8).map(x => String(x).slice(0, 48)) : [],
+          groupCols: Array.isArray(f.groupCols) ? f.groupCols.slice(0, 8).map(x => String(x).slice(0, 48)) : []
+        }));
+        if (!cleanProfile.length) return sendJson(res, 400, { error: 'schemaProfile required' });
+
+        const contextSummary = [
+          'You are extrapolating user intent from file and column schemas ONLY (0 raw rows provided).',
+          'Return ONLY a single valid JSON object (no markdown fences, no commentary) with this exact shape:',
+          '{"inferredRole":"2-6 word role title","summary":"1-2 concise sentences about what these files represent together","suggestedViews":[{"label":"Short BI treemap title","fileId":"exact fileId from input","groupCol":"exact column from groupCols","metricCol":"exact column from numericCols or records","why":"short reason"}],"suggestedQuestions":["3-4 sharp domain questions grounded in these exact columns"]}',
+          'Rules: Use ONLY exact fileId, groupCol, and metricCol strings present in the schema profile below. Provide 2-4 suggestedViews and 3-4 suggestedQuestions.'
+        ].join('\n');
+        const userMsg = 'Schema profile:\n' + JSON.stringify(cleanProfile);
+
+        try {
+          const rawReply = await callLLM(store, {
+            provider: sel.provider,
+            model: sel.model,
+            messages: [{ role: 'user', text: userMsg }],
+            contextSummary
+          });
+          const text = String(rawReply || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+          const sIdx = text.indexOf('{');
+          const eIdx = text.lastIndexOf('}');
+          if (sIdx < 0 || eIdx <= sIdx) {
+            return sendJson(res, 200, { mode: 'error', provider: sel.provider, model: sel.model, error: 'Model did not return structured JSON suggestions.' });
+          }
+          const parsed = JSON.parse(text.slice(sIdx, eIdx + 1));
+          const suggestion = {
+            inferredRole: String(parsed.inferredRole || '').trim().slice(0, 80) || 'Operations & Data Analyst',
+            summary: String(parsed.summary || '').trim().slice(0, 280),
+            suggestedViews: Array.isArray(parsed.suggestedViews) ? parsed.suggestedViews.slice(0, 4).map(v => ({
+              label: String(v && v.label || '').trim().slice(0, 64),
+              fileId: String(v && v.fileId || '').trim().slice(0, 80),
+              groupCol: String(v && v.groupCol || '').trim().slice(0, 64),
+              metricCol: String(v && v.metricCol || 'records').trim().slice(0, 64),
+              why: String(v && v.why || '').trim().slice(0, 120)
+            })).filter(v => v.label && v.groupCol) : [],
+            suggestedQuestions: Array.isArray(parsed.suggestedQuestions) ? parsed.suggestedQuestions.slice(0, 4).map(q => String(q || '').trim().slice(0, 140)).filter(Boolean) : []
+          };
+          return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, suggestion });
+        } catch (err) {
+          return sendJson(res, 200, { mode: 'error', provider: sel.provider, model: sel.model, error: err.message || 'Could not extrapolate schemas' });
+        }
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/chat') {
         const b = await readBody(req);
         const text = String(b.text || '').trim();

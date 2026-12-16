@@ -160,6 +160,17 @@ button{cursor:pointer}
 .llm-banner h3{margin:0 0 .18rem;font-size:.9rem;font-weight:700;color:var(--text)}
 .llm-grid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.55rem}
 .llm-grid label{display:block;font-size:.71rem;color:var(--muted);margin-bottom:.16rem}
+.ai-extrap{width:min(54rem,100%);margin:0 auto 1.1rem;background:var(--card);border:1px solid var(--border-strong);
+  border-radius:14px;padding:.9rem 1.05rem;text-align:left}
+.ai-extrap h3{margin:.15rem 0 .22rem;font-size:.96rem;font-weight:700;color:var(--text)}
+.ai-extrap-sub{font-size:.82rem;color:var(--muted);line-height:1.45;margin:0 0 .6rem}
+.ai-extrap-sec{margin-top:.55rem}
+.ai-extrap-lbl{font-size:.68rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:.32rem}
+.ai-sugg-grid{display:flex;flex-wrap:wrap;gap:.42rem}
+.ai-sugg-btn{border:1px solid rgba(94,168,126,.35);background:var(--sage-soft);color:var(--text);border-radius:9px;
+  padding:.34rem .62rem;font-size:.77rem;font-weight:600;text-align:left;transition:border-color .12s,background .12s}
+.ai-sugg-btn:hover{border-color:var(--sage);background:var(--raise)}
+.ai-sugg-btn .why{display:block;font-size:.69rem;font-weight:400;color:var(--muted);margin-top:.08rem}
 
 /* Landing / Portable Import Gate (shown before import; zero chat sidebar) */
 .landing{min-height:100%;display:grid;place-items:center;padding:1.5rem 1rem}
@@ -503,6 +514,7 @@ let showAiPanel = false;
 let showLaunchLlmForm = false;
 let dismissLaunchLlm = false;
 let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, busy: false };
+let aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
 let messages = [];
 
 const ROLE_LENSES = [
@@ -528,6 +540,9 @@ activeFocus = detectRoleLens(D);
 roleLens = activeFocus;
 
 function startersForLens(lens) {
+  if (aiSuggest && aiSuggest.data && Array.isArray(aiSuggest.data.suggestedQuestions) && aiSuggest.data.suggestedQuestions.length) {
+    return aiSuggest.data.suggestedQuestions.slice(0, 3);
+  }
   const firstPerson = (D.entities || []).find(e => e.dimension === 'person');
   const firstFile = (D.files || [])[0];
   if (lens === 'spend') {
@@ -573,10 +588,167 @@ async function fetchLiveModels() {
       }
       liveState.loaded = true;
       render();
+      if (stage === 'focus' || stage === 'ready') maybeRunAiSuggest(false);
     }
   } catch {}
 }
 if (INITIAL.liveToken) fetchLiveModels();
+
+function buildSchemaProfile() {
+  const bi = discoverBiOptions();
+  return (D.files || []).slice(0, 25).map(fl => ({
+    fileId: fl.id,
+    name: fl.name,
+    format: fl.format,
+    role: fl.role,
+    recordCount: fl.recordCount,
+    headers: (fl.headers || []).slice(0, 24),
+    numericCols: bi.metrics.filter(m => m.fileId === fl.id).slice(0, 8).map(m => m.col),
+    groupCols: bi.groups.filter(g => g.fileId === fl.id).slice(0, 8).map(g => g.col)
+  }));
+}
+
+function validateSuggestedViews(rawViews) {
+  const bi = discoverBiOptions();
+  const out = [];
+  const seen = new Set();
+  for (const v of rawViews || []) {
+    if (!v || !v.groupCol) continue;
+    const fl = D.files.find(f => f.id === v.fileId)
+      || D.files.find(f => f.name.toLowerCase() === String(v.fileId || '').toLowerCase())
+      || D.files.find(f => bi.groups.some(g => g.fileId === f.id && g.col.toLowerCase() === String(v.groupCol).toLowerCase()));
+    if (!fl) continue;
+    const gObj = bi.groups.find(g => g.fileId === fl.id && g.col.toLowerCase() === String(v.groupCol).toLowerCase());
+    if (!gObj) continue;
+    const mRaw = String(v.metricCol || 'records').trim();
+    let mKey = 'records';
+    if (mRaw.toLowerCase() !== 'records' && mRaw.toLowerCase() !== 'count') {
+      const mObj = bi.metrics.find(m => m.fileId === fl.id && m.col.toLowerCase() === mRaw.toLowerCase());
+      if (!mObj) continue;
+      mKey = mObj.key;
+    }
+    const dedup = gObj.key + '|' + mKey;
+    if (seen.has(dedup)) continue;
+    seen.add(dedup);
+    out.push({ label: v.label || (mRaw + ' by ' + gObj.col), group: gObj.key, metric: mKey, why: v.why || '' });
+  }
+  return out;
+}
+
+async function maybeRunAiSuggest(force) {
+  if (!INITIAL.liveToken) return;
+  if (!liveState.selected || !liveState.selected.provider || liveState.selected.provider === 'offline') return;
+  if (!D.files || !D.files.length) return;
+  const runKey = D.rootName + '|' + D.files.length + '|' + liveState.selected.provider + '::' + liveState.selected.model;
+  if (!force && aiSuggest.key === runKey && (aiSuggest.status === 'loading' || aiSuggest.status === 'ready')) return;
+
+  aiSuggest = { status: 'loading', key: runKey, model: liveState.selected.model, data: null, error: '' };
+  render();
+  try {
+    const r = await fetch('/api/suggest-views', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ selectedModel: liveState.selected, schemaProfile: buildSchemaProfile() })
+    });
+    const j = await r.json();
+    if (aiSuggest.key !== runKey) return;
+    if (r.ok && j.mode === 'live' && j.suggestion) {
+      const verifiedViews = validateSuggestedViews(j.suggestion.suggestedViews);
+      aiSuggest = {
+        status: 'ready',
+        key: runKey,
+        model: j.model || liveState.selected.model,
+        data: {
+          inferredRole: j.suggestion.inferredRole || 'Operations & Data Analyst',
+          summary: j.suggestion.summary || '',
+          suggestedViews: verifiedViews,
+          suggestedQuestions: j.suggestion.suggestedQuestions || []
+        },
+        error: ''
+      };
+    } else {
+      aiSuggest = { status: 'error', key: runKey, model: liveState.selected.model, data: null, error: (j && j.error) || 'Could not parse AI suggestions' };
+    }
+  } catch (err) {
+    if (aiSuggest.key !== runKey) return;
+    aiSuggest = { status: 'error', key: runKey, model: liveState.selected.model, data: null, error: err.message || 'LLM request failed' };
+  }
+  render();
+}
+
+function buildHeuristicRead() {
+  const roles = new Set((D.files || []).map(f => f.role));
+  const hdrs = (D.files || []).flatMap(f => f.headers || []).join(' ').toLowerCase();
+  let inferredRole = 'Operations & Data Analyst';
+  if ((roles.has('billing') || /budget|actual|cost_center|variance|invoice|renewal/.test(hdrs)) && (roles.has('inventory') || /asset|equipment|maint|serial|model/.test(hdrs))) {
+    inferredRole = 'Financial Systems & Asset Steward';
+  } else if (roles.has('inventory') || /asset|equipment|maint|warranty|serial|hardware/.test(hdrs)) {
+    inferredRole = 'Equipment & Inventory Steward';
+  } else if (roles.has('billing') || /budget|actual|cost_center|variance|spend|gl_code/.test(hdrs)) {
+    inferredRole = 'Budget & Financial Systems Advisor';
+  } else if (roles.has('offboarding') || roles.has('identity') || roles.has('public_web')) {
+    inferredRole = 'IAM & Service Desk Lead';
+  }
+  const bi = discoverBiOptions();
+  return {
+    inferredRole,
+    summary: 'Mapped ' + D.summary.filesCount + ' item(s) across ' + D.summary.formats.join(', ') + ' (' + bi.metrics.length + ' numeric/dollar metric column' + (bi.metrics.length === 1 ? '' : 's') + ' and ' + bi.groups.length + ' categorical grouping column' + (bi.groups.length === 1 ? '' : 's') + ' ready for BI slicing).',
+    suggestedViews: bi.presets.map(p => ({ label: p.label, group: p.group, metric: p.metric, why: '' })),
+    suggestedQuestions: startersForLens(activeFocus)
+  };
+}
+
+function renderExtrapolationCard() {
+  const liveConnected = Boolean(INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
+  if (liveConnected && aiSuggest.status === 'loading') {
+    return `
+      <section class="ai-extrap">
+        <div class="row">
+          <span class="pill p-sage">✨ Extrapolating from schemas…</span>
+          <span class="tiny mono muted">${h(aiSuggest.model || liveState.selected.model)}</span>
+          <div class="spacer"></div>
+          <span class="tiny muted">Headers &amp; column types only · 0 raw rows sent</span>
+        </div>
+        <div class="ai-extrap-sub" style="margin:.45rem 0 0">Inferring your likely role, tailored BI treemap slices, and starting questions from ${D.summary.filesCount} mapped items…</div>
+      </section>
+    `;
+  }
+
+  const isAi = liveConnected && aiSuggest.status === 'ready' && aiSuggest.data;
+  const heur = buildHeuristicRead();
+  const data = isAi ? aiSuggest.data : heur;
+  const views = (data.suggestedViews && data.suggestedViews.length) ? data.suggestedViews : heur.suggestedViews;
+  const qs = (data.suggestedQuestions && data.suggestedQuestions.length) ? data.suggestedQuestions : heur.suggestedQuestions;
+
+  return `
+    <section class="ai-extrap">
+      <div class="row">
+        <span class="pill ${isAi ? 'p-sage' : 'p-sky'}">${isAi ? '✨ AI Schema Extrapolation' : 'Plain-Code Schema Read'}</span>
+        ${isAi ? '<span class="tiny mono muted">via ' + h(aiSuggest.model) + ' · 0 raw rows sent</span>' : '<span class="tiny muted">' + (liveConnected ? 'Click Re-suggest to extrapolate with ' + h(liveState.selected.model) : 'Connect an LLM above for custom AI role &amp; question extrapolation') + '</span>'}
+        <div class="spacer"></div>
+        ${liveConnected ? '<button class="icon-btn" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻ Re-suggest</button>' : ''}
+      </div>
+      <h3>Likely hat: ${h(data.inferredRole)}</h3>
+      <p class="ai-extrap-sub">${h(data.summary)}</p>
+      ${views.length ? `
+        <div class="ai-extrap-sec">
+          <div class="ai-extrap-lbl">Jump to Suggested BI Treemap Slices</div>
+          <div class="ai-sugg-grid">
+            ${views.map(v => '<button class="ai-sugg-btn" data-jump-bi-g="' + h(v.group) + '" data-jump-bi-m="' + h(v.metric) + '">' + h(v.label) + ' →' + (v.why ? '<span class="why">' + h(v.why) + '</span>' : '') + '</button>').join('')}
+          </div>
+        </div>
+      ` : ''}
+      ${qs.length ? `
+        <div class="ai-extrap-sec">
+          <div class="ai-extrap-lbl">Suggested Questions to Ask</div>
+          <div class="ai-sugg-grid">
+            ${qs.map(q => '<button class="starter" data-ask-jump="' + h(q) + '">' + h(q) + '</button>').join('')}
+          </div>
+        </div>
+      ` : ''}
+    </section>
+  `;
+}
 
 let R = {};
 function initResolutions(model) {
@@ -722,6 +894,7 @@ function runImportSequence(model, customFlag) {
   initResolutions(D);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
   treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; lastBiExport = null;
+  aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
   activeCtx = null;
   chatOpen = false;
   stage = 'scanning';
@@ -745,6 +918,7 @@ function runImportSequence(model, customFlag) {
         stage = 'focus';
         chatOpen = false;
         render();
+        maybeRunAiSuggest(false);
       }, 110);
     }
   };
@@ -3193,6 +3367,7 @@ function renderFocusPicker() {
         ${skipped.length ? '<div class="panel tiny muted" style="margin:.75rem auto 0;max-width:38rem;text-align:left"><strong>Skipped ' + skipped.length + ' file(s):</strong> ' + skipped.slice(0, 4).map(x => h(x.name) + ' (' + h(x.reason || x.ext || 'unsupported') + (x.ext === '.xls' ? ' — save as .xlsx/.csv' : '') + ')').join(', ') + '</div>' : ''}
       </div>
       ${renderConnectLlmCard()}
+      ${renderExtrapolationCard()}
       <div class="focus-grid">
         ${cards.map(c => {
           const fm = focusMeta(c.id);
@@ -4314,7 +4489,37 @@ document.addEventListener('click', e => {
       showLaunchLlmForm = false;
       notify(nModels ? ('LLM connected — discovered ' + nModels + ' model(s).') : 'Proxy saved (0 models discovered — verify endpoint/key or network).');
       render();
+      maybeRunAiSuggest(true);
     }).catch(err => notify(err.message));
+    return;
+  }
+  if (t.closest('#btnResuggestViews')) { maybeRunAiSuggest(true); return; }
+  const jumpBi = t.closest('[data-jump-bi-g]');
+  if (jumpBi) {
+    activeFocus = 'architecture';
+    roleLens = 'architecture';
+    focusViewMode = 'treemap';
+    treemapGroup = jumpBi.dataset.jumpBiG;
+    treemapMetric = jumpBi.dataset.jumpBiM;
+    biGroupFilter = null;
+    stage = 'ready';
+    hist = [{ screen: 'root', tab: 'focus' }];
+    hIdx = 0;
+    if (!messages.length) seedChatWelcome('architecture');
+    chatOpen = true;
+    render();
+    return;
+  }
+  const askJump = t.closest('[data-ask-jump]');
+  if (askJump) {
+    const q = askJump.dataset.askJump;
+    stage = 'ready';
+    hist = [{ screen: 'root', tab: 'focus' }];
+    hIdx = 0;
+    if (!messages.length) seedChatWelcome(activeFocus);
+    chatOpen = true;
+    render();
+    submitChat(q);
     return;
   }
   if (t.closest('#btnChatAllFiles')) {
@@ -4378,7 +4583,7 @@ document.addEventListener('click', e => {
 
   const pickFocus = t.closest('[data-pick-focus]');
   if (pickFocus) { enterFocus(pickFocus.dataset.pickFocus); return; }
-  if (t.closest('#btnSwitchFocus')) { stage = 'focus'; chatOpen = false; showDisplayPop = false; render(); return; }
+  if (t.closest('#btnSwitchFocus')) { stage = 'focus'; chatOpen = false; showDisplayPop = false; render(); maybeRunAiSuggest(false); return; }
   const fMode = t.closest('[data-focus-mode]');
   if (fMode) { focusViewMode = fMode.dataset.focusMode; render(); return; }
   if (t.closest('#btnToggleFlow')) { showFlowMap = !showFlowMap; render(); return; }
@@ -4443,7 +4648,8 @@ document.addEventListener('click', e => {
       const nModels = pGrp && pGrp.models ? pGrp.models.length : 0;
       showAiPanel = false;
       notify(nModels ? ('Proxy saved — discovered ' + nModels + ' model(s).') : 'Proxy saved (0 models discovered — verify endpoint/key or network).');
-      renderChatPane();
+      render();
+      maybeRunAiSuggest(true);
     }).catch(err => notify(err.message));
     return;
   }
@@ -4673,7 +4879,10 @@ document.addEventListener('change', e => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
       body: JSON.stringify({ selectedModel: liveState.selected })
-    }).then(() => notify('Active model: ' + liveState.selected.model)).catch(() => {});
+    }).then(() => {
+      notify('Active model: ' + liveState.selected.model);
+      if (liveState.selected.provider !== 'offline') maybeRunAiSuggest(false);
+    }).catch(() => {});
   }
 });
 

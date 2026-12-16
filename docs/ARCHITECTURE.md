@@ -9,7 +9,7 @@
 - **`app/view.mjs`** renders plain-code 2-file CSV reconciliation results into self-contained, strict-CSP (`connect-src 'none'`, zero external URLs) interactive HTML views (**Summary / Table / Cards**).
 - **`app/mcp.mjs`** exposes `core.mjs` + `view.mjs` + `deconstruct_view.mjs` over standard MCP (`stdio` for OpenCode / Claude Desktop / Cherry Studio; `--http` Streamable HTTP for Open WebUI) plus terminal setup/approval commands (`--whoami`, `--grant`, `--fetch-url`, `--enroll`, `--proposals`, `--approve`).
 - **`app/demo.mjs`** runs an isolated 3-second zero-config walkthrough of all three synthetic demo packs (`multi-format-org`, `renewal-seat-leak`, `itsm-inventory-drift`), human-only signing, and 1-byte tamper detection, and regenerates `app/common-ground-portable.html` via `--save-map`.
-- **`app/server.mjs` + `app/ui.html`** exposes the exact same `core.mjs` as a zero-Docker local web workspace (`127.0.0.1:4174`), auto-scanning the root `drop-files-here/` folder and serving `/deconstruct` alongside `/api/models` and `/api/deconstruct-chat` for local Ollama or OpenAI-compatible proxies.
+- **`app/server.mjs` + `app/ui.html`** exposes the exact same `core.mjs` as a zero-Docker local web workspace (`127.0.0.1:4174`), auto-scanning the root `drop-files-here/` folder and serving `/deconstruct` alongside `/api/models`, `/api/suggest-views` (schema-only AI role & BI view extrapolation with 0 raw rows sent), and `/api/deconstruct-chat` for local Ollama or OpenAI-compatible proxies.
 
 ## 2. Storage Split (`CG_DATA_DIR` vs. Machine-Local Secrets)
 
