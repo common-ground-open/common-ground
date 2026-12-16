@@ -132,11 +132,12 @@ table.ft tr.click:hover td{background:var(--surface)}
 .stage canvas{max-width:100%;height:auto;display:block;border-radius:6px;cursor:crosshair;touch-action:none}
 
 .opt{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.5rem;align-items:center;padding:.42rem .5rem;
-  border:1px solid var(--border);border-radius:10px;background:var(--surface);margin-bottom:.45rem}
+  border:1px solid var(--border);border-radius:10px;background:var(--surface);margin-bottom:.45rem;cursor:pointer}
 .opt.on{border-color:var(--sage);background:var(--sage-soft)}
 .opt button{width:2rem;height:2rem;border-radius:7px;border:1px solid var(--border-strong);background:var(--card);font-family:ui-monospace,Consolas,monospace;font-weight:700;cursor:pointer}
 .opt.on button{background:var(--sage);color:var(--on-accent);border-color:transparent}
-.opt input{border:0;background:transparent;width:100%;font-size:.85rem;outline:none}
+.opt input{border:0;background:transparent;width:100%;font-size:.85rem;outline:none;cursor:pointer}
+.opt input:focus{cursor:text}
 pre.code{margin:.45rem 0 0;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:.6rem;
   font-size:.78rem;overflow:auto;scrollbar-gutter:stable;max-height:15rem;white-space:pre-wrap;word-break:break-word}
 
@@ -486,7 +487,7 @@ function renderCtx() {
             <thead><tr><th>Field</th><th>${esc(pair.left.name)}</th><th>${esc(pair.right.name)}</th></tr></thead>
             <tbody>${allCols.map(c => `<tr class="${diffSet.has(c) ? 'diff' : ''}"><td class="muted">${esc(c)}</td><td class="mono">${esc(it.leftRecord && it.leftRecord[c] !== undefined ? it.leftRecord[c] : '—')}</td><td class="mono">${esc(it.rightRecord && it.rightRecord[c] !== undefined ? it.rightRecord[c] : '—')}</td></tr>`).join('')}</tbody>
           </table>` : `<p class="tiny muted">${esc(it.details)}</p>`}
-          ${['a', 'b', 'c'].map(k => `<div class="opt ${it.chosen === k ? 'on' : ''}">
+          ${['a', 'b', 'c'].map(k => `<div class="opt ${it.chosen === k ? 'on' : ''}" data-act="ri-choose" data-k="${k}">
             <button type="button" data-act="ri-choose" data-k="${k}">${k}</button>
             <input type="text" data-ri-opt="${k}" value="${esc(it.opts[k])}" aria-label="Option ${k}">
           </div>`).join('')}
@@ -598,7 +599,7 @@ function renderCtx() {
     <div class="card">
       <h3>Sign Team Decision (RFC-0001)</h3>
       <input id="decQ" class="in" type="text" placeholder="What are we deciding?" value="${esc(d.question)}" style="margin-bottom:.6rem">
-      ${['a', 'b', 'c'].map(k => `<div class="opt ${d.chosen === k ? 'on' : ''}">
+      ${['a', 'b', 'c'].map(k => `<div class="opt ${d.chosen === k ? 'on' : ''}" data-act="choose" data-k="${k}">
         <button type="button" data-act="choose" data-k="${k}">${k}</button>
         <input type="text" data-opt="${k}" placeholder="Option ${k}" value="${esc(d[k])}">
       </div>`).join('')}
@@ -840,14 +841,27 @@ document.addEventListener('click', async e => {
     else if (act === 'p-filter') { paneGo({ screen: 'list', filter: el.dataset.f || 'all', itemId: null }); }
     else if (act === 'p-open-item') { paneGo({ screen: 'item', itemId: el.dataset.id }); }
     else if (act === 'dismiss-ctx-pill') { S.ctxDismissed = true; renderMain(); }
-    else if (act === 'ri-choose') { const it = S.reconItems.find(x => x.id === S.pane.itemId); if (it) { it.chosen = el.dataset.k; renderCtx(); } }
+    else if (act === 'ri-choose') {
+      const it = S.reconItems.find(x => x.id === S.pane.itemId);
+      if (it) {
+        it.chosen = el.dataset.k;
+        document.querySelectorAll('.opt[data-act="ri-choose"]').forEach(o => o.classList.toggle('on', o.dataset.k === it.chosen));
+        const sb = document.querySelector('[data-act="ri-sign"]');
+        if (sb) sb.textContent = it.signedId ? `Sign Updated (${it.chosen})` : `Approve & Sign (${it.chosen})`;
+      }
+    }
     else if (act === 'ri-sign') {
       const it = S.reconItems.find(x => x.id === S.pane.itemId);
       if (!it) return;
       const r = await api('/api/sign-decision', { method: 'POST', body: JSON.stringify({ question: `Resolve ${it.label.toLowerCase()} for ${it.key} (${it.citation})`, options: it.opts, chosen: it.chosen, rationale: it.rationale, withholdRationale: true }) });
       it.signedId = r.record.packet.id; S.verification = r.verification; renderCtx(); toast(`Signed RFC-0001 receipt (${it.chosen}).`);
     }
-    else if (act === 'choose') { S.dec.chosen = el.dataset.k; renderCtx(); }
+    else if (act === 'choose') {
+      S.dec.chosen = el.dataset.k;
+      document.querySelectorAll('.opt[data-act="choose"]').forEach(o => o.classList.toggle('on', o.dataset.k === S.dec.chosen));
+      const sb = document.querySelector('[data-act="sign-dec"]');
+      if (sb) sb.disabled = !(S.dec.question && S.dec.chosen);
+    }
     else if (act === 'approve-prop') {
       const r = await api('/api/proposals/approve', { method: 'POST', body: JSON.stringify({ proposalId: el.dataset.id, chosen: el.dataset.k, withholdRationale: true }) });
       S.verification = r.verification; await refreshState(); renderCtx(); toast('Proposal approved & signed.');

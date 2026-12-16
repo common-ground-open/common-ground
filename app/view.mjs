@@ -2,15 +2,11 @@
 /**
  * Common Ground — Deterministic User-Shaped View Generator (Zero External Dependencies)
  *
- * Renders any plain-code reconciliation result into a self-contained, strict-CSP interactive HTML
- * view designed specifically to live cleanly inside a side pane (Open WebUI Artifacts, MCP Apps,
- * or local browser):
- * - Full-pane in-place drill-down (zero nested drawers or cramped overlays)
- * - Windows-Explorer-style navigation bar: Back (history), Up (parent level), Home (summary),
- *   plus clickable breadcrumbs and Alt+Left / Alt+Up / Escape shortcuts
- * - Full-pane Item Resolution View with side-by-side source evidence, editable a / b / c choices,
- *   private local-only rationale, live progress counter, and Next Unresolved workflow
- * - Full-pane Export Action Plan view (copy MCP prompt, download JSON / CSV, connect-src 'none')
+ * Designed specifically for narrow side panes (Open WebUI Artifacts, MCP Apps, or local browser):
+ * - Single ultra-minimal Finder + Explorer toolbar: Back (←), Up (↑), Home (⌂), clickable
+ *   breadcrumbs, compact view switcher, Export, and a tucked-away Display popover (Theme / A− A+)
+ * - Full-pane in-place drill-down (zero nested drawers)
+ * - Clicking anywhere inside an a / b / c option row selects it immediately without losing cursor focus
  *
  * Security invariants:
  * - Zero external URLs (connect-src 'none', font-src 'none', script-src 'unsafe-inline').
@@ -184,43 +180,49 @@ html[data-theme="light"]{
 *,*::before,*::after{box-sizing:border-box}
 html{scrollbar-gutter:stable;min-height:100%;background:var(--canvas);color:var(--text);
   font:400 .9375rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-body{margin:0;padding:1.1rem 1.25rem 2rem;background:var(--canvas);color:var(--text)}
-.wrap{width:min(64rem,100%);margin:0 auto}
+body{margin:0;background:var(--canvas);color:var(--text)}
 .mono{font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace;font-size:.82rem}
 button,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.row{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.row{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
 .spacer{flex:1}
 .muted{color:var(--muted)}
 .tiny{font-size:.78rem}
 .cta{font-size:.78rem;color:var(--sage);font-weight:600}
 
-/* Top header + Explorer-style Back / Up / Home bar */
-.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.65rem;margin-bottom:.65rem}
-.top h1{margin:0;font-size:1.15rem;font-weight:650;letter-spacing:-.01em}
-.sub{font-size:.78rem;color:var(--muted);margin-top:.1rem}
-.navbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;
-  background:var(--rail);border:1px solid var(--border);border-radius:11px;padding:.42rem .55rem;margin-bottom:1rem}
-.nav-ic{width:2rem;height:1.85rem;display:grid;place-items:center;border-radius:7px;
-  border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.9rem;padding:0}
-.nav-ic:hover:not(:disabled){border-color:var(--sage);color:var(--sage)}
-.nav-ic:disabled{opacity:.35;cursor:not-allowed}
-.crumbs{display:flex;align-items:center;gap:.28rem;flex-wrap:wrap;font-size:.81rem;min-width:0}
-.crumb{border:0;background:transparent;color:var(--muted);padding:.16rem .35rem;border-radius:6px}
+/* Single ultra-minimal macOS Finder + Windows Explorer top bar */
+.chrome{position:sticky;top:0;z-index:25;background:var(--rail);border-bottom:1px solid var(--border);padding:.45rem .85rem}
+.chrome-in{width:min(64rem,100%);margin:0 auto;display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;position:relative}
+.nav-grp{display:inline-flex;align-items:center;gap:2px;background:var(--canvas);border:1px solid var(--border);border-radius:8px;padding:2px}
+.nav-ic{width:1.75rem;height:1.65rem;display:grid;place-items:center;border:0;border-radius:6px;
+  background:transparent;color:var(--text);font-size:.88rem;padding:0}
+.nav-ic:hover:not(:disabled){background:var(--card);color:var(--sage)}
+.nav-ic:disabled{opacity:.3;cursor:not-allowed}
+.crumbs{display:flex;align-items:center;gap:.18rem;flex-wrap:wrap;font-size:.82rem;min-width:0;padding-left:.25rem}
+.crumb{border:0;background:transparent;color:var(--muted);padding:.16rem .38rem;border-radius:6px;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .crumb:hover{background:var(--card);color:var(--text)}
 .crumb.cur{color:var(--text);font-weight:600;cursor:default}
 .crumb.cur:hover{background:transparent}
-.sep{color:var(--muted);opacity:.55;font-size:.75rem}
+.sep{color:var(--muted);opacity:.45;font-size:.75rem;user-select:none}
 
-.seg{display:inline-flex;background:var(--rail);border:1px solid var(--border);border-radius:9px;padding:2px}
-.seg button{border:0;background:transparent;color:var(--muted);padding:.28rem .66rem;border-radius:7px;font-size:.8rem;font-weight:600}
+.seg{display:inline-flex;background:var(--canvas);border:1px solid var(--border);border-radius:8px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--muted);padding:.22rem .55rem;border-radius:6px;font-size:.77rem;font-weight:600}
 .seg button.on{background:var(--card);color:var(--text)}
+.icon-btn{height:1.85rem;padding:0 .55rem;display:inline-flex;align-items:center;gap:.3rem;border-radius:8px;
+  border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:.78rem;font-weight:550}
+.icon-btn:hover{border-color:var(--sage);color:var(--text)}
+.icon-btn.has-n{color:var(--sage);border-color:var(--sage)}
+
+.pop{position:absolute;right:0;top:calc(100% + .4rem);z-index:40;width:15.5rem;background:var(--card);
+  border:1px solid var(--border-strong);border-radius:12px;padding:.75rem .85rem;box-shadow:var(--shadow)}
+.pop-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.35rem 0}
+.pop-row+.pop-row{border-top:1px solid var(--border)}
+
+.wrap{width:min(64rem,100%);margin:0 auto;padding:1rem .95rem 2.2rem}
 .btn{display:inline-flex;align-items:center;gap:.35rem;border:1px solid var(--border-strong);background:var(--card);color:var(--text);border-radius:8px;padding:.32rem .66rem;font-size:.8rem;white-space:nowrap}
 .btn:hover:not(:disabled){border-color:var(--sage)}
 .btn.primary{background:var(--sage);color:var(--on-accent);border-color:transparent;font-weight:650}
-.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
-.btn.ghost:hover{background:var(--surface);color:var(--text)}
 .btn:disabled{opacity:.42;cursor:not-allowed}
 .chip{border:1px solid var(--border-strong);background:var(--surface);color:var(--muted);border-radius:999px;padding:.22rem .68rem;font-size:.78rem;font-weight:600}
 .chip.on{background:var(--sage-soft);color:var(--sage);border-color:var(--sage)}
@@ -262,13 +264,17 @@ table.cmp{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.84re
 table.cmp th,table.cmp td{text-align:left;padding:.52rem .6rem;border-bottom:1px solid var(--border);word-break:break-word}
 table.cmp th{background:var(--surface);color:var(--muted);font-size:.76rem}
 table.cmp tr.diff td{background:var(--amber-soft)}
-.opt{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.5rem;align-items:center;padding:.48rem .58rem;
-  border:1px solid var(--border);border-radius:10px;background:var(--surface);margin-bottom:.45rem}
+
+/* Full-row clickable a/b/c option box */
+.opt{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.55rem;align-items:center;padding:.5rem .6rem;
+  border:1px solid var(--border);border-radius:10px;background:var(--surface);margin-bottom:.45rem;cursor:pointer;transition:border-color .12s,background .12s}
+.opt:hover{border-color:var(--border-strong)}
 .opt.on{border-color:var(--sage);background:var(--sage-soft)}
 .opt button{width:2rem;height:2rem;border-radius:7px;border:1px solid var(--border-strong);background:var(--card);
   font-family:ui-monospace,Consolas,monospace;font-weight:700}
 .opt.on button{background:var(--sage);color:var(--on-accent);border-color:transparent}
-.opt input{border:0;background:transparent;width:100%;font-size:.85rem;outline:none}
+.opt input{border:0;background:transparent;width:100%;font-size:.85rem;outline:none;cursor:pointer}
+.opt input:focus{cursor:text}
 textarea.in{width:100%;background:var(--surface);border:1px solid var(--border-strong);border-radius:9px;padding:.5rem .65rem;font-size:.85rem;resize:vertical}
 pre.code{margin:.4rem 0 0;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:.65rem;
   font-size:.78rem;overflow:auto;scrollbar-gutter:stable;max-height:13rem;white-space:pre-wrap;word-break:break-word}
@@ -279,27 +285,10 @@ pre.code{margin:.4rem 0 0;background:var(--surface);border:1px solid var(--borde
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <div>
-      <h1>${esc(title)}</h1>
-      <div class="sub">${esc(payload.computedBy)} · ${esc(payload.left.name)} (${payload.left.rows} rows) vs ${esc(payload.right.name)} (${payload.right.rows} rows)</div>
-    </div>
-    <div class="row">
-      <div class="seg" role="tablist" aria-label="View mode" id="viewSeg">
-        <button type="button" data-top-view="summary">Summary</button>
-        <button type="button" data-top-view="table">Table</button>
-        <button type="button" data-top-view="cards">Cards</button>
-      </div>
-      <button type="button" class="btn" id="exportBtn">Export Plan</button>
-      <button type="button" class="btn" id="scaleDown" aria-label="Decrease text size">A−</button>
-      <button type="button" class="btn" id="scaleUp" aria-label="Increase text size">A+</button>
-      <button type="button" class="btn" id="themeBtn">Paper Light</button>
-    </div>
-  </header>
-  <nav class="navbar" id="navBar" aria-label="Pane navigation"></nav>
-  <main id="root"></main>
-</div>
+<nav class="chrome" aria-label="Workspace navigation">
+  <div class="chrome-in" id="navBar"></div>
+</nav>
+<main class="wrap" id="root"></main>
 <div id="toastRoot" aria-live="polite"></div>
 <script id="cgData" type="application/json">${safeJsonForScript(payload)}</script>
 <script>
@@ -309,10 +298,10 @@ const D = JSON.parse(document.getElementById('cgData').textContent);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtUsd = c => (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-// Full-pane navigation state + history stack (Back = history, Up = parent level, Home = Summary)
 let cur = { screen: D.defaultView || 'summary', filter: 'all', itemId: null, listMode: 'table' };
 const historyStack = [];
 let scale = 100;
+let showDisplayPop = false;
 
 const R = {};
 for (const it of D.items) {
@@ -326,7 +315,8 @@ function sameState(a, b) {
 function go(next) {
   const merged = { ...cur, ...next };
   if (merged.screen === 'table' || merged.screen === 'cards') merged.listMode = merged.screen;
-  if (sameState(cur, merged)) return;
+  showDisplayPop = false;
+  if (sameState(cur, merged)) { renderNavBar(); return; }
   historyStack.push({ ...cur });
   if (historyStack.length > 50) historyStack.shift();
   cur = merged;
@@ -336,6 +326,7 @@ function go(next) {
 
 function goBack() {
   if (!historyStack.length) return;
+  showDisplayPop = false;
   cur = historyStack.pop();
   render();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -361,7 +352,7 @@ function toast(msg) {
   const el = document.getElementById('toastRoot');
   el.innerHTML = '<div class="toast">' + esc(msg) + '</div>';
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.innerHTML = ''; }, 2600);
+  toast._t = setTimeout(() => { el.innerHTML = ''; }, 2400);
 }
 
 function resolvedCount() { return D.items.filter(it => R[it.id] && R[it.id].resolved).length; }
@@ -393,10 +384,24 @@ function buildMcpPrompt(it, st) {
     'Recommended: ' + (st.chosen || 'a') + (optText ? ' (' + optText + ')' : '');
 }
 
+// Select option in-place without destroying the focused input element
+function selectItemOption(k) {
+  if (cur.screen !== 'item' || !cur.itemId || !['a', 'b', 'c'].includes(k)) return;
+  const st = R[cur.itemId];
+  st.chosen = k;
+  document.querySelectorAll('.opt[data-pick-opt]').forEach(el => {
+    el.classList.toggle('on', el.dataset.pickOpt === k);
+  });
+  const saveBtn = document.getElementById('saveDecisionBtn');
+  if (saveBtn) saveBtn.textContent = (st.resolved ? 'Update Decision (' : 'Record Decision (') + k + ')';
+  const pb = document.getElementById('itemPromptBox');
+  if (pb) pb.textContent = buildMcpPrompt(D.items.find(x => x.id === cur.itemId), st);
+}
+
 function renderNavBar() {
   const doneN = resolvedCount();
-  const crumbs = [];
-  crumbs.push({ lbl: 'Summary', act: 'home', current: cur.screen === 'summary' });
+  const dark = document.documentElement.dataset.theme !== 'light';
+  const crumbs = [{ lbl: 'Summary', act: 'home', current: cur.screen === 'summary' }];
   if (cur.screen === 'table' || cur.screen === 'cards') {
     crumbs.push({ lbl: filterLabel(cur.filter), act: null, current: true });
   } else if (cur.screen === 'item') {
@@ -404,21 +409,35 @@ function renderNavBar() {
     crumbs.push({ lbl: filterLabel(cur.filter), act: 'up', current: false });
     crumbs.push({ lbl: it ? it.key : 'Item', act: null, current: true });
   } else if (cur.screen === 'export') {
-    crumbs.push({ lbl: 'Export Plan', act: null, current: true });
+    crumbs.push({ lbl: 'Export', act: null, current: true });
   }
 
   document.getElementById('navBar').innerHTML =
-    '<button type="button" class="nav-ic" id="navBack" title="Back (Alt+Left)" aria-label="Back"' + (historyStack.length ? '' : ' disabled') + '>←</button>' +
-    '<button type="button" class="nav-ic" id="navUp" title="Up one level (Alt+Up)" aria-label="Up one level"' + (canGoUp() ? '' : ' disabled') + '>↑</button>' +
-    '<button type="button" class="nav-ic" id="navHome" title="Home (Summary)" aria-label="Home"' + (cur.screen === 'summary' ? ' disabled' : '') + '>⌂</button>' +
+    '<div class="nav-grp">' +
+      '<button type="button" class="nav-ic" id="navBack" title="Back (Alt+Left)" aria-label="Back"' + (historyStack.length ? '' : ' disabled') + '>←</button>' +
+      '<button type="button" class="nav-ic" id="navUp" title="Up one level (Alt+Up)" aria-label="Up one level"' + (canGoUp() ? '' : ' disabled') + '>↑</button>' +
+      '<button type="button" class="nav-ic" id="navHome" title="Home (Summary)" aria-label="Home"' + (cur.screen === 'summary' ? ' disabled' : '') + '>⌂</button>' +
+    '</div>' +
     '<div class="crumbs">' + crumbs.map((c, idx) =>
       (idx > 0 ? '<span class="sep">/</span>' : '') +
       (c.current
-        ? '<span class="crumb cur">' + esc(c.lbl) + '</span>'
-        : '<button type="button" class="crumb" data-crumb="' + c.act + '">' + esc(c.lbl) + '</button>')
+        ? '<span class="crumb cur" title="' + esc(c.lbl) + '">' + esc(c.lbl) + '</span>'
+        : '<button type="button" class="crumb" data-crumb="' + c.act + '" title="' + esc(c.lbl) + '">' + esc(c.lbl) + '</button>')
     ).join('') + '</div>' +
     '<span class="spacer"></span>' +
-    '<span class="badge ' + (doneN === D.items.length && D.items.length ? 'ok' : '') + '">' + doneN + ' / ' + D.items.length + ' resolved</span>';
+    '<div class="seg" role="tablist" aria-label="View mode">' +
+      '<button type="button" data-top-view="summary" class="' + (cur.screen === 'summary' ? 'on' : '') + '">Summary</button>' +
+      '<button type="button" data-top-view="table" class="' + (cur.screen === 'table' ? 'on' : '') + '">Table</button>' +
+      '<button type="button" data-top-view="cards" class="' + (cur.screen === 'cards' ? 'on' : '') + '">Cards</button>' +
+    '</div>' +
+    '<button type="button" class="icon-btn ' + (doneN ? 'has-n' : '') + '" id="exportBtn" title="Export Action Plan">' +
+      (doneN ? ('Export ' + doneN + '/' + D.items.length) : 'Export') +
+    '</button>' +
+    '<button type="button" class="icon-btn" id="displayBtn" title="Display settings" aria-label="Display settings" aria-expanded="' + (showDisplayPop ? 'true' : 'false') + '">⚙</button>' +
+    (showDisplayPop ? '<div class="pop" id="displayPop">' +
+      '<div class="pop-row"><span class="tiny muted">Theme</span><button type="button" class="btn" id="themeBtn">' + (dark ? 'Paper Light' : 'Obsidian') + '</button></div>' +
+      '<div class="pop-row"><span class="tiny muted">Text (' + scale + '%)</span><div class="row"><button type="button" class="btn" id="scaleDown">A−</button><button type="button" class="btn" id="scaleUp">A+</button></div></div>' +
+    '</div>' : '');
 }
 
 function filterBarHtml() {
@@ -465,10 +484,10 @@ function renderItemScreen(it) {
         return '<tr class="' + (diffSet.has(col) ? 'diff' : '') + '"><td class="muted">' + esc(col) + '</td><td class="mono">' + esc(lv) + '</td><td class="mono">' + esc(rv) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<p class="tiny muted">' + esc(it.details) + '</p>') +
 
-    '<div class="sec-h">Resolve This Item (a / b / c)</div>' +
+    '<div class="sec-h">Resolve This Item (Click anywhere on an option to select)</div>' +
     ['a', 'b', 'c'].map(k =>
-      '<div class="opt ' + (st.chosen === k ? 'on' : '') + '">' +
-        '<button type="button" data-pick-opt="' + k + '">' + k + '</button>' +
+      '<div class="opt ' + (st.chosen === k ? 'on' : '') + '" data-pick-opt="' + k + '">' +
+        '<button type="button" data-pick-opt="' + k + '" aria-label="Select option ' + k + '">' + k + '</button>' +
         '<input type="text" data-edit-opt="' + k + '" value="' + esc(st.opts[k]) + '" aria-label="Option ' + k + '">' +
       '</div>'
     ).join('') +
@@ -531,12 +550,7 @@ function renderExportScreen() {
 }
 
 function render() {
-  document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.topView === cur.screen));
-  const doneN = resolvedCount();
-  const expBtn = document.getElementById('exportBtn');
-  if (expBtn) expBtn.textContent = doneN ? ('Export Plan (' + doneN + '/' + D.items.length + ')') : 'Export Plan';
   renderNavBar();
-
   if (cur.screen === 'item') {
     const it = D.items.find(x => x.id === cur.itemId);
     document.getElementById('root').innerHTML = it ? renderItemScreen(it) : '<div class="card muted">Item not found.</div>';
@@ -548,6 +562,7 @@ function render() {
   }
 
   const ci = D.costImpact;
+  const doneN = resolvedCount();
   const kpiHtml = '<section class="kpis">' +
     '<div class="kpi sage"><div class="lbl">Exact Matches</div><div class="val">' + D.exactMatches + '</div><div class="tiny muted">Join key: ' + esc(D.keyColumn || 'none') + '</div></div>' +
     '<button type="button" class="kpi click ' + (D.items.length ? 'amber' : 'sage') + '" data-jump-view="table" data-jump-filter="unresolved"><div class="lbl">Flagged Issues</div><div class="val">' + D.items.length + '</div><div class="tiny cta">Click to inspect &amp; resolve →</div></button>' +
@@ -559,7 +574,7 @@ function render() {
   if (cur.screen === 'summary') {
     if (ci) {
       const per = ci.period === 'monthly' ? '/mo' : ci.period === 'annual' ? '/yr' : '';
-      body += '<div class="card"><h2>Cost Variance Breakdown (Click any category)</h2>' +
+      body += '<div class="card"><h2>Cost Variance Breakdown</h2>' +
         '<p style="margin:.2rem 0"><strong>' + ci.flaggedItems + ' flagged item(s)</strong> totaling <strong>' + esc(ci.totalPeriodFormatted + per) + '</strong>' +
         (ci.annualizedFormatted ? ' (<strong>' + esc(ci.annualizedFormatted) + '/yr annualized</strong>)' : '') + '.</p>' +
         (ci.onlyInSideCents ? '<button type="button" class="link-row" data-jump-view="table" data-jump-filter="missing_left"><span><strong>Unmatched rows</strong> · ' + esc(fmtUsd(ci.onlyInSideCents) + per) + '</span><span class="cta">Review →</span></button>' : '') +
@@ -568,7 +583,7 @@ function render() {
         '</div>';
     }
     if (D.items.length) {
-      body += '<div class="card"><h2>Actionable Queue (Click any item to drill in)</h2>' +
+      body += '<div class="card"><h2>Actionable Queue</h2>' +
         D.items.slice(0, 8).map(it => {
           const st = R[it.id];
           return '<button type="button" class="link-row" data-open="' + esc(it.id) + '">' +
@@ -577,7 +592,8 @@ function render() {
           '</button>';
         }).join('') + '</div>';
     }
-    body += '<div class="card"><h2>Sources Checked</h2>' +
+    body += '<div class="card"><h2>' + esc(D.title) + '</h2>' +
+      '<div class="tiny muted" style="margin-bottom:.25rem">' + esc(D.computedBy) + '</div>' +
       '<div class="tiny mono muted">' + esc(D.left.name) + ' · ' + D.left.rows + ' rows · ' + esc(D.left.hash.slice(0, 24)) + '…</div>' +
       '<div class="tiny mono muted">' + esc(D.right.name) + ' · ' + D.right.rows + ' rows · ' + esc(D.right.hash.slice(0, 24)) + '…</div></div>';
     if (D.numericFindings.length) {
@@ -626,6 +642,10 @@ function downloadBlob(filename, mime, content) {
 }
 
 document.addEventListener('click', async e => {
+  if (showDisplayPop && !e.target.closest('#displayPop') && !e.target.closest('#displayBtn')) {
+    showDisplayPop = false; renderNavBar();
+  }
+  if (e.target.id === 'displayBtn') { showDisplayPop = !showDisplayPop; renderNavBar(); return; }
   if (e.target.id === 'navBack') { goBack(); return; }
   if (e.target.id === 'navUp' || e.target.id === 'upFromItemBtn') { goUp(); return; }
   if (e.target.id === 'navHome') { goHome(); return; }
@@ -640,7 +660,7 @@ document.addEventListener('click', async e => {
   const op = e.target.closest('[data-open]');
   if (op) { go({ screen: 'item', itemId: op.dataset.open }); return; }
   const pk = e.target.closest('[data-pick-opt]');
-  if (pk && cur.screen === 'item' && cur.itemId) { R[cur.itemId].chosen = pk.dataset.pickOpt; render(); return; }
+  if (pk && cur.screen === 'item' && cur.itemId) { selectItemOption(pk.dataset.pickOpt); return; }
   const cp = e.target.closest('[data-copy-el]');
   if (cp) {
     const src = document.getElementById(cp.dataset.copyEl);
@@ -688,10 +708,17 @@ document.addEventListener('click', async e => {
   if (e.target.id === 'themeBtn') {
     const dark = document.documentElement.dataset.theme !== 'light';
     document.documentElement.dataset.theme = dark ? 'light' : 'dark';
-    e.target.textContent = dark ? 'Obsidian' : 'Paper Light';
+    renderNavBar();
   } else if (e.target.id === 'scaleDown' || e.target.id === 'scaleUp') {
     scale = Math.max(85, Math.min(150, scale + (e.target.id === 'scaleUp' ? 5 : -5)));
     document.documentElement.style.fontSize = scale + '%';
+    renderNavBar();
+  }
+});
+
+document.addEventListener('focusin', e => {
+  if (cur.screen === 'item' && cur.itemId && e.target.dataset && e.target.dataset.editOpt) {
+    selectItemOption(e.target.dataset.editOpt);
   }
 });
 
@@ -708,7 +735,10 @@ document.addEventListener('input', e => {
 document.addEventListener('keydown', e => {
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
   if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); goUp(); return; }
-  if (e.key === 'Escape' && (cur.screen === 'item' || cur.screen === 'export')) { goBack(); return; }
+  if (e.key === 'Escape') {
+    if (showDisplayPop) { showDisplayPop = false; renderNavBar(); return; }
+    if (cur.screen === 'item' || cur.screen === 'export') { goBack(); return; }
+  }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset && e.target.dataset.open) {
     e.preventDefault(); go({ screen: 'item', itemId: e.target.dataset.open });
   }
