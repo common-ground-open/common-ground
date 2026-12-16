@@ -229,6 +229,7 @@ try {
     assert.ok(!deconHtml.includes('folderPicker') && !deconHtml.includes('Choose Folder'), 'startup must not include a folder picker');
     assert.ok(deconHtml.includes('biGroupSel') && deconHtml.includes('biMetricSel') && deconHtml.includes('File Size (Bytes)'), 'BI Treemap Group by x Size by controls must be present');
     assert.ok(deconHtml.includes('Read-Only Breakdown') && deconHtml.includes('startAskForm') && deconHtml.includes('Save to outputs/'), 'calm 1/2/3 breakdown and Save to outputs/ actions must be present');
+    assert.ok(deconHtml.includes('data-bi-vis="treemap"') && deconHtml.includes('data-bi-vis="bars"') && deconHtml.includes('data-bi-vis="totals"') && deconHtml.includes('data-bi-vis="flow"'), 'toggleable BI visual aids must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,
