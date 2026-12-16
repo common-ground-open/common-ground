@@ -533,7 +533,8 @@ let roleLens = 'budget';
 let showAiPanel = false;
 let showLaunchLlmForm = false;
 let dismissLaunchLlm = false;
-let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, busy: false };
+let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, modelChosen: false, busy: false };
+let modelFilterQuery = '';
 let aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
 let savedOutputs = [];
 let messages = [];
@@ -583,6 +584,65 @@ function startersForLens(lens) {
   return ['What questions does this folder raise?', D.findings.length ? 'Build Action Pack' : 'What formats are linked?'];
 }
 
+function countDiscoveredModels() {
+  return (liveState.groups || []).reduce((a, g) => a + (Array.isArray(g.models) ? g.models.length : 0), 0);
+}
+
+function buildModelOptionsHtml(filterText) {
+  const q = String(filterText || '').trim().toLowerCase();
+  const selVal = liveState.selected ? (liveState.selected.provider + '::' + liveState.selected.model) : 'offline::offline';
+  const opts = ['<option value="offline::offline"' + (selVal === 'offline::offline' ? ' selected' : '') + '>Plain-Code Local</option>'];
+  let seenSelected = selVal === 'offline::offline';
+  for (const g of liveState.groups || []) {
+    const matched = (g.models || []).filter(m => !q || String(m.label || m.model || '').toLowerCase().includes(q) || String(g.name || '').toLowerCase().includes(q));
+    if (!matched.length) continue;
+    opts.push('<optgroup label="' + h(g.name) + '">');
+    for (const m of matched) {
+      const v = m.provider + '::' + m.model;
+      if (v === selVal) seenSelected = true;
+      opts.push('<option value="' + h(v) + '"' + (selVal === v ? ' selected' : '') + '>' + h(m.label || m.model) + '</option>');
+    }
+    opts.push('</optgroup>');
+  }
+  if (!seenSelected && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline') {
+    opts.splice(1, 0, '<option value="' + h(selVal) + '" selected>' + h(liveState.selected.model) + ' (saved)</option>');
+  }
+  return opts.join('');
+}
+
+function renderSearchableModelPicker(idPrefix) {
+  const total = countDiscoveredModels();
+  if (!total) return '';
+  return `
+    <div style="margin-bottom:.55rem;padding-bottom:.55rem;border-bottom:1px solid var(--border)">
+      <div class="row" style="margin-bottom:.25rem">
+        <label for="${idPrefix}ModelSel" style="margin:0;font-size:.73rem;font-weight:650;color:var(--text)">Default Model (${total} available)<span class="tip-i" tabindex="0" title="Saved in ~/.common-ground/local/compute.json — sticks automatically between sessions.">?</span></label>
+      </div>
+      <input class="ai-in" id="${idPrefix}ModelFilter" data-model-filter="${idPrefix}ModelSel" value="${h(modelFilterQuery)}" placeholder="Filter ${total} models (e.g. qwen)..." autocomplete="off" style="margin-bottom:.35rem">
+      <select class="ai-sel" id="${idPrefix}ModelSel" data-model-sel="1" style="width:100%;max-width:100%;height:1.95rem" aria-label="Choose default AI model">${buildModelOptionsHtml(modelFilterQuery)}</select>
+    </div>
+  `;
+}
+
+function persistSelectedModel(rawVal) {
+  if (!INITIAL.liveToken) return;
+  const parts = String(rawVal || 'offline::offline').split('::');
+  liveState.selected = { provider: parts[0] || 'offline', model: parts.slice(1).join('::') || 'offline' };
+  liveState.modelChosen = true;
+  render();
+  fetch('/api/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+    body: JSON.stringify({ selectedModel: liveState.selected })
+  }).then(r => {
+    if (!r.ok) throw new Error('Could not save default model');
+    notify(liveState.selected.provider === 'offline'
+      ? 'Default set to Plain-Code Local (sticks across sessions).'
+      : ('Default model saved: ' + liveState.selected.model + ' (sticks across sessions).'));
+    if (liveState.selected.provider !== 'offline') maybeRunAiSuggest(true);
+  }).catch(() => notify('Could not persist default model.'));
+}
+
 async function fetchLiveModels() {
   if (!INITIAL.liveToken) return;
   try {
@@ -605,16 +665,10 @@ async function fetchLiveModels() {
       const mj = await mr.json();
       liveState.groups = mj.groups || [];
       liveState.selected = mj.selected || { provider: 'offline', model: 'offline' };
-      if (liveState.selected.provider === 'offline') {
-        const proxyGrp = liveState.groups.find(g => g.id === 'proxy' && g.models && g.models.length);
-        if (proxyGrp) {
-          const pref = proxyGrp.models.find(m => /qwen/i.test(m.model)) || proxyGrp.models[0];
-          liveState.selected = { provider: pref.provider, model: pref.model };
-        }
-      }
+      liveState.modelChosen = Boolean(mj.modelChosen) || (liveState.selected.provider !== 'offline');
       liveState.loaded = true;
       render();
-      if (stage === 'focus' || stage === 'ready') maybeRunAiSuggest(false);
+      if ((stage === 'focus' || stage === 'ready') && liveState.selected.provider !== 'offline') maybeRunAiSuggest(false);
     }
   } catch {}
 }
@@ -3013,34 +3067,35 @@ function renderConnectLlmCard() {
   if (!liveConnected && dismissLaunchLlm && !showLaunchLlmForm) return '';
 
   const formHtml = showLaunchLlmForm ? `
-    <div class="llm-grid">
-      <div>
-        <label for="launchProxyUrlIn">Proxy Base URL (HTTPS auto-added if omitted)</label>
-        <input class="ai-in mono" id="launchProxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1 (or set OPENAI_BASE_URL)">
+    <div style="margin-top:.6rem">
+      ${renderSearchableModelPicker('land')}
+      <div class="llm-grid">
+        <div>
+          <label for="launchProxyUrlIn">Proxy URL</label>
+          <input class="ai-in mono" id="launchProxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1">
+        </div>
+        <div>
+          <label for="launchProxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
+          <input class="ai-in mono" id="launchProxyKeyIn" type="password" placeholder="Paste key (machine-local)">
+        </div>
       </div>
-      <div>
-        <label for="launchProxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
-        <input class="ai-in mono" id="launchProxyKeyIn" type="password" placeholder="Paste proxy key (stored machine-local only)">
+      <div class="row" style="margin-top:.55rem">
+        <button class="btn primary" id="btnSaveLaunchProxy">Save &amp; Load Models</button>
+        <button class="btn" id="btnRefreshModels">Refresh</button>
       </div>
-    </div>
-    <div class="row" style="margin-top:.55rem">
-      <button class="btn primary" id="btnSaveLaunchProxy">Save &amp; Load Models</button>
-      <button class="btn" id="btnRefreshModels">Refresh Local Models</button>
-      <div class="spacer"></div>
-      <span class="tiny muted">Keys stay strictly on your machine (never in shared folders)</span>
     </div>
   ` : '';
 
-  if (liveConnected) {
+  const totalModels = countDiscoveredModels();
+  if (liveConnected || totalModels > 0) {
     return `
-      <section class="llm-banner ready">
+      <section class="llm-banner ${liveConnected ? 'ready' : ''}">
         <div class="row">
-          <span class="pill p-sage">✓ LLM Ready</span>
-          <span class="mono" style="font-weight:700;font-size:.82rem">${h(liveState.selected.model)}</span>
-          <span class="tip-i" tabindex="0" title="Connected to your local/proxy model to answer across all ${D.summary.filesCount} items.">?</span>
+          <span class="pill ${liveConnected ? 'p-sage' : 'p-sky'}">${liveConnected ? '✓ Default LLM' : (totalModels + ' Models Ready')}</span>
+          <select class="ai-sel" data-model-sel="1" style="max-width:15rem" aria-label="Select default AI model">${buildModelOptionsHtml('')}</select>
+          <span class="tip-i" tabindex="0" title="Your chosen model saves automatically in ~/.common-ground/local/compute.json and sticks between sessions.">?</span>
           <div class="spacer"></div>
-          <button class="btn primary" id="btnChatAllFiles">Chat →</button>
-          <button class="btn" id="btnToggleLaunchLlm">${showLaunchLlmForm ? 'Hide' : 'Change'}</button>
+          <button class="btn" id="btnToggleLaunchLlm">${showLaunchLlmForm ? 'Hide' : 'Search / Proxy'}</button>
         </div>
         ${formHtml}
       </section>
@@ -3405,20 +3460,25 @@ function renderFocusPicker() {
   const deepTitle = 'BI Visuals: ' + deepView.label;
   const deepDesc = s.linksCount + ' links · Treemap, Bars, Totals & Flow';
 
+  const totalModels = countDiscoveredModels();
   const llmPill = isLive
-    ? (liveConnected
-      ? '<button class="icon-btn on" id="btnToggleLaunchLlm" title="Change connected proxy or model">✓ ' + h(liveState.selected.model) + '</button>'
+    ? (liveConnected || totalModels > 0
+      ? '<div class="row" style="gap:.3rem">' +
+          '<select class="ai-sel" id="startModelSel" data-model-sel="1" style="max-width:13.5rem" aria-label="Default AI model" title="Default model (sticks between sessions)">' + buildModelOptionsHtml('') + '</select>' +
+          '<button class="icon-btn ' + (showLaunchLlmForm ? 'on' : '') + '" id="btnToggleLaunchLlm" title="Search models or edit Proxy URL &amp; key">⚙</button>' +
+        '</div>'
       : '<button class="icon-btn" id="btnToggleLaunchLlm" title="Connect your LLM or proxy (optional). Plain-code mapping runs with 0 AI calls.">⚡ Connect LLM</button>')
     : '';
 
   const inlineLlmForm = isLive && showLaunchLlmForm ? `
     <div class="calm-llm-box">
-      <div class="row" style="margin-bottom:.3rem">
-        <strong style="font-size:.82rem">Connect LLM / Proxy</strong>
-        <span class="tip-i" tabindex="0" title="Plain-code mapping runs with 0 AI calls. Keys stay strictly machine-local (never shared).">?</span>
+      <div class="row" style="margin-bottom:.35rem">
+        <strong style="font-size:.82rem">Model &amp; Proxy Setup</strong>
+        <span class="tip-i" tabindex="0" title="Plain-code mapping runs with 0 AI calls. Selected default model and keys stay machine-local and stick across sessions.">?</span>
         <div class="spacer"></div>
         <button class="calm-link" id="btnToggleLaunchLlm">Close</button>
       </div>
+      ${renderSearchableModelPicker('start')}
       <div class="llm-grid">
         <div>
           <label for="launchProxyUrlIn">Proxy URL</label>
@@ -4367,17 +4427,8 @@ function renderChatPane() {
 
   let modelControl = '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Connect OpenCode, Open WebUI MCP, or a live proxy LLM">Connect AI / MCP ▾</button>';
   if (isLive) {
-    const optsHtml = ['<option value="offline::offline"' + (selVal === 'offline::offline' ? ' selected' : '') + '>Plain-Code Local</option>'];
-    for (const g of liveState.groups) {
-      optsHtml.push('<optgroup label="' + h(g.name) + '">');
-      for (const m of g.models || []) {
-        const v = m.provider + '::' + m.model;
-        optsHtml.push('<option value="' + h(v) + '"' + (selVal === v ? ' selected' : '') + '>' + h(m.label || m.model) + '</option>');
-      }
-      optsHtml.push('</optgroup>');
-    }
-    modelControl = '<select class="ai-sel" id="liveModelSel" aria-label="Select AI model">' + optsHtml.join('') + '</select>' +
-      '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Configure OpenAI-compatible proxy URL & key">Proxy ▾</button>';
+    modelControl = '<select class="ai-sel" id="liveModelSel" data-model-sel="1" aria-label="Select default AI model" title="Default model (sticks across sessions)">' + buildModelOptionsHtml('') + '</select>' +
+      '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Search models or configure proxy URL &amp; key">Proxy ▾</button>';
   }
 
   let aiDrawerHtml = '';
@@ -4385,7 +4436,8 @@ function renderChatPane() {
     if (isLive) {
       aiDrawerHtml = `
         <div class="ai-drawer">
-          <div style="font-weight:650">Proxy / Model Setup<span class="tip-i" tabindex="0" title="Connect an OpenAI-compatible proxy (LiteLLM, Open WebUI, vLLM) to populate available models like qwen. Keys stay machine-local only.">?</span></div>
+          <div style="font-weight:650;margin-bottom:.35rem">Model &amp; Proxy Setup<span class="tip-i" tabindex="0" title="Your chosen default model and proxy keys stay machine-local and stick across sessions.">?</span></div>
+          ${renderSearchableModelPicker('chat')}
           <label for="proxyUrlIn">Proxy URL</label>
           <input class="ai-in mono" id="proxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1">
           <label for="proxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
@@ -4614,12 +4666,11 @@ document.addEventListener('click', e => {
       if (!ok) throw new Error((j && j.error) || 'Could not save proxy config');
       return fetchLiveModels();
     }).then(() => {
-      const pGrp = liveState.groups.find(g => g.id === 'proxy');
-      const nModels = pGrp && pGrp.models ? pGrp.models.length : 0;
-      showLaunchLlmForm = false;
-      notify(nModels ? ('LLM connected — discovered ' + nModels + ' model(s).') : 'Proxy saved (0 models discovered — verify endpoint/key or network).');
+      const nModels = countDiscoveredModels();
+      showLaunchLlmForm = nModels > 0;
+      notify(nModels ? ('Loaded ' + nModels + ' model(s) — pick your default below.') : 'Proxy saved (0 models discovered — verify endpoint/key or network).');
       render();
-      maybeRunAiSuggest(true);
+      if (nModels > 0) setTimeout(() => { const el = document.getElementById('startModelFilter') || document.getElementById('landModelFilter') || document.getElementById('startModelSel'); if (el) el.focus(); }, 50);
     }).catch(err => notify(err.message));
     return;
   }
@@ -4792,12 +4843,11 @@ document.addEventListener('click', e => {
       if (!ok) throw new Error((j && j.error) || 'Could not save proxy config');
       return fetchLiveModels();
     }).then(() => {
-      const pGrp = liveState.groups.find(g => g.id === 'proxy');
-      const nModels = pGrp && pGrp.models ? pGrp.models.length : 0;
-      showAiPanel = false;
-      notify(nModels ? ('Proxy saved — discovered ' + nModels + ' model(s).') : 'Proxy saved (0 models discovered — verify endpoint/key or network).');
+      const nModels = countDiscoveredModels();
+      showAiPanel = nModels > 0;
+      notify(nModels ? ('Loaded ' + nModels + ' model(s) — pick your default below.') : 'Proxy saved (0 models discovered — verify endpoint/key or network).');
       render();
-      maybeRunAiSuggest(true);
+      if (nModels > 0) setTimeout(() => { const el = document.getElementById('chatModelFilter') || document.getElementById('chatModelSel'); if (el) el.focus(); }, 50);
     }).catch(err => notify(err.message));
     return;
   }
@@ -5001,6 +5051,12 @@ document.addEventListener('focusin', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target && e.target.dataset && e.target.dataset.modelFilter) {
+    modelFilterQuery = e.target.value;
+    const sel = document.getElementById(e.target.dataset.modelFilter);
+    if (sel) sel.innerHTML = buildModelOptionsHtml(modelFilterQuery);
+    return;
+  }
   const st = cur();
   if (stage !== 'ready' || st.screen !== 'finding' || !R[st.id]) return;
   if (e.target.id === 'ratBox') R[st.id].rationale = e.target.value;
@@ -5054,18 +5110,8 @@ document.addEventListener('change', e => {
     render();
     return;
   }
-  if (e.target && e.target.id === 'liveModelSel' && INITIAL.liveToken) {
-    const parts = String(e.target.value || 'offline::offline').split('::');
-    liveState.selected = { provider: parts[0] || 'offline', model: parts.slice(1).join('::') || 'offline' };
-    renderNavRail();
-    fetch('/api/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
-      body: JSON.stringify({ selectedModel: liveState.selected })
-    }).then(() => {
-      notify('Active model: ' + liveState.selected.model);
-      if (liveState.selected.provider !== 'offline') maybeRunAiSuggest(false);
-    }).catch(() => {});
+  if (e.target && (e.target.id === 'liveModelSel' || (e.target.dataset && e.target.dataset.modelSel)) && INITIAL.liveToken) {
+    persistSelectedModel(e.target.value);
   }
 });
 

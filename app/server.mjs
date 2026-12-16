@@ -158,6 +158,13 @@ function proxyEndpoint(baseUrl, suffix) {
   return `${clean}/v1${suffix}`;
 }
 
+const NON_CHAT_MODEL_RE = /(?:^|[-_/:.])(embed|embedding|embeddings|rerank|reranker|whisper|tts|speech|audio|dall-e|imagen|moderation|guard|bge|e5-|minilm|gte-|nomic-embed|text-embedding|jina-embeddings)(?:$|[-_/:.0-9])/i;
+
+function isChatCapableModel(id) {
+  const s = String(id || '').trim();
+  return Boolean(s) && !NON_CHAT_MODEL_RE.test(s);
+}
+
 async function discoverModels(store, skipProbes = false) {
   const cfg = store.getLocalConfig();
   const groups = [];
@@ -172,13 +179,21 @@ async function discoverModels(store, skipProbes = false) {
         if (r.ok) {
           const j = await r.json();
           const rawList = Array.isArray(j.data) ? j.data : (Array.isArray(j.models) ? j.models : []);
-          const models = rawList
+          const allIds = [...new Set(rawList
             .map(m => (typeof m === 'string' ? m : (m && (m.id || m.name))))
             .filter(Boolean)
-            .slice(0, 60)
-            .map(id => ({ provider: 'proxy', model: String(id), label: String(id), local: /^http:\/\/(127\.0\.0\.1|localhost)/i.test(proxyUrl) }));
+            .map(id => String(id).trim()))];
+          const filtered = allIds.filter(isChatCapableModel);
+          const chosenIds = (filtered.length ? filtered : allIds)
+            .sort((a, b) => a.localeCompare(b))
+            .slice(0, 150);
+          if (cfg.selectedModel && cfg.selectedModel.provider === 'proxy' && cfg.selectedModel.model && !chosenIds.includes(cfg.selectedModel.model)) {
+            chosenIds.unshift(cfg.selectedModel.model);
+          }
+          const isLoc = /^http:\/\/(127\.0\.0\.1|localhost)/i.test(proxyUrl);
+          const models = chosenIds.map(id => ({ provider: 'proxy', model: id, label: id, local: isLoc }));
           if (models.length) {
-            groups.push({ id: 'proxy', name: 'OpenAI-Compatible Proxy', local: /^http:\/\/(127\.0\.0\.1|localhost)/i.test(proxyUrl), models });
+            groups.push({ id: 'proxy', name: 'OpenAI-Compatible Proxy', local: isLoc, models });
             loaded = true;
             break;
           }
@@ -194,7 +209,11 @@ async function discoverModels(store, skipProbes = false) {
       const r = await fetchWithTimeout(`${cfg.ollamaUrl || 'http://127.0.0.1:11434'}/api/tags`, {}, 1200);
       if (r.ok) {
         const j = await r.json();
-        const models = (j.models || []).map(m => ({ provider: 'ollama', model: m.name, label: m.name, local: true }));
+        const rawOllama = (j.models || []).map(m => m && m.name).filter(Boolean);
+        const chatOllama = rawOllama.filter(isChatCapableModel);
+        const models = (chatOllama.length ? chatOllama : rawOllama)
+          .sort((a, b) => a.localeCompare(b))
+          .map(nm => ({ provider: 'ollama', model: nm, label: nm, local: true }));
         if (models.length) groups.push({ id: 'ollama', name: 'Ollama (Local)', local: true, models });
       }
     } catch { /* not running */ }
@@ -202,7 +221,11 @@ async function discoverModels(store, skipProbes = false) {
       const r = await fetchWithTimeout(`${cfg.lmStudioUrl || 'http://127.0.0.1:1234'}/v1/models`, {}, 1200);
       if (r.ok) {
         const j = await r.json();
-        const models = (j.data || []).map(m => ({ provider: 'lmstudio', model: m.id, label: m.id, local: true }));
+        const rawLm = (j.data || []).map(m => m && m.id).filter(Boolean);
+        const chatLm = rawLm.filter(isChatCapableModel);
+        const models = (chatLm.length ? chatLm : rawLm)
+          .sort((a, b) => a.localeCompare(b))
+          .map(id => ({ provider: 'lmstudio', model: id, label: id, local: true }));
         if (models.length) groups.push({ id: 'lmstudio', name: 'LM Studio (Local)', local: true, models });
       }
     } catch { /* not running */ }
@@ -231,7 +254,15 @@ async function discoverModels(store, skipProbes = false) {
       { provider: 'openrouter', model: 'openai/gpt-4o-mini', label: 'GPT-4o mini (OpenRouter)', local: false }
     ] });
   }
-  return { groups, selected: cfg.selectedModel || { provider: 'offline', model: 'offline' } };
+  let selected = cfg.selectedModel || { provider: 'offline', model: 'offline' };
+  const envDefault = String(process.env.CG_DEFAULT_MODEL || '').trim();
+  if (!cfg.modelChosen && selected.provider === 'offline' && envDefault) {
+    for (const g of groups) {
+      const hit = (g.models || []).find(m => m.model.toLowerCase() === envDefault.toLowerCase());
+      if (hit) { selected = { provider: hit.provider, model: hit.model }; break; }
+    }
+  }
+  return { groups, selected, modelChosen: Boolean(cfg.modelChosen) };
 }
 
 async function callLLM(store, { provider, model, messages, contextSummary }) {
@@ -472,6 +503,7 @@ export function createCommonGroundServer(options = {}) {
             provider: String(b.selectedModel.provider || 'offline').slice(0, 32),
             model: String(b.selectedModel.model || 'offline').slice(0, 120)
           };
+          cfg.modelChosen = true;
         }
         if (typeof b.ollamaUrl === 'string' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(b.ollamaUrl.trim())) cfg.ollamaUrl = b.ollamaUrl.trim();
         if (typeof b.lmStudioUrl === 'string' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(b.lmStudioUrl.trim())) cfg.lmStudioUrl = b.lmStudioUrl.trim();
@@ -624,10 +656,12 @@ export function createCommonGroundServer(options = {}) {
           format: String(f.format || '').slice(0, 16),
           role: String(f.role || '').slice(0, 32),
           recordCount: Math.max(0, Number(f.recordCount) || 0),
-          headers: Array.isArray(f.headers) ? f.headers.slice(0, 24).map(x => String(x).slice(0, 48)) : [],
+          headers: Array.isArray(f.headers) ? f.headers.slice(0, 20).map(x => String(x).slice(0, 48)) : [],
           numericCols: Array.isArray(f.numericCols) ? f.numericCols.slice(0, 8).map(x => String(x).slice(0, 48)) : [],
           groupCols: Array.isArray(f.groupCols) ? f.groupCols.slice(0, 8).map(x => String(x).slice(0, 48)) : []
-        }));
+        }))
+          .sort((a, b) => ((b.numericCols.length + b.groupCols.length) - (a.numericCols.length + a.groupCols.length)) || (b.recordCount - a.recordCount))
+          .slice(0, 12);
         if (!cleanProfile.length) return sendJson(res, 400, { error: 'schemaProfile required' });
 
         const contextSummary = [
