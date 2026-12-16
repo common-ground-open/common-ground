@@ -1546,17 +1546,17 @@ function detectFieldDimension(header, values) {
   const nonEmpty = values.filter(v => v !== '');
   const emailHits = nonEmpty.filter(v => EMAIL_RE.test(v)).length;
   if (emailHits > 0 && emailHits >= Math.ceil(nonEmpty.length * 0.5)) return 'person';
-  if (/^(email|account|person|assigned_to|subject|owner_email|billing_contact|user_email|profile_email)$/.test(nh)) return 'person';
+  if (/^(email|account|person|assigned_to|subject|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead)$/.test(nh)) return 'person';
 
   const ccHits = nonEmpty.filter(v => COST_CENTER_RE.test(v)).length;
   if (ccHits > 0 && ccHits >= Math.ceil(nonEmpty.length * 0.5)) return 'cost_center';
-  if (/cost_center/.test(nh)) return 'cost_center';
+  if (/(cost_center|gl_code|gl_account|fund_code|dept_code|org_unit|budget_code)/.test(nh)) return 'cost_center';
 
   const assetHits = nonEmpty.filter(v => ASSET_TAG_RE.test(v) && !COST_CENTER_RE.test(v) && !/^OFF-/i.test(v)).length;
   if (assetHits > 0 && assetHits >= Math.ceil(nonEmpty.length * 0.5)) return 'asset';
   if (/^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) return 'asset';
 
-  if (/(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd)/.test(nh)) {
+  if (/(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd|budget|actual|variance|amount|total_usd|spend|target_usd|threshold_usd|forecast|balance)/.test(nh)) {
     const moneyHits = nonEmpty.filter(v => parseMoneyCents(v) !== null).length;
     if (moneyHits > 0) return 'money';
   }

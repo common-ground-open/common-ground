@@ -407,6 +407,13 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
   .map-grid{grid-template-columns:1fr;gap:1rem}
   .wires{display:none}
 }
+@media print{
+  html,body,.shell,.pane-main{height:auto!important;overflow:visible!important;background:#ffffff!important;color:#111111!important}
+  .chrome,.chat-pane,.toast,.btn,.icon-btn,.seg,.map-bar{display:none!important}
+  .hero,.cc-panel,.panel,.f-card,.ev-card,.tbl-wrap{background:#ffffff!important;border-color:#cccccc!important;box-shadow:none!important;break-inside:avoid}
+  th{background:#f3f3f3!important;color:#333333!important}
+  td,th{color:#111111!important;border-color:#dddddd!important}
+}
 </style>
 </head>
 <body>
@@ -1112,10 +1119,10 @@ function deconstructClientFiles(fileObjs, rootName) {
       const vals = parsed.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
       const nh = normH(hd);
       let dim = 'attribute';
-      if (vals.filter(v => emailRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(email|account|person|assigned_to|subject|owner_email|billing_contact|profile_email)$/.test(nh)) dim = 'person';
-      else if (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /cost_center/.test(nh)) dim = 'cost_center';
-      else if (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial)$/.test(nh)) dim = 'asset';
-      else if (/(monthly_usd|monthly_cost|price|cost|usd)/.test(nh) && vals.some(v => parseMoneyClient(v) !== null)) dim = 'money';
+      if (vals.filter(v => emailRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(email|account|person|assigned_to|subject|owner_email|billing_contact|profile_email|upn|samaccountname|approver_email|finance_lead)$/.test(nh)) dim = 'person';
+      else if (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /(cost_center|gl_code|gl_account|fund_code|dept_code|org_unit|budget_code)/.test(nh)) dim = 'cost_center';
+      else if (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) dim = 'asset';
+      else if (/(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd|budget|actual|variance|amount|total_usd|spend|target_usd|threshold_usd|forecast|balance)/.test(nh) && vals.some(v => parseMoneyClient(v) !== null)) dim = 'money';
       else if (/(^|_)(status|state|action)$/.test(nh)) dim = 'status';
       fieldDims[hd] = dim;
       if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) joinFields[dim] = hd;
@@ -1306,12 +1313,28 @@ function deconstructClientFiles(fileObjs, rootName) {
 
 async function handleImportedFiles(fileList) {
   const allowed = new Set(['.csv', '.tsv', '.xlsx', '.docx', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.sql', '.log', '.eml', '.ini', '.toml', '.md', '.txt']);
-  const picked = [...fileList].filter(f => {
+  const allArr = [...fileList];
+  const skipped = [];
+  const picked = allArr.filter(f => {
     const nm = f.name || '';
     const dot = nm.lastIndexOf('.');
-    return dot >= 0 && allowed.has(nm.slice(dot).toLowerCase()) && f.size <= 5 * 1024 * 1024;
+    const ext = dot >= 0 ? nm.slice(dot).toLowerCase() : '';
+    const ok = dot >= 0 && allowed.has(ext) && f.size <= 5 * 1024 * 1024;
+    if (!ok && nm && !nm.startsWith('.')) skipped.push({ name: nm, ext });
+    return ok;
   }).slice(0, 60);
-  if (!picked.length) { notify('No supported data files found (CSV, TSV, XLSX, DOCX, JSON, JSONL, XML, YAML, SQL, LOG, INI, MD).'); return; }
+  if (!picked.length) {
+    const hasOldXls = skipped.some(x => x.ext === '.xls');
+    const hasMsg = skipped.some(x => x.ext === '.msg');
+    const hint = hasOldXls ? ' Tip: save .xls as .xlsx or .csv.' : hasMsg ? ' Tip: save Outlook .msg as .eml.' : '';
+    notify('No supported files found (CSV, TSV, XLSX, DOCX, EML, JSON, XML, YAML, SQL, LOG, INI, MD).' + hint);
+    return;
+  }
+  if (skipped.length) {
+    const sample = skipped[0];
+    const hint = sample.ext === '.xls' ? ' (save .xls as .xlsx/.csv)' : sample.ext === '.msg' ? ' (save .msg as .eml)' : '';
+    setTimeout(() => notify('Skipped ' + skipped.length + ' unsupported file(s), e.g. ' + sample.name + hint), 700);
+  }
 
   const expanded = [];
   for (const f of picked) {
@@ -1628,7 +1651,7 @@ function buildTreemapHtml(vFiles) {
           : '';
         return '<button class="tm-block bk-' + h(fl.format) + '" data-file-node="' + h(fl.id) + '" data-open-file="' + h(fl.id) + '" style="left:' + ib.x.toFixed(2) + '%;top:' + ib.y.toFixed(2) + '%;width:' + ib.w.toFixed(2) + '%;height:' + ib.h.toFixed(2) + '%" title="' + h(fl.rel) + ' (' + h(fl.format) + ', ' + fl.recordCount + ' records)">' +
           '<div class="tm-name">' + h(fl.name) + '</div>' +
-          '<div class="tm-meta"><span class="mono">' + h(fl.format) + ' · ' + fl.recordCount + 'r</span>' + dot + '</div>' +
+          '<div class="tm-meta"><span class="mono">' + h(fl.format) + ' · ' + fl.recordCount + ' rows</span>' + dot + '</div>' +
         '</button>';
       }).join('');
       folderHtml.push(
@@ -1749,6 +1772,7 @@ function renderNavBar() {
           ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Demo data</span><button class="icon-btn" id="btnResetDemo">Load Demo</button></div>' : ''}
           <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
           <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
+          <div class="pop-row"><span class="tiny muted">Run offline</span><button class="icon-btn" id="btnDlPortable">Save .html copy</button></div>
           <div class="pop-row"><span class="tiny muted">Start over</span><button class="icon-btn" id="btnReplayLanding">Import screen</button></div>
         </div>
       ` : ''}
@@ -1915,21 +1939,22 @@ function renderLanding() {
   return `
     <section class="landing">
       <div class="drop-card">
-        <span class="pill p-sage">Portable Self-Contained · Zero Install · Zero Network</span>
-        <h1>Common Ground Deconstruction Interface</h1>
-        <p>Point at any folder of disjointed working files across mixed architectures. Common Ground maps every subfolder, format, and cross-file link visually — then opens chat once import completes to help you ask better questions.</p>
+        <span class="pill p-sage">Portable · Zero Install · Zero Uploads</span>
+        <h1>Common Ground</h1>
+        <p>A portable deconstruction interface for disjointed data. Explore the interactive sample below, or save a local copy to drop your own spreadsheets, emails, and exports completely offline.</p>
         <div class="drop-zone">
-          <div class="tiny muted">Drag &amp; drop a folder or mixed files anywhere on this window</div>
+          <div class="tiny muted">Drag &amp; drop a local folder or files anywhere on this window</div>
           <div class="fmt-cloud">
             ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
-            <button class="btn primary" id="btnRunDemoImport">Run ${s.formats.length}-Format Demo Import (${s.filesCount} items · ${s.foldersCount} folders)</button>
-            <button class="btn" id="btnLandingFolder">Choose Local Folder…</button>
+            <button class="btn primary" id="btnRunDemoImport">Try ${s.formats.length}-Format Interactive Demo</button>
+            <button class="btn" id="btnDlPortable">Download Offline Copy (.html)</button>
+            <button class="btn" id="btnLandingFolder">Choose Folder…</button>
             <button class="btn" id="btnLandingFiles">Choose Files…</button>
           </div>
         </div>
-        <div class="tiny muted">100% local in-browser plain code · No data leaves your machine</div>
+        <div class="tiny muted">Best run locally on your machine · Runs 100% in your browser (CSP: connect-src 'none') · Zero data leaves your device</div>
       </div>
     </section>
   `;
@@ -2090,6 +2115,7 @@ function renderCostCenterTable() {
           <div class="tiny muted">Plain-code rollup stitched across Excel Budget, TSV Ledger, YAML Owners, INI Policy, and CSV Billing (0 AI math).</div>
         </div>
         <div class="spacer"></div>
+        <button class="btn" id="btnDlCcCsv">Download CSV</button>
         <button class="btn primary" data-jump-kind="export" data-jump-id="email">Draft Vendor Email →</button>
       </div>
       <div class="tbl-wrap">
@@ -2114,6 +2140,77 @@ function renderCostCenterTable() {
                 </tr>
               `;
             }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function buildUniversalNumericRollup() {
+  const rollups = [];
+  for (const fl of D.files) {
+    if (!fl.records || !fl.records.length) continue;
+    const cols = [];
+    for (const hd of fl.headers || []) {
+      const dm = fl.fieldDims && fl.fieldDims[hd];
+      if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
+      let sumCents = 0, cnt = 0, hasDollar = false;
+      for (const r of fl.records) {
+        const raw = String(r.fields[hd] ?? '').trim();
+        if (!raw) continue;
+        if (raw.includes('$')) hasDollar = true;
+        const c = parseMoneyClient(raw);
+        if (c !== null) { sumCents += c; cnt++; }
+      }
+      if (cnt >= 2 && cnt >= Math.ceil(fl.records.length * 0.6) && (dm === 'money' || hasDollar || /seat|qty|count|budget|actual|amount|total|cap|target/i.test(hd))) {
+        cols.push({ header: hd, sumCents, isMoney: dm === 'money' || hasDollar || /usd|cost|price|budget|actual|amount|cap|target|spend/i.test(hd), count: cnt });
+      }
+    }
+    // Generic duplicate key check on first non-numeric key-like column
+    let dupCount = 0, dupCol = '';
+    const keyCol = (fl.joinFields && (fl.joinFields.person || fl.joinFields.asset || fl.joinFields.cost_center)) || (fl.headers && fl.headers[0]);
+    if (keyCol && fl.format !== 'EML' && fl.format !== 'INI' && fl.format !== 'LOG') {
+      const seen = new Set();
+      for (const r of fl.records) {
+        const v = String(r.fields[keyCol] ?? '').trim().toLowerCase();
+        if (!v) continue;
+        if (seen.has(v)) dupCount++;
+        else seen.add(v);
+      }
+      if (dupCount > 0) dupCol = keyCol;
+    }
+    if (cols.length || dupCount > 0) {
+      rollups.push({ fileId: fl.id, rel: fl.rel, format: fl.format, recordCount: fl.recordCount, cols, dupCount, dupCol });
+    }
+  }
+  return rollups;
+}
+
+function renderUniversalRollupPanel() {
+  const rollups = buildUniversalNumericRollup();
+  if (!rollups.length) return '';
+  return `
+    <section class="cc-panel" style="margin-top:.85rem">
+      <div class="row" style="margin-bottom:.5rem">
+        <div>
+          <h3>Plain-Code Numeric Totals &amp; Duplicate Checks</h3>
+          <div class="tiny muted">Computed deterministically across every tabular sheet/file (0 AI math). Click any file to inspect its full table.</div>
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <colgroup><col style="width:10%"><col style="width:30%"><col style="width:42%"><col style="width:18%"></colgroup>
+          <thead><tr><th>Format</th><th>File / Sheet</th><th>Column Totals</th><th>Duplicates</th></tr></thead>
+          <tbody>
+            ${rollups.map(r => `
+              <tr class="click-row" data-open-file="${h(r.fileId)}">
+                <td><span class="fmt fmt-${h(r.format)}">${h(r.format)}</span></td>
+                <td class="mono">${h(r.rel)}<div class="tiny muted">${r.recordCount} rows</div></td>
+                <td><div class="row">${r.cols.map(c => '<span class="pill ' + (c.isMoney ? 'p-amber' : 'p-muted') + '">' + h(c.header) + ': ' + h(c.isMoney ? fmtUsd(c.sumCents) : String(Math.round(c.sumCents / 100))) + '</span>').join('') || '<span class="tiny muted">—</span>'}</div></td>
+                <td>${r.dupCount ? '<span class="pill p-amber">' + r.dupCount + ' dup (' + h(r.dupCol) + ')</span>' : '<span class="pill p-sage">None</span>'}</td>
+              </tr>
+            `).join('')}
           </tbody>
         </table>
       </div>
@@ -2233,6 +2330,7 @@ function renderFocusView() {
         <p class="muted tiny" style="margin:.15rem 0 0">Block size reflects record count. Click any block to inspect its schema and records, or filter by format on the right.</p>
       </section>
       ${buildTreemapHtml(vFiles)}
+      ${renderUniversalRollupPanel()}
       ${showFlowMap ? renderMapView() : ''}
     `;
   }
@@ -3100,11 +3198,59 @@ function render() {
   }
 }
 
+function downloadOfflineCopy() {
+  const dataEl = document.getElementById('cg-deconstruct-data');
+  const scripts = [...document.querySelectorAll('script')];
+  const appScript = scripts.find(s => !s.id && s.textContent && s.textContent.includes('clientApp'));
+  if (!dataEl || !appScript) { notify('Use File -> Save Page As to save an offline copy.'); return; }
+  const cleanHead = document.head.innerHTML;
+  const html = [
+    '<!DOCTYPE html>',
+    '<html lang="en" data-theme="dark">',
+    '<head>',
+    cleanHead,
+    '</head>',
+    '<body>',
+    '<header class="chrome" id="chromeBar" hidden></header>',
+    '<input type="file" id="folderPicker" webkitdirectory multiple hidden>',
+    '<input type="file" id="filesPicker" multiple hidden>',
+    '<div class="shell" id="shell">',
+    '  <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>',
+    '  <aside class="chat-pane" id="chatPane" hidden></aside>',
+    '</div>',
+    '<div class="toast" id="toast" hidden></div>',
+    '<script id="cg-deconstruct-data" type="application/json">' + dataEl.textContent + '<' + '/script>',
+    '<script>' + appScript.textContent + '<' + '/script>',
+    '</body>',
+    '</html>'
+  ].join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+  a.download = 'common-ground-portable.html';
+  a.click();
+  notify('Downloaded common-ground-portable.html — double-click it locally with Wi-Fi off!');
+}
+
 /* ==================== Event Delegation ==================== */
 document.addEventListener('click', e => {
   const t = e.target;
   if (showDisplayPop && !t.closest('.pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavBar(); }
 
+  if (t.closest('#btnDlPortable')) { showDisplayPop = false; downloadOfflineCopy(); return; }
+  if (t.closest('#btnDlCcCsv')) {
+    const rows = buildCostCenterRollup();
+    const hdr = ['Cost Center', 'Department', 'Owner', 'Service', 'Billed Seats', 'Approved Seats', 'Billed Monthly USD', 'Cap Monthly USD', 'Post-Reclaim USD', 'Reclaimable Monthly USD', 'Sign-Off Required'];
+    const lines = [hdr.join(','), ...rows.map(r => [
+      r.costCenter, r.department, r.owner, r.service, r.billedSeats, r.approvedSeats ?? '',
+      fmtUsd(r.billedCents), r.capCents !== null ? fmtUsd(r.capCents) : '', fmtUsd(r.postCents), fmtUsd(r.reclaimCents), r.needsSign ? 'Yes' : 'No'
+    ].map(csvEscapeCell).join(','))];
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'cost-center-variance.csv';
+    a.click();
+    notify('Downloaded cost-center-variance.csv.');
+    return;
+  }
   if (t.closest('#btnRunDemoImport')) { runImportSequence(INITIAL, false); return; }
   if (t.closest('#btnLandingFolder') || t.closest('#btnImportFolder')) { document.getElementById('folderPicker').click(); return; }
   if (t.closest('#btnLandingFiles') || t.closest('#btnImportFiles')) { showDisplayPop = false; document.getElementById('filesPicker').click(); return; }
