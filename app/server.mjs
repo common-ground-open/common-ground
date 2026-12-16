@@ -11,6 +11,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   VALID_ADDONS,
@@ -39,7 +40,30 @@ export { jcs };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_PATH = path.join(__dirname, 'ui.html');
-const DEMO_MULTI_DIR = path.resolve(__dirname, '..', 'examples', 'multi-format-org');
+const DEMO_MULTI_DIR = path.join(__dirname, 'examples', 'multi-format-org');
+const DEFAULT_DROP_DIR = path.resolve(__dirname, '..', 'drop-files-here');
+
+function openInDefaultBrowser(targetUrl) {
+  try {
+    if (process.platform === 'darwin') {
+      spawn('open', [targetUrl], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'win32') {
+      spawn('cmd', ['/c', 'start', '', targetUrl], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('xdg-open', [targetUrl], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch { /* ignore headless launch errors */ }
+}
+
+function loadDropDirFiles(dropDir) {
+  if (!dropDir || !fs.existsSync(dropDir)) return [];
+  try {
+    const loaded = loadFolderFiles(dropDir);
+    return loaded.files.filter(f => String(f.rel || '').toLowerCase() !== 'readme.txt');
+  } catch {
+    return [];
+  }
+}
 
 async function fetchWithTimeout(url, opts = {}, ms = 1400) {
   const ac = new AbortController();
@@ -214,6 +238,7 @@ async function callLLM(store, { provider, model, messages, contextSummary }) {
 export function createCommonGroundServer(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
   const skipModelProbes = !!options.skipModelProbes;
+  const dropDir = options.dropDir !== undefined ? options.dropDir : DEFAULT_DROP_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
   const localKey = store.ensureDeviceKey();
   store.ensureWorkspace(localKey);
@@ -276,14 +301,21 @@ export function createCommonGroundServer(options = {}) {
 
       if (req.method === 'GET' && url.pathname === '/deconstruct') {
         if (!checkHost(req)) return sendJson(res, 403, { error: 'Forbidden host' });
+        const dropFiles = loadDropDirFiles(dropDir);
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        let model;
-        if (mine.length) {
-          const listed = listAllowedFiles(mine).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60);
-          const loaded = listed.map(f => readAllowedFile(mine, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
-          model = loaded.length
-            ? deconstructFolder(loaded, { rootName: mine.length === 1 ? mine[0].label : 'granted-sources' })
-            : null;
+        const grantedFiles = mine.length
+          ? listAllowedFiles(mine).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60)
+              .map(f => readAllowedFile(mine, f.sourceId, f.rel)).filter(f => typeof f.text === 'string')
+          : [];
+        const combined = [...dropFiles, ...grantedFiles].slice(0, 60);
+        let model = null;
+        let hasUserFiles = false;
+        if (combined.length) {
+          hasUserFiles = true;
+          const label = dropFiles.length && !grantedFiles.length
+            ? 'drop-files-here'
+            : (mine.length === 1 && !dropFiles.length ? mine[0].label : 'workspace-sources');
+          model = deconstructFolder(combined, { rootName: label });
         }
         if (!model && fs.existsSync(DEMO_MULTI_DIR)) {
           const demoLoaded = loadFolderFiles(DEMO_MULTI_DIR);
@@ -293,6 +325,7 @@ export function createCommonGroundServer(options = {}) {
         const html = renderDeconstructionViewHtml(model, {
           defaultView: 'map',
           skipLanding: false,
+          initialStage: hasUserFiles ? 'focus' : 'import',
           liveToken: sessionToken,
           title: 'Common Ground — Deconstruction Studio'
         });
@@ -448,10 +481,14 @@ export function createCommonGroundServer(options = {}) {
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const sourceId = url.searchParams.get('sourceId') || '';
         const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
+        const dropFiles = sourceId ? [] : loadDropDirFiles(dropDir);
         const listed = listAllowedFiles(scoped).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60);
         const loaded = listed.map(f => readAllowedFile(scoped, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
-        const rootName = scoped.length === 1 ? scoped[0].label : 'granted-sources';
-        return sendJson(res, 200, deconstructFolder(loaded, { rootName }));
+        const combined = [...dropFiles, ...loaded].slice(0, 60);
+        const rootName = dropFiles.length && !loaded.length
+          ? 'drop-files-here'
+          : (scoped.length === 1 && !dropFiles.length ? scoped[0].label : 'workspace-sources');
+        return sendJson(res, 200, deconstructFolder(combined, { rootName }));
       }
 
       if (req.method === 'POST' && url.pathname === '/api/deconstruct-chat') {
@@ -579,13 +616,24 @@ export function createCommonGroundServer(options = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 4174);
+  const autoOpen = process.argv.includes('--open') || process.env.CG_OPEN_BROWSER === '1';
   const app = createCommonGroundServer({ port });
   app.start().then(({ url }) => {
+    const studioUrl = `${url}/deconstruct`;
     console.log(`\n  Common Ground (Local Web Workspace)`);
-    console.log(`  Open in your browser: ${url}`);
-    console.log(`  Shared data dir:      ${app.store.dataDir}`);
-    console.log(`  Local private keys:   ${app.store.localDir} (never shared)\n`);
+    console.log(`  Deconstruction Studio: ${studioUrl}`);
+    console.log(`  Drop files folder:     ${DEFAULT_DROP_DIR}`);
+    console.log(`  Shared data dir:       ${app.store.dataDir}`);
+    console.log(`  Local private keys:    ${app.store.localDir} (never shared)`);
+    console.log(`  Keep this window open while using Common Ground (Ctrl+C or close to stop).\n`);
+    if (autoOpen) openInDefaultBrowser(studioUrl);
   }).catch(err => {
+    if (err && err.code === 'EADDRINUSE' && autoOpen) {
+      const studioUrl = `http://127.0.0.1:${port}/deconstruct`;
+      console.log(`Common Ground is already running — opening ${studioUrl}`);
+      openInDefaultBrowser(studioUrl);
+      process.exit(0);
+    }
     console.error('Failed to start Common Ground server:', err.message);
     process.exit(1);
   });

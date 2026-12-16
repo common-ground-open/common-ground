@@ -57,7 +57,7 @@ try {
   console.log('==============================================================\n');
 
   // Act 0: Multi-Format Subfolder Deconstruction (13 Architectures · 11 Folders)
-  const multiDir = path.join(ROOT, 'examples', 'multi-format-org');
+  const multiDir = path.join(__dirname, 'examples', 'multi-format-org');
   const multiLoaded = loadFolderFiles(multiDir);
   const deconstructed = deconstructFolder(multiLoaded.files, { rootName: multiLoaded.rootName });
   assert.equal(deconstructed.summary.filesCount, 14);
@@ -83,7 +83,7 @@ try {
   }
 
   // Act 1: Renewal Seat Leak (Hard Dollar Savings)
-  const leakDir = path.join(ROOT, 'examples', 'renewal-seat-leak');
+  const leakDir = path.join(__dirname, 'examples', 'renewal-seat-leak');
   const leakRecon = reconcileCsvPair(
     { name: 'identity-active.csv', text: fs.readFileSync(path.join(leakDir, 'identity-active.csv'), 'utf8') },
     { name: 'vendor-billing.csv', text: fs.readFileSync(path.join(leakDir, 'vendor-billing.csv'), 'utf8') },
@@ -107,7 +107,7 @@ try {
   }
 
   // Act 2: ITSM vs. Inventory Drift (Zero Rip-and-Replace)
-  const driftDir = path.join(ROOT, 'examples', 'itsm-inventory-drift');
+  const driftDir = path.join(__dirname, 'examples', 'itsm-inventory-drift');
   const driftRecon = reconcileCsvPair(
     { name: 'itsm-offboarding.csv', text: fs.readFileSync(path.join(driftDir, 'itsm-offboarding.csv'), 'utf8') },
     { name: 'inventory-assigned.csv', text: fs.readFileSync(path.join(driftDir, 'inventory-assigned.csv'), 'utf8') },
@@ -166,8 +166,8 @@ try {
 
   console.log('Next steps:');
   console.log('  1. Point OpenCode / Claude Desktop at: node app/mcp.mjs (see README.md)');
-  console.log('  2. Grant your own exports folder:      node app/mcp.mjs --grant ./examples/multi-format-org');
-  console.log('  3. Save portable Deconstruction HTML:  node app/demo.mjs --save-map common-ground-portable.html\n');
+  console.log('  2. Grant your own exports folder:      node app/mcp.mjs --grant ./app/examples/multi-format-org');
+  console.log('  3. Save portable Deconstruction HTML:  node app/demo.mjs --save-map app/common-ground-portable.html\n');
 } finally {
   fs.rmSync(tmpBase, { recursive: true, force: true });
 }

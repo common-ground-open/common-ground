@@ -11,7 +11,8 @@ import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+APP_DIR = Path(__file__).resolve().parent
+ROOT = APP_DIR.parent
 
 
 class StrictHTMLParser(HTMLParser):
@@ -52,7 +53,20 @@ def main() -> int:
     if not node:
         raise SystemExit("ERROR: `node` (18+) not found on PATH.")
 
-    app_dir = ROOT / "app"
+    app_dir = APP_DIR
+    for req_path in (
+        ROOT / "Start Common Ground.command",
+        ROOT / "Start Common Ground.bat",
+        ROOT / "drop-files-here" / "README.txt",
+        ROOT / "index.html",
+    ):
+        if not req_path.is_file():
+            raise SystemExit(f"FAILED: missing {req_path.relative_to(ROOT)}")
+    idx_text = (ROOT / "index.html").read_text(encoding="utf-8")
+    if re.findall(r"https?://", idx_text, flags=re.IGNORECASE):
+        raise SystemExit("FAILED: index.html contains external URLs")
+    if "app/common-ground-portable.html" not in idx_text:
+        raise SystemExit("FAILED: index.html must redirect to app/common-ground-portable.html")
     for name in ("core.mjs", "view.mjs", "deconstruct_view.mjs", "server.mjs", "mcp.mjs", "demo.mjs", "smoke_test.mjs", "mcp_smoke_test.mjs"):
         fp = app_dir / name
         if not fp.is_file():
@@ -96,7 +110,7 @@ def main() -> int:
         demo_run = subprocess.run([node, str(app_dir / "demo.mjs"), "--save-view", str(demo_html), "--save-map", str(map_html)], capture_output=True, text=True)
         if demo_run.returncode != 0:
             raise SystemExit(f"FAILED: app/demo.mjs failed:\n{demo_run.stdout}\n{demo_run.stderr}")
-        for label, hpath in (("demo --save-view", demo_html), ("demo --save-map", map_html), ("common-ground-portable.html", ROOT / "common-ground-portable.html")):
+        for label, hpath in (("demo --save-view", demo_html), ("demo --save-map", map_html), ("app/common-ground-portable.html", app_dir / "common-ground-portable.html")):
             if not hpath.is_file():
                 raise SystemExit(f"FAILED: missing {label} HTML file at {hpath}")
             htext = hpath.read_text(encoding="utf-8")

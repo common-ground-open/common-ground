@@ -8,19 +8,18 @@ Drop a copy of the spreadsheets, emails, exports, configs, and logs you touch ev
 
 ## Try It in 10 Seconds
 
-### 1. Zero-Install Portable Edition (No Node, No Python, No Network)
-Try it immediately in your browser — **https://common-ground-open.github.io/common-ground/** — or download and open [`common-ground-portable.html`](common-ground-portable.html) offline:
+### 1. Download / Unzip & Double-Click (Recommended Local Flow)
+After downloading and unzipping this repo:
+1. Drag a copy of your spreadsheets, emails, exports, or saved webpages into **[`drop-files-here/`](drop-files-here/)** *(git-ignored automatically so your files stay private)*.
+2. Double-click **`Start Common Ground.command`** (macOS) or **`Start Common Ground.bat`** (Windows).
+   - Starts the local zero-dep web app and opens **`http://127.0.0.1:4174/deconstruct`** automatically with your files mapped (or opens the interactive demo if `drop-files-here/` is empty).
+   - If Node.js 18+ is not installed yet, the launcher gracefully opens [`app/common-ground-portable.html`](app/common-ground-portable.html) offline in your browser instead.
+   - Click **`Proxy ▾`** in the Chat header (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`) to auto-fetch `GET /v1/models` and select directly from your available models (such as `qwen*`), while keeping keys strictly machine-local in `~/.common-ground/local/compute.json`.
+
+### 2. Zero-Install Portable Edition (No Node, No Python, No Network)
+Try it immediately in your browser — **https://common-ground-open.github.io/common-ground/** — or double-click [`index.html`](index.html) / [`app/common-ground-portable.html`](app/common-ground-portable.html) offline:
 - Click **Try 13-Format Interactive Demo** to explore a synthetic multi-subfolder drop, **or** save an offline copy (`Download Offline Copy (.html)`) and drag-and-drop your own working files (`.xlsx`, `.docx`, `.eml`, `.html`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, `.md`).
 - Runs 100% locally in your browser (`connect-src 'none'`). Nothing leaves your machine.
-
-### 2. Local Web App + Existing Proxy / Local LLM (Node 18+)
-Already have an OpenAI-compatible proxy key (e.g., LiteLLM, Open WebUI, vLLM), Ollama, or LM Studio? Launch the zero-dep local server and open **`http://127.0.0.1:4174/deconstruct`**:
-
-```sh
-node app/server.mjs
-```
-
-Click **`Proxy ▾`** in the Chat header (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`) to auto-fetch `GET /v1/models` and select directly from your available models (such as `qwen*`), while keeping keys strictly machine-local in `~/.common-ground/local/compute.json`.
 
 ### 3. 3-Second Terminal Walkthrough (Node 18+)
 ```sh
@@ -29,7 +28,7 @@ node app/demo.mjs
 Proves 13-architecture folder deconstruction (including public `.html` webpage snapshots), integer-cents cost math (0 AI math), ITSM vs. inventory drift, the human-only Ed25519 signing fence, and 1-byte tamper detection in an isolated temp directory. Regenerate the portable HTML anytime via:
 
 ```sh
-node app/demo.mjs --save-map common-ground-portable.html
+node app/demo.mjs --save-map app/common-ground-portable.html
 ```
 
 ---
@@ -100,7 +99,7 @@ Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → M
 - **Terminal setup & sign-off CLI:**
   ```sh
   node app/mcp.mjs --whoami
-  node app/mcp.mjs --grant ./examples/multi-format-org --label "Org Drop"
+  node app/mcp.mjs --grant ./app/examples/multi-format-org --label "Org Drop"
   node app/mcp.mjs --fetch-url https://example.invalid/team
   node app/mcp.mjs --enroll "Alder" --role member --pubkey ed25519:...
   node app/mcp.mjs --proposals
@@ -110,13 +109,13 @@ Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → M
 
 ---
 
-## Synthetic Demo Packs (`examples/`)
+## Synthetic Demo Packs (`app/examples/`)
 
-All sample data is 100% synthetic (`example.invalid`, RFC 5737 `TEST-NET` IPs) — see [`examples/README.md`](examples/README.md):
+All sample data is 100% synthetic (`example.invalid`, RFC 5737 `TEST-NET` IPs) — see [`app/examples/README.md`](app/examples/README.md):
 
-1. **[`examples/multi-format-org/`](examples/multi-format-org/)** *(Flagship 13-Architecture Drop)*: 11 subfolders mixing `.xlsx` (2 sheets), `.eml`, `.html` (public directory), `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, and `.md`. Plain code infers cross-format threads (including `emp_ref ↔ uid`, `ip ↔ ip`, and public services ↔ internal `services.yaml`), flags `$225.00/mo` (`$2,700.00/yr`) excess seats + 2 unreturned devices hitting VPN logs + 1 stale offboarded contact on the public webpage, and honors 1 contractor exception confirmed in email & Markdown.
-2. **[`examples/renewal-seat-leak/`](examples/renewal-seat-leak/)**: Two-file CSV reconciliation flagging 6 excess seats = `$270.00/mo` (`$3,240.00/yr`) with row citations.
-3. **[`examples/itsm-inventory-drift/`](examples/itsm-inventory-drift/)**: Read-only drift check between offboarding tickets and assigned hardware without touching either system of record.
+1. **[`app/examples/multi-format-org/`](app/examples/multi-format-org/)** *(Flagship 13-Architecture Drop)*: 11 subfolders mixing `.xlsx` (2 sheets), `.eml`, `.html` (public directory), `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, and `.md`. Plain code infers cross-format threads (including `emp_ref ↔ uid`, `ip ↔ ip`, and public services ↔ internal `services.yaml`), flags `$225.00/mo` (`$2,700.00/yr`) excess seats + 2 unreturned devices hitting VPN logs + 1 stale offboarded contact on the public webpage, and honors 1 contractor exception confirmed in email & Markdown.
+2. **[`app/examples/renewal-seat-leak/`](app/examples/renewal-seat-leak/)**: Two-file CSV reconciliation flagging 6 excess seats = `$270.00/mo` (`$3,240.00/yr`) with row citations.
+3. **[`app/examples/itsm-inventory-drift/`](app/examples/itsm-inventory-drift/)**: Read-only drift check between offboarding tickets and assigned hardware without touching either system of record.
 
 ---
 
@@ -125,21 +124,21 @@ All sample data is 100% synthetic (`example.invalid`, RFC 5737 `TEST-NET` IPs) �
 Requires Python 3.9+ and Node 18+ (zero external packages):
 
 ```sh
-python3 verify.py          # Linux / macOS
-python verify.py           # Windows
+python3 app/verify.py      # Linux / macOS
+python app/verify.py       # Windows
 ```
 
-Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs in `app/ui.html`, `--save-view`, `--save-map`, and `common-ground-portable.html`; loopback token + `Origin` guards; SSRF public-URL blocking; OpenAI-compatible proxy model discovery & machine-local key isolation; Streamable HTTP Bearer auth; `realpath` path-traversal blocking; 13-architecture deconstruction (including `.xlsx`, `.eml`, `.html`, `.sql`, `.log`, and value-overlap joins); human-only signing boundary; multi-member Ed25519 verification; and 1-byte tamper detection.
+Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs in `index.html`, `app/ui.html`, `--save-view`, `--save-map`, and `app/common-ground-portable.html`; `drop-files-here/` auto-loading; loopback token + `Origin` guards; SSRF public-URL blocking; OpenAI-compatible proxy model discovery & machine-local key isolation; Streamable HTTP Bearer auth; `realpath` path-traversal blocking; 13-architecture deconstruction (including `.xlsx`, `.eml`, `.html`, `.sql`, `.log`, and value-overlap joins); human-only signing boundary; multi-member Ed25519 verification; and 1-byte tamper detection.
 
 ---
 
 ## Architecture, Security & Wire Spec
 
-- **Architecture & Solo → SMB → VM Storage Split:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
-- **Security Policy & Threat Model:** [`SECURITY.md`](SECURITY.md)
-- **Contributing & Scope Policy:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- **Wire Protocol Specs (`RFC-0001` & `RFC-0002`):** [`spec/README.md`](spec/README.md) *(byte-for-byte compatible with the public-domain `grove-packet.v1` conformance suite)*
+- **Architecture & Solo → SMB → VM Storage Split:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Security Policy & Threat Model:** [`docs/SECURITY.md`](docs/SECURITY.md)
+- **Contributing & Scope Policy:** [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md)
+- **Wire Protocol Specs (`RFC-0001` & `RFC-0002`):** [`docs/spec/README.md`](docs/spec/README.md) *(byte-for-byte compatible with the public-domain `grove-packet.v1` conformance suite)*
 
 ## Licensing
 
-Code is licensed under [`Apache-2.0`](LICENSE). Protocol specifications in [`spec/`](spec/) are dedicated to the public domain (`CC0-1.0`) alongside the patent non-assertion promise in [`PATENTS.md`](PATENTS.md). All sample fixtures are 100% synthetic (`example.invalid`, `TEST-NET` IPs).
+Code is licensed under [`Apache-2.0`](LICENSE). Protocol specifications in [`docs/spec/`](docs/spec/) are dedicated to the public domain (`CC0-1.0`) alongside the patent non-assertion promise in [`docs/PATENTS.md`](docs/PATENTS.md). All sample fixtures are 100% synthetic (`example.invalid`, `TEST-NET` IPs).

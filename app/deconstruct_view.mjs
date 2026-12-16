@@ -33,6 +33,8 @@ export function renderDeconstructionViewHtml(model, options = {}) {
   const validViews = new Set(['map', 'findings', 'files', 'entities']);
   const defaultView = validViews.has(options.defaultView) ? options.defaultView : 'map';
   const skipLanding = Boolean(options.skipLanding);
+  const validStages = new Set(['import', 'focus', 'ready']);
+  const initialStage = validStages.has(options.initialStage) ? options.initialStage : (skipLanding ? 'ready' : 'import');
   const liveToken = options.liveToken ? String(options.liveToken) : null;
   const title = String(options.title || `Common Ground — Deconstruction Interface (${model.rootName || 'workspace'})`).slice(0, 120);
   const cspConnect = liveToken ? "'self'" : "'none'";
@@ -41,6 +43,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     title,
     defaultView,
     skipLanding,
+    initialStage,
     liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
@@ -440,7 +443,7 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 function clientApp() {
 const INITIAL = JSON.parse(document.getElementById('cg-deconstruct-data').textContent);
 let D = INITIAL;
-let stage = INITIAL.skipLanding ? 'ready' : 'import';
+let stage = INITIAL.initialStage || (INITIAL.skipLanding ? 'ready' : 'import');
 let activeFocus = 'spend';
 let focusViewMode = 'cards';
 let showFlowMap = false;

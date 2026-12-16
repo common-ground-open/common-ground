@@ -8,7 +8,7 @@ All records in `examples/` are 100% synthetic (`example.invalid`, tree-named acc
   - Parses all 13 architectures (including binary multi-tab `.xlsx`, `.eml` email threads, `.html` public webpages with HTML tables & JSON-LD, relational `.sql`, and semi-structured `.log`) and infers 95+ cross-format schema threads — including **value-overlap fingerprinting** that links legacy column names (`emp_ref ↔ uid`, `ip ↔ ip`, and public services ↔ internal `services.yaml`) automatically.
   - Catches `8` open cross-format findings (`$225.00/mo` = `$2,700.00/yr` excess seat spend + `2` unreturned devices marked `Deployed` in XML with denied VPN login attempts in `.log` + `1` stale offboarded contact still listed on `public/org-directory.html` after closed JSONL offboarding tickets).
   - Recognizes `1` documented contractor exception (`hazel@example.invalid`) confirmed in both `comms/q4-renewal-approval.eml` and `ops/notes/renewal-exceptions.md` so it is excused rather than flagged as a false alarm.
-- **Portable zero-install & Live Proxy Studio:** Open `../common-ground-portable.html` directly (0 network, Role-Lens curiosity chat) OR run `node app/server.mjs` and open `http://127.0.0.1:4174/deconstruct` to import an OpenAI-compatible proxy URL + key (auto-populating available models like `qwen`), Ollama, or BYOK keys right beside the Treemap + Action Pack.
+- **Portable zero-install & Live Proxy Studio:** Open `../common-ground-portable.html` directly (0 network, Role-Lens curiosity chat) OR double-click `Start Common Ground.command` / `Start Common Ground.bat` (or run `node app/server.mjs`) and open `http://127.0.0.1:4174/deconstruct` to import an OpenAI-compatible proxy URL + key (auto-populating available models like `qwen`), Ollama, or BYOK keys right beside the Treemap + Action Pack.
 
 ## Demo 1: `renewal-seat-leak/` (Hard Dollar Savings)
 - **Files:** `identity-active.csv` (active directory export) vs. `vendor-billing.csv` (upcoming SaaS renewal invoice at `$45.00/mo` per seat).
@@ -28,8 +28,8 @@ All records in `examples/` are 100% synthetic (`example.invalid`, tree-named acc
 - Existing ITSM and inventory systems stay 100% in charge of writes — Common Ground acts strictly as a read-only reconciliation lens and human-signed decision log.
 
 ## Try Either Demo in 10 Seconds
-After pointing OpenCode, Claude Desktop, or Open WebUI at `app/mcp.mjs` (see root [`README.md`](../README.md)):
-1. Grant `examples/renewal-seat-leak/` (or paste both CSVs inline) and ask your AI host:
+After pointing OpenCode, Claude Desktop, or Open WebUI at `app/mcp.mjs` (see root [`README.md`](../../README.md)):
+1. Grant `app/examples/renewal-seat-leak/` (or paste both CSVs inline) and ask your AI host:
    > *"Run `cg_reconcile_csv` on `identity-active.csv` and `vendor-billing.csv`, show the exact flagged cost and row citations, and stage an `a / b / c` decision with `cg_propose_decision`."*
 2. Notice the AI **cannot sign** — run the printed human approval command:
    ```sh

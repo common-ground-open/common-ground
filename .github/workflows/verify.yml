@@ -30,4 +30,4 @@ jobs:
         with:
           node-version: "22"
       - name: Run integrity, security, web, and MCP checks
-        run: python verify.py
+        run: python app/verify.py

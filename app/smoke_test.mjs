@@ -24,7 +24,7 @@ fs.writeFileSync(path.join(srcDir, 'inventory.csv'), 'Tool,Active Seats\nSuiteA,
 fs.writeFileSync(path.join(srcDir, 'procurement.csv'), 'Tool,Billed Seats\nSuiteA,45\n', 'utf8');
 fs.writeFileSync(outsideFile, 'must-never-be-read', 'utf8');
 
-const app = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, skipModelProbes: true });
+const app = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, dropDir: path.join(tmpBase, 'drop-empty'), skipModelProbes: true });
 const { url, token } = await app.start();
 
 try {
@@ -253,7 +253,25 @@ try {
     err => err.status === 403
   );
 
-  console.log('OK: app/smoke_test.mjs passed (12/12 security, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 13. drop-files-here/ auto-load (ignores README.txt, auto-opens Focus Picker on user files)
+  const testDropDir = path.join(tmpBase, 'drop-files-here');
+  fs.mkdirSync(testDropDir, { recursive: true });
+  fs.writeFileSync(path.join(testDropDir, 'README.txt'), 'Drop files here', 'utf8');
+  fs.writeFileSync(path.join(testDropDir, 'seats.csv'), 'Account,Monthly USD\nalder@example.invalid,45.00\n', 'utf8');
+  const dropApp = createCommonGroundServer({ port: 0, dataDir: path.join(tmpBase, 'drop-data'), localDir: path.join(tmpBase, 'drop-local'), dropDir: testDropDir, skipModelProbes: true });
+  const dropInfo = await dropApp.start();
+  try {
+    const dJson = await (await fetch(`${dropInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': dropInfo.token } })).json();
+    assert.equal(dJson.rootName, 'drop-files-here');
+    assert.equal(dJson.files.length, 1, 'must ignore README.txt and load dropped user files');
+    assert.equal(dJson.files[0].name, 'seats.csv');
+    const dPage = await (await fetch(`${dropInfo.url}/deconstruct`)).text();
+    assert.ok(dPage.includes('"initialStage":"focus"'), 'must auto-open Focus Picker when drop-files-here/ contains user files');
+  } finally {
+    await dropApp.stop();
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (13/13 security, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

@@ -141,7 +141,7 @@ try {
   assert.ok(recon.result.content[0].text.includes('[row 2 · inventory.csv]'));
 
   // 4. Built-in synthetic demo packs (renewal-seat-leak integer-cents cost math + itsm-inventory-drift)
-  const exDir = path.resolve(__dirname, '..', 'examples');
+  const exDir = path.join(__dirname, 'examples');
   const leakRecon = await client.request('tools/call', {
     name: 'cg_reconcile_csv',
     arguments: {
@@ -319,7 +319,7 @@ try {
   assert.ok(listPropsRes.stdout.includes(prop2.result.structuredContent.proposal.id));
 
   // 11. Multi-format subfolder deconstruction (cg_deconstruct_folder & cg_render_deconstruction_view)
-  const multiDir = path.join(__dirname, '..', 'examples', 'multi-format-org');
+  const multiDir = path.join(__dirname, 'examples', 'multi-format-org');
   const grantMulti = spawnSync(process.execPath, [MCP_PATH, '--grant', multiDir, '--label', 'Multi Format Demo'], { env, encoding: 'utf8' });
   assert.equal(grantMulti.status, 0, grantMulti.stderr);
   const deRes = await client.request('tools/call', {
