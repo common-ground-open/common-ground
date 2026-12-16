@@ -53,7 +53,7 @@ def main() -> int:
         raise SystemExit("ERROR: `node` (18+) not found on PATH.")
 
     app_dir = ROOT / "app"
-    for name in ("core.mjs", "server.mjs", "mcp.mjs", "smoke_test.mjs", "mcp_smoke_test.mjs"):
+    for name in ("core.mjs", "view.mjs", "server.mjs", "mcp.mjs", "demo.mjs", "smoke_test.mjs", "mcp_smoke_test.mjs"):
         fp = app_dir / name
         if not fp.is_file():
             raise SystemExit(f"FAILED: missing app/{name}")
@@ -90,7 +90,29 @@ def main() -> int:
     if subprocess.run([node, str(app_dir / "mcp_smoke_test.mjs")]).returncode != 0:
         raise SystemExit("FAILED: app/mcp_smoke_test.mjs failed")
 
-    print("OK: app/core.mjs + app/server.mjs + app/mcp.mjs + app/ui.html verified (0 external deps, 0 external UI URLs)")
+    with tempfile.TemporaryDirectory() as tmp_demo:
+        demo_html = Path(tmp_demo) / "demo-report.html"
+        demo_run = subprocess.run([node, str(app_dir / "demo.mjs"), "--save-view", str(demo_html)], capture_output=True, text=True)
+        if demo_run.returncode != 0:
+            raise SystemExit(f"FAILED: app/demo.mjs failed:\n{demo_run.stdout}\n{demo_run.stderr}")
+        if not demo_html.is_file():
+            raise SystemExit("FAILED: app/demo.mjs did not write --save-view HTML report")
+        demo_text = demo_html.read_text(encoding="utf-8")
+        if re.findall(r"https?://", demo_text, flags=re.IGNORECASE):
+            raise SystemExit("FAILED: generated demo HTML contains external URLs")
+        dp = StrictHTMLParser()
+        dp.feed(demo_text)
+        dp.close()
+        for idx, (attrs, body) in enumerate(dp.scripts, start=1):
+            if attrs.get("type") == "application/json":
+                continue
+            js_f = Path(tmp_demo) / f"demo_{idx}.js"
+            js_f.write_text(body, encoding="utf-8")
+            if subprocess.run([node, "--check", str(js_f)]).returncode != 0:
+                raise SystemExit(f"FAILED: generated demo HTML script #{idx} failed node --check")
+
+    print("OK: app/demo.mjs + generated interactive HTML view verified (0 external URLs, JS syntax valid)")
+    print("OK: app/core.mjs + app/view.mjs + app/server.mjs + app/mcp.mjs + app/ui.html verified (0 external deps, 0 external UI URLs)")
     print("ALL COMMON GROUND CHECKS OK")
     return 0
 
