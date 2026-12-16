@@ -305,9 +305,17 @@ export function reconcileCsvPair(leftFile, rightFile, options = {}) {
   let dupCostCents = 0;
   let flaggedCostItems = 0;
 
+  const cleanRow = r => {
+    const out = {};
+    for (const [k, v] of Object.entries(r || {})) {
+      if (k !== '__row') out[k] = v;
+    }
+    return out;
+  };
+
   for (const [key, lRow] of leftMap.entries()) {
     if (!rightMap.has(key)) {
-      const entry = { key, row: lRow.__row, citation: `[row ${lRow.__row} · ${leftFile.name}]` };
+      const entry = { key, row: lRow.__row, citation: `[row ${lRow.__row} · ${leftFile.name}]`, leftRecord: cleanRow(lRow) };
       if (costSpec && costSpec.side === 'left') {
         const c = parseMoneyCents(lRow[costSpec.header]);
         if (c !== null) { onlyInCostCents += c; flaggedCostItems++; entry.costCents = c; }
@@ -328,6 +336,8 @@ export function reconcileCsvPair(leftFile, rightFile, options = {}) {
         leftRow: lRow.__row,
         rightRow: rRow.__row,
         citations: [`[row ${lRow.__row} · ${leftFile.name}]`, `[row ${rRow.__row} · ${rightFile.name}]`],
+        leftRecord: cleanRow(lRow),
+        rightRecord: cleanRow(rRow),
         diffs
       };
       if (costSpec) {
@@ -343,7 +353,7 @@ export function reconcileCsvPair(leftFile, rightFile, options = {}) {
 
   for (const [key, rRow] of rightMap.entries()) {
     if (!leftMap.has(key)) {
-      const entry = { key, row: rRow.__row, citation: `[row ${rRow.__row} · ${rightFile.name}]` };
+      const entry = { key, row: rRow.__row, citation: `[row ${rRow.__row} · ${rightFile.name}]`, rightRecord: cleanRow(rRow) };
       if (costSpec && costSpec.side === 'right') {
         const c = parseMoneyCents(rRow[costSpec.header]);
         if (c !== null) { onlyInCostCents += c; flaggedCostItems++; entry.costCents = c; }
@@ -356,11 +366,15 @@ export function reconcileCsvPair(leftFile, rightFile, options = {}) {
     const dupSource = costSpec.side === 'right' ? result.duplicateKeys.right : result.duplicateKeys.left;
     for (const d of dupSource) {
       const c = parseMoneyCents(d.duplicateRow[costSpec.header]);
-      if (c !== null) { dupCostCents += c; flaggedCostItems++; }
+      if (c !== null) { dupCostCents += c; flaggedCostItems++; d.costCents = c; }
     }
   }
-  result.duplicateKeys.left = result.duplicateKeys.left.map(({ key, rows }) => ({ key, rows }));
-  result.duplicateKeys.right = result.duplicateKeys.right.map(({ key, rows }) => ({ key, rows }));
+  result.duplicateKeys.left = result.duplicateKeys.left.map(({ key, rows, duplicateRow, costCents }) => ({
+    key, rows, leftRecord: cleanRow(duplicateRow), ...(typeof costCents === 'number' ? { costCents } : {})
+  }));
+  result.duplicateKeys.right = result.duplicateKeys.right.map(({ key, rows, duplicateRow, costCents }) => ({
+    key, rows, rightRecord: cleanRow(duplicateRow), ...(typeof costCents === 'number' ? { costCents } : {})
+  }));
 
   if (costSpec && flaggedCostItems > 0) {
     const totalPeriodCents = onlyInCostCents + mismatchCostCents + dupCostCents;

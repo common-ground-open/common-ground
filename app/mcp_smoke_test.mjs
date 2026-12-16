@@ -284,6 +284,8 @@ try {
   assert.ok(vh.includes("connect-src 'none'"), 'strict CSP must block network');
   assert.ok(vh.includes('scrollbar-gutter:stable'), 'scrollbar-gutter:stable required');
   assert.ok(vh.includes('table-layout:fixed'), 'table-layout:fixed required');
+  assert.ok(vh.includes('Side-by-Side Source Evidence'), 'drill-down drawer must render side-by-side evidence');
+  assert.ok(vh.includes('data-open='), 'items must be clickable to open resolution drawer');
   assert.ok(!/https?:\/\//i.test(vh), 'generated view must contain zero external URLs');
 
   // 10. Terminal Setup CLI (--whoami, --grant, --enroll, --proposals)
