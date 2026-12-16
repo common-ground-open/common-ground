@@ -44,6 +44,8 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     defaultView,
     skipLanding,
     initialStage,
+    isDemo: options.isDemo !== undefined ? Boolean(options.isDemo) : true,
+    skippedFiles: Array.isArray(options.skippedFiles) ? options.skippedFiles : [],
     liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
@@ -466,11 +468,11 @@ let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], s
 let messages = [];
 
 const ROLE_LENSES = [
-  { id: 'spend', label: 'Spend & Renewals', practice: 'FinOps / ITAM', defaultMode: 'cards', desc: 'Cost center budget vs. actuals rollup, ghost or duplicate seats, and approved exceptions.' },
-  { id: 'access', label: 'Access & Offboarding', practice: 'Service Desk / IAM', defaultMode: 'cards', desc: 'Closed offboarding tickets that still left active billing seats, deployed endpoints, or public webpage contacts behind.' },
-  { id: 'assets', label: 'Assets & CMDB Drift', practice: 'Endpoint / Config', defaultMode: 'cards', desc: 'Deployed hardware belonging to offboarded users, cross-checked against VPN security logs.' },
-  { id: 'architecture', label: 'Architecture & Links', practice: 'Infra / Treemap', defaultMode: 'treemap', desc: 'Proportional folder & format treemap plus value-overlap links across legacy columns.' },
-  { id: 'executive', label: 'Executive Brief', practice: 'Governance / Summary', defaultMode: 'cards', desc: 'One-page rollup of recoverable spend, open risks, honored exceptions, and next actions.' }
+  { id: 'spend', label: 'Spend & Renewals', practice: 'FinOps / ITAM', defaultMode: 'cards', desc: 'Cost center budget vs. actuals rollup, numeric totals, duplicate checks, and seat variances.' },
+  { id: 'access', label: 'Access & Offboarding', practice: 'Service Desk / IAM', defaultMode: 'cards', desc: 'Closed offboarding tickets leaving active seats/endpoints, stale public webpage contacts, or unowned public services.' },
+  { id: 'assets', label: 'Assets & CMDB Drift', practice: 'Endpoint / Config', defaultMode: 'cards', desc: 'Deployed hardware belonging to offboarded users, cross-checked against directory and security logs.' },
+  { id: 'architecture', label: 'Data Map & Links', practice: 'Schema / Treemap', defaultMode: 'treemap', desc: 'Proportional folder & format treemap, numeric column totals, and inferred cross-file links.' },
+  { id: 'executive', label: 'Executive Brief', practice: 'Governance / Summary', defaultMode: 'cards', desc: 'One-page rollup of numeric totals, recoverable spend, open risks, and next actions.' }
 ];
 
 function focusMeta(id) {
@@ -488,11 +490,23 @@ activeFocus = detectRoleLens(D);
 roleLens = activeFocus;
 
 function startersForLens(lens) {
-  if (lens === 'spend') return ['What is costing us money?', 'Draft vendor credit email'];
-  if (lens === 'access') return ['Which offboardings left access behind?', 'Trace cedar@example.invalid'];
+  const firstPerson = (D.entities || []).find(e => e.dimension === 'person');
+  const firstFile = (D.files || [])[0];
+  if (lens === 'spend') {
+    return D.summary.costImpact
+      ? ['What is costing us money?', 'Draft vendor credit email']
+      : ['Summarize numeric totals across files', 'What formats are linked?'];
+  }
+  if (lens === 'access') {
+    const pubHits = (D.findings || []).some(f => f.kind === 'stale_public_contact' || f.kind === 'unowned_public_service');
+    return [
+      pubHits ? 'What is stale or unowned on our public site?' : 'Which offboardings left access behind?',
+      firstPerson ? ('Trace ' + firstPerson.key) : 'What questions does this folder raise?'
+    ];
+  }
   if (lens === 'assets') return ['Unreturned hardware', 'Open ITSM tickets'];
-  if (lens === 'architecture') return ['Show value-match links', 'What formats are linked?'];
-  return ['What questions does this folder raise?', 'Build Action Pack'];
+  if (lens === 'architecture') return ['Show value-match links', firstFile ? ('Summarize ' + firstFile.name) : 'What formats are linked?'];
+  return ['What questions does this folder raise?', D.findings.length ? 'Build Action Pack' : 'What formats are linked?'];
 }
 
 async function fetchLiveModels() {
@@ -547,7 +561,7 @@ const cur = () => hist[hIdx];
 const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[c]));
-const fmtUsd = c => '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtUsd = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function notify(msg) {
   const el = document.getElementById('toast');
@@ -561,23 +575,33 @@ function seedChatWelcome(focusId) {
   const fid = focusId || activeFocus || detectRoleLens(D);
   const fm = focusMeta(fid);
   const s = D.summary;
-  let line = 'Viewing ' + fm.label + ' across ' + s.filesCount + ' items (' + s.formats.length + ' formats). Ask anything or click any card to inspect the raw records.';
+  const ccRows = buildCostCenterRollup();
+  let line = 'Viewing ' + fm.label + ' across ' + s.filesCount + ' item(s) (' + s.formats.length + ' format' + (s.formats.length === 1 ? '' : 's') + '). Ask anything or click any card or table row to inspect the raw records.';
   let links = [];
   if (fid === 'spend' && s.costImpact) {
-    line = 'Found ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) in recoverable seats across 3 cost centers, plus ' + s.exceptionsCount + ' documented exception. Where would you like to drill in?';
+    line = 'Found ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) in recoverable seats' + (ccRows.length ? (' across ' + ccRows.length + ' cost center(s)') : '') + (s.exceptionsCount ? (', plus ' + s.exceptionsCount + ' documented exception(s)') : '') + '. Where would you like to drill in?';
     links = [{ kind: 'export', id: 'email', label: 'Vendor Email →' }, { kind: 'export', id: 'csv', label: 'Clean CSV Patch →' }];
+  } else if (fid === 'spend' && ccRows.length) {
+    line = 'Rolled up ' + ccRows.length + ' cost center / department group(s) across ' + s.filesCount + ' file(s) in plain code. Click any row to inspect records or download the CSV.';
+    links = [];
   } else if (fid === 'access') {
-    line = 'Found offboarding handoffs where closed tickets left active billing, deployed devices, or stale public website contacts behind. Click any card or ask about a specific user.';
-    links = D.findings.filter(f => f.kind === 'offboarded_billed' || f.kind === 'stale_public_contact').slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }));
+    const accHits = findingsForFocus('access');
+    line = accHits.length
+      ? ('Found ' + accHits.length + ' access, offboarding, or public-listing item(s) across ' + s.formats.join(', ') + '. Click any card or ask about a specific person or service.')
+      : ('No offboarding or public-listing contradictions were flagged across these ' + s.filesCount + ' file(s).');
+    links = accHits.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }));
   } else if (fid === 'assets') {
-    line = 'Cross-checked XML endpoints against offboarding tickets and VPN logs. Two deployed devices still show denied post-offboarding auth attempts.';
-    links = [{ kind: 'export', id: 'tickets', label: 'ITSM Retrieval Tickets →' }];
+    const hw = D.findings.filter(f => f.kind === 'hardware_drift');
+    line = hw.length
+      ? ('Cross-checked inventory records against directory & offboarding data: found ' + hw.length + ' unreturned device(s) still marked active.')
+      : ('No unreturned hardware drift was detected across these ' + s.filesCount + ' file(s).');
+    links = hw.length ? [{ kind: 'export', id: 'tickets', label: 'ITSM Retrieval Tickets →' }] : [];
   } else if (fid === 'architecture') {
-    line = 'Mapped ' + s.formats.length + ' formats and ' + s.linksCount + ' cross-file links (including value-overlap joins across legacy column names). Click any block on the treemap to inspect its schema.';
+    line = 'Mapped ' + s.formats.length + ' format(s) (' + s.formats.join(', ') + ') and ' + s.linksCount + ' cross-file link(s). Click any block on the treemap to inspect its schema and rows.';
     const ve = (D.edges || []).find(e => e.dimension === 'value_overlap');
     if (ve) links = [{ kind: 'edge', id: ve.id, label: ve.fromField + ' ↔ ' + ve.toField }];
   } else if (fid === 'executive') {
-    line = 'Rolled up ' + s.filesCount + ' disjointed files into one summary: ' + (s.costImpact ? (s.costImpact.monthlyFormatted + '/mo recoverable, ') : '') + s.findingsCount + ' open items, and ' + s.exceptionsCount + ' honored exception.';
+    line = 'Rolled up ' + s.filesCount + ' file(s) into one summary: ' + (s.costImpact ? (s.costImpact.monthlyFormatted + '/mo recoverable, ') : '') + s.findingsCount + ' open item(s)' + (s.exceptionsCount ? (', and ' + s.exceptionsCount + ' documented exception(s)') : '') + '.';
     links = [{ kind: 'export', id: 'brief', label: 'Copy Exec Brief →' }];
   }
   messages = [{ role: 'ai', text: line, links }];
@@ -689,17 +713,51 @@ function runImportSequence(model, customFlag) {
 }
 
 /* ==================== Offline Browser Multi-Format Deconstructor ==================== */
+function dedupHeadersClient(rawHeaders) {
+  const seen = new Map();
+  return rawHeaders.map((raw, i) => {
+    const base = String(raw || '').trim() || ('Col_' + (i + 1));
+    const cnt = (seen.get(base) || 0) + 1;
+    seen.set(base, cnt);
+    return cnt === 1 ? base : (base + ' (' + cnt + ')');
+  });
+}
+
+function pickHeaderRowClient(rows) {
+  const lim = Math.min(rows.length, 10);
+  let maxNonEmpty = 0;
+  for (let i = 0; i < lim; i++) {
+    const cnt = rows[i].cells.filter(c => c !== undefined && c !== '').length;
+    if (cnt > maxNonEmpty) maxNonEmpty = cnt;
+  }
+  if (maxNonEmpty <= 1) return 0;
+  const minW = Math.max(2, Math.ceil(maxNonEmpty * 0.6));
+  for (let i = 0; i < lim; i++) {
+    const vals = rows[i].cells.filter(c => c !== undefined && c !== '');
+    if (vals.length < minW) continue;
+    const textLabels = vals.filter(v => parseMoneyClient(v) === null && !/^\d{4}-\d{2}-\d{2}$/.test(v)).length;
+    if (textLabels >= Math.ceil(vals.length * 0.6)) return i;
+  }
+  for (let i = 0; i < lim; i++) {
+    if (rows[i].cells.filter(c => c !== undefined && c !== '').length >= minW) return i;
+  }
+  return 0;
+}
+
 function parseCsvClient(text) {
   const rows = []; let row = [], curCell = '', inQ = false;
   const src = String(text || '').replace(/^\uFEFF/, '');
-  const firstLn = src.split(/\r?\n/)[0] || '';
-  let q0 = false, cComma = 0, cSemi = 0, cPipe = 0;
-  for (let i = 0; i < firstLn.length; i++) {
-    const ch = firstLn[i];
-    if (ch === '"') q0 = !q0;
-    else if (!q0) { if (ch === ',') cComma++; else if (ch === ';') cSemi++; else if (ch === '|') cPipe++; }
+  const sniffLines = src.split(/\r?\n/).filter(l => l.trim()).slice(0, 5);
+  let cComma = 0, cSemi = 0, cPipe = 0;
+  for (const ln of sniffLines) {
+    let q0 = false;
+    for (let i = 0; i < ln.length; i++) {
+      const ch = ln[i];
+      if (ch === '"') q0 = !q0;
+      else if (!q0) { if (ch === ',') cComma++; else if (ch === ';') cSemi++; else if (ch === '|') cPipe++; }
+    }
   }
-  const delim = cComma > 0 ? ',' : cSemi > 0 ? ';' : cPipe > 0 ? '|' : ',';
+  const delim = (cComma >= cSemi && cComma >= cPipe && cComma > 0) ? ',' : (cSemi >= cPipe && cSemi > 0) ? ';' : cPipe > 0 ? '|' : ',';
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     if (inQ) {
@@ -718,15 +776,22 @@ function parseCsvClient(text) {
   row.push(curCell.trim());
   if (row.some(c => c !== '')) rows.push(row);
   if (!rows.length) return { headers: [], records: [], structurePath: 'rows[]' };
-  const headers = rows[0];
-  const records = rows.slice(1).map((r, i) => {
+  const hdrIdx = pickHeaderRowClient(rows.map((cells, idx) => ({ rNum: idx + 1, cells })));
+  let width = rows[hdrIdx].length;
+  for (let ri = hdrIdx + 1; ri < rows.length; ri++) if (rows[ri].length > width) width = rows[ri].length;
+  const rawHeaders = [];
+  for (let ci = 0; ci < width; ci++) rawHeaders.push(rows[hdrIdx][ci] || ('Col_' + (ci + 1)));
+  const headers = dedupHeadersClient(rawHeaders);
+  const records = rows.slice(hdrIdx + 1).map((r, i) => {
     const obj = {}; headers.forEach((hd, ci) => { obj[hd] = r[ci] ?? ''; });
-    return { line: i + 2, fields: obj };
+    return { line: hdrIdx + i + 2, fields: obj };
   });
   return { headers, records, structurePath: 'rows[]' };
 }
 
 async function extractZipBrowser(arrayBuffer) {
+  const MAX_ENTRIES = 256, MAX_ENTRY_BYTES = 10 * 1024 * 1024, MAX_TOTAL_BYTES = 25 * 1024 * 1024;
+  const isNeeded = nm => nm === 'word/document.xml' || nm === 'xl/workbook.xml' || nm === 'xl/sharedStrings.xml' || nm === 'xl/styles.xml' || nm === 'xl/_rels/workbook.xml.rels' || /^xl\/worksheets\/[^/]+\.xml$/i.test(nm);
   const bytes = new Uint8Array(arrayBuffer);
   const dv = new DataView(arrayBuffer);
   const entries = new Map();
@@ -736,33 +801,51 @@ async function extractZipBrowser(arrayBuffer) {
   }
   if (eocd < 0) return entries;
   const cdOff = dv.getUint32(eocd + 16, true);
-  const cdCnt = dv.getUint16(eocd + 10, true);
+  const cdCnt = Math.min(dv.getUint16(eocd + 10, true), MAX_ENTRIES);
   const dec = new TextDecoder('utf-8');
-  let pos = cdOff;
+  let pos = cdOff, totalOut = 0;
   for (let n = 0; n < cdCnt && pos + 46 <= bytes.length; n++) {
     if (dv.getUint32(pos, true) !== 0x02014b50) break;
     const method = dv.getUint16(pos + 10, true);
     const compSize = dv.getUint32(pos + 20, true);
+    const uncompSize = dv.getUint32(pos + 24, true);
     const nameLen = dv.getUint16(pos + 28, true);
     const extraLen = dv.getUint16(pos + 30, true);
     const cmtLen = dv.getUint16(pos + 32, true);
     const locOff = dv.getUint32(pos + 42, true);
     const name = dec.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
     pos += 46 + nameLen + extraLen + cmtLen;
-    if (name.endsWith('/') || locOff + 30 > bytes.length) continue;
+    if (name.endsWith('/') || !isNeeded(name) || uncompSize > MAX_ENTRY_BYTES || locOff + 30 > bytes.length) continue;
     const lName = dv.getUint16(locOff + 26, true);
     const lExtra = dv.getUint16(locOff + 28, true);
     const start = locOff + 30 + lName + lExtra;
     if (start + compSize > bytes.length) continue;
     const slice = bytes.subarray(start, start + compSize);
     try {
-      if (method === 0) entries.set(name, dec.decode(slice));
-      else if (method === 8 && typeof DecompressionStream === 'function') {
-        const ds = new DecompressionStream('deflate-raw');
-        const w = ds.writable.getWriter();
-        w.write(slice); w.close();
-        const outBuf = await new Response(ds.readable).arrayBuffer();
-        entries.set(name, dec.decode(outBuf));
+      if (method === 0) {
+        if (slice.byteLength <= MAX_ENTRY_BYTES && totalOut + slice.byteLength <= MAX_TOTAL_BYTES) {
+          totalOut += slice.byteLength;
+          entries.set(name, dec.decode(slice));
+        }
+      } else if (method === 8 && typeof DecompressionStream === 'function') {
+        const stream = new Blob([slice]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        const reader = stream.getReader();
+        const chunks = []; let entryLen = 0; let aborted = false;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          entryLen += value.byteLength;
+          if (entryLen > MAX_ENTRY_BYTES || totalOut + entryLen > MAX_TOTAL_BYTES) {
+            aborted = true; try { await reader.cancel(); } catch {} break;
+          }
+          chunks.push(value);
+        }
+        if (!aborted) {
+          const merged = new Uint8Array(entryLen); let off = 0;
+          for (const c of chunks) { merged.set(c, off); off += c.byteLength; }
+          totalOut += entryLen;
+          entries.set(name, dec.decode(merged));
+        }
       }
     } catch {}
   }
@@ -770,19 +853,52 @@ async function extractZipBrowser(arrayBuffer) {
 }
 
 function parseXlsxBrowserEntries(entries) {
-  const unesc = s => String(s || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  const MAX_COLS = 1024;
+  const unesc = s => String(s || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hx) => { const n = parseInt(hx, 16); return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
+    .replace(/&#(\d+);/g, (_, d) => { const n = parseInt(d, 10); return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
   const colIdx = ref => {
     const ls = String(ref || '').replace(/[^A-Z]/gi, '').toUpperCase();
+    if (!ls || ls.length > 3) return -1;
     let n = 0; for (let i = 0; i < ls.length; i++) n = n * 26 + (ls.charCodeAt(i) - 64);
-    return Math.max(0, n - 1);
+    const z = n - 1;
+    return (z >= 0 && z < MAX_COLS) ? z : -1;
+  };
+  const dateStyleIds = new Set();
+  const stylesXml = entries.get('xl/styles.xml') || '';
+  if (stylesXml) {
+    const customFids = new Set();
+    let nm; const nfre = /<numFmt\b([^>]*)\/?>/g;
+    while ((nm = nfre.exec(stylesXml)) !== null) {
+      const id = Number((nm[1].match(/\bnumFmtId="(\d+)"/) || [])[1]);
+      const code = ((nm[1].match(/\bformatCode="([^"]*)"/) || [])[1] || '').toLowerCase().replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '');
+      if (Number.isInteger(id) && (/[yd]/.test(code) || /m[\/\-]/.test(code))) customFids.add(id);
+    }
+    const xfsM = stylesXml.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/);
+    if (xfsM) {
+      let xm, xi = 0; const xfre = /<xf\b([^>]*)(?:\/>|>[\s\S]*?<\/xf>)/g;
+      while ((xm = xfre.exec(xfsM[1])) !== null) {
+        const fid = Number((xm[1].match(/\bnumFmtId="(\d+)"/) || [])[1]);
+        if ((fid >= 14 && fid <= 22) || customFids.has(fid)) dateStyleIds.add(xi);
+        xi++;
+      }
+    }
+  }
+  const toIsoDate = ser => {
+    const n = Number(ser);
+    if (!Number.isFinite(n) || n < 1 || n > 100000) return String(ser);
+    const d = new Date(Math.round((n - 25569) * 86400 * 1000));
+    return Number.isNaN(d.getTime()) ? String(ser) : d.toISOString().slice(0, 10);
   };
   const ss = [];
   const ssXml = entries.get('xl/sharedStrings.xml') || '';
   if (ssXml) {
-    let m; const re = /<si[\s\S]*?<\/si>/g;
+    let m; const re = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
     while ((m = re.exec(ssXml)) !== null) {
+      const clSi = m[1].replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, '');
       const ps = []; let tm; const tre = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
-      while ((tm = tre.exec(m[0])) !== null) ps.push(unesc(tm[1]));
+      while ((tm = tre.exec(clSi)) !== null) ps.push(unesc(tm[1]));
       ss.push(ps.join(''));
     }
   }
@@ -804,17 +920,26 @@ function parseXlsxBrowserEntries(entries) {
     if (entries.has(tgt)) specs.push({ name: nm, target: tgt });
     fi++;
   }
+  if (!specs.length) {
+    for (const k of [...entries.keys()].filter(x => /^xl\/worksheets\/sheet\d+\.xml$/i.test(x)).sort()) {
+      specs.push({ name: k.slice(k.lastIndexOf('/') + 1, -4), target: k });
+    }
+  }
   const sheets = [];
   for (const sp of specs) {
     const xml = entries.get(sp.target) || '';
-    const rows = []; let rowM; const rowRe = /<row\b([^>]*)>([\s\S]*?)<\/row>/g;
+    const rows = []; let rowM; const rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
     while ((rowM = rowRe.exec(xml)) !== null) {
+      if (rowM[2] === undefined) continue;
       const rNum = Number((rowM[1].match(/\br="(\d+)"/) || [])[1] || (rows.length + 1));
-      const cells = []; let cm; const cRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+      const cells = []; let cm; const cRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
       while ((cm = cRe.exec(rowM[2])) !== null) {
+        if (cm[2] === undefined) continue;
         const ref = (cm[1].match(/\br="([A-Z]+\d+)"/i) || [])[1];
         const tp = (cm[1].match(/\bt="([^"]+)"/) || [])[1] || '';
+        const stIdx = Number((cm[1].match(/\bs="(\d+)"/) || [])[1]);
         const ci = ref ? colIdx(ref) : cells.length;
+        if (ci < 0 || ci >= MAX_COLS) continue;
         let v = '';
         if (tp === 'inlineStr') {
           const ps = []; let tm; const tre = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
@@ -823,16 +948,26 @@ function parseXlsxBrowserEntries(entries) {
         } else {
           const vm = cm[2].match(/<v>([\s\S]*?)<\/v>/);
           const rv = vm ? unesc(vm[1]) : '';
-          v = tp === 's' ? (ss[Number(rv)] ?? '') : rv;
+          if (tp === 's') v = ss[Number(rv)] ?? '';
+          else if (tp === 'b') v = rv === '1' ? 'true' : 'false';
+          else if (tp === '' && Number.isInteger(stIdx) && dateStyleIds.has(stIdx) && /^\d+(?:\.\d+)?$/.test(rv)) v = toIsoDate(rv);
+          else v = rv;
         }
         cells[ci] = String(v).trim();
       }
       if (cells.some(c => c !== undefined && c !== '')) rows.push({ rNum, cells });
     }
     if (!rows.length) continue;
-    const headers = rows[0].cells.map((hd, idx) => (hd && hd.trim()) || ('Col_' + (idx + 1)));
-    const records = rows.slice(1).map(r => {
-      const obj = {}; headers.forEach((hd, idx) => { obj[hd] = r.cells[idx] ?? ''; });
+    const hdrIdx = pickHeaderRowClient(rows);
+    let maxCol = 0;
+    for (let ri = hdrIdx; ri < rows.length; ri++) if (rows[ri].cells.length > maxCol) maxCol = rows[ri].cells.length;
+    maxCol = Math.min(maxCol, MAX_COLS);
+    const rawHeaders = [];
+    for (let ci = 0; ci < maxCol; ci++) rawHeaders.push((rows[hdrIdx].cells[ci] && rows[hdrIdx].cells[ci].trim()) || ('Col_' + (ci + 1)));
+    const headers = dedupHeadersClient(rawHeaders);
+    const records = rows.slice(hdrIdx + 1).map(r => {
+      const obj = {};
+      for (let ci = 0; ci < headers.length; ci++) obj[headers[ci]] = r.cells[ci] ?? '';
       return { line: r.rNum, fields: obj };
     });
     const preview = [headers.join('\t'), ...records.slice(0, 14).map(r => headers.map(hd => r.fields[hd]).join('\t'))].join('\n');
@@ -866,26 +1001,44 @@ function parseDocxBrowserEntries(entries) {
   return { headers: [...hs], records, structurePath: tbls.length ? 'word.table[]' : 'word.text', rawPreview: plain.split(/\r?\n/).slice(0, 18).join('\n') };
 }
 
-function flattenClient(obj, pre = '', out = {}) {
-  if (!obj || typeof obj !== 'object') return out;
+function flattenClient(obj, pre = '', out = {}, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 32) return out;
   for (const [k, v] of Object.entries(obj)) {
     const key = pre ? pre + '.' + k : k;
     if (v === null || v === undefined) out[key] = '';
     else if (Array.isArray(v)) out[key] = v.every(x => x === null || typeof x !== 'object') ? v.join(', ') : JSON.stringify(v);
-    else if (typeof v === 'object') flattenClient(v, key, out);
-    else out[key] = String(v);
+    else if (typeof v === 'object') {
+      if (depth >= 32) out[key] = JSON.stringify(v).slice(0, 200);
+      else flattenClient(v, key, out, depth + 1);
+    } else out[key] = String(v);
   }
   return out;
 }
 
 function parseMoneyClient(v) {
-  const cl = String(v ?? '').replace(/[$,\s]/g, '');
-  if (!/^-?\d+(\.\d{1,2})?$/.test(cl)) return null;
-  return Math.round(Number(cl) * 100);
+  let s = String(v ?? '').trim();
+  if (!s) return null;
+  let neg = false;
+  if (s.startsWith('(') && s.endsWith(')')) { neg = true; s = s.slice(1, -1).trim(); }
+  if (s.endsWith('-')) { neg = true; s = s.slice(0, -1).trim(); }
+  s = s.replace(/^[-+]/, m => { if (m === '-') neg = !neg; return ''; });
+  s = s.replace(/[$€£,\s]/g, '');
+  if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  const c = Math.round(n * 100);
+  return neg ? -c : c;
 }
 
 function parseHtmlClient(text) {
   const src = String(text || '').replace(/^\uFEFF/, '');
+  const offs = [0];
+  for (let i = 0; i < src.length; i++) if (src.charCodeAt(i) === 10) offs.push(i + 1);
+  const lineAt = idx => {
+    let lo = 0, hi = offs.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (offs[mid] <= idx) lo = mid; else hi = mid - 1; }
+    return lo + 1;
+  };
   const unesc = s => String(s || '')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&#39;|&#x27;|&apos;/gi, "'")
@@ -897,52 +1050,17 @@ function parseHtmlClient(text) {
   const titleM = src.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   const pageTitle = titleM ? stripT(titleM[1]).slice(0, 80) : '';
 
-  const tHs = new Set(), tRecs = [];
-  const tRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
-  let tm;
-  while ((tm = tRe.exec(src)) !== null) {
-    const body = tm[1], tStart = tm.index + tm[0].indexOf(body);
-    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
-    let headers = null, rm;
-    while ((rm = trRe.exec(body)) !== null) {
-      const cRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-      const cells = []; let hasTh = false, cm;
-      while ((cm = cRe.exec(rm[1])) !== null) {
-        if (cm[1].toLowerCase() === 'th') hasTh = true;
-        let val = stripT(cm[2]);
-        if (!val.includes('@')) {
-          const mm = cm[2].match(/href\s*=\s*["']mailto:([^"'?\s]+)/i);
-          if (mm) val = val ? (val + ' (' + mm[1] + ')') : mm[1];
-        }
-        cells.push(val);
-      }
-      if (!cells.length) continue;
-      if (!headers && (hasTh || tRecs.length === 0)) {
-        headers = cells.map((hd, idx) => hd || ('col_' + (idx + 1)));
-        headers.forEach(hd => tHs.add(hd));
-        continue;
-      }
-      if (!headers) continue;
-      const obj = {};
-      headers.forEach((hd, idx) => { obj[hd] = cells[idx] ?? ''; });
-      tRecs.push({ line: src.slice(0, tStart + rm.index).split(/\r?\n/).length, fields: obj });
-    }
-  }
-  if (tRecs.length) {
-    return { headers: [...tHs], records: tRecs, structurePath: pageTitle ? ('html:table (' + pageTitle.slice(0, 44) + ')') : 'html:table[]' };
-  }
-
   const ldHs = new Set(), ldRecs = [];
   const ldRe = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let lm;
   while ((lm = ldRe.exec(src)) !== null) {
-    const ln = src.slice(0, lm.index).split(/\r?\n/).length;
+    const ln = lineAt(lm.index);
     try {
       const j = JSON.parse(lm[1].trim());
       const items = [];
-      const collect = nd => {
-        if (!nd || typeof nd !== 'object') return;
-        if (Array.isArray(nd)) { nd.forEach(collect); return; }
+      const collect = (nd, dp = 0) => {
+        if (!nd || typeof nd !== 'object' || dp > 24) return;
+        if (Array.isArray(nd)) { nd.forEach(x => collect(x, dp + 1)); return; }
         let nested = false;
         for (const k of ['@graph', 'department', 'member', 'employee', 'subOrganization', 'itemListElement', 'contactPoint']) {
           if (Array.isArray(nd[k]) && nd[k].some(x => x && typeof x === 'object')) {
@@ -952,7 +1070,7 @@ function parseHtmlClient(text) {
         }
         if (!nested) items.push(nd);
       };
-      collect(j);
+      collect(j, 0);
       items.forEach(it => {
         const fl = flattenClient(it);
         Object.keys(fl).forEach(k => ldHs.add(k));
@@ -960,11 +1078,53 @@ function parseHtmlClient(text) {
       });
     } catch {}
   }
+
+  const keepLn = m => m.replace(/[^\n]/g, ' ');
+  const cl = src
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, keepLn)
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, keepLn)
+    .replace(/<!--[\s\S]*?-->/g, keepLn);
+
+  const parsedTables = [];
+  const tRe = /<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi;
+  let tm;
+  while ((tm = tRe.exec(cl)) !== null && parsedTables.length < 24) {
+    const body = tm[1], tStart = tm.index + tm[0].indexOf(body);
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    const rawRows = []; let rm;
+    while ((rm = trRe.exec(body)) !== null && rawRows.length < 2000) {
+      const cRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      const cells = []; let hasTh = false, cm;
+      while ((cm = cRe.exec(rm[1])) !== null) {
+        if (cm[1].toLowerCase() === 'th') hasTh = true;
+        let val = stripT(cm[2]);
+        const mm = cm[2].match(/href\s*=\s*["']mailto:([^"'?\s]+)/i);
+        if (mm && !val.includes('@')) val = mm[1].toLowerCase();
+        cells.push(val);
+      }
+      if (cells.length) rawRows.push({ cells, hasTh, lineNo: lineAt(tStart + rm.index) });
+    }
+    if (rawRows.length < 2) continue;
+    const hdrIdx = rawRows.findIndex(r => r.hasTh);
+    const useIdx = hdrIdx >= 0 ? hdrIdx : 0;
+    if (rawRows[useIdx].cells.length < 2) continue;
+    const headers = dedupHeadersClient(rawRows[useIdx].cells);
+    const recs = [];
+    for (let ri = useIdx + 1; ri < rawRows.length; ri++) {
+      const obj = {};
+      headers.forEach((hd, idx) => { obj[hd] = rawRows[ri].cells[idx] ?? ''; });
+      if (Object.values(obj).some(Boolean)) recs.push({ line: rawRows[ri].lineNo, fields: obj });
+    }
+    if (recs.length) parsedTables.push({ headers, records: recs });
+  }
+  if (parsedTables.length) {
+    parsedTables.sort((a, b) => (b.records.length * b.headers.length) - (a.records.length * a.headers.length));
+    return { headers: parsedTables[0].headers, records: parsedTables[0].records, structurePath: pageTitle ? ('html:table (' + pageTitle.slice(0, 44) + ')') : 'html:table[]' };
+  }
   if (ldRecs.length) {
     return { headers: [...ldHs], records: ldRecs, structurePath: pageTitle ? ('html:json-ld (' + pageTitle.slice(0, 44) + ')') : 'html:json-ld[]' };
   }
 
-  const cl = src.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
   const cRecs = [], seenE = new Set(), lines = cl.split(/\r?\n/);
   let curH = pageTitle || 'Page Body';
   lines.forEach((ln, idx) => {
@@ -984,16 +1144,33 @@ function parseHtmlClient(text) {
   let hm;
   while ((hm = hRe.exec(cl)) !== null && hRecs.length < 60) {
     const txt = stripT(hm[2]);
-    if (txt) hRecs.push({ line: cl.slice(0, hm.index).split(/\r?\n/).length, fields: { page_title: pageTitle || 'Webpage', level: hm[1].toUpperCase(), heading: txt.slice(0, 120) } });
+    if (txt) hRecs.push({ line: lineAt(hm.index), fields: { page_title: pageTitle || 'Webpage', level: hm[1].toUpperCase(), heading: txt.slice(0, 120) } });
   }
   return { headers: hRecs.length ? ['page_title', 'level', 'heading'] : [], records: hRecs, structurePath: pageTitle ? ('html:outline (' + pageTitle.slice(0, 44) + ')') : 'html:outline' };
 }
 
 function deconstructClientFiles(fileObjs, rootName) {
   const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const inlineEmailRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
   const ccRe = /^CC-\d+/i;
   const assetRe = /^[A-Z]{2,5}-\d{3,6}$/;
+  const sumRowRe = /^(?:grand\s+)?(?:sub-?\s*)?totals?$/i;
   const normH = s => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  const getEmail = raw => {
+    const s = String(raw ?? '').trim();
+    if (!s) return '';
+    if (emailRe.test(s)) return s.toLowerCase();
+    const m = s.match(inlineEmailRe);
+    return m ? m[0].toLowerCase() : s.toLowerCase();
+  };
+  const isSumRow = (fields, headers) => {
+    for (const hd of headers || []) {
+      const v = String((fields && fields[hd]) ?? '').trim();
+      if (!v) continue;
+      return sumRowRe.test(v);
+    }
+    return false;
+  };
 
   const files = [];
   const folderMap = new Map();
@@ -1001,10 +1178,11 @@ function deconstructClientFiles(fileObjs, rootName) {
   for (let i = 0; i < fileObjs.length; i++) {
     const f = fileObjs[i];
     const rel = String(f.rel || f.name).replace(/\\/g, '/');
-    const dot = rel.lastIndexOf('.');
-    const ext = dot >= 0 ? rel.slice(dot).toLowerCase() : '';
-    const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.';
-    const name = rel.includes('/') ? rel.slice(rel.lastIndexOf('/') + 1) : rel;
+    const baseRel = rel.includes('#') ? rel.slice(0, rel.indexOf('#')) : rel;
+    const dot = baseRel.lastIndexOf('.');
+    const ext = f.ext || (dot >= 0 ? baseRel.slice(dot).toLowerCase() : '');
+    const folder = baseRel.includes('/') ? baseRel.slice(0, baseRel.lastIndexOf('/')) : '.';
+    const name = baseRel.includes('/') ? baseRel.slice(baseRel.lastIndexOf('/') + 1) : baseRel;
     const text = String(f.text || '');
 
     let format = 'TEXT';
@@ -1232,10 +1410,10 @@ function deconstructClientFiles(fileObjs, rootName) {
       const vals = parsed.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
       const nh = normH(hd);
       let dim = 'attribute';
-      if (vals.filter(v => emailRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(email|account|person|assigned_to|subject|owner_email|billing_contact|profile_email|upn|samaccountname|approver_email|finance_lead)$/.test(nh)) dim = 'person';
-      else if (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /(cost_center|gl_code|gl_account|fund_code|dept_code|org_unit|budget_code)/.test(nh)) dim = 'cost_center';
+      if (vals.filter(v => inlineEmailRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(email|person|assigned_to|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead|published_contact)$/.test(nh)) dim = 'person';
+      else if (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /(cost_center|gl_code|gl_account|account_code|fund_code|^fund$|^dept$|^department$|dept_code|org_unit|budget_code|division|program)/.test(nh)) dim = 'cost_center';
       else if (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) dim = 'asset';
-      else if (/(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd|budget|actual|variance|amount|total_usd|spend|target_usd|threshold_usd|forecast|balance)/.test(nh) && vals.some(v => parseMoneyClient(v) !== null)) dim = 'money';
+      else if (!/(date|year|_id$|_code$|pct|percent|rate|month_num|day|phone|zip)/.test(nh) && /(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd|budget|actual|variance|amount|total_usd|spend|target_usd|threshold_usd|forecast|balance)/.test(nh) && vals.some(v => parseMoneyClient(v) !== null)) dim = 'money';
       else if (/(^|_)(status|state|action)$/.test(nh)) dim = 'status';
       fieldDims[hd] = dim;
       if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) joinFields[dim] = hd;
@@ -1251,19 +1429,62 @@ function deconstructClientFiles(fileObjs, rootName) {
     else if (/exception|waiver|contractor/.test(low)) role = 'exception';
     else if (format === 'INI' || /policy|config|rule/.test(low)) role = 'policy';
     else if (/offboard|ticket|itsm/.test(low)) role = 'offboarding';
-    else if (/budget|approver|ledger|catalog|service|department/.test(low)) role = 'catalog';
     else if (/billing|seat|invoice|vendor/.test(low) && dset.has('person') && dset.has('money')) role = 'billing';
+    else if (/budget|approver|ledger|catalog|service|department|actuals|forecast/.test(low)) role = 'catalog';
     else if (/sso|identity|directory|hr/.test(low) && dset.has('person')) role = 'identity';
     else if (/inventory|endpoint|device|hardware|asset/.test(low) && dset.has('asset')) role = 'inventory';
+    else if (dset.has('person') && dset.has('money')) role = 'billing';
+    else if (dset.has('asset')) role = 'inventory';
     else if (dset.has('cost_center')) role = 'catalog';
 
     const id = 'file-' + (i + 1);
     const moneyField = parsed.headers.find(hd => fieldDims[hd] === 'money') || null;
     const statusField = parsed.headers.find(hd => fieldDims[hd] === 'status') || null;
+
+    // Pre-compute full-dataset numeric totals & duplicate checks before slicing preview to 200 rows
+    const dataRows = []; let excludedSummaryRows = 0;
+    for (const r of parsed.records) {
+      if (isSumRow(r.fields, parsed.headers)) { excludedSummaryRows++; continue; }
+      dataRows.push(r);
+    }
+    const numCols = [];
+    for (const hd of parsed.headers) {
+      const dm = fieldDims[hd];
+      if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
+      let sumCents = 0, cnt = 0, hasDollar = false;
+      for (const r of dataRows) {
+        const raw = String(r.fields[hd] ?? '').trim();
+        if (!raw) continue;
+        if (/[$€£]/.test(raw)) hasDollar = true;
+        const c = parseMoneyClient(raw);
+        if (c !== null) { sumCents += c; cnt++; }
+      }
+      const isMoneyHint = dm === 'money' || hasDollar || /(usd|cost|price|budget|actual|variance|amount|cap|target|spend|forecast|balance)/i.test(hd);
+      const isCountHint = /(seat|qty|count|hours|units)/i.test(hd);
+      if ((isMoneyHint && cnt >= 1) || (isCountHint && cnt >= 2 && cnt >= Math.ceil(dataRows.length * 0.6))) {
+        numCols.push({ header: hd, sumCents, isMoney: isMoneyHint, count: cnt });
+      }
+    }
+    let dupCount = 0, dupCol = '';
+    const keyCol = (joinFields && (joinFields.person || joinFields.asset || joinFields.cost_center)) || (parsed.headers && parsed.headers[0]);
+    if (keyCol && format !== 'EML' && format !== 'INI' && format !== 'LOG') {
+      const seen = new Set();
+      for (const r of dataRows) {
+        const v = String(r.fields[keyCol] ?? '').trim().toLowerCase();
+        if (!v) continue;
+        if (seen.has(v)) dupCount++;
+        else seen.add(v);
+      }
+      if (dupCount > 0) dupCol = keyCol;
+    }
+
     files.push({
       id, rel, folder, name: f.displayName || name, ext, format, role, structurePath: parsed.structurePath,
-      size: text.length || (f.rawPreview ? f.rawPreview.length : 0), recordCount: parsed.records.length, headers: parsed.headers,
+      size: text.length || (f.rawPreview ? f.rawPreview.length : 0), recordCount: parsed.records.length,
+      truncated: parsed.records.length > 200, headers: parsed.headers,
       fieldDims, joinFields, moneyField, statusField,
+      numericSummary: { cols: numCols, dupCount, dupCol, excludedSummaryRows, totalRowsScanned: parsed.records.length },
+      _allRecords: parsed.records,
       records: parsed.records.slice(0, 200), rawPreview: f.rawPreview || text.split(/\r?\n/).slice(0, 18).join('\n')
     });
     if (!folderMap.has(folder)) folderMap.set(folder, { path: folder, fileIds: [], formats: new Set(), recordCount: 0 });
@@ -1279,9 +1500,10 @@ function deconstructClientFiles(fileObjs, rootName) {
     const ds = {};
     for (const [dim, field] of Object.entries(pf.joinFields)) {
       const s = new Set();
-      for (const r of pf.records) {
+      for (const r of pf._allRecords) {
         const rv = String(r.fields[field] ?? '').trim(); if (!rv) continue;
-        const nv = dim === 'person' ? rv.toLowerCase() : rv.toUpperCase();
+        const nv = dim === 'person' ? getEmail(rv) : rv.toUpperCase();
+        if (!nv) continue;
         s.add(nv);
         const ek = dim + ':' + nv;
         if (!entMap.has(ek)) entMap.set(ek, { id: 'ent-' + (entMap.size + 1), key: dim === 'person' ? nv : rv, normKey: nv, dimension: dim, sources: [] });
@@ -1345,33 +1567,33 @@ function deconstructClientFiles(fileObjs, rootName) {
   const inactiveRe = /^(suspended|inactive|disabled|terminated|offboarded|revoked)$/i;
   const activeRe = /^(active|enabled|deployed|assigned)$/i;
   const idMap = new Map(), offMap = new Map(), excMap = new Map();
-  files.filter(f => f.role === 'identity' && f.joinFields.person).forEach(f => f.records.forEach(r => {
-    const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+  files.filter(f => f.role === 'identity' && f.joinFields.person).forEach(f => f._allRecords.forEach(r => {
+    const k = getEmail(r.fields[f.joinFields.person]);
     if (k) idMap.set(k, { file: f, rec: r, status: f.statusField ? String(r.fields[f.statusField] || '') : '' });
   }));
-  files.filter(f => f.role === 'offboarding' && f.joinFields.person).forEach(f => f.records.forEach(r => {
-    const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+  files.filter(f => f.role === 'offboarding' && f.joinFields.person).forEach(f => f._allRecords.forEach(r => {
+    const k = getEmail(r.fields[f.joinFields.person]);
     if (k) offMap.set(k, { file: f, rec: r });
   }));
-  files.filter(f => f.role === 'exception' && f.joinFields.person).forEach(f => f.records.forEach(r => {
-    const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+  files.filter(f => f.role === 'exception' && f.joinFields.person).forEach(f => f._allRecords.forEach(r => {
+    const k = getEmail(r.fields[f.joinFields.person]);
     if (k) excMap.set(k, { file: f, rec: r });
   }));
   const pSrcs = p => (entMap.get('person:' + p) ? entMap.get('person:' + p).sources : []);
 
   files.filter(f => f.role === 'billing' && f.joinFields.person).forEach(bf => {
     const seen = new Map();
-    bf.records.forEach(rec => {
-      const p = String(rec.fields[bf.joinFields.person] || '').trim().toLowerCase(); if (!p) return;
+    bf._allRecords.forEach(rec => {
+      if (isSumRow(rec.fields, bf.headers)) return;
+      const p = getEmail(rec.fields[bf.joinFields.person]); if (!p) return;
       const cents = bf.moneyField ? parseMoneyClient(rec.fields[bf.moneyField]) : null;
       const st = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
       const cnt = (seen.get(p) || 0) + 1; seen.set(p, cnt);
-      if (cnt === 2) {
+      if (cnt >= 2) {
         const srcs = pSrcs(p); if (cents) monthlyCents += cents;
-        findings.push({ id: 'find-' + (findings.length + 1), kind: 'duplicate_seat', severity: 'conflict', label: 'Duplicate Billing Line', entityKey: p, dimension: 'person', costCents: cents, summary: p + ' is billed twice in ' + bf.rel, fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Remove duplicate line for ' + p, b: 'Keep both lines', c: 'Defer — confirm with owner' } });
+        findings.push({ id: 'find-' + (findings.length + 1), kind: 'duplicate_seat', severity: 'conflict', label: 'Duplicate Billing Line', entityKey: p, dimension: 'person', costCents: cents, summary: p + ' is billed ' + (cnt === 2 ? 'twice' : cnt + ' times') + ' in ' + bf.rel, fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Remove duplicate line for ' + p, b: 'Keep both lines', c: 'Defer — confirm with owner' } });
         return;
       }
-      if (cnt > 2) return;
       const ie = idMap.get(p), oe = offMap.get(p), ee = excMap.get(p);
       if ((!st || activeRe.test(st)) && ((ie && inactiveRe.test(ie.status)) || oe)) {
         const srcs = pSrcs(p); if (cents) monthlyCents += cents;
@@ -1388,10 +1610,10 @@ function deconstructClientFiles(fileObjs, rootName) {
     });
   });
 
-  files.filter(f => f.role === 'inventory' && f.joinFields.asset).forEach(inv => inv.records.forEach(rec => {
+  files.filter(f => f.role === 'inventory' && f.joinFields.asset).forEach(inv => inv._allRecords.forEach(rec => {
     const asset = String(rec.fields[inv.joinFields.asset] || '').trim();
     const st = inv.statusField ? String(rec.fields[inv.statusField] || '') : '';
-    const p = inv.joinFields.person ? String(rec.fields[inv.joinFields.person] || '').trim().toLowerCase() : '';
+    const p = inv.joinFields.person ? getEmail(rec.fields[inv.joinFields.person]) : '';
     if (!asset || !activeRe.test(st)) return;
     const ie = p ? idMap.get(p) : null, oe = p ? offMap.get(p) : null;
     if ((ie && inactiveRe.test(ie.status)) || oe) {
@@ -1403,10 +1625,11 @@ function deconstructClientFiles(fileObjs, rootName) {
     }
   }));
 
+  const pubFiles = files.filter(f => f.role === 'public_web');
   const seenPubStale = new Set();
-  files.filter(f => f.role === 'public_web' && f.joinFields.person).forEach(pf => pf.records.forEach(rec => {
-    const p = String(rec.fields[pf.joinFields.person] || '').trim().toLowerCase();
-    if (!p || seenPubStale.has(pf.id + ':' + p)) return;
+  pubFiles.filter(f => f.joinFields.person).forEach(pf => pf._allRecords.forEach(rec => {
+    const p = getEmail(rec.fields[pf.joinFields.person]);
+    if (!p || !emailRe.test(p) || seenPubStale.has(pf.id + ':' + p)) return;
     const ie = idMap.get(p), oe = offMap.get(p);
     if ((ie && inactiveRe.test(ie.status)) || oe) {
       seenPubStale.add(pf.id + ':' + p);
@@ -1433,6 +1656,47 @@ function deconstructClientFiles(fileObjs, rootName) {
       });
     }
   }));
+
+  // 4. Public Services with No Internal Owner (gated on having internal catalog + >=1 matched service)
+  const catFiles = files.filter(f => f.role === 'catalog');
+  if (pubFiles.length && catFiles.length) {
+    const knownSvcs = new Set();
+    catFiles.forEach(cf => {
+      const sc = cf.headers.find(hd => /^(service|name|service_name|app|application|system|product|platform)$/i.test(normH(hd)));
+      if (!sc) return;
+      cf._allRecords.forEach(r => { const sv = String(r.fields[sc] ?? '').trim().toLowerCase(); if (sv && sv.length >= 2) knownSvcs.add(sv); });
+    });
+    const blankRe = /^(|tbd|unassigned|none|n\/a|unknown|-|—)$/i;
+    const seenUnowned = new Set();
+    pubFiles.forEach(pf => {
+      const sc = pf.headers.find(hd => /(public_service|service|program|system|product|platform)/i.test(normH(hd)));
+      if (!sc || !knownSvcs.size) return;
+      if (!pf._allRecords.some(r => knownSvcs.has(String(r.fields[sc] ?? '').trim().toLowerCase()))) return;
+      const cc = pf.joinFields.person || pf.headers.find(hd => /(contact|owner|email|lead)/i.test(normH(hd)));
+      pf._allRecords.forEach(rec => {
+        const svcRaw = String(rec.fields[sc] ?? '').trim(), svcLow = svcRaw.toLowerCase();
+        if (!svcLow || seenUnowned.has(pf.id + ':' + svcLow)) return;
+        const cRaw = cc ? String(rec.fields[cc] ?? '').trim() : '';
+        const cEmail = cRaw ? getEmail(cRaw) : '';
+        const hasCat = knownSvcs.has(svcLow);
+        const hasAct = cEmail && emailRe.test(cEmail) && idMap.has(cEmail) && !inactiveRe.test(idMap.get(cEmail).status);
+        const isBlank = blankRe.test(cRaw);
+        if (!hasCat && (isBlank || !hasAct)) {
+          seenUnowned.add(pf.id + ':' + svcLow);
+          const srcE = { fileId: pf.id, rel: pf.rel, folder: pf.folder, name: pf.name, format: pf.format, role: pf.role, line: rec.line, citation: '[line ' + rec.line + ' · ' + pf.rel + ']', matchedField: sc, fields: rec.fields };
+          const secVal = rec.fields['Page Section'] || rec.fields.section || pf.name;
+          findings.push({
+            id: 'find-' + (findings.length + 1), kind: 'unowned_public_service', severity: 'drift', label: 'Unowned Public Service', entityKey: svcRaw, dimension: 'service', costCents: null,
+            summary: svcRaw + ' is advertised publicly in ' + pf.rel + ' (' + secVal + ') with ' + (isBlank ? 'no listed contact' : ('unmatched contact ' + cRaw)) + ' and no owner in internal service catalog',
+            fileIds: [pf.id, ...catFiles.slice(0, 1).map(c => c.id)], formats: [...new Set([pf.format, ...catFiles.slice(0, 1).map(c => c.format)])],
+            citations: [srcE.citation], sources: [srcE],
+            defaultOpts: { a: 'Assign an internal cost-center owner for ' + svcRaw + ' and add to service catalog', b: 'Open webmaster ticket to retire or remove ' + svcRaw + ' from ' + pf.name, c: 'Defer — verify external/partner ownership' }
+          });
+        }
+      });
+    });
+  }
+  files.forEach(pf => { delete pf._allRecords; });
 
   const formats = [...new Set(files.map(f => f.format))];
   return {
@@ -1462,10 +1726,11 @@ async function handleImportedFiles(fileList) {
   const skipped = [];
   const picked = allArr.filter(f => {
     const nm = f.name || '';
+    if (nm.startsWith('.') || nm.startsWith('~$')) return false;
     const dot = nm.lastIndexOf('.');
     const ext = dot >= 0 ? nm.slice(dot).toLowerCase() : '';
     const ok = dot >= 0 && allowed.has(ext) && f.size <= 5 * 1024 * 1024;
-    if (!ok && nm && !nm.startsWith('.')) skipped.push({ name: nm, ext });
+    if (!ok && nm) skipped.push({ name: nm, ext });
     return ok;
   }).slice(0, 60);
   if (!picked.length) {
@@ -1492,11 +1757,11 @@ async function handleImportedFiles(fileList) {
         if (ext === '.xlsx') {
           const sheets = parseXlsxBrowserEntries(zEntries);
           for (const sh of sheets) {
-            expanded.push({ name: f.name, displayName: f.name + ' · ' + sh.name, rel: rel + '#' + sh.name, format: 'XLSX', preParsed: { headers: sh.headers, records: sh.records, structurePath: sh.structurePath }, rawPreview: sh.rawPreview, text: '' });
+            expanded.push({ name: f.name, displayName: f.name + ' · ' + sh.name, rel: rel + '#' + sh.name, ext: '.xlsx', format: 'XLSX', preParsed: { headers: sh.headers, records: sh.records, structurePath: sh.structurePath }, rawPreview: sh.rawPreview, text: '' });
           }
         } else {
           const dp = parseDocxBrowserEntries(zEntries);
-          expanded.push({ name: f.name, rel, format: 'DOCX', preParsed: { headers: dp.headers, records: dp.records, structurePath: dp.structurePath }, rawPreview: dp.rawPreview, text: '' });
+          expanded.push({ name: f.name, rel, ext: '.docx', format: 'DOCX', preParsed: { headers: dp.headers, records: dp.records, structurePath: dp.structurePath }, rawPreview: dp.rawPreview, text: '' });
         }
       } catch {}
     } else {
@@ -1553,30 +1818,40 @@ function answerChatQuestion(rawQ) {
     };
   }
   if (/offboard|access behind|left behind|handoff/.test(low)) {
-    const hits = D.findings.filter(f => f.kind === 'offboarded_billed' || f.kind === 'hardware_drift' || f.kind === 'stale_public_contact');
+    const hits = D.findings.filter(f => f.kind === 'offboarded_billed' || f.kind === 'hardware_drift' || f.kind === 'stale_public_contact' || f.kind === 'unowned_public_service');
     return {
-      text: 'Found ' + hits.length + ' offboarding handoff gaps where closed tickets left billed seats, deployed devices, or public webpage contacts active: ' + hits.map(f => f.entityKey + ' (' + f.label + ')').join('; ') + '.',
+      text: hits.length
+        ? ('Found ' + hits.length + ' offboarding or public-listing handoff gap(s): ' + hits.map(f => f.entityKey + ' (' + f.label + ')').join('; ') + '.')
+        : 'No offboarding or public-listing handoff gaps were flagged in this workspace.',
       links: hits.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }))
     };
   }
-  if (/public|website|webpage|html|webmaster/.test(low)) {
-    const pubFinds = D.findings.filter(f => f.kind === 'stale_public_contact');
+  if (/public|website|webpage|html|webmaster|unowned/.test(low)) {
+    const pubFinds = D.findings.filter(f => f.kind === 'stale_public_contact' || f.kind === 'unowned_public_service');
     const pubFiles = D.files.filter(f => f.role === 'public_web');
     if (pubFinds.length) {
       return {
-        text: 'Cross-checked ' + pubFiles.length + ' public webpage(s) against internal identity & offboarding logs: ' + pubFinds.map(f => f.summary).join('; ') + '.',
+        text: 'Cross-checked ' + pubFiles.length + ' public webpage(s) against internal identity & service catalog: ' + pubFinds.map(f => f.summary).join('; ') + '.',
         links: [
-          ...pubFinds.map(f => ({ kind: 'finding', id: f.id, label: 'Resolve: ' + f.entityKey })),
-          { kind: 'export', id: 'tickets', label: 'Webmaster Ticket →' }
+          ...pubFinds.map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey })),
+          { kind: 'export', id: 'tickets', label: 'Webmaster Tickets →' }
         ]
       };
     }
     if (pubFiles.length) {
       return {
-        text: 'Parsed ' + pubFiles.length + ' public webpage(s) (' + pubFiles.map(f => f.rel).join(', ') + ') with 0 stale offboarded contacts detected.',
+        text: 'Parsed ' + pubFiles.length + ' public webpage(s) (' + pubFiles.map(f => f.rel).join(', ') + ') with 0 stale contacts or unowned services detected.',
         links: pubFiles.slice(0, 2).map(f => ({ kind: 'file', id: f.id, label: f.rel }))
       };
     }
+  }
+  if (/numeric|total|sum|rollup/.test(low)) {
+    const rolls = buildUniversalNumericRollup();
+    if (!rolls.length) return { text: 'No numeric columns were detected in the current workspace.', links: [] };
+    return {
+      text: 'Plain-code totals across ' + rolls.length + ' tabular item(s): ' + rolls.slice(0, 4).map(r => r.rel + ' (' + r.cols.map(c => c.header + '=' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100))).join(', ') + ')').join('; ') + '.',
+      links: rolls.slice(0, 3).map(r => ({ kind: 'file', id: r.fileId, label: r.rel }))
+    };
   }
 
   // 1. Direct entity match (email, asset tag, cost center, or short name like cedar / hazel / elm)
@@ -1672,10 +1947,10 @@ function answerChatQuestion(rawQ) {
   // 7. Status / open / resolved
   const open = D.findings.filter(f => f.severity !== 'exception' && R[f.id] && R[f.id].status !== 'resolved');
   return {
-    text: 'Workspace "' + D.rootName + '" has ' + open.length + ' open findings (' + resolvedCount() + ' resolved) across ' + D.summary.formats.length + ' formats. Ask about an entity, costs, hardware, or type "action pack" to generate emails, tickets, and CSV patches.',
+    text: 'Workspace "' + D.rootName + '" has ' + open.length + ' open finding(s) (' + resolvedCount() + ' resolved) across ' + D.summary.formats.length + ' format(s). Ask about an entity, numeric totals, or files' + (INITIAL.liveToken ? ' — or click Proxy ▾ above to connect an LLM.' : '.'),
     links: [
       ...open.slice(0, 2).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey })),
-      { kind: 'export', id: 'email', label: 'Open Action Pack →' }
+      ...(D.findings.length ? [{ kind: 'export', id: 'email', label: 'Open Action Pack →' }] : [])
     ]
   };
 }
@@ -1813,7 +2088,7 @@ function buildTreemapHtml(vFiles) {
         const dot = cnt
           ? '<span class="tm-dot ' + (sev === 'exception' ? 'tm-dot-exc' : sev === 'drift' ? 'tm-dot-drift' : 'tm-dot-conflict') + '" title="' + cnt + ' cross-format item(s)"></span>'
           : '';
-        return '<button class="tm-block bk-' + h(fl.format) + '" data-file-node="' + h(fl.id) + '" data-open-file="' + h(fl.id) + '" style="left:' + ib.x.toFixed(2) + '%;top:' + ib.y.toFixed(2) + '%;width:' + ib.w.toFixed(2) + '%;height:' + ib.h.toFixed(2) + '%" title="' + h(fl.rel) + ' (' + h(fl.format) + ', ' + fl.recordCount + ' records)">' +
+        return '<button class="tm-block bk-' + h(fl.format) + '" data-file-node="' + h(fl.id) + '" data-open-file="' + h(fl.id) + '" style="left:' + ib.x.toFixed(2) + '%;top:' + ib.y.toFixed(2) + '%;width:' + ib.w.toFixed(2) + '%;height:' + ib.h.toFixed(2) + '%" aria-label="' + h(fl.rel + ' (' + fl.format + ', ' + fl.recordCount + ' rows)') + '" title="' + h(fl.rel) + ' (' + h(fl.format) + ', ' + fl.recordCount + ' records)">' +
           '<div class="tm-name">' + h(fl.name) + '</div>' +
           '<div class="tm-meta"><span class="mono">' + h(fl.format) + ' · ' + fl.recordCount + ' rows</span>' + dot + '</div>' +
         '</button>';
@@ -1925,6 +2200,8 @@ function renderNavBar() {
           <button class="${focusViewMode === 'treemap' ? 'on' : ''}" data-focus-mode="treemap">Treemap</button>
         </div>
       ` : ''}
+      <button class="icon-btn ${st.screen === 'root' && st.tab === 'files' ? 'on' : ''}" data-tab="files" title="Browse all parsed files &amp; tables">Files (${D.files.length})</button>
+      ${INITIAL.liveToken ? '<button class="icon-btn" id="btnRescanDrop" title="Re-scan drop-files-here/ and granted sources">↻ Re-scan</button>' : ''}
       <button class="icon-btn" id="btnSwitchFocus" title="Switch practice focus">Switch Focus</button>
       <button class="icon-btn ${resN ? 'has-n' : ''}" id="btnExport" title="Reconstruct emails, tickets, clean CSV patches, and receipts">Actions${resN ? ' (' + resN + ')' : ''}</button>
       <button class="icon-btn ${chatOpen ? 'on' : ''}" id="btnToggleChat" title="Toggle chat">Chat</button>
@@ -1933,8 +2210,8 @@ function renderNavBar() {
         <div class="pop" role="dialog" aria-label="Display settings">
           <div class="pop-row"><span class="tiny muted">Browse raw</span><div class="row"><button class="icon-btn" data-tab="files">Files</button><button class="icon-btn" data-tab="entities">Entities</button></div></div>
           <div class="pop-row"><span class="tiny muted">Import</span><div class="row"><button class="icon-btn" id="btnImportFolder">Folder…</button><button class="icon-btn" id="btnImportFiles">Files…</button></div></div>
-          ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="example.invalid/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
-          ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Demo data</span><button class="icon-btn" id="btnResetDemo">Load Demo</button></div>' : ''}
+          ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
+          ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
           <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
           <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
           <div class="pop-row"><span class="tiny muted">Run offline</span><button class="icon-btn" id="btnDlPortable">Save .html copy</button></div>
@@ -2005,7 +2282,7 @@ function connectedForHover() {
         }
       });
       D.findings.forEach(fn => { if (fn.fileIds.includes(file.id)) findIds.add(fn.id); });
-      hint = '<strong>' + h(file.rel) + '</strong> (' + file.format + ') · ' + edgeIds.size + ' cross-format links' + (peers.length ? ' · ' + h(peers.slice(0, 2).join(', ')) : '');
+      hint = '<strong>' + h(file.rel) + '</strong> (' + h(file.format) + ') · ' + edgeIds.size + ' cross-format links' + (peers.length ? ' · ' + h(peers.slice(0, 2).join(', ')) : '');
     }
   } else if (hoverTarget.type === 'finding') {
     const fn = D.findings.find(x => x.id === hoverTarget.id);
@@ -2101,25 +2378,29 @@ function applyHoverStyles() {
 /* ==================== Render Landing, Scan, Map, Tables & Drill-Downs ==================== */
 function renderLanding() {
   const s = INITIAL.summary;
+  const isDemoInitial = INITIAL.isDemo !== false;
+  const isLive = Boolean(INITIAL.liveToken);
   return `
     <section class="landing">
       <div class="drop-card">
-        <span class="pill p-sage">Portable · Zero Install · Zero Uploads</span>
+        <span class="pill p-sage">${isLive ? 'Local Web App · Read-Only · Zero Cloud Uploads' : 'Portable · Zero Install · Zero Uploads'}</span>
         <h1>Common Ground</h1>
-        <p>A portable deconstruction interface for disjointed data. Explore the interactive sample below, or save a local copy to drop your own spreadsheets, emails, and exports completely offline.</p>
+        <p>${isLive
+          ? 'Drop spreadsheets, emails, exports, or saved webpages into <strong>drop-files-here/</strong> (or directly onto this window) to map how they connect on your machine.'
+          : 'A portable deconstruction interface for disjointed data. Explore the interactive sample below, or save a local copy to drop your own spreadsheets, emails, and exports completely offline.'}</p>
         <div class="drop-zone">
           <div class="tiny muted">Drag &amp; drop a local folder or files anywhere on this window</div>
           <div class="fmt-cloud">
             ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'HTML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
-            <button class="btn primary" id="btnRunDemoImport">Try ${s.formats.length}-Format Interactive Demo</button>
-            <button class="btn" id="btnDlPortable">Download Offline Copy (.html)</button>
+            <button class="btn primary" id="btnRunDemoImport">${isDemoInitial ? ('Try ' + s.formats.length + '-Format Interactive Demo') : ('Open Loaded Workspace (' + s.filesCount + ' items)')}</button>
+            ${isLive ? '<button class="btn" id="btnRescanDrop">↻ Re-scan drop-files-here/</button>' : '<button class="btn" id="btnDlPortable">Download Offline Copy (.html)</button>'}
             <button class="btn" id="btnLandingFolder">Choose Folder…</button>
             <button class="btn" id="btnLandingFiles">Choose Files…</button>
           </div>
         </div>
-        <div class="tiny muted">Best run locally on your machine · Runs 100% in your browser (CSP: connect-src 'none') · Zero data leaves your device</div>
+        <div class="tiny muted">${isLive ? 'Runs strictly on 127.0.0.1 (your machine only) · Leave the small terminal window open while working' : "Best run locally on your machine · Runs 100% in your browser (CSP: connect-src 'none') · Zero data leaves your device"}</div>
       </div>
     </section>
   `;
@@ -2162,7 +2443,7 @@ function renderKpis() {
       <div class="kpi ${openCount ? 'danger' : 'sage'}">
         <div class="k">Findings</div>
         <div class="v">${openCount} open</div>
-        <div class="s">${resolvedCount()} resolved · ${s.exceptionsCount} excused in MD</div>
+        <div class="s">${resolvedCount()} resolved · ${s.exceptionsCount} documented exception${s.exceptionsCount === 1 ? '' : 's'}</div>
       </div>
       <div class="kpi amber">
         <div class="k">Recoverable Spend</div>
@@ -2177,27 +2458,28 @@ function renderKpis() {
 function findingsForFocus(focusId) {
   const all = D.findings || [];
   if (focusId === 'spend') return all.filter(f => f.kind === 'offboarded_billed' || f.kind === 'ghost_seat' || f.kind === 'duplicate_seat' || f.kind === 'verified_exception');
-  if (focusId === 'access') return all.filter(f => f.kind === 'offboarded_billed' || f.kind === 'stale_public_contact' || f.kind === 'hardware_drift' || f.kind === 'verified_exception');
+  if (focusId === 'access') return all.filter(f => f.kind === 'offboarded_billed' || f.kind === 'stale_public_contact' || f.kind === 'unowned_public_service' || f.kind === 'hardware_drift' || f.kind === 'verified_exception');
   if (focusId === 'assets') return all.filter(f => f.kind === 'hardware_drift');
   return all;
 }
 
 function buildCostCenterRollup() {
   const map = new Map();
+  const sumRowRe = /^(?:grand\s+)?(?:sub-?\s*)?totals?$/i;
   const ensure = cc => {
     const k = String(cc || '').trim().toUpperCase();
-    if (!k) return null;
+    if (!k || sumRowRe.test(k)) return null;
     if (!map.has(k)) {
       map.set(k, {
         costCenter: k, department: '', service: '', owner: '',
         approvedSeats: null, targetCents: null, capCents: null, signThresholdCents: null,
-        billedSeats: 0, billedCents: 0, reclaimSeats: 0, reclaimCents: 0, sources: new Set()
+        billedSeats: 0, billedCents: 0, actualCents: 0, hasActual: false,
+        reclaimSeats: 0, reclaimCents: 0, sources: new Set()
       });
     }
     return map.get(k);
   };
 
-  // Pull policy threshold from INI if present
   let globalSignCents = null;
   for (const fl of D.files) {
     if (fl.format === 'INI') {
@@ -2213,39 +2495,53 @@ function buildCostCenterRollup() {
   for (const fl of D.files) {
     const ccField = fl.joinFields && fl.joinFields.cost_center;
     if (!ccField) continue;
+    const normMap = new Map((fl.headers || []).map(hd => [hd.toLowerCase().replace(/[^a-z0-9]+/g, '_'), hd]));
+    const findH = re => { for (const [nh, orig] of normMap.entries()) if (re.test(nh)) return orig; return null; };
+    const deptH = findH(/^(department|dept|division|org_unit)$/);
+    const svcH = findH(/^(service|program|system|category)$/);
+    const ownH = findH(/(owner_email|finance_lead|approver_email|billing_contact|^owner$)/);
+    const apprH = findH(/approved_seats/);
+    const targetH = findH(/(q\d_target|target_usd|forecast)/);
+    const capH = findH(/(monthly_cap|monthly_budget|^budget$|budget_usd|annual_budget|allocated)/);
+    const actualH = findH(/(^actual$|^actuals$|actual_usd|actual_spend|^spend$|^amount$|ytd_actual|total_spend)/);
+    const signH = findH(/sign_threshold/);
+
     for (const r of fl.records) {
+      const firstVal = Object.values(r.fields || {}).find(v => String(v ?? '').trim() !== '');
+      if (firstVal && sumRowRe.test(String(firstVal).trim())) continue;
       const row = ensure(r.fields[ccField]);
       if (!row) continue;
       row.sources.add(fl.format);
-      if (r.fields.Department && !row.department) row.department = r.fields.Department;
-      if (r.fields.service && !row.service) row.service = r.fields.service;
-      const own = r.fields.owner_email || r.fields['Finance Lead'] || r.fields['Approver Email'] || r.fields['Billing Contact'];
-      if (own && !row.owner) row.owner = own;
-      if (r.fields['Approved Seats'] != null && r.fields['Approved Seats'] !== '') {
-        const n = Number(r.fields['Approved Seats']);
+      if (deptH && r.fields[deptH] && !row.department) row.department = r.fields[deptH];
+      if (svcH && r.fields[svcH] && !row.service) row.service = r.fields[svcH];
+      if (ownH && r.fields[ownH] && !row.owner) row.owner = r.fields[ownH];
+      if (apprH && r.fields[apprH] != null && r.fields[apprH] !== '') {
+        const n = Number(r.fields[apprH]);
         if (Number.isFinite(n)) row.approvedSeats = n;
       }
-      if (r.fields['Q4 Target USD']) {
-        const c = parseMoneyClient(r.fields['Q4 Target USD']);
-        if (c !== null) row.targetCents = c;
+      if (targetH && r.fields[targetH]) {
+        const c = parseMoneyClient(r.fields[targetH]);
+        if (c !== null) row.targetCents = (row.targetCents || 0) + c;
       }
-      if (r.fields['Monthly Cap USD'] || r.fields.monthly_budget_usd) {
-        const c = parseMoneyClient(r.fields['Monthly Cap USD'] || r.fields.monthly_budget_usd);
-        if (c !== null) row.capCents = c;
+      if (capH && r.fields[capH]) {
+        const c = parseMoneyClient(r.fields[capH]);
+        if (c !== null) row.capCents = (row.capCents || 0) + c;
       }
-      if (r.fields['Sign Threshold USD']) {
-        const c = parseMoneyClient(r.fields['Sign Threshold USD']);
+      if (signH && r.fields[signH]) {
+        const c = parseMoneyClient(r.fields[signH]);
         if (c !== null) row.signThresholdCents = c;
       }
       if (fl.role === 'billing') {
         row.billedSeats++;
         const mc = fl.moneyField ? parseMoneyClient(r.fields[fl.moneyField]) : null;
         if (mc !== null) row.billedCents += mc;
+      } else if (actualH && r.fields[actualH]) {
+        const ac = parseMoneyClient(r.fields[actualH]);
+        if (ac !== null) { row.actualCents += ac; row.hasActual = true; }
       }
     }
   }
 
-  // Compute reclaim savings per CC from active (or recommended a) spend findings
   for (const fn of D.findings) {
     if (!fn.costCents) continue;
     const res = R[fn.id];
@@ -2262,45 +2558,52 @@ function buildCostCenterRollup() {
 
   return [...map.values()].sort((a, b) => a.costCenter.localeCompare(b.costCenter)).map(r => {
     const threshold = r.signThresholdCents ?? globalSignCents;
-    const postCents = Math.max(0, r.billedCents - r.reclaimCents);
+    const spendCents = r.billedSeats > 0 ? r.billedCents : (r.hasActual ? r.actualCents : 0);
+    const budgetCents = r.capCents !== null ? r.capCents : r.targetCents;
+    const postCents = r.billedSeats > 0 ? Math.max(0, spendCents - r.reclaimCents) : (budgetCents !== null ? (budgetCents - spendCents) : spendCents);
     const seatDiff = r.approvedSeats !== null ? (r.billedSeats - r.approvedSeats) : null;
     const needsSign = threshold !== null && r.reclaimCents >= threshold;
-    return { ...r, postCents, seatDiff, threshold, needsSign, formats: [...r.sources] };
+    return { ...r, spendCents, budgetCents, postCents, seatDiff, threshold, needsSign, formats: [...r.sources] };
   });
 }
 
 function renderCostCenterTable() {
   const rows = buildCostCenterRollup();
-  if (!rows.length || !rows.some(r => r.billedSeats > 0)) return '';
+  const hasSeats = rows.some(r => r.billedSeats > 0);
+  const hasMoney = rows.some(r => r.hasActual || r.budgetCents !== null);
+  if (!rows.length || (!hasSeats && !hasMoney)) return '';
+  const fmtsUsed = [...new Set(rows.flatMap(r => r.formats))].join(', ');
   return `
     <section class="cc-panel">
       <div class="row" style="margin-bottom:.5rem">
         <div>
-          <h3>Cost Center Budget vs. Actuals</h3>
-          <div class="tiny muted">Plain-code rollup stitched across Excel Budget, TSV Ledger, YAML Owners, INI Policy, and CSV Billing (0 AI math).</div>
+          <h3>Cost Center / Department Budget vs. Actuals</h3>
+          <div class="tiny muted">Plain-code rollup stitched across ${h(fmtsUsed || 'tabular')} sources (0 AI math).</div>
         </div>
         <div class="spacer"></div>
         <button class="btn" id="btnDlCcCsv">Download CSV</button>
-        <button class="btn primary" data-jump-kind="export" data-jump-id="email">Draft Vendor Email →</button>
+        ${hasSeats ? '<button class="btn primary" data-jump-kind="export" data-jump-id="email">Draft Vendor Email →</button>' : ''}
       </div>
       <div class="tbl-wrap">
         <table>
-          <colgroup><col style="width:12%"><col style="width:18%"><col style="width:14%"><col style="width:14%"><col style="width:14%"><col style="width:14%"><col style="width:14%"></colgroup>
-          <thead><tr><th>Cost Center</th><th>Owner / Service</th><th>Seats (Act / Appr)</th><th>Billed / mo</th><th>Cap / mo</th><th>Post-Reclaim</th><th>Reclaimable</th></tr></thead>
+          <colgroup><col style="width:14%"><col style="width:18%"><col style="width:12%"><col style="width:14%"><col style="width:14%"><col style="width:14%"><col style="width:14%"></colgroup>
+          <thead><tr><th>Cost Center / Dept</th><th>Owner / Service</th><th>${hasSeats ? 'Seats (Act / Appr)' : 'Sources'}</th><th>${hasSeats ? 'Billed / mo' : 'Actual / Spend'}</th><th>${hasSeats ? 'Cap / mo' : 'Budget / Cap'}</th><th>${hasSeats ? 'Post-Reclaim' : 'Remaining'}</th><th>${hasSeats ? 'Reclaimable' : 'Status'}</th></tr></thead>
           <tbody>
             ${rows.map(r => {
               const ent = D.entities.find(e => e.dimension === 'cost_center' && e.normKey === r.costCenter);
+              const overBudget = !hasSeats && r.budgetCents !== null && r.spendCents > r.budgetCents;
               return `
                 <tr class="${ent ? 'click-row' : ''}" ${ent ? 'data-open-entity="' + h(ent.id) + '"' : ''}>
                   <td><strong class="mono">${h(r.costCenter)}</strong><div class="tiny muted">${h(r.department || '')}</div></td>
                   <td><div class="mono tiny">${h(r.owner || '—')}</div><div class="tiny muted">${h(r.service || '')}</div></td>
-                  <td class="${r.seatDiff > 0 ? 'cc-var-pos' : 'cc-var-ok'}">${r.billedSeats}${r.approvedSeats !== null ? ' / ' + r.approvedSeats + (r.seatDiff > 0 ? ' (+' + r.seatDiff + ')' : '') : ''}</td>
-                  <td class="mono">${h(fmtUsd(r.billedCents))}</td>
-                  <td class="mono muted">${r.capCents !== null ? h(fmtUsd(r.capCents)) : (r.targetCents !== null ? h(fmtUsd(r.targetCents)) : '—')}</td>
-                  <td class="mono cc-var-ok">${h(fmtUsd(r.postCents))}</td>
+                  <td class="${r.seatDiff > 0 ? 'cc-var-pos' : 'cc-var-ok'}">${hasSeats ? (r.billedSeats + (r.approvedSeats !== null ? (' / ' + r.approvedSeats + (r.seatDiff > 0 ? ' (+' + r.seatDiff + ')' : '')) : '')) : h(r.formats.join(' · '))}</td>
+                  <td class="mono">${h(fmtUsd(r.spendCents))}</td>
+                  <td class="mono muted">${r.budgetCents !== null ? h(fmtUsd(r.budgetCents)) : '—'}</td>
+                  <td class="mono ${overBudget ? 'cc-var-pos' : 'cc-var-ok'}">${h(fmtUsd(r.postCents))}</td>
                   <td>
-                    <span class="pill ${r.reclaimCents ? 'p-amber' : 'p-sage'}">${h(fmtUsd(r.reclaimCents))}/mo</span>
-                    ${r.needsSign ? '<div class="tiny muted" style="margin-top:.15rem">Sign-off req.</div>' : ''}
+                    ${hasSeats
+                      ? ('<span class="pill ' + (r.reclaimCents ? 'p-amber' : 'p-sage') + '">' + h(fmtUsd(r.reclaimCents)) + '/mo</span>' + (r.needsSign ? '<div class="tiny muted" style="margin-top:.15rem">Sign-off req.</div>' : ''))
+                      : ('<span class="pill ' + (overBudget ? 'p-amber' : 'p-sage') + '">' + (overBudget ? 'Over budget' : 'Within cap') + '</span>')}
                   </td>
                 </tr>
               `;
@@ -2315,6 +2618,14 @@ function renderCostCenterTable() {
 function buildUniversalNumericRollup() {
   const rollups = [];
   for (const fl of D.files) {
+    if (fl.numericSummary && (fl.numericSummary.cols.length || fl.numericSummary.dupCount > 0)) {
+      rollups.push({
+        fileId: fl.id, rel: fl.rel, format: fl.format, recordCount: fl.recordCount,
+        cols: fl.numericSummary.cols, dupCount: fl.numericSummary.dupCount, dupCol: fl.numericSummary.dupCol,
+        excludedSummaryRows: fl.numericSummary.excludedSummaryRows || 0
+      });
+      continue;
+    }
     if (!fl.records || !fl.records.length) continue;
     const cols = [];
     for (const hd of fl.headers || []) {
@@ -2324,15 +2635,15 @@ function buildUniversalNumericRollup() {
       for (const r of fl.records) {
         const raw = String(r.fields[hd] ?? '').trim();
         if (!raw) continue;
-        if (raw.includes('$')) hasDollar = true;
+        if (/[$€£]/.test(raw)) hasDollar = true;
         const c = parseMoneyClient(raw);
         if (c !== null) { sumCents += c; cnt++; }
       }
-      if (cnt >= 2 && cnt >= Math.ceil(fl.records.length * 0.6) && (dm === 'money' || hasDollar || /seat|qty|count|budget|actual|amount|total|cap|target/i.test(hd))) {
-        cols.push({ header: hd, sumCents, isMoney: dm === 'money' || hasDollar || /usd|cost|price|budget|actual|amount|cap|target|spend/i.test(hd), count: cnt });
+      const isMoney = dm === 'money' || hasDollar || /(usd|cost|price|budget|actual|variance|amount|cap|target|spend|forecast|balance)/i.test(hd);
+      if ((isMoney && cnt >= 1) || (cnt >= 2 && cnt >= Math.ceil(fl.records.length * 0.6) && /seat|qty|count|hours|units/i.test(hd))) {
+        cols.push({ header: hd, sumCents, isMoney, count: cnt });
       }
     }
-    // Generic duplicate key check on first non-numeric key-like column
     let dupCount = 0, dupCol = '';
     const keyCol = (fl.joinFields && (fl.joinFields.person || fl.joinFields.asset || fl.joinFields.cost_center)) || (fl.headers && fl.headers[0]);
     if (keyCol && fl.format !== 'EML' && fl.format !== 'INI' && fl.format !== 'LOG') {
@@ -2346,7 +2657,7 @@ function buildUniversalNumericRollup() {
       if (dupCount > 0) dupCol = keyCol;
     }
     if (cols.length || dupCount > 0) {
-      rollups.push({ fileId: fl.id, rel: fl.rel, format: fl.format, recordCount: fl.recordCount, cols, dupCount, dupCol });
+      rollups.push({ fileId: fl.id, rel: fl.rel, format: fl.format, recordCount: fl.recordCount, cols, dupCount, dupCol, excludedSummaryRows: 0 });
     }
   }
   return rollups;
@@ -2360,8 +2671,10 @@ function renderUniversalRollupPanel() {
       <div class="row" style="margin-bottom:.5rem">
         <div>
           <h3>Plain-Code Numeric Totals &amp; Duplicate Checks</h3>
-          <div class="tiny muted">Computed deterministically across every tabular sheet/file (0 AI math). Click any file to inspect its full table.</div>
+          <div class="tiny muted">Computed deterministically across all rows of every tabular sheet/file (0 AI math · Total/Subtotal rows excluded from sums).</div>
         </div>
+        <div class="spacer"></div>
+        <button class="btn" id="btnDlNumericCsv">Download Totals CSV</button>
       </div>
       <div class="tbl-wrap">
         <table>
@@ -2371,7 +2684,7 @@ function renderUniversalRollupPanel() {
             ${rollups.map(r => `
               <tr class="click-row" data-open-file="${h(r.fileId)}">
                 <td><span class="fmt fmt-${h(r.format)}">${h(r.format)}</span></td>
-                <td class="mono">${h(r.rel)}<div class="tiny muted">${r.recordCount} rows</div></td>
+                <td class="mono">${h(r.rel)}<div class="tiny muted">${r.recordCount} rows${r.excludedSummaryRows ? (' · ' + r.excludedSummaryRows + ' summary row(s) excluded') : ''}</div></td>
                 <td><div class="row">${r.cols.map(c => '<span class="pill ' + (c.isMoney ? 'p-amber' : 'p-muted') + '">' + h(c.header) + ': ' + h(c.isMoney ? fmtUsd(c.sumCents) : String(Math.round(c.sumCents / 100))) + '</span>').join('') || '<span class="tiny muted">—</span>'}</div></td>
                 <td>${r.dupCount ? '<span class="pill p-amber">' + r.dupCount + ' dup (' + h(r.dupCol) + ')</span>' : '<span class="pill p-sage">None</span>'}</td>
               </tr>
@@ -2389,11 +2702,13 @@ function renderFocusPicker() {
   const accessList = findingsForFocus('access');
   const assetList = findingsForFocus('assets');
   const ccRows = buildCostCenterRollup();
+  const numRolls = buildUniversalNumericRollup();
+  const skipped = D.skippedFiles || INITIAL.skippedFiles || [];
 
   const cards = [
     {
-      id: 'spend', show: spendList.length > 0 || ccRows.length > 0,
-      badge: (s.costImpact ? (s.costImpact.monthlyFormatted + '/mo · ') : '') + spendList.length + ' items',
+      id: 'spend', show: spendList.length > 0 || ccRows.length > 0 || numRolls.length > 0,
+      badge: s.costImpact ? (s.costImpact.monthlyFormatted + '/mo · ' + spendList.length + ' items') : (ccRows.length ? (ccRows.length + ' cost centers') : (numRolls.length + ' tabular rollups')),
       badgeCls: s.costImpact ? 'p-amber' : 'p-sage'
     },
     {
@@ -2421,9 +2736,16 @@ function renderFocusPicker() {
   return `
     <section class="focus-wrap">
       <div class="focus-head">
-        <span class="pill p-sage">✓ Mapped ${s.filesCount} items · ${s.formats.length} formats · ${s.linksCount} cross-file links</span>
+        <span class="pill p-sage">✓ Mapped ${s.filesCount} items from ${h(D.rootName)} · ${s.formats.length} formats · ${s.linksCount} cross-file links</span>
         <h1>Where do you want to start?</h1>
-        <p>Pick one focus below to open a single calm view tailored to what we found. You can switch focuses or open the full map anytime.</p>
+        <p>Pick one focus below to open a single calm view tailored to what we found. You can switch focuses or browse raw tables anytime.</p>
+        <div class="row" style="justify-content:center;margin-top:.75rem">
+          ${INITIAL.liveToken ? '<button class="btn" id="btnRescanDrop">↻ Re-scan drop-files-here/</button>' : ''}
+          <button class="btn" id="btnLandingFolder">Choose Folder…</button>
+          <button class="btn" id="btnLandingFiles">Choose Files…</button>
+          ${INITIAL.liveToken ? '<button class="btn" id="btnPickerUrlToggle">+ Snapshot Public URL</button>' : ''}
+        </div>
+        ${skipped.length ? '<div class="panel tiny muted" style="margin:.75rem auto 0;max-width:38rem;text-align:left"><strong>Skipped ' + skipped.length + ' file(s):</strong> ' + skipped.slice(0, 4).map(x => h(x.name) + ' (' + h(x.reason || x.ext || 'unsupported') + (x.ext === '.xls' ? ' — save as .xlsx/.csv' : '') + ')').join(', ') + '</div>' : ''}
       </div>
       <div class="focus-grid">
         ${cards.map(c => {
@@ -2517,7 +2839,7 @@ function renderFocusView() {
           <colgroup><col style="width:20%"><col style="width:22%"><col style="width:16%"><col style="width:30%"><col style="width:12%"></colgroup>
           <thead><tr><th>Category</th><th>Entity</th><th>Formats</th><th>Cross-Format Evidence</th><th>Status</th></tr></thead>
           <tbody>
-            ${list.map(fn => {
+            ${list.length ? list.map(fn => {
               const res = R[fn.id];
               const isDone = res && res.status === 'resolved';
               const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
@@ -2530,17 +2852,18 @@ function renderFocusView() {
                   <td>${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : '<span class="cta">Inspect →</span>'}</td>
                 </tr>
               `;
-            }).join('')}
+            }).join('') : '<tr><td colspan="5" class="muted tiny">No cross-system contradictions flagged in this view — see numeric totals below or click Files in the toolbar to inspect parsed tables.</td></tr>'}
           </tbody>
         </table>
       </div>
+      ${(activeFocus === 'spend' || !list.length) ? renderUniversalRollupPanel() : ''}
     `;
   }
 
   // Calm default: Cards view (with Executive rollup or Cost Center table when relevant)
   if (activeFocus === 'executive') {
-    return renderKpis() + renderCostCenterTable() + `
-      <div class="row" style="margin-bottom:.55rem">
+    return renderKpis() + renderCostCenterTable() + renderUniversalRollupPanel() + `
+      <div class="row" style="margin:.8rem 0 .55rem">
         <span class="sec-lbl" style="margin:0">Priority Cross-System Findings (${list.length})</span>
         <div class="spacer"></div>
         <button class="btn primary" data-jump-kind="export" data-jump-id="brief">Open Executive Brief &amp; Action Pack →</button>
@@ -2556,13 +2879,14 @@ function renderFocusView() {
         <span class="pill p-muted">${list.length} focused item${list.length === 1 ? '' : 's'}</span>
         ${activeFocus === 'spend' && s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo (' + h(s.costImpact.annualizedFormatted) + '/yr)</span>' : ''}
         <div class="spacer"></div>
-        <button class="btn primary" data-jump-kind="export" data-jump-id="${activeFocus === 'assets' ? 'tickets' : 'email'}">${activeFocus === 'assets' ? 'ITSM Tickets →' : 'Action Pack →'}</button>
+        ${D.findings.length ? '<button class="btn primary" data-jump-kind="export" data-jump-id="' + (activeFocus === 'assets' ? 'tickets' : 'email') + '">' + (activeFocus === 'assets' ? 'ITSM Tickets →' : 'Action Pack →') + '</button>' : ''}
       </div>
       <h2>${h(fm.label)}</h2>
-      <p class="muted tiny" style="margin:.15rem 0 0">${h(fm.desc)} Click any item to inspect raw multi-format records and resolve with <span class="mono">a / b / c</span>.</p>
+      <p class="muted tiny" style="margin:.15rem 0 0">${h(fm.desc)}${list.length ? ' Click any item to inspect raw multi-format records and resolve with <span class="mono">a / b / c</span>.' : ''}</p>
     </section>
-    ${activeFocus === 'spend' ? renderCostCenterTable() : ''}
+    ${activeFocus === 'spend' ? (renderCostCenterTable() + renderUniversalRollupPanel()) : ''}
     ${renderFindingCards(list)}
+    ${(activeFocus !== 'spend' && !list.length) ? renderUniversalRollupPanel() : ''}
   `;
 }
 
@@ -2833,8 +3157,10 @@ function renderFileDetail(id) {
         <span class="fmt fmt-${h(fl.format)}">${h(fl.format)}</span>
         <span class="pill p-muted">${h(fl.role)}</span>
         <span class="pill p-muted">${fl.recordCount} records</span>
+        ${fl.truncated || fl.recordCount > fl.records.length ? '<span class="pill p-amber">Showing first ' + fl.records.length + ' of ' + fl.recordCount + ' rows (totals cover all ' + fl.recordCount + ')</span>' : ''}
         <span class="mono tiny muted">${h(fl.structurePath)}</span>
         <div class="spacer"></div>
+        ${fl.headers.length ? '<button class="btn" data-dl-file-csv="' + h(fl.id) + '">Download CSV</button>' : ''}
         <div class="seg">
           <button class="${fileTabMode === 'table' ? 'on' : ''}" data-file-mode="table">Parsed Table</button>
           <button class="${fileTabMode === 'raw' ? 'on' : ''}" data-file-mode="raw">Raw Source</button>
@@ -2936,8 +3262,20 @@ function buildOwnerIndex() {
 }
 
 function csvEscapeCell(v) {
-  const s = String(v == null ? '' : v);
+  let s = String(v == null ? '' : v);
+  if (/^[\t\r]/.test(s) || (/^[\t\r]*[=+\-@]/.test(s) && !/^-\d+(\.\d+)?$/.test(s))) s = "'" + s;
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+const oneLine = s => String(s == null ? '' : s).replace(/[\r\n]+/g, ' ').trim();
+
+function triggerBlobDownload(filename, mime, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function buildActionPack() {
@@ -2953,7 +3291,7 @@ function buildActionPack() {
   );
   const keptExceptions = D.findings.filter(f => f.kind === 'verified_exception' && (!R[f.id] || R[f.id].chosen !== 'b'));
   const hwActions = working.filter(w => w.finding.kind === 'hardware_drift' && w.chosen !== 'c');
-  const pubActions = working.filter(w => w.finding.kind === 'stale_public_contact' && w.chosen !== 'c');
+  const pubActions = working.filter(w => (w.finding.kind === 'stale_public_contact' || w.finding.kind === 'unowned_public_service') && w.chosen !== 'c');
 
   const monthlySavedCents = seatReclaims.reduce((a, w) => a + (w.finding.costCents || 0), 0);
   const annualSavedCents = monthlySavedCents * 12;
@@ -2971,9 +3309,11 @@ function buildActionPack() {
   }
 
   // 1. Vendor Reclaim & Credit Email
+  const defaultTo = INITIAL.isDemo !== false && !isCustomImport ? 'vendor-billing@example.invalid' : '[vendor-billing@company.com]';
+  const defaultCc = INITIAL.isDemo !== false && !isCustomImport ? 'finance-ops@example.invalid' : '[finance-ops@company.com]';
   const emailLines = [
-    'To: vendor-billing@example.invalid',
-    ccSet.size ? ('Cc: ' + [...ccSet].join(', ')) : 'Cc: finance-ops@example.invalid',
+    'To: ' + defaultTo,
+    ccSet.size ? ('Cc: ' + [...ccSet].map(oneLine).join(', ')) : ('Cc: ' + defaultCc),
     'Subject: Renewal Seat Adjustment & Credit Request (' + seatReclaims.length + ' seats · ' + fmtUsd(monthlySavedCents) + '/mo)',
     '',
     'Hello Billing Team,',
@@ -3037,20 +3377,23 @@ function buildActionPack() {
     const cc = (jsonSrc && jsonSrc.fields.cost_center) || '';
     const ownerInfo = cc ? owners.get(String(cc).toUpperCase()) : null;
     const pagePath = (htmlSrc && (htmlSrc.fields['Page Section'] || htmlSrc.fields.section)) || (htmlSrc ? htmlSrc.rel : 'public webpage');
+    const isUnowned = f.kind === 'unowned_public_service';
     return {
       ticketRef: 'CG-WEB-' + String(idx + 1).padStart(3, '0'),
       actionType: 'public_website_update',
-      priority: 'P2 - Stale Public Listing',
-      summary: (w.chosen === 'a' ? 'Remove offboarded contact ' : 'Update department owner for ') + f.entityKey + ' on ' + pagePath,
+      priority: isUnowned ? 'P2 - Unowned Public Service' : 'P2 - Stale Public Listing',
+      summary: isUnowned
+        ? ((w.chosen === 'a' ? 'Assign internal owner for public service ' : 'Retire unowned public service ') + oneLine(f.entityKey) + ' on ' + oneLine(pagePath))
+        : ((w.chosen === 'a' ? 'Remove offboarded contact ' : 'Update department owner for ') + oneLine(f.entityKey) + ' on ' + oneLine(pagePath)),
       assetTag: htmlSrc ? htmlSrc.rel : 'public.html',
       model: pagePath,
       lastKnownIp: 'Public HTML',
       assignedPerson: f.entityKey,
-      ssoState: (jsonSrc && (jsonSrc.fields['access.state'] || jsonSrc.fields.state)) || 'Suspended',
+      ssoState: isUnowned ? 'No Internal Owner' : ((jsonSrc && (jsonSrc.fields['access.state'] || jsonSrc.fields.state)) || 'Suspended'),
       offboardingRef: (jsonlSrc && jsonlSrc.fields.ticket_id) || 'N/A',
       offboardedAt: (jsonlSrc && jsonlSrc.fields.closed_at) || 'N/A',
       costCenter: cc || 'N/A',
-      routedOwner: (ownerInfo && ownerInfo.owner) || 'webmaster@example.invalid',
+      routedOwner: (ownerInfo && ownerInfo.owner) || (INITIAL.isDemo !== false && !isCustomImport ? 'webmaster@example.invalid' : '[webmaster@company.com]'),
       service: (ownerInfo && ownerInfo.service) || 'public-web',
       decisionText: w.chosenText,
       citations: f.citations
@@ -3110,10 +3453,10 @@ function buildActionPack() {
     '- **Mode:** ' + (previewMode ? 'Preview (recommended a options staged — confirm decisions to lock)' : ('Human-reviewed (' + activeFinds.length + ' decision(s) confirmed)')),
     '- **Recoverable Spend:** **' + fmtUsd(monthlySavedCents) + '/mo** (**' + fmtUsd(annualSavedCents) + '/yr** annualized · plain-code integer cents) across ' + seatReclaims.length + ' seat line(s)',
     '- **Endpoint & Public Web Risks Actioned:** ' + tickets.length + ' ITSM ticket(s) (' + hwTickets.length + ' hardware retrieval, ' + pubTickets.length + ' public website update) routed to cost-center owners',
-    '- **Exceptions Honored:** ' + keptExceptions.length + ' documented Markdown exception(s) kept active with zero disruption',
+    '- **Exceptions Honored:** ' + keptExceptions.length + ' documented exception(s) kept active with zero disruption',
     '',
     '## Decision Audit Trail',
-    ...working.map(w => '- **' + w.finding.label + '** (`' + w.finding.entityKey + '`) → Option **' + w.chosen + '**: ' + w.chosenText + ' — ' + w.finding.citations.slice(0, 2).join(' '))
+    ...working.map(w => '- **' + oneLine(w.finding.label) + '** (`' + oneLine(w.finding.entityKey) + '`) → Option **' + w.chosen + '**: ' + oneLine(w.chosenText) + ' — ' + w.finding.citations.slice(0, 2).join(' '))
   ].join('\n');
 
   // 5. Canonical Decision Bundle & CLI Handoff
@@ -3136,7 +3479,7 @@ function buildActionPack() {
   };
   const bundleJson = JSON.stringify(bundle, null, 2);
   const cliCmds = working.slice(0, 4).map((w, idx) =>
-    '# ' + (idx + 1) + '. ' + w.finding.entityKey + ' (' + w.finding.label + ')\nnode app/mcp.mjs --approve <proposal-id> --choose ' + w.chosen
+    '# ' + (idx + 1) + '. ' + oneLine(w.finding.entityKey) + ' (' + oneLine(w.finding.label) + ')\nnode app/mcp.mjs --approve <proposal-id> --choose ' + w.chosen
   ).join('\n');
 
   return {
@@ -3209,12 +3552,11 @@ function renderExportView() {
         <div class="row" style="margin-bottom:.55rem">
           <span class="sec-lbl" style="margin:0">Reconciled CSV Patch Preview (${removedN} line(s) removed · ${pk.keptExceptions.length} exception(s) preserved)</span>
           <div class="spacer"></div>
-          <button class="btn primary" data-copy-text="cleanCsv">Copy Clean CSV</button>
-          <button class="btn" data-dl-text="cleanCsv" data-dl-name="vendor-seats-reconciled.csv">Download Clean CSV</button>
+          ${pk.cleanCsvText ? '<button class="btn primary" data-copy-text="cleanCsv">Copy Clean CSV</button><button class="btn" data-dl-text="cleanCsv" data-dl-name="vendor-seats-reconciled.csv">Download Clean CSV</button>' : ''}
         </div>
-        <div class="diff-box mono">
-          ${pk.diffLines.map(ln => '<div class="diff-ln ' + ln.kind + '"><span class="diff-sig">' + h(ln.sig) + '</span><span>' + h(ln.text) + '</span>' + (ln.why ? '<span class="diff-why">' + h(ln.why) + '</span>' : '') + '</div>').join('')}
-        </div>
+        ${pk.diffLines.length
+          ? '<div class="diff-box mono">' + pk.diffLines.map(ln => '<div class="diff-ln ' + ln.kind + '"><span class="diff-sig">' + h(ln.sig) + '</span><span>' + h(ln.text) + '</span>' + (ln.why ? '<span class="diff-why">' + h(ln.why) + '</span>' : '') + '</div>').join('') + '</div>'
+          : '<div class="tiny muted">No billing CSV seat-removal patch applies to this workspace. Use Download CSV inside Files or Numeric Totals to export parsed tables.</div>'}
         <pre id="out-cleanCsv" hidden>${h(pk.cleanCsvText)}</pre>
       </div>
     `;
@@ -3258,11 +3600,11 @@ function renderExportView() {
           ? '<span class="pill p-amber">Live Preview (Recommended a) · Confirm items to lock</span>'
           : '<span class="pill p-sage">' + pk.activeCount + ' / ' + pk.totalCount + ' Decisions Confirmed</span>'}
         <div class="spacer"></div>
-        <button class="btn primary" id="btnApplyAllRec">Confirm All Recommended (a)</button>
+        ${pk.totalCount ? '<button class="btn primary" id="btnApplyAllRec">Confirm All Recommended (a)</button>' : ''}
         ${pk.activeCount ? '<button class="btn" id="btnClearResolved">Reset Decisions</button>' : ''}
       </div>
       <h2>Reconstructed Action Pack</h2>
-      <p class="muted tiny" style="margin:.15rem 0 .7rem">Every artifact below is synthesized live in plain code directly from your <span class="mono">a / b / c</span> choices — pulling owners from YAML/TSV, IPs from XML, tickets from JSONL, billing rows from CSV, and exceptions from Markdown.</p>
+      <p class="muted tiny" style="margin:.15rem 0 .7rem">Every artifact below is synthesized live in plain code directly from your workspace (${h(D.summary.formats.join(', ') || 'loaded files')}) and your <span class="mono">a / b / c</span> choices.</p>
       <div class="seg" role="tablist" aria-label="Action pack outputs">
         ${tabs.map(([id, lbl]) => '<button class="' + (actionTab === id ? 'on' : '') + '" data-action-tab="' + id + '">' + lbl + '</button>').join('')}
       </div>
@@ -3302,8 +3644,8 @@ function renderChatPane() {
         <div class="ai-drawer">
           <div style="font-weight:650">OpenAI-Compatible Proxy (LiteLLM / Open WebUI / vLLM)</div>
           <div class="tiny muted">Import your existing proxy endpoint &amp; key once to populate available models (e.g. qwen) directly in the dropdown. Stored machine-local only.</div>
-          <label for="proxyUrlIn">Proxy Base URL</label>
-          <input class="ai-in mono" id="proxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host/v1 (or set OPENAI_BASE_URL)">
+          <label for="proxyUrlIn">Proxy Base URL (HTTPS auto-added if omitted)</label>
+          <input class="ai-in mono" id="proxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1 (or set OPENAI_BASE_URL)">
           <label for="proxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
           <input class="ai-in mono" id="proxyKeyIn" type="password" placeholder="Paste proxy key (leave blank to keep saved)">
           <div class="row" style="margin-top:.5rem">
@@ -3397,7 +3739,18 @@ function downloadOfflineCopy() {
   const scripts = [...document.querySelectorAll('script')];
   const appScript = scripts.find(s => !s.id && s.textContent && s.textContent.includes('clientApp'));
   if (!dataEl || !appScript) { notify('Use File -> Save Page As to save an offline copy.'); return; }
-  const cleanHead = document.head.innerHTML;
+  let safePayloadText = dataEl.textContent;
+  try {
+    const parsed = JSON.parse(dataEl.textContent);
+    parsed.liveToken = null;
+    safePayloadText = JSON.stringify(parsed)
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+  } catch {}
+  const cleanHead = document.head.innerHTML.replace(/connect-src\s+'self'/gi, "connect-src 'none'");
   const html = [
     '<!DOCTYPE html>',
     '<html lang="en" data-theme="dark">',
@@ -3413,16 +3766,13 @@ function downloadOfflineCopy() {
     '  <aside class="chat-pane" id="chatPane" hidden></aside>',
     '</div>',
     '<div class="toast" id="toast" hidden></div>',
-    '<script id="cg-deconstruct-data" type="application/json">' + dataEl.textContent + '<' + '/script>',
+    '<script id="cg-deconstruct-data" type="application/json">' + safePayloadText + '<' + '/script>',
     '<script>' + appScript.textContent + '<' + '/script>',
     '</body>',
     '</html>'
   ].join('\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-  a.download = 'common-ground-portable.html';
-  a.click();
-  notify('Downloaded common-ground-portable.html — double-click it locally with Wi-Fi off!');
+  triggerBlobDownload('common-ground-portable.html', 'text/html;charset=utf-8', html);
+  notify('Downloaded offline common-ground-portable.html (local API token stripped; zero network).');
 }
 
 /* ==================== Event Delegation ==================== */
@@ -3433,16 +3783,54 @@ document.addEventListener('click', e => {
   if (t.closest('#btnDlPortable')) { showDisplayPop = false; downloadOfflineCopy(); return; }
   if (t.closest('#btnDlCcCsv')) {
     const rows = buildCostCenterRollup();
-    const hdr = ['Cost Center', 'Department', 'Owner', 'Service', 'Billed Seats', 'Approved Seats', 'Billed Monthly USD', 'Cap Monthly USD', 'Post-Reclaim USD', 'Reclaimable Monthly USD', 'Sign-Off Required'];
+    const hdr = ['Cost Center', 'Department', 'Owner', 'Service', 'Billed Seats', 'Approved Seats', 'Actual / Billed USD', 'Budget / Cap USD', 'Post-Reclaim / Remaining USD', 'Reclaimable Monthly USD', 'Sign-Off Required'];
     const lines = [hdr.join(','), ...rows.map(r => [
       r.costCenter, r.department, r.owner, r.service, r.billedSeats, r.approvedSeats ?? '',
-      fmtUsd(r.billedCents), r.capCents !== null ? fmtUsd(r.capCents) : '', fmtUsd(r.postCents), fmtUsd(r.reclaimCents), r.needsSign ? 'Yes' : 'No'
+      fmtUsd(r.spendCents), r.budgetCents !== null ? fmtUsd(r.budgetCents) : '', fmtUsd(r.postCents), fmtUsd(r.reclaimCents), r.needsSign ? 'Yes' : 'No'
     ].map(csvEscapeCell).join(','))];
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }));
-    a.download = 'cost-center-variance.csv';
-    a.click();
+    triggerBlobDownload('cost-center-variance.csv', 'text/csv;charset=utf-8', lines.join('\n') + '\n');
     notify('Downloaded cost-center-variance.csv.');
+    return;
+  }
+  if (t.closest('#btnDlNumericCsv')) {
+    const rolls = buildUniversalNumericRollup();
+    const hdr = ['Format', 'File / Sheet', 'Rows', 'Column', 'Total', 'Duplicates', 'Summary Rows Excluded'];
+    const lines = [hdr.join(',')];
+    for (const r of rolls) {
+      if (r.cols.length) {
+        for (const c of r.cols) {
+          lines.push([r.format, r.rel, r.recordCount, c.header, c.isMoney ? fmtUsd(c.sumCents) : String(Math.round(c.sumCents / 100)), r.dupCount ? (r.dupCount + ' (' + r.dupCol + ')') : '0', r.excludedSummaryRows || 0].map(csvEscapeCell).join(','));
+        }
+      } else {
+        lines.push([r.format, r.rel, r.recordCount, '', '', r.dupCount ? (r.dupCount + ' (' + r.dupCol + ')') : '0', r.excludedSummaryRows || 0].map(csvEscapeCell).join(','));
+      }
+    }
+    triggerBlobDownload('numeric-totals-rollup.csv', 'text/csv;charset=utf-8', lines.join('\n') + '\n');
+    notify('Downloaded numeric-totals-rollup.csv.');
+    return;
+  }
+  const dlFileBtn = t.closest('[data-dl-file-csv]');
+  if (dlFileBtn) {
+    const fl = D.files.find(x => x.id === dlFileBtn.dataset.dlFileCsv);
+    if (fl && fl.headers.length) {
+      const lines = [fl.headers.map(csvEscapeCell).join(','), ...fl.records.map(r => fl.headers.map(hd => csvEscapeCell(r.fields[hd])).join(','))];
+      triggerBlobDownload((fl.name || 'table').replace(/[^a-z0-9._-]+/gi, '-') + '.csv', 'text/csv;charset=utf-8', lines.join('\n') + '\n');
+      notify('Downloaded ' + fl.name + '.csv.');
+    }
+    return;
+  }
+  if (t.closest('#btnRescanDrop')) {
+    if (INITIAL.liveToken) {
+      notify('Re-scanning drop-files-here/ & granted sources…');
+      window.location.reload();
+    }
+    return;
+  }
+  if (t.closest('#btnPickerUrlToggle')) {
+    stage = 'ready';
+    showDisplayPop = true;
+    render();
+    setTimeout(() => { const el = document.getElementById('publicUrlIn'); if (el) el.focus(); }, 60);
     return;
   }
   if (t.closest('#btnRunDemoImport')) { runImportSequence(INITIAL, false); return; }
@@ -3492,18 +3880,22 @@ document.addEventListener('click', e => {
     if (!INITIAL.liveToken) return;
     const uEl = document.getElementById('proxyUrlIn');
     const kEl = document.getElementById('proxyKeyIn');
-    const body = { proxyUrl: uEl ? uEl.value.trim() : '' };
+    let pUrl = uEl ? uEl.value.trim() : '';
+    if (pUrl && !/^[a-z][a-z0-9+.-]*:/i.test(pUrl)) pUrl = 'https:' + String.fromCharCode(47, 47) + pUrl;
+    const body = { proxyUrl: pUrl };
     if (kEl && kEl.value.trim()) body.keys = { proxy: kEl.value.trim() };
     fetch('/api/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
       body: JSON.stringify(body)
-    }).then(r => {
-      if (!r.ok) throw new Error('Could not save proxy config');
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok) throw new Error((j && j.error) || 'Could not save proxy config');
       return fetchLiveModels();
     }).then(() => {
+      const pGrp = liveState.groups.find(g => g.id === 'proxy');
+      const nModels = pGrp && pGrp.models ? pGrp.models.length : 0;
       showAiPanel = false;
-      notify('Proxy saved & model list refreshed.');
+      notify(nModels ? ('Proxy saved — discovered ' + nModels + ' model(s).') : 'Proxy saved (0 models discovered — verify endpoint/key or network).');
       renderChatPane();
     }).catch(err => notify(err.message));
     return;
@@ -3612,10 +4004,7 @@ document.addEventListener('click', e => {
   if (dlBtn) {
     const el = document.getElementById('out-' + dlBtn.dataset.dlText);
     if (el) {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([el.textContent], { type: 'text/plain;charset=utf-8' }));
-      a.download = dlBtn.dataset.dlName || 'common-ground-output.txt';
-      a.click();
+      triggerBlobDownload(dlBtn.dataset.dlName || 'common-ground-output.txt', 'text/plain;charset=utf-8', el.textContent);
     }
     return;
   }

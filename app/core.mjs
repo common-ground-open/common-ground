@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import https from 'node:https';
 
 export const VALID_ADDONS = new Set(['files', 'decisions', 'redact']);
 export const VALID_ROLES = new Set(['founder', 'member', 'auditor']);
@@ -82,6 +83,20 @@ export function secretLint(text) {
 }
 
 /* ===================== Minimal Zero-Dep ZIP / DOCX / XLSX Extractors (stdlib zlib) ===================== */
+const MAX_ZIP_ENTRIES = 256;
+const MAX_ZIP_ENTRY_BYTES = 10 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES = 25 * 1024 * 1024;
+const MAX_XLSX_COLS = 1024;
+
+function isNeededOfficeZipEntry(name) {
+  return name === 'word/document.xml'
+    || name === 'xl/workbook.xml'
+    || name === 'xl/sharedStrings.xml'
+    || name === 'xl/styles.xml'
+    || name === 'xl/_rels/workbook.xml.rels'
+    || /^xl\/worksheets\/[^/]+\.xml$/i.test(name);
+}
+
 export function extractZipEntries(buf) {
   const entries = new Map();
   if (!Buffer.isBuffer(buf) || buf.length < 22) return entries;
@@ -91,28 +106,37 @@ export function extractZipEntries(buf) {
   }
   if (eocd < 0) return entries;
   const cdOffset = buf.readUInt32LE(eocd + 16);
-  const cdCount = buf.readUInt16LE(eocd + 10);
+  const cdCount = Math.min(buf.readUInt16LE(eocd + 10), MAX_ZIP_ENTRIES);
   let pos = cdOffset;
+  let totalOut = 0;
   for (let n = 0; n < cdCount && pos + 46 <= buf.length; n++) {
     if (buf.readUInt32LE(pos) !== 0x02014b50) break;
     const method = buf.readUInt16LE(pos + 10);
     const compSize = buf.readUInt32LE(pos + 20);
+    const uncompSize = buf.readUInt32LE(pos + 24);
     const nameLen = buf.readUInt16LE(pos + 28);
     const extraLen = buf.readUInt16LE(pos + 30);
     const commentLen = buf.readUInt16LE(pos + 32);
     const localOff = buf.readUInt32LE(pos + 42);
     const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
     pos += 46 + nameLen + extraLen + commentLen;
-    if (name.endsWith('/') || localOff + 30 > buf.length) continue;
+    if (name.endsWith('/') || !isNeededOfficeZipEntry(name) || localOff + 30 > buf.length) continue;
+    if (uncompSize > MAX_ZIP_ENTRY_BYTES) continue;
     const lNameLen = buf.readUInt16LE(localOff + 26);
     const lExtraLen = buf.readUInt16LE(localOff + 28);
     const dataStart = localOff + 30 + lNameLen + lExtraLen;
     if (dataStart + compSize > buf.length) continue;
     const slice = buf.subarray(dataStart, dataStart + compSize);
     try {
-      const data = method === 8 ? zlib.inflateRawSync(slice) : method === 0 ? slice : null;
-      if (data) entries.set(name, data);
-    } catch { /* skip corrupt entry */ }
+      const data = method === 8
+        ? zlib.inflateRawSync(slice, { maxOutputLength: MAX_ZIP_ENTRY_BYTES })
+        : method === 0 ? (slice.length <= MAX_ZIP_ENTRY_BYTES ? slice : null) : null;
+      if (data) {
+        if (totalOut + data.length > MAX_ZIP_TOTAL_BYTES) break;
+        totalOut += data.length;
+        entries.set(name, data);
+      }
+    } catch { /* skip corrupt or over-limit entry */ }
   }
   return entries;
 }
@@ -164,27 +188,105 @@ export function parseDocxTables(buf) {
 
 function xlsxColIndex(cellRef) {
   const letters = String(cellRef || '').replace(/[^A-Z]/gi, '').toUpperCase();
+  if (!letters || letters.length > 3) return -1;
   let idx = 0;
   for (let i = 0; i < letters.length; i++) idx = idx * 26 + (letters.charCodeAt(i) - 64);
-  return Math.max(0, idx - 1);
+  const zero = idx - 1;
+  return (zero >= 0 && zero < MAX_XLSX_COLS) ? zero : -1;
+}
+
+function unescapeOfficeXml(s) {
+  return String(s || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => { const n = parseInt(h, 16); return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
+    .replace(/&#(\d+);/g, (_, d) => { const n = parseInt(d, 10); return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+}
+
+function parseExcelDateStyleIndices(stylesXml) {
+  const dateStyleIds = new Set();
+  if (!stylesXml) return dateStyleIds;
+  const customDateFmtIds = new Set();
+  const nfRe = /<numFmt\b([^>]*)\/?>/g;
+  let nm;
+  while ((nm = nfRe.exec(stylesXml)) !== null) {
+    const id = Number((nm[1].match(/\bnumFmtId="(\d+)"/) || [])[1]);
+    const code = ((nm[1].match(/\bformatCode="([^"]*)"/) || [])[1] || '').toLowerCase();
+    const cleaned = code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '');
+    if (Number.isInteger(id) && (/[yd]/.test(cleaned) || /m[\/\-]/.test(cleaned))) {
+      customDateFmtIds.add(id);
+    }
+  }
+  const xfsM = stylesXml.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/);
+  if (xfsM) {
+    const xfRe = /<xf\b([^>]*)(?:\/>|>[\s\S]*?<\/xf>)/g;
+    let xm, idx = 0;
+    while ((xm = xfRe.exec(xfsM[1])) !== null) {
+      const fid = Number((xm[1].match(/\bnumFmtId="(\d+)"/) || [])[1]);
+      if ((fid >= 14 && fid <= 22) || customDateFmtIds.has(fid)) dateStyleIds.add(idx);
+      idx++;
+    }
+  }
+  return dateStyleIds;
+}
+
+function excelSerialToIsoDate(serial) {
+  const n = Number(serial);
+  if (!Number.isFinite(n) || n < 1 || n > 100000) return String(serial);
+  const utcMs = Math.round((n - 25569) * 86400 * 1000);
+  const d = new Date(utcMs);
+  if (Number.isNaN(d.getTime())) return String(serial);
+  return d.toISOString().slice(0, 10);
+}
+
+function deduplicateHeaders(rawHeaders) {
+  const seen = new Map();
+  return rawHeaders.map((raw, i) => {
+    const base = String(raw || '').trim() || `Col_${i + 1}`;
+    const cnt = (seen.get(base) || 0) + 1;
+    seen.set(base, cnt);
+    return cnt === 1 ? base : `${base} (${cnt})`;
+  });
+}
+
+function pickHeaderRowIndex(rows) {
+  const scanLimit = Math.min(rows.length, 10);
+  let maxNonEmpty = 0;
+  for (let i = 0; i < scanLimit; i++) {
+    const cnt = rows[i].cells.filter(c => c !== undefined && c !== '').length;
+    if (cnt > maxNonEmpty) maxNonEmpty = cnt;
+  }
+  if (maxNonEmpty <= 1) return 0;
+  const minWidth = Math.max(2, Math.ceil(maxNonEmpty * 0.6));
+  for (let i = 0; i < scanLimit; i++) {
+    const vals = rows[i].cells.filter(c => c !== undefined && c !== '');
+    if (vals.length < minWidth) continue;
+    const textLabels = vals.filter(v => parseMoneyCents(v) === null && !/^\d{4}-\d{2}-\d{2}$/.test(v)).length;
+    if (textLabels >= Math.ceil(vals.length * 0.6)) return i;
+  }
+  for (let i = 0; i < scanLimit; i++) {
+    if (rows[i].cells.filter(c => c !== undefined && c !== '').length >= minWidth) return i;
+  }
+  return 0;
 }
 
 export function parseXlsxSheets(buf) {
   const entries = extractZipEntries(buf);
-  const unesc = s => String(s || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  const unesc = unescapeOfficeXml;
+  const dateStyleIds = parseExcelDateStyleIndices(entries.get('xl/styles.xml')?.toString('utf8') || '');
 
-  // 1. Shared strings table
+  // 1. Shared strings table (strip phonetic <rPh> blocks)
   const sharedStrings = [];
   const ssBuf = entries.get('xl/sharedStrings.xml');
   if (ssBuf) {
     const ssXml = ssBuf.toString('utf8');
-    const siRe = /<si[\s\S]*?<\/si>/g;
+    const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
     let m;
     while ((m = siRe.exec(ssXml)) !== null) {
+      const cleanSi = m[1].replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, '');
       const parts = [];
       const tRe = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
       let tm;
-      while ((tm = tRe.exec(m[0])) !== null) parts.push(unesc(tm[1]));
+      while ((tm = tRe.exec(cleanSi)) !== null) parts.push(unesc(tm[1]));
       sharedStrings.push(parts.join(''));
     }
   }
@@ -231,19 +333,23 @@ export function parseXlsxSheets(buf) {
   for (const spec of sheetSpecs) {
     const xml = entries.get(spec.target).toString('utf8');
     const rows = [];
-    const rowRe = /<row\b([^>]*)>([\s\S]*?)<\/row>/g;
+    const rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
     let rm;
     while ((rm = rowRe.exec(xml)) !== null) {
+      if (rm[2] === undefined) continue;
       const rNum = Number((rm[1].match(/\br="(\d+)"/) || [])[1] || (rows.length + 1));
       const cells = [];
-      const cRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+      const cRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
       let cm;
       while ((cm = cRe.exec(rm[2])) !== null) {
+        if (cm[2] === undefined) continue;
         const attrs = cm[1];
         const body = cm[2];
         const ref = (attrs.match(/\br="([A-Z]+\d+)"/i) || [])[1];
         const type = (attrs.match(/\bt="([^"]+)"/) || [])[1] || '';
+        const styleIdx = Number((attrs.match(/\bs="(\d+)"/) || [])[1]);
         const colIdx = ref ? xlsxColIndex(ref) : cells.length;
+        if (colIdx < 0 || colIdx >= MAX_XLSX_COLS) continue;
         let val = '';
         if (type === 'inlineStr') {
           const parts = [];
@@ -254,17 +360,31 @@ export function parseXlsxSheets(buf) {
         } else {
           const vm = body.match(/<v>([\s\S]*?)<\/v>/);
           const rawV = vm ? unesc(vm[1]) : '';
-          val = type === 's' ? (sharedStrings[Number(rawV)] ?? '') : rawV;
+          if (type === 's') val = sharedStrings[Number(rawV)] ?? '';
+          else if (type === 'b') val = rawV === '1' ? 'true' : 'false';
+          else if (type === '' && Number.isInteger(styleIdx) && dateStyleIds.has(styleIdx) && /^\d+(?:\.\d+)?$/.test(rawV)) {
+            val = excelSerialToIsoDate(rawV);
+          } else val = rawV;
         }
         cells[colIdx] = String(val).trim();
       }
       if (cells.some(c => c !== undefined && c !== '')) rows.push({ rNum, cells });
     }
     if (!rows.length) continue;
-    const headers = rows[0].cells.map((h, i) => (h && h.trim()) || `Col_${i + 1}`);
-    const records = rows.slice(1).map(r => {
+    const hdrIdx = pickHeaderRowIndex(rows);
+    let maxCol = 0;
+    for (let ri = hdrIdx; ri < rows.length; ri++) {
+      if (rows[ri].cells.length > maxCol) maxCol = rows[ri].cells.length;
+    }
+    maxCol = Math.min(maxCol, MAX_XLSX_COLS);
+    const rawHeaders = [];
+    for (let ci = 0; ci < maxCol; ci++) {
+      rawHeaders.push((rows[hdrIdx].cells[ci] && rows[hdrIdx].cells[ci].trim()) || `Col_${ci + 1}`);
+    }
+    const headers = deduplicateHeaders(rawHeaders);
+    const records = rows.slice(hdrIdx + 1).map(r => {
       const obj = {};
-      headers.forEach((h, i) => { obj[h] = r.cells[i] ?? ''; });
+      for (let ci = 0; ci < headers.length; ci++) obj[headers[ci]] = r.cells[ci] ?? '';
       return Object.assign(obj, { __row: r.rNum });
     });
     const preview = [headers.join('\t'), ...records.slice(0, 14).map(r => headers.map(h => r[h]).join('\t'))].join('\n');
@@ -275,16 +395,18 @@ export function parseXlsxSheets(buf) {
 
 /* ===================== Deterministic CSV Parser & Reconciliation (Zero AI) ===================== */
 function detectCsvDelimiter(src) {
-  const firstLine = src.split(/\r?\n/)[0] || '';
-  let inQ = false;
+  const lines = src.split(/\r?\n/).filter(l => l.trim() !== '').slice(0, 5);
   const counts = { ',': 0, ';': 0, '|': 0 };
-  for (let i = 0; i < firstLine.length; i++) {
-    const ch = firstLine[i];
-    if (ch === '"') inQ = !inQ;
-    else if (!inQ && counts[ch] !== undefined) counts[ch]++;
+  for (const line of lines) {
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') inQ = !inQ;
+      else if (!inQ && counts[ch] !== undefined) counts[ch]++;
+    }
   }
-  if (counts[','] > 0) return ',';
-  if (counts[';'] > 0) return ';';
+  if (counts[','] >= counts[';'] && counts[','] >= counts['|'] && counts[','] > 0) return ',';
+  if (counts[';'] >= counts['|'] && counts[';'] > 0) return ';';
   if (counts['|'] > 0) return '|';
   return ',';
 }
@@ -316,11 +438,19 @@ export function parseCsv(text) {
   row.push(cur.trim());
   if (row.some(c => c !== '')) rows.push(row);
   if (!rows.length) return { headers: [], records: [] };
-  const headers = rows[0];
-  const records = rows.slice(1).map((r, idx) => {
+  const rowObjs = rows.map((cells, idx) => ({ rNum: idx + 1, cells }));
+  const hdrIdx = pickHeaderRowIndex(rowObjs);
+  let width = rows[hdrIdx].length;
+  for (let ri = hdrIdx + 1; ri < rows.length; ri++) {
+    if (rows[ri].length > width) width = rows[ri].length;
+  }
+  const rawHeaders = [];
+  for (let ci = 0; ci < width; ci++) rawHeaders.push(rows[hdrIdx][ci] || `Col_${ci + 1}`);
+  const headers = deduplicateHeaders(rawHeaders);
+  const records = rows.slice(hdrIdx + 1).map((r, idx) => {
     const obj = {};
-    headers.forEach((h, cIdx) => { obj[h] = r[cIdx] ?? ''; });
-    return Object.assign(obj, { __row: idx + 2 });
+    for (let cIdx = 0; cIdx < headers.length; cIdx++) obj[headers[cIdx]] = r[cIdx] ?? '';
+    return Object.assign(obj, { __row: hdrIdx + idx + 2 });
   });
   return { headers, records };
 }
@@ -388,9 +518,18 @@ function pickKeyColumn(leftHeaders, rightHeaders, requestedKey) {
 }
 
 function parseMoneyCents(val) {
-  const cleaned = String(val ?? '').replace(/[$,\s]/g, '');
-  if (!/^-?\d+(\.\d{1,2})?$/.test(cleaned)) return null;
-  return Math.round(Number(cleaned) * 100);
+  let s = String(val ?? '').trim();
+  if (!s) return null;
+  let neg = false;
+  if (s.startsWith('(') && s.endsWith(')')) { neg = true; s = s.slice(1, -1).trim(); }
+  if (s.endsWith('-')) { neg = true; s = s.slice(0, -1).trim(); }
+  s = s.replace(/^[-+]/, m => { if (m === '-') neg = !neg; return ''; });
+  s = s.replace(/[$€£,\s]/g, '');
+  if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  const cents = Math.round(n * 100);
+  return neg ? -cents : cents;
 }
 
 function fmtUsd(cents) {
@@ -947,7 +1086,9 @@ export function signDecisionReceipt(store, localKey, { question, options, chosen
     let all = {};
     try { all = JSON.parse(fs.readFileSync(locDiscPath, 'utf8')); } catch { all = {}; }
     all[id] = disclosures;
-    fs.writeFileSync(locDiscPath, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 });
+    const tmp = `${locDiscPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 });
+    fs.renameSync(tmp, locDiscPath);
   }
   return sharedRecord;
 }
@@ -1056,7 +1197,7 @@ export function listAllowedFiles(connectors, query = '') {
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const ent of entries) {
       if (results.length >= maxFiles) break;
-      if (ent.name.startsWith('.') || SKIP_DIRS.has(ent.name)) continue;
+      if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) { walk(conn, rootReal, full, depth + 1); continue; }
       if (!ent.isFile()) continue;
@@ -1112,15 +1253,15 @@ export function readAllowedFile(connectors, sourceId, relPath) {
     return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'xlsx', hash, size: st.size, text, sheets, rawBuf: raw };
   }
   if (TEXT_EXTS.has(ext)) {
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8').slice(0, 24000) };
+    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8') };
   }
   throw Object.assign(new Error('Unsupported file type'), { status: 415 });
 }
 
 /* ===================== Multi-Format Deconstruction Engine (Zero AI, Zero Deps) ===================== */
 
-function flattenObject(obj, prefix = '', out = {}) {
-  if (!obj || typeof obj !== 'object') return out;
+function flattenObject(obj, prefix = '', out = {}, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 32) return out;
   for (const [k, v] of Object.entries(obj)) {
     const key = prefix ? `${prefix}.${k}` : k;
     if (v === null || v === undefined) {
@@ -1130,7 +1271,8 @@ function flattenObject(obj, prefix = '', out = {}) {
         ? v.join(', ')
         : JSON.stringify(v);
     } else if (typeof v === 'object') {
-      flattenObject(v, key, out);
+      if (depth >= 32) out[key] = JSON.stringify(v).slice(0, 200);
+      else flattenObject(v, key, out, depth + 1);
     } else {
       out[key] = String(v);
     }
@@ -1158,7 +1300,8 @@ export function parseJsonRecords(text) {
 
   let bestArr = null;
   let bestPath = '$';
-  function visit(node, p) {
+  function visit(node, p, depth = 0) {
+    if (depth > 32) return;
     if (Array.isArray(node)) {
       const objs = node.filter(x => x && typeof x === 'object' && !Array.isArray(x));
       if (objs.length && (!bestArr || objs.length > bestArr.length)) {
@@ -1168,10 +1311,10 @@ export function parseJsonRecords(text) {
       return;
     }
     if (node && typeof node === 'object') {
-      for (const [k, v] of Object.entries(node)) visit(v, p === '$' ? k : `${p}.${k}`);
+      for (const [k, v] of Object.entries(node)) visit(v, p === '$' ? k : `${p}.${k}`, depth + 1);
     }
   }
-  visit(parsed, '$');
+  visit(parsed, '$', 0);
 
   const sourceList = bestArr || (parsed && typeof parsed === 'object' ? [parsed] : []);
   const headerSet = new Set();
@@ -1216,72 +1359,41 @@ function stripHtmlTags(s) {
   return decodeXmlEntities(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
+function buildLineIndex(src) {
+  const offs = [0];
+  for (let i = 0; i < src.length; i++) {
+    if (src.charCodeAt(i) === 10) offs.push(i + 1);
+  }
+  return idx => {
+    let lo = 0, hi = offs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (offs[mid] <= idx) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
+}
+
 export function parseHtmlRecords(text) {
   const src = String(text || '').replace(/^\uFEFF/, '');
+  const lineAt = buildLineIndex(src);
   const titleM = src.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   const pageTitle = titleM ? stripHtmlTags(titleM[1]).slice(0, 80) : '';
 
-  // 1. Extract HTML <table> rows with 1-based line numbers
-  const tableHeaderSet = new Set();
-  const tableRecords = [];
-  const tableRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
-  let tm;
-  while ((tm = tableRe.exec(src)) !== null) {
-    const tblBody = tm[1];
-    const tblStart = tm.index + tm[0].indexOf(tblBody);
-    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
-    let headers = null;
-    let rm;
-    while ((rm = trRe.exec(tblBody)) !== null) {
-      const rowHtml = rm[1];
-      const cellRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-      const cells = [];
-      let hasTh = false;
-      let cm;
-      while ((cm = cellRe.exec(rowHtml)) !== null) {
-        if (cm[1].toLowerCase() === 'th') hasTh = true;
-        let val = stripHtmlTags(cm[2]);
-        if (!val.includes('@')) {
-          const mailM = cm[2].match(/href\s*=\s*["']mailto:([^"'?\s]+)/i);
-          if (mailM) val = val ? `${val} (${mailM[1]})` : mailM[1];
-        }
-        cells.push(val);
-      }
-      if (!cells.length) continue;
-      if (!headers && (hasTh || tableRecords.length === 0)) {
-        headers = cells.map((h, i) => h || `col_${i + 1}`);
-        headers.forEach(h => tableHeaderSet.add(h));
-        continue;
-      }
-      if (!headers) continue;
-      const obj = {};
-      headers.forEach((h, i) => { obj[h] = cells[i] ?? ''; });
-      const absIdx = tblStart + rm.index;
-      const lineNo = src.slice(0, absIdx).split(/\r?\n/).length;
-      tableRecords.push(Object.assign(obj, { __row: lineNo }));
-    }
-  }
-  if (tableRecords.length) {
-    return {
-      headers: [...tableHeaderSet],
-      records: tableRecords,
-      structurePath: pageTitle ? `html:table (${pageTitle.slice(0, 44)})` : 'html:table[]'
-    };
-  }
-
-  // 2. Extract embedded JSON-LD structured data (<script type="application/ld+json">)
+  // 0. Extract embedded JSON-LD structured data before stripping <script>
   const ldHeaderSet = new Set();
   const ldRecords = [];
   const ldRe = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let lm;
   while ((lm = ldRe.exec(src)) !== null) {
-    const lineNo = src.slice(0, lm.index).split(/\r?\n/).length;
+    const lineNo = lineAt(lm.index);
     try {
       const parsed = JSON.parse(lm[1].trim());
       const items = [];
-      const collect = node => {
-        if (!node || typeof node !== 'object') return;
-        if (Array.isArray(node)) { node.forEach(collect); return; }
+      const collect = (node, depth = 0) => {
+        if (!node || typeof node !== 'object' || depth > 24) return;
+        if (Array.isArray(node)) { node.forEach(x => collect(x, depth + 1)); return; }
         let nestedList = false;
         for (const k of ['@graph', 'department', 'member', 'employee', 'subOrganization', 'itemListElement', 'contactPoint']) {
           if (Array.isArray(node[k]) && node[k].some(x => x && typeof x === 'object')) {
@@ -1291,7 +1403,7 @@ export function parseHtmlRecords(text) {
         }
         if (!nestedList) items.push(node);
       };
-      collect(parsed);
+      collect(parsed, 0);
       items.forEach(it => {
         const flat = flattenObject(it);
         for (const k of Object.keys(flat)) ldHeaderSet.add(k);
@@ -1299,6 +1411,66 @@ export function parseHtmlRecords(text) {
       });
     } catch { /* skip malformed JSON-LD */ }
   }
+
+  // Strip scripts, styles, and comments with equal-length spaces so line offsets stay exact
+  const blankKeepLines = m => m.replace(/[^\n]/g, ' ');
+  const cleaned = src
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, blankKeepLines)
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, blankKeepLines)
+    .replace(/<!--[\s\S]*?-->/g, blankKeepLines);
+
+  // 1. Extract innermost HTML <table> blocks independently (prevents layout tables from hiding real data tables)
+  const parsedTables = [];
+  const tableRe = /<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi;
+  let tm;
+  while ((tm = tableRe.exec(cleaned)) !== null && parsedTables.length < 24) {
+    const tblBody = tm[1];
+    const tblStart = tm.index + tm[0].indexOf(tblBody);
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    const rawRows = [];
+    let rm;
+    while ((rm = trRe.exec(tblBody)) !== null && rawRows.length < 2000) {
+      const rowHtml = rm[1];
+      const cellRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      const cells = [];
+      let hasTh = false;
+      let cm;
+      while ((cm = cellRe.exec(rowHtml)) !== null) {
+        if (cm[1].toLowerCase() === 'th') hasTh = true;
+        let val = stripHtmlTags(cm[2]);
+        const mailM = cm[2].match(/href\s*=\s*["']mailto:([^"'?\s]+)/i);
+        if (mailM && !val.includes('@')) val = mailM[1].toLowerCase();
+        cells.push(val);
+      }
+      if (cells.length) rawRows.push({ cells, hasTh, lineNo: lineAt(tblStart + rm.index) });
+    }
+    if (rawRows.length < 2) continue;
+    const hdrIdx = rawRows.findIndex(r => r.hasTh);
+    const useIdx = hdrIdx >= 0 ? hdrIdx : 0;
+    const hdrCells = rawRows[useIdx].cells;
+    if (hdrCells.length < 2) continue;
+    const headers = deduplicateHeaders(hdrCells);
+    const records = [];
+    for (let ri = useIdx + 1; ri < rawRows.length; ri++) {
+      const r = rawRows[ri];
+      if (r.hasTh && ri === useIdx) continue;
+      const obj = {};
+      headers.forEach((h, i) => { obj[h] = r.cells[i] ?? ''; });
+      if (Object.values(obj).some(Boolean)) records.push(Object.assign(obj, { __row: r.lineNo }));
+    }
+    if (records.length) parsedTables.push({ headers, records });
+  }
+
+  if (parsedTables.length) {
+    parsedTables.sort((a, b) => (b.records.length * b.headers.length) - (a.records.length * a.headers.length));
+    const best = parsedTables[0];
+    return {
+      headers: best.headers,
+      records: best.records,
+      structurePath: pageTitle ? `html:table (${pageTitle.slice(0, 44)})` : 'html:table[]'
+    };
+  }
+
   if (ldRecords.length) {
     return {
       headers: [...ldHeaderSet],
@@ -1308,9 +1480,6 @@ export function parseHtmlRecords(text) {
   }
 
   // 3. Fallback: extract mailto/email contacts and section headings from page body
-  const cleaned = src
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
   const records = [];
   const seenEmail = new Set();
   const lines = cleaned.split(/\r?\n/);
@@ -1351,12 +1520,11 @@ export function parseHtmlRecords(text) {
   while ((hm = headRe.exec(cleaned)) !== null && headingRecs.length < 60) {
     const txt = stripHtmlTags(hm[2]);
     if (!txt) continue;
-    const lineNo = cleaned.slice(0, hm.index).split(/\r?\n/).length;
     headingRecs.push({
       page_title: pageTitle || 'Webpage',
       level: hm[1].toUpperCase(),
       heading: txt.slice(0, 120),
-      __row: lineNo
+      __row: lineAt(hm.index)
     });
   }
   return {
@@ -1695,25 +1863,87 @@ export function parseEmlRecord(text) {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INLINE_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 const COST_CENTER_RE = /^CC-\d+/i;
 const ASSET_TAG_RE = /^[A-Z]{2,5}-\d{3,6}$/;
+const SUMMARY_ROW_RE = /^(?:grand\s+)?(?:sub-?\s*)?totals?$/i;
+
+function extractEmailKey(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (EMAIL_RE.test(s)) return s.toLowerCase();
+  const m = s.match(INLINE_EMAIL_RE);
+  return m ? m[0].toLowerCase() : s.toLowerCase();
+}
+
+function isSummaryRow(fields, headers) {
+  for (const h of headers || []) {
+    const v = String((fields && fields[h]) ?? '').trim();
+    if (!v) continue;
+    return SUMMARY_ROW_RE.test(v);
+  }
+  return false;
+}
+
+function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRecords) {
+  const cols = [];
+  let excludedSummaryRows = 0;
+  const dataRows = [];
+  for (const r of allRecords) {
+    if (isSummaryRow(r.fields, headers)) { excludedSummaryRows++; continue; }
+    dataRows.push(r);
+  }
+  for (const hd of headers || []) {
+    const dm = fieldDims && fieldDims[hd];
+    if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
+    let sumCents = 0, cnt = 0, hasDollar = false;
+    for (const r of dataRows) {
+      const raw = String(r.fields[hd] ?? '').trim();
+      if (!raw) continue;
+      if (/[$€£]/.test(raw)) hasDollar = true;
+      const c = parseMoneyCents(raw);
+      if (c !== null) { sumCents += c; cnt++; }
+    }
+    const isMoneyHint = dm === 'money' || hasDollar || /(usd|cost|price|budget|actual|variance|amount|cap|target|spend|forecast|balance)/i.test(hd);
+    const isCountHint = /(seat|qty|count|hours|units)/i.test(hd);
+    if ((isMoneyHint && cnt >= 1) || (isCountHint && cnt >= 2 && cnt >= Math.ceil(dataRows.length * 0.6))) {
+      cols.push({ header: hd, sumCents, isMoney: isMoneyHint, count: cnt });
+    }
+  }
+  let dupCount = 0, dupCol = '';
+  const keyCol = (joinFields && (joinFields.person || joinFields.asset || joinFields.cost_center)) || (headers && headers[0]);
+  if (keyCol && format !== 'EML' && format !== 'INI' && format !== 'LOG') {
+    const seen = new Set();
+    for (const r of dataRows) {
+      const v = String(r.fields[keyCol] ?? '').trim().toLowerCase();
+      if (!v) continue;
+      if (seen.has(v)) dupCount++;
+      else seen.add(v);
+    }
+    if (dupCount > 0) dupCol = keyCol;
+  }
+  return { cols, dupCount, dupCol, excludedSummaryRows, totalRowsScanned: allRecords.length };
+}
 
 function detectFieldDimension(header, values) {
   const nh = normHeader(header);
   const nonEmpty = values.filter(v => v !== '');
-  const emailHits = nonEmpty.filter(v => EMAIL_RE.test(v)).length;
+  const emailHits = nonEmpty.filter(v => INLINE_EMAIL_RE.test(v)).length;
   if (emailHits > 0 && emailHits >= Math.ceil(nonEmpty.length * 0.5)) return 'person';
-  if (/^(email|account|person|assigned_to|subject|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead)$/.test(nh)) return 'person';
+  if (/^(email|person|assigned_to|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead|published_contact)$/.test(nh)) return 'person';
 
   const ccHits = nonEmpty.filter(v => COST_CENTER_RE.test(v)).length;
   if (ccHits > 0 && ccHits >= Math.ceil(nonEmpty.length * 0.5)) return 'cost_center';
-  if (/(cost_center|gl_code|gl_account|fund_code|dept_code|org_unit|budget_code)/.test(nh)) return 'cost_center';
+  if (/(cost_center|gl_code|gl_account|account_code|fund_code|^fund$|^dept$|^department$|dept_code|org_unit|budget_code|division|program)/.test(nh)) return 'cost_center';
 
   const assetHits = nonEmpty.filter(v => ASSET_TAG_RE.test(v) && !COST_CENTER_RE.test(v) && !/^OFF-/i.test(v)).length;
   if (assetHits > 0 && assetHits >= Math.ceil(nonEmpty.length * 0.5)) return 'asset';
   if (/^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) return 'asset';
 
-  if (/(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd|budget|actual|variance|amount|total_usd|spend|target_usd|threshold_usd|forecast|balance)/.test(nh)) {
+  if (
+    !/(date|year|_id$|_code$|pct|percent|rate|month_num|day|phone|zip)/.test(nh) &&
+    /(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd|budget|actual|variance|amount|total_usd|spend|target_usd|threshold_usd|forecast|balance)/.test(nh)
+  ) {
     const moneyHits = nonEmpty.filter(v => parseMoneyCents(v) !== null).length;
     if (moneyHits > 0) return 'money';
   }
@@ -1731,12 +1961,13 @@ function classifyFileRole(rel, format, fieldDims) {
   if (/exception|waiver|contractor/.test(low)) return 'exception';
   if (format === 'INI' || /policy|threshold|config|rule/.test(low)) return 'policy';
   if (/offboard|ticket|incident|itsm/.test(low)) return 'offboarding';
-  if (/budget|approver|ledger|catalog|service|department/.test(low)) return 'catalog';
   if (/billing|seat|invoice|vendor/.test(low) && dims.has('person') && dims.has('money')) return 'billing';
+  if (/budget|approver|ledger|catalog|service|department|actuals|forecast/.test(low)) return 'catalog';
   if (/sso|identity|directory|hr/.test(low) && dims.has('person')) return 'identity';
   if (/inventory|endpoint|device|hardware|asset/.test(low) && dims.has('asset')) return 'inventory';
   if (dims.has('person') && dims.has('money')) return 'billing';
   if (dims.has('asset')) return 'inventory';
+  if (dims.has('cost_center')) return 'catalog';
   return 'reference';
 }
 
@@ -1745,36 +1976,56 @@ export function loadFolderFiles(rootDir, maxFiles = 60) {
   if (!fs.statSync(realRoot).isDirectory()) {
     throw Object.assign(new Error(`Not a directory: ${rootDir}`), { status: 400 });
   }
+  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const files = [];
+  const skipped = [];
   function walk(dir, depth) {
     if (depth > 4 || files.length >= maxFiles) return;
-    const entries = fs.readdirSync(dir, { withFileTypes: true })
-      .sort((a, b) => a.name.localeCompare(b.name));
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    } catch { return; }
     for (const ent of entries) {
       if (files.length >= maxFiles) break;
-      if (ent.name.startsWith('.') || SKIP_DIRS.has(ent.name)) continue;
+      if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
       const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) { walk(full, depth + 1); continue; }
-      if (!ent.isFile()) continue;
+      let realFull;
+      try { realFull = fs.realpathSync(full); } catch { continue; }
+      if (realFull !== realRoot && !realFull.startsWith(rootPrefix)) continue;
+      let st;
+      try { st = fs.statSync(realFull); } catch { skipped.push({ name: ent.name, reason: 'unreadable' }); continue; }
+      if (st.isDirectory()) { walk(realFull, depth + 1); continue; }
+      if (!st.isFile()) continue;
       const ext = path.extname(ent.name).toLowerCase();
-      if (!TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) continue;
-      const st = fs.statSync(full);
-      if (st.size > 5 * 1024 * 1024) continue;
-      const raw = fs.readFileSync(full);
-      const rel = path.relative(realRoot, full).replace(/\\/g, '/');
+      if (!TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) {
+        skipped.push({ name: ent.name, ext, reason: 'unsupported' });
+        continue;
+      }
+      if (st.size > 5 * 1024 * 1024) {
+        skipped.push({ name: ent.name, ext, reason: 'over-5mb' });
+        continue;
+      }
+      let raw;
+      try { raw = fs.readFileSync(realFull); } catch { skipped.push({ name: ent.name, ext, reason: 'locked' }); continue; }
+      const rel = path.relative(realRoot, realFull).replace(/\\/g, '/');
       const hash = 'sha256:' + sha256(raw).toString('hex');
-      if (ext === '.xlsx') {
-        const sheets = parseXlsxSheets(raw);
-        files.push({ name: ent.name, rel, ext, size: st.size, hash, sheets, rawBuf: raw });
-      } else if (ext === '.docx') {
-        files.push({ name: ent.name, rel, ext, size: st.size, hash, text: extractDocxText(raw), tables: parseDocxTables(raw), rawBuf: raw });
-      } else {
-        files.push({ name: ent.name, rel, ext, size: st.size, hash, text: raw.toString('utf8') });
+      try {
+        if (ext === '.xlsx') {
+          const sheets = parseXlsxSheets(raw);
+          files.push({ name: ent.name, rel, ext, size: st.size, hash, sheets, rawBuf: raw });
+        } else if (ext === '.docx') {
+          files.push({ name: ent.name, rel, ext, size: st.size, hash, text: extractDocxText(raw), tables: parseDocxTables(raw), rawBuf: raw });
+        } else {
+          files.push({ name: ent.name, rel, ext, size: st.size, hash, text: raw.toString('utf8') });
+        }
+      } catch {
+        skipped.push({ name: ent.name, ext, reason: 'parse-error' });
       }
     }
   }
   walk(realRoot, 0);
-  return { rootName: path.basename(realRoot), files };
+  return { rootName: path.basename(realRoot), files, skipped };
 }
 
 function parseFileToEntries(f) {
@@ -1903,6 +2154,9 @@ export function deconstructFolder(fileList, options = {}) {
       const moneyField = parsed.headers.find(h => fieldDims[h] === 'money') || null;
       const statusField = parsed.headers.find(h => fieldDims[h] === 'status') || null;
 
+      const allRecs = parsed.records.map(r => ({ line: r.__row, fields: stripRowMeta(r) }));
+      const numericSummary = computeFileNumericSummary(parsed.headers, fieldDims, joinFields, format, allRecs);
+
       const entry = {
         id,
         rel,
@@ -1914,13 +2168,16 @@ export function deconstructFolder(fileList, options = {}) {
         structurePath: parsed.structurePath,
         hash,
         size: item.size || Buffer.byteLength(String(rawPreview || ''), 'utf8'),
-        recordCount: parsed.records.length,
+        recordCount: allRecs.length,
+        truncated: allRecs.length > 200,
         headers: parsed.headers,
         fieldDims,
         joinFields,
         moneyField,
         statusField,
-        records: parsed.records.slice(0, 200).map(r => ({ line: r.__row, fields: stripRowMeta(r) })),
+        numericSummary,
+        _allRecords: allRecs,
+        records: allRecs.slice(0, 200),
         rawPreview: rawPreview || ''
       };
       parsedFiles.push(entry);
@@ -1947,10 +2204,11 @@ export function deconstructFolder(fileList, options = {}) {
     const dimSets = {};
     for (const [dim, field] of Object.entries(pf.joinFields)) {
       const vals = new Set();
-      for (const rec of pf.records) {
+      for (const rec of pf._allRecords) {
         const rawVal = String(rec.fields[field] ?? '').trim();
         if (!rawVal) continue;
-        const normVal = dim === 'person' ? rawVal.toLowerCase() : rawVal.toUpperCase();
+        const normVal = dim === 'person' ? extractEmailKey(rawVal) : rawVal.toUpperCase();
+        if (!normVal) continue;
         vals.add(normVal);
         const eKey = `${dim}:${normVal}`;
         if (!entityMap.has(eKey)) {
@@ -2088,24 +2346,24 @@ export function deconstructFolder(fileList, options = {}) {
 
   const identityByPerson = new Map();
   for (const f of identityFiles) {
-    for (const r of f.records) {
-      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+    for (const r of f._allRecords) {
+      const k = extractEmailKey(r.fields[f.joinFields.person]);
       if (k) identityByPerson.set(k, { file: f, rec: r, status: f.statusField ? String(r.fields[f.statusField] || '') : '' });
     }
   }
 
   const offboardByPerson = new Map();
   for (const f of offboardFiles) {
-    for (const r of f.records) {
-      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+    for (const r of f._allRecords) {
+      const k = extractEmailKey(r.fields[f.joinFields.person]);
       if (k) offboardByPerson.set(k, { file: f, rec: r });
     }
   }
 
   const exceptionByPerson = new Map();
   for (const f of exceptionFiles) {
-    for (const r of f.records) {
-      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+    for (const r of f._allRecords) {
+      const k = extractEmailKey(r.fields[f.joinFields.person]);
       if (k) exceptionByPerson.set(k, { file: f, rec: r });
     }
   }
@@ -2118,15 +2376,16 @@ export function deconstructFolder(fileList, options = {}) {
   // 1. Billing vs Identity + Offboarding + Markdown Exceptions + Duplicate lines
   for (const bf of billingFiles) {
     const seenCounts = new Map();
-    for (const rec of bf.records) {
-      const person = String(rec.fields[bf.joinFields.person] || '').trim().toLowerCase();
+    for (const rec of bf._allRecords) {
+      if (isSummaryRow(rec.fields, bf.headers)) continue;
+      const person = extractEmailKey(rec.fields[bf.joinFields.person]);
       if (!person) continue;
       const cents = bf.moneyField ? parseMoneyCents(rec.fields[bf.moneyField]) : null;
       const seatStatus = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
       const count = (seenCounts.get(person) || 0) + 1;
       seenCounts.set(person, count);
 
-      if (count === 2) {
+      if (count >= 2) {
         const srcs = personSources(person);
         if (cents !== null) recoverableMonthlyCents += cents;
         findings.push({
@@ -2137,7 +2396,7 @@ export function deconstructFolder(fileList, options = {}) {
           entityKey: person,
           dimension: 'person',
           costCents: cents,
-          summary: `${person} is billed twice in ${bf.rel}${cents ? ` (+${fmtUsd(cents)}/mo extra)` : ''}`,
+          summary: `${person} is billed ${count === 2 ? 'twice' : count + ' times'} in ${bf.rel}${cents ? ` (+${fmtUsd(cents)}/mo extra)` : ''}`,
           fileIds: [...new Set(srcs.map(s => s.fileId))],
           formats: [...new Set(srcs.map(s => s.format))],
           citations: srcs.filter(s => s.fileId === bf.id).map(s => s.citation),
@@ -2150,7 +2409,6 @@ export function deconstructFolder(fileList, options = {}) {
         });
         continue;
       }
-      if (count > 2) continue;
 
       const idEntry = identityByPerson.get(person);
       const offEntry = offboardByPerson.get(person);
@@ -2232,10 +2490,10 @@ export function deconstructFolder(fileList, options = {}) {
 
   // 2. Unreturned Hardware Drift (XML/TSV inventory vs JSON SSO / JSONL offboarding)
   for (const inv of inventoryFiles) {
-    for (const rec of inv.records) {
+    for (const rec of inv._allRecords) {
       const asset = String(rec.fields[inv.joinFields.asset] || '').trim();
       const status = inv.statusField ? String(rec.fields[inv.statusField] || '') : '';
-      const person = inv.joinFields.person ? String(rec.fields[inv.joinFields.person] || '').trim().toLowerCase() : '';
+      const person = inv.joinFields.person ? extractEmailKey(rec.fields[inv.joinFields.person]) : '';
       if (!asset || !activeRe.test(status)) continue;
       const idEntry = person ? identityByPerson.get(person) : null;
       const offEntry = person ? offboardByPerson.get(person) : null;
@@ -2272,12 +2530,13 @@ export function deconstructFolder(fileList, options = {}) {
   }
 
   // 3. Stale Public Website Listings (HTML public pages vs JSON SSO / JSONL offboarding)
-  const publicFiles = parsedFiles.filter(f => f.role === 'public_web' && f.joinFields.person);
+  const publicFiles = parsedFiles.filter(f => f.role === 'public_web');
   const seenPublicStale = new Set();
   for (const pf of publicFiles) {
-    for (const rec of pf.records) {
-      const person = String(rec.fields[pf.joinFields.person] || '').trim().toLowerCase();
-      if (!person) continue;
+    if (!pf.joinFields.person) continue;
+    for (const rec of pf._allRecords) {
+      const person = extractEmailKey(rec.fields[pf.joinFields.person]);
+      if (!person || !EMAIL_RE.test(person)) continue;
       const dedupKey = `${pf.id}:${person}`;
       if (seenPublicStale.has(dedupKey)) continue;
       const idEntry = identityByPerson.get(person);
@@ -2311,6 +2570,78 @@ export function deconstructFolder(fileList, options = {}) {
       }
     }
   }
+
+  // 4. Public Services with No Internal Owner (gated strictly on having internal catalog/owner files + >=1 matched service)
+  const catalogFiles = parsedFiles.filter(f => f.role === 'catalog');
+  if (publicFiles.length > 0 && catalogFiles.length > 0) {
+    const knownServices = new Set();
+    for (const cf of catalogFiles) {
+      const svcCol = cf.headers.find(hd => /^(service|name|service_name|app|application|system|product|platform)$/i.test(normHeader(hd)));
+      if (!svcCol) continue;
+      for (const r of cf._allRecords) {
+        const sv = String(r.fields[svcCol] ?? '').trim().toLowerCase();
+        if (sv && sv.length >= 2) knownServices.add(sv);
+      }
+    }
+    const blankContactRe = /^(|tbd|unassigned|none|n\/a|unknown|-|—)$/i;
+    const seenUnownedSvc = new Set();
+    for (const pf of publicFiles) {
+      const svcCol = pf.headers.find(hd => /(public_service|service|program|system|product|platform)/i.test(normHeader(hd)));
+      if (!svcCol || !knownServices.size) continue;
+      const matchedInFile = pf._allRecords.some(r => knownServices.has(String(r.fields[svcCol] ?? '').trim().toLowerCase()));
+      if (!matchedInFile) continue; // Guard against false positives on non-service tables
+      const contactCol = pf.joinFields.person || pf.headers.find(hd => /(contact|owner|email|lead)/i.test(normHeader(hd)));
+      for (const rec of pf._allRecords) {
+        const svcRaw = String(rec.fields[svcCol] ?? '').trim();
+        const svcLow = svcRaw.toLowerCase();
+        if (!svcLow || seenUnownedSvc.has(`${pf.id}:${svcLow}`)) continue;
+        const contactRaw = contactCol ? String(rec.fields[contactCol] ?? '').trim() : '';
+        const contactEmail = contactRaw ? extractEmailKey(contactRaw) : '';
+        const hasCatalogMatch = knownServices.has(svcLow);
+        const hasActiveIdentity = contactEmail && EMAIL_RE.test(contactEmail) && identityByPerson.has(contactEmail) && !inactiveRe.test(identityByPerson.get(contactEmail).status);
+        const isBlankContact = blankContactRe.test(contactRaw);
+        if (!hasCatalogMatch && (isBlankContact || !hasActiveIdentity)) {
+          seenUnownedSvc.add(`${pf.id}:${svcLow}`);
+          const srcEntry = {
+            fileId: pf.id,
+            rel: pf.rel,
+            folder: pf.folder,
+            name: pf.name,
+            format: pf.format,
+            role: pf.role,
+            line: rec.line,
+            citation: `[line ${rec.line} · ${pf.rel}]`,
+            matchedField: svcCol,
+            fields: rec.fields
+          };
+          const srcs = [srcEntry];
+          const sectionVal = rec.fields['Page Section'] || rec.fields.section || pf.name;
+          findings.push({
+            id: `find-${findings.length + 1}`,
+            kind: 'unowned_public_service',
+            severity: 'drift',
+            label: 'Unowned Public Service',
+            entityKey: svcRaw,
+            dimension: 'service',
+            costCents: null,
+            summary: `${svcRaw} is advertised publicly in ${pf.rel} (${sectionVal}) with ${isBlankContact ? 'no listed contact' : `unmatched contact ${contactRaw}`} and no owner in internal service catalog (${catalogFiles.map(c => c.name).slice(0, 2).join(', ')})`,
+            fileIds: [pf.id, ...catalogFiles.slice(0, 1).map(c => c.id)],
+            formats: [...new Set([pf.format, ...catalogFiles.slice(0, 1).map(c => c.format)])],
+            citations: [srcEntry.citation],
+            sources: srcs,
+            defaultOpts: {
+              a: `Assign an internal cost-center owner for ${svcRaw} and add it to the service catalog`,
+              b: `Open webmaster ticket to retire or remove ${svcRaw} from ${pf.name}`,
+              c: `Defer — verify external/partner ownership with communications lead`
+            }
+          });
+        }
+      }
+    }
+  }
+
+  // Strip internal _allRecords before returning model
+  for (const pf of parsedFiles) delete pf._allRecords;
 
   const formats = [...new Set(parsedFiles.map(f => f.format))];
   const conflictFindings = findings.filter(f => f.severity !== 'exception');
@@ -2415,10 +2746,15 @@ export function isPrivateIp(rawIp) {
     if (isAllZero || isLoopback) return true;
     if ((w[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 (unique local)
     if ((w[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 (link-local)
+    if ((w[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 (deprecated site-local)
     if ((w[0] & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
-    // IPv4-mapped (::ffff:a.b.c.d) or IPv4-compatible (::a.b.c.d)
+    if (w[0] === 0x2002) return true;            // 2002::/16 (6to4)
+    if (w[0] === 0x2001 && w[1] === 0x0000) return true; // 2001::/32 (Teredo)
+    if (w[0] === 0x0064 && w[1] === 0xff9b && w[2] === 0x0001) return true; // 64:ff9b:1::/48 (local NAT64)
+    // IPv4-mapped (::ffff:a.b.c.d), IPv4-translated (::ffff:0:a.b.c.d), or IPv4-compatible (::a.b.c.d)
     const isV4Mapped = w.slice(0, 5).every(x => x === 0) && (w[5] === 0xffff || w[5] === 0);
-    if (isV4Mapped) {
+    const isV4Translated = w.slice(0, 4).every(x => x === 0) && w[4] === 0xffff && w[5] === 0;
+    if (isV4Mapped || isV4Translated) {
       const a = (w[6] >> 8) & 0xff, b = w[6] & 0xff, c = (w[7] >> 8) & 0xff;
       return isPrivateIpv4Octets(a, b, c);
     }
@@ -2445,6 +2781,9 @@ export async function assertPublicHttpsUrl(rawUrl, options = {}) {
   if (u.username || u.password) {
     throw Object.assign(new Error('URLs with embedded credentials are not allowed'), { status: 400 });
   }
+  if (u.port && u.port !== '443') {
+    throw Object.assign(new Error(`Non-standard HTTPS port blocked: :${u.port} (only default port 443 is allowed)`), { status: 403 });
+  }
   const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
   if (!host) throw Object.assign(new Error('URL hostname is required'), { status: 400 });
 
@@ -2456,7 +2795,8 @@ export async function assertPublicHttpsUrl(rawUrl, options = {}) {
     host.endsWith('.home.arpa') ||
     host.endsWith('.lan') ||
     host === 'metadata' ||
-    host === 'metadata.google.internal'
+    host === 'metadata.google.internal' ||
+    (!net.isIP(host) && !host.includes('.'))
   ) {
     throw Object.assign(new Error(`Private or local hostname blocked: ${host}`), { status: 403 });
   }
@@ -2488,90 +2828,187 @@ export async function assertPublicHttpsUrl(rawUrl, options = {}) {
   return { url: u.toString(), host, addresses: records.map(r => r.address) };
 }
 
+function pinnedHttpsGet(targetUrl, pinnedIp, timeoutMs, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(targetUrl);
+    const family = net.isIP(pinnedIp) || 4;
+    let settled = false;
+    const done = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      if (err) reject(err);
+      else resolve(val);
+    };
+    const req = https.request({
+      protocol: 'https:',
+      hostname: u.hostname,
+      port: 443,
+      path: `${u.pathname}${u.search}`,
+      method: 'GET',
+      servername: u.hostname,
+      lookup: (_host, opts, cb) => {
+        const callback = typeof opts === 'function' ? opts : cb;
+        if (typeof opts === 'object' && opts && opts.all) {
+          callback(null, [{ address: pinnedIp, family }]);
+        } else {
+          callback(null, pinnedIp, family);
+        }
+      },
+      headers: {
+        'user-agent': 'CommonGround-PublicSnapshot/1.0',
+        'accept': 'text/html,application/xhtml+xml,text/plain;q=0.9',
+        'host': u.hostname
+      }
+    }, res => {
+      const status = res.statusCode || 0;
+      const headers = new Map(Object.entries(res.headers || {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(', ') : String(v || '')]));
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        res.resume();
+        done(null, { status, ok: false, headers, bodyBuf: Buffer.alloc(0) });
+        return;
+      }
+      const chunks = [];
+      let total = 0;
+      res.on('data', chunk => {
+        total += chunk.length;
+        if (total > maxBytes) {
+          res.destroy();
+          done(Object.assign(new Error(`Public webpage exceeded ${Math.round(maxBytes / (1024 * 1024))} MB size cap`), { status: 413 }));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => done(null, { status, ok: status >= 200 && status < 300, headers, bodyBuf: Buffer.concat(chunks) }));
+      res.on('error', err => done(Object.assign(new Error(`Public URL stream failed: ${err.message}`), { status: 502 })));
+    });
+    const deadline = setTimeout(() => {
+      req.destroy();
+      done(Object.assign(new Error('Public URL fetch timed out'), { status: 502 }));
+    }, timeoutMs);
+    req.on('error', err => done(Object.assign(new Error(`Public URL fetch failed: ${err.message}`), { status: 502 })));
+    req.end();
+  });
+}
+
 export async function snapshotPublicUrl(store, rawUrl, options = {}) {
   const maxRedirects = Number.isInteger(options.maxRedirects) ? options.maxRedirects : 2;
   const timeoutMs = Number.isInteger(options.timeoutMs) ? options.timeoutMs : 5000;
   const maxBytes = Number.isInteger(options.maxBytes) ? options.maxBytes : 2 * 1024 * 1024;
-  const fetchFn = options.fetch || globalThis.fetch;
+  const customFetch = typeof options.fetch === 'function' ? options.fetch : null;
 
   let currentUrl = String(rawUrl || '').trim();
   let validated = null;
-  let res = null;
+  let status = 0;
+  let ok = false;
+  let ctype = '';
+  let rawBuf = null;
 
   for (let hop = 0; hop <= maxRedirects; hop++) {
     validated = await assertPublicHttpsUrl(currentUrl, options);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      res = await fetchFn(validated.url, {
-        method: 'GET',
-        redirect: 'manual',
-        credentials: 'omit',
-        signal: controller.signal,
-        headers: {
-          'user-agent': 'CommonGround-PublicSnapshot/1.0',
-          'accept': 'text/html,application/xhtml+xml,text/plain;q=0.9'
+    if (customFetch) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let res;
+      try {
+        res = await customFetch(validated.url, {
+          method: 'GET',
+          redirect: 'manual',
+          credentials: 'omit',
+          signal: controller.signal,
+          headers: {
+            'user-agent': 'CommonGround-PublicSnapshot/1.0',
+            'accept': 'text/html,application/xhtml+xml,text/plain;q=0.9'
+          }
+        });
+        status = res.status;
+        ok = res.ok;
+        ctype = String(res.headers.get('content-type') || '').toLowerCase();
+        if ([301, 302, 303, 307, 308].includes(status)) {
+          const loc = res.headers.get('location');
+          if (!loc) throw Object.assign(new Error(`Redirect (${status}) missing Location header`), { status: 502 });
+          if (hop === maxRedirects) throw Object.assign(new Error(`Too many redirects (max ${maxRedirects})`), { status: 502 });
+          try { currentUrl = new URL(loc, validated.url).toString(); }
+          catch { throw Object.assign(new Error('Invalid redirect Location URL'), { status: 502 }); }
+          continue;
         }
-      });
-    } catch (err) {
-      throw Object.assign(new Error(`Public URL fetch failed: ${err.name === 'AbortError' ? 'request timed out after 5s' : err.message}`), { status: 502 });
-    } finally {
-      clearTimeout(timer);
+        if (ok) {
+          const chunks = [];
+          let total = 0;
+          if (res.body && typeof res.body.getReader === 'function') {
+            const reader = res.body.getReader();
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              total += value.byteLength;
+              if (total > maxBytes) {
+                try { await reader.cancel(); } catch { /* ignore */ }
+                throw Object.assign(new Error(`Public webpage exceeded ${Math.round(maxBytes / (1024 * 1024))} MB size cap`), { status: 413 });
+              }
+              chunks.push(Buffer.from(value));
+            }
+          } else {
+            const ab = await res.arrayBuffer();
+            if (ab.byteLength > maxBytes) {
+              throw Object.assign(new Error(`Public webpage exceeded ${Math.round(maxBytes / (1024 * 1024))} MB size cap`), { status: 413 });
+            }
+            chunks.push(Buffer.from(ab));
+          }
+          rawBuf = Buffer.concat(chunks);
+        }
+        break;
+      } catch (err) {
+        if (err && err.status) throw err;
+        throw Object.assign(new Error(`Public URL fetch failed: ${err.name === 'AbortError' ? 'request timed out after 5s' : err.message}`), { status: 502 });
+      } finally {
+        clearTimeout(timer);
+      }
+    } else {
+      const pinnedIp = validated.addresses[0];
+      if (!pinnedIp) throw Object.assign(new Error('Could not resolve target IP for pinned fetch'), { status: 400 });
+      const resp = await pinnedHttpsGet(validated.url, pinnedIp, timeoutMs, maxBytes);
+      status = resp.status;
+      ok = resp.ok;
+      ctype = String(resp.headers.get('content-type') || '').toLowerCase();
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        const loc = resp.headers.get('location');
+        if (!loc) throw Object.assign(new Error(`Redirect (${status}) missing Location header`), { status: 502 });
+        if (hop === maxRedirects) throw Object.assign(new Error(`Too many redirects (max ${maxRedirects})`), { status: 502 });
+        try { currentUrl = new URL(loc, validated.url).toString(); }
+        catch { throw Object.assign(new Error('Invalid redirect Location URL'), { status: 502 }); }
+        continue;
+      }
+      rawBuf = resp.bodyBuf;
+      break;
     }
-
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const loc = res.headers.get('location');
-      if (!loc) throw Object.assign(new Error(`Redirect (${res.status}) missing Location header`), { status: 502 });
-      if (hop === maxRedirects) throw Object.assign(new Error(`Too many redirects (max ${maxRedirects})`), { status: 502 });
-      currentUrl = new URL(loc, validated.url).toString();
-      continue;
-    }
-    break;
   }
 
-  if (!res || !res.ok) {
-    throw Object.assign(new Error(`Public URL returned HTTP ${res ? res.status : 'error'}`), { status: 502 });
+  if (!ok || !rawBuf) {
+    throw Object.assign(new Error(`Public URL returned HTTP ${status || 'error'}`), { status: 502 });
   }
 
-  const ctype = String(res.headers.get('content-type') || '').toLowerCase();
   if (ctype && !/(text\/html|application\/xhtml\+xml|text\/plain|application\/ld\+json|application\/json|application\/xml|text\/xml)/i.test(ctype)) {
     throw Object.assign(new Error(`Unsupported content-type for webpage snapshot: ${ctype.split(';')[0]}`), { status: 415 });
   }
 
-  const chunks = [];
-  let total = 0;
-  if (res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        try { await reader.cancel(); } catch { /* ignore */ }
-        throw Object.assign(new Error(`Public webpage exceeded ${Math.round(maxBytes / (1024 * 1024))} MB size cap`), { status: 413 });
-      }
-      chunks.push(Buffer.from(value));
-    }
-  } else {
-    const ab = await res.arrayBuffer();
-    if (ab.byteLength > maxBytes) {
-      throw Object.assign(new Error(`Public webpage exceeded ${Math.round(maxBytes / (1024 * 1024))} MB size cap`), { status: 413 });
-    }
-    chunks.push(Buffer.from(ab));
-  }
-
-  const rawBuf = Buffer.concat(chunks);
   const hash = 'sha256:' + sha256(rawBuf).toString('hex');
   const fetchedAt = nowISO();
   const parsedFinal = new URL(validated.url);
   const pathPart = parsedFinal.pathname.replace(/^\/+|\/+$/g, '').replace(/\//g, '-');
-  const slug = safeSlug(`${validated.host}${pathPart ? '-' + pathPart : ''}`);
-  const fileName = `${slug}.html`;
+  const urlTag = sha256(Buffer.from(validated.url, 'utf8')).toString('hex').slice(0, 8);
+  const slug = safeSlug(`${validated.host}${pathPart ? '-' + pathPart : ''}`).slice(0, 39);
+  const fileName = `${slug}-${urlTag}.html`;
   const snapDir = path.join(store.dataDir, 'public-snapshots');
   fs.mkdirSync(snapDir, { recursive: true });
+  if (fs.lstatSync(snapDir).isSymbolicLink()) {
+    throw Object.assign(new Error('Refusing to write into symlinked public-snapshots directory'), { status: 403 });
+  }
   const filePath = path.join(snapDir, fileName);
-  const headerComment = `<!-- Common Ground Public Snapshot | host: ${validated.host}${parsedFinal.pathname} | fetched_at: ${fetchedAt} | ${hash} -->\n`;
-  fs.writeFileSync(filePath, headerComment + rawBuf.toString('utf8'), 'utf8');
+  const safeHostPath = `${validated.host}${parsedFinal.pathname}`.replace(/--/g, '- -').replace(/[\r\n]/g, '');
+  const headerComment = `<!-- Common Ground Public Snapshot | host: ${safeHostPath} | fetched_at: ${fetchedAt} | ${hash} -->\n`;
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpPath, headerComment + rawBuf.toString('utf8'), 'utf8');
+  fs.renameSync(tmpPath, filePath);
 
   const granted = grantSourceFolder(store, snapDir, 'Public Web Snapshots');
   return {

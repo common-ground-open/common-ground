@@ -245,6 +245,13 @@ try {
   });
   assert.equal(badOrigin.status, 403);
 
+  const badContentType = await fetch(mcpUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })
+  });
+  assert.equal(badContentType.status, 415);
+
   const httpInit = await (await fetch(mcpUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -337,6 +344,7 @@ try {
   assert.ok(deData.files.some(f => f.format === 'EML'), 'must parse .eml email records');
   assert.ok(deData.files.some(f => f.format === 'HTML'), 'must parse .html public webpage records');
   assert.ok(deData.findings.some(f => f.kind === 'stale_public_contact' && f.entityKey === 'cedar@example.invalid'), 'must catch stale offboarded contact on public webpage');
+  assert.ok(deData.findings.some(f => f.kind === 'unowned_public_service' && f.entityKey === 'legacy-portal'), 'must catch unowned public service on public webpage');
 
   const mapRes = await client.request('tools/call', {
     name: 'cg_render_deconstruction_view',
@@ -349,7 +357,7 @@ try {
   assert.ok(mh.includes('scrollbar-gutter:stable'), 'scrollbar-gutter:stable required on portable map');
   assert.ok(mh.includes('table-layout:fixed'), 'table-layout:fixed required on portable map');
   assert.ok(mh.includes('Architecture Treemap'), 'proportional architecture treemap must be rendered');
-  assert.ok(mh.includes('Where do you want to start?') && mh.includes('Cost Center Budget vs. Actuals'), 'calm 1-click Focus Picker and Cost Center Variance Rollup must be present');
+  assert.ok(mh.includes('Where do you want to start?') && mh.includes('Budget vs. Actuals'), 'calm 1-click Focus Picker and Cost Center Variance Rollup must be present');
   assert.ok(mh.includes('chatPane'), 'post-import text chat pane must be present');
   assert.ok(mh.includes('Reconstructed Action Pack') && mh.includes('Vendor Email') && mh.includes('Clean CSV Patch'), 'Action Pack agency outputs must be present');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');

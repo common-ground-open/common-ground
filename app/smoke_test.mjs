@@ -11,7 +11,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createCommonGroundServer, jcs } from './server.mjs';
-import { snapshotPublicUrl } from './core.mjs';
+import { snapshotPublicUrl, deconstructFolder } from './core.mjs';
 
 const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-app-test-'));
 const sharedDir = path.join(tmpBase, 'shared-data');
@@ -228,7 +228,11 @@ try {
     ['https://127.0.0.1/secret', 403],
     ['https://[::1]/secret', 403],
     ['https://localhost/secret', 403],
-    ['https://intranet.internal/team', 403]
+    ['https://intranet.internal/team', 403],
+    ['https://intranet/team', 403],
+    ['https://org.example.invalid:8443/admin', 403],
+    ['https://[2002:7f00:0001::1]/', 403],
+    ['https://[2001:0000::1]/', 403]
   ];
   for (const [badUrl, expectedStatus] of ssrfCases) {
     const r = await fetch(`${url}/api/sources/fetch-url`, {
@@ -253,25 +257,47 @@ try {
     err => err.status === 403
   );
 
-  // 13. drop-files-here/ auto-load (ignores README.txt, auto-opens Focus Picker on user files)
+  // 13. drop-files-here/ auto-load (ignores README.txt + ~$ Office lock files, auto-opens Focus Picker on user files)
   const testDropDir = path.join(tmpBase, 'drop-files-here');
   fs.mkdirSync(testDropDir, { recursive: true });
   fs.writeFileSync(path.join(testDropDir, 'README.txt'), 'Drop files here', 'utf8');
+  fs.writeFileSync(path.join(testDropDir, '~$open-lock.xlsx'), 'locked-temp', 'utf8');
   fs.writeFileSync(path.join(testDropDir, 'seats.csv'), 'Account,Monthly USD\nalder@example.invalid,45.00\n', 'utf8');
   const dropApp = createCommonGroundServer({ port: 0, dataDir: path.join(tmpBase, 'drop-data'), localDir: path.join(tmpBase, 'drop-local'), dropDir: testDropDir, skipModelProbes: true });
   const dropInfo = await dropApp.start();
   try {
     const dJson = await (await fetch(`${dropInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': dropInfo.token } })).json();
     assert.equal(dJson.rootName, 'drop-files-here');
-    assert.equal(dJson.files.length, 1, 'must ignore README.txt and load dropped user files');
+    assert.equal(dJson.files.length, 1, 'must ignore README.txt and ~$ lock files');
     assert.equal(dJson.files[0].name, 'seats.csv');
     const dPage = await (await fetch(`${dropInfo.url}/deconstruct`)).text();
     assert.ok(dPage.includes('"initialStage":"focus"'), 'must auto-open Focus Picker when drop-files-here/ contains user files');
+    assert.ok(dPage.includes('"isDemo":false'), 'must mark user drop-files-here as non-demo');
   } finally {
     await dropApp.stop();
   }
 
-  console.log('OK: app/smoke_test.mjs passed (13/13 security, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 14. Adversarial FinOps & Parser Torture Test (title banner, accounting negatives, Total row exclusion, GL Account non-person, >200 rows full sum)
+  const rows250 = ['FY26 Department Budget Report', 'Fund,Account,Budget,Actual,Budget Date'];
+  for (let i = 1; i <= 250; i++) {
+    rows250.push(`FUND-100,5100 - Software,$100.00,($10.00),2026-01-15`);
+  }
+  rows250.push('Total,,$25000.00,($2500.00),');
+  const finModel = deconstructFolder([{ name: 'fy26-budget.csv', rel: 'fy26-budget.csv', ext: '.csv', text: rows250.join('\n') }], { rootName: 'finops-test' });
+  const finFile = finModel.files[0];
+  assert.equal(finFile.recordCount, 251);
+  assert.equal(finFile.truncated, true);
+  assert.equal(finFile.records.length, 200, 'UI preview stays capped at 200 rows');
+  assert.equal(finFile.fieldDims.Account, 'attribute', 'GL Account without emails must NOT be classified as person');
+  assert.equal(finFile.fieldDims['Budget Date'], 'attribute', 'Budget Date must NOT be classified as money');
+  assert.equal(finModel.findings.length, 0, 'GL Account must NOT emit false duplicate seat findings');
+  const budSum = finFile.numericSummary.cols.find(c => c.header === 'Budget');
+  const actSum = finFile.numericSummary.cols.find(c => c.header === 'Actual');
+  assert.equal(budSum.sumCents, 2500000, 'must sum all 250 rows ($25,000.00) and exclude Total row');
+  assert.equal(actSum.sumCents, -250000, 'must parse accounting negatives ($10.00) -> -$2,500.00 across all 250 rows');
+  assert.equal(finFile.numericSummary.excludedSummaryRows, 1);
+
+  console.log('OK: app/smoke_test.mjs passed (14/14 security, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

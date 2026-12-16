@@ -56,13 +56,30 @@ function openInDefaultBrowser(targetUrl) {
 }
 
 function loadDropDirFiles(dropDir) {
-  if (!dropDir || !fs.existsSync(dropDir)) return [];
+  if (!dropDir || !fs.existsSync(dropDir)) return { files: [], skipped: [] };
   try {
     const loaded = loadFolderFiles(dropDir);
-    return loaded.files.filter(f => String(f.rel || '').toLowerCase() !== 'readme.txt');
+    const files = loaded.files.filter(f => String(f.rel || '').toLowerCase() !== 'readme.txt');
+    return { files, skipped: loaded.skipped || [] };
   } catch {
-    return [];
+    return { files: [], skipped: [] };
   }
+}
+
+function readGrantedFilesSafe(mine) {
+  const loaded = [];
+  const skipped = [];
+  if (!mine.length) return { files: loaded, skipped };
+  const listed = listAllowedFiles(mine).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60);
+  for (const f of listed) {
+    try {
+      const r = readAllowedFile(mine, f.sourceId, f.rel);
+      if (typeof r.text === 'string' || Array.isArray(r.sheets)) loaded.push(r);
+    } catch (err) {
+      skipped.push({ name: f.rel || f.name, ext: f.ext, reason: err && err.status === 413 ? 'over-5mb' : 'unreadable' });
+    }
+  }
+  return { files: loaded, skipped };
 }
 
 async function fetchWithTimeout(url, opts = {}, ms = 1400) {
@@ -275,7 +292,9 @@ export function createCommonGroundServer(options = {}) {
       if (total > maxBytes) throw Object.assign(new Error('Body too large'), { status: 413 });
       chunks.push(c);
     }
-    return total ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    if (!total) return {};
+    try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+    catch { throw Object.assign(new Error('Malformed JSON request body'), { status: 400 }); }
   }
 
   const server = http.createServer(async (req, res) => {
@@ -301,20 +320,18 @@ export function createCommonGroundServer(options = {}) {
 
       if (req.method === 'GET' && url.pathname === '/deconstruct') {
         if (!checkHost(req)) return sendJson(res, 403, { error: 'Forbidden host' });
-        const dropFiles = loadDropDirFiles(dropDir);
+        const dropRes = loadDropDirFiles(dropDir);
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const grantedFiles = mine.length
-          ? listAllowedFiles(mine).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60)
-              .map(f => readAllowedFile(mine, f.sourceId, f.rel)).filter(f => typeof f.text === 'string')
-          : [];
-        const combined = [...dropFiles, ...grantedFiles].slice(0, 60);
+        const grantedRes = readGrantedFilesSafe(mine);
+        const combined = [...dropRes.files, ...grantedRes.files].slice(0, 60);
+        const skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 20);
         let model = null;
         let hasUserFiles = false;
         if (combined.length) {
           hasUserFiles = true;
-          const label = dropFiles.length && !grantedFiles.length
+          const label = dropRes.files.length && !grantedRes.files.length
             ? 'drop-files-here'
-            : (mine.length === 1 && !dropFiles.length ? mine[0].label : 'workspace-sources');
+            : (mine.length === 1 && !dropRes.files.length ? mine[0].label : 'workspace-sources');
           model = deconstructFolder(combined, { rootName: label });
         }
         if (!model && fs.existsSync(DEMO_MULTI_DIR)) {
@@ -326,6 +343,8 @@ export function createCommonGroundServer(options = {}) {
           defaultView: 'map',
           skipLanding: false,
           initialStage: hasUserFiles ? 'focus' : 'import',
+          isDemo: !hasUserFiles,
+          skippedFiles,
           liveToken: sessionToken,
           title: 'Common Ground — Deconstruction Studio'
         });
@@ -394,8 +413,12 @@ export function createCommonGroundServer(options = {}) {
         if (typeof b.ollamaUrl === 'string' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(b.ollamaUrl.trim())) cfg.ollamaUrl = b.ollamaUrl.trim();
         if (typeof b.lmStudioUrl === 'string' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(b.lmStudioUrl.trim())) cfg.lmStudioUrl = b.lmStudioUrl.trim();
         if (typeof b.proxyUrl === 'string') {
-          const cleanProxy = b.proxyUrl.trim().replace(/\/+$/, '');
-          if (cleanProxy === '' || /^https?:\/\/[^\s]+$/i.test(cleanProxy)) cfg.proxyUrl = cleanProxy;
+          let cleanProxy = b.proxyUrl.trim().replace(/\/+$/, '');
+          if (cleanProxy && !/^https?:\/\//i.test(cleanProxy)) cleanProxy = `https://${cleanProxy}`;
+          if (cleanProxy && !/^https?:\/\/[^\s]+$/i.test(cleanProxy)) {
+            return sendJson(res, 400, { error: 'Proxy URL must be a valid http(s):// endpoint' });
+          }
+          cfg.proxyUrl = cleanProxy;
         }
         if (b.keys && typeof b.keys === 'object') {
           for (const k of ['anthropic', 'openai', 'gemini', 'openrouter', 'proxy']) {
@@ -481,14 +504,15 @@ export function createCommonGroundServer(options = {}) {
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const sourceId = url.searchParams.get('sourceId') || '';
         const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
-        const dropFiles = sourceId ? [] : loadDropDirFiles(dropDir);
-        const listed = listAllowedFiles(scoped).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60);
-        const loaded = listed.map(f => readAllowedFile(scoped, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
-        const combined = [...dropFiles, ...loaded].slice(0, 60);
-        const rootName = dropFiles.length && !loaded.length
+        const dropRes = sourceId ? { files: [], skipped: [] } : loadDropDirFiles(dropDir);
+        const grantedRes = readGrantedFilesSafe(scoped);
+        const combined = [...dropRes.files, ...grantedRes.files].slice(0, 60);
+        const rootName = dropRes.files.length && !grantedRes.files.length
           ? 'drop-files-here'
-          : (scoped.length === 1 && !dropFiles.length ? scoped[0].label : 'workspace-sources');
-        return sendJson(res, 200, deconstructFolder(combined, { rootName }));
+          : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
+        const out = deconstructFolder(combined, { rootName });
+        out.skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 20);
+        return sendJson(res, 200, out);
       }
 
       if (req.method === 'POST' && url.pathname === '/api/deconstruct-chat') {
@@ -627,12 +651,29 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`  Local private keys:    ${app.store.localDir} (never shared)`);
     console.log(`  Keep this window open while using Common Ground (Ctrl+C or close to stop).\n`);
     if (autoOpen) openInDefaultBrowser(studioUrl);
-  }).catch(err => {
+  }).catch(async err => {
     if (err && err.code === 'EADDRINUSE' && autoOpen) {
       const studioUrl = `http://127.0.0.1:${port}/deconstruct`;
-      console.log(`Common Ground is already running — opening ${studioUrl}`);
-      openInDefaultBrowser(studioUrl);
-      process.exit(0);
+      try {
+        const probe = await fetchWithTimeout(studioUrl, {}, 1200);
+        const body = probe.ok ? await probe.text() : '';
+        if (body.includes('Common Ground — Deconstruction Studio')) {
+          console.log(`Common Ground is already running — opening ${studioUrl}`);
+          openInDefaultBrowser(studioUrl);
+          process.exit(0);
+        }
+      } catch { /* another service owns port — fall back to ephemeral port */ }
+      const fallback = createCommonGroundServer({ port: 0 });
+      try {
+        const info = await fallback.start();
+        const altUrl = `${info.url}/deconstruct`;
+        console.log(`Port ${port} is in use by another app — started Common Ground on ${altUrl}`);
+        openInDefaultBrowser(altUrl);
+        return;
+      } catch (e2) {
+        console.error('Failed to start Common Ground on fallback port:', e2.message);
+        process.exit(1);
+      }
     }
     console.error('Failed to start Common Ground server:', err.message);
     process.exit(1);

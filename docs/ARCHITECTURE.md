@@ -43,4 +43,7 @@ Because `device-key.json`, `compute.json`, and `disclosures.json` never enter `C
 
 1. **Solo (Day 1):** Connect `node app/mcp.mjs` to OpenCode / Claude Desktop (or run `node app/server.mjs`). Auto-enrolls this device as the founding member (`role: "founder"`).
 2. **Small Team (File Server / SMB):** Point each member's `CG_DATA_DIR` at the same shared folder. Per-member `receipts/` folders and per-thread JSON files avoid SQLite-over-SMB lock corruption; OS/AD ACLs protect raw export folders.
+
+## 4. Wire Protocol Lineage
+- Signed receipt envelopes (`grove-packet.v1`) and intake schemas (`grove-intake.v1`) intentionally retain their `grove-*` wire identifiers for byte-for-byte conformance with the CC0 public-domain specifications in `docs/spec/`.
 3. **Department / Enterprise (Internal VM):** Run `node app/mcp.mjs --http` (for Open WebUI) or `node app/server.mjs` behind an internal HTTPS + SSO reverse proxy pointing at the exact same `CG_DATA_DIR`, enforcing per-member read-only source access with zero data migration.
