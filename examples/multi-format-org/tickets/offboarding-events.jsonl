@@ -1,0 +1,3 @@
+{"ticket_id":"OFF-2041","subject":"cedar@example.invalid","action":"offboard_complete","asset_tag":"LT-4410","closed_at":"2026-11-18T17:30:00Z","revoke_licenses":true}
+{"ticket_id":"OFF-2044","subject":"elm@example.invalid","action":"offboard_complete","asset_tag":"LT-4422","closed_at":"2026-11-24T16:15:00Z","revoke_licenses":true}
+{"ticket_id":"OFF-2049","subject":"larch@example.invalid","action":"offboard_complete","asset_tag":"LT-4488","closed_at":"2026-12-02T19:00:00Z","revoke_licenses":true}

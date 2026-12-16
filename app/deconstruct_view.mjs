@@ -1,0 +1,2031 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Common Ground — Portable Self-Contained Deconstruction Interface (Zero External Dependencies)
+ *
+ * A zero-install, single-file HTML deconstruction workspace:
+ * 1. Import Gate first (zero chat noise): drag-and-drop any local folder/files or run the bundled
+ *    8-format multi-subfolder demo import.
+ * 2. Proportional Architecture Treemap + Extension Legend (cushion-shaded blocks)
+ *    paired with a 3-column X-Ray Flow Map (Subfolders -> File Architectures -> Findings) and
+ *    synchronized SVG Bezier threads.
+ * 3. Text Chat appears AFTER import completes — grounded in the deconstructed workspace with
+ *    active Context Pills and clickable deep-link citations straight back into the map.
+ * 4. Single ultra-minimal Finder/Explorer toolbar (Back, Up, Home, breadcrumbs, views, Import,
+ *    Export, Chat toggle, Display popover) + full-pane drill-down + full-row clickable a/b/c.
+ *
+ * Security invariants:
+ * - Zero external URLs (connect-src 'none', font-src 'none', script-src 'unsafe-inline').
+ * - Strict HTML escaping on all dynamic strings and embedded JSON (< -> \u003c).
+ */
+
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+
+const safeJsonForScript = obj => JSON.stringify(obj)
+  .replace(/</g, '\\u003c')
+  .replace(/>/g, '\\u003e')
+  .replace(/&/g, '\\u0026')
+  .replace(/\u2028/g, '\\u2028')
+  .replace(/\u2029/g, '\\u2029');
+
+export function renderDeconstructionViewHtml(model, options = {}) {
+  const validViews = new Set(['map', 'findings', 'files', 'entities']);
+  const defaultView = validViews.has(options.defaultView) ? options.defaultView : 'map';
+  const skipLanding = Boolean(options.skipLanding);
+  const title = String(options.title || `Common Ground — Deconstruction Interface (${model.rootName || 'workspace'})`).slice(0, 120);
+
+  const payload = {
+    title,
+    defaultView,
+    skipLanding,
+    rootName: model.rootName || 'workspace',
+    computedBy: model.computedBy || 'plain-code (0 AI calls)',
+    summary: model.summary,
+    folders: model.folders || [],
+    files: model.files || [],
+    edges: model.edges || [],
+    entities: model.entities || [],
+    findings: model.findings || []
+  };
+
+  return `<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<title>${esc(title)}</title>
+<style>
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --canvas:#0b0d0e;--rail:#101213;--surface:#141718;--card:#1a1d1f;--raise:#222629;
+  --border:rgba(255,255,255,.09);--border-strong:rgba(255,255,255,.20);
+  --text:#eaeeec;--muted:#98a29d;
+  --sage:#5ea87e;--sage-soft:rgba(94,168,126,.15);
+  --amber:#d8a24a;--amber-soft:rgba(216,162,74,.15);
+  --danger:#ee8a7a;--danger-soft:rgba(238,138,122,.14);
+  --sky:#7ab6d9;--sky-soft:rgba(122,182,217,.15);
+  --violet:#b298dc;--violet-soft:rgba(178,152,220,.15);
+  --teal:#5ab7b2;--teal-soft:rgba(90,183,178,.15);
+  --slate:#8d99a0;--slate-soft:rgba(141,153,160,.15);
+  --on-accent:#0b0d0e;--focus:#9ad9b4;--shadow:0 16px 40px rgba(0,0,0,.5);
+}
+html[data-theme="light"]{
+  color-scheme:light;
+  --canvas:#f6f5f0;--rail:#eeede6;--surface:#faf9f6;--card:#ffffff;--raise:#f0efe9;
+  --border:rgba(0,0,0,.10);--border-strong:rgba(0,0,0,.22);
+  --text:#1b2320;--muted:#4f5a55;
+  --sage:#286845;--sage-soft:rgba(40,104,69,.11);
+  --amber:#8a5812;--amber-soft:rgba(138,88,18,.11);
+  --danger:#a3352a;--danger-soft:rgba(163,53,42,.10);
+  --sky:#1d5f86;--sky-soft:rgba(29,95,134,.11);
+  --violet:#624296;--violet-soft:rgba(98,66,150,.11);
+  --teal:#1f6f6a;--teal-soft:rgba(31,111,106,.11);
+  --slate:#566066;--slate-soft:rgba(86,96,102,.12);
+  --on-accent:#ffffff;--focus:#1f5d3c;--shadow:0 14px 32px rgba(30,25,18,.16);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scrollbar-gutter:stable;height:100%;overflow:hidden;background:var(--canvas);color:var(--text);
+  font:400 .9375rem/1.48 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+body{margin:0;height:100%;display:flex;flex-direction:column;background:var(--canvas);color:var(--text);overflow:hidden}
+body.drag-over::after{content:"Drop any folder or files to deconstruct locally (zero install · zero network)";
+  position:fixed;inset:.85rem;z-index:95;border:2px dashed var(--sage);border-radius:16px;
+  background:rgba(11,13,14,.88);color:#eaeeec;display:grid;place-items:center;font-weight:650;font-size:1.05rem;pointer-events:none}
+.mono{font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace;font-size:.8rem}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.row{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.spacer{flex:1}
+.muted{color:var(--muted)}
+.tiny{font-size:.76rem}
+.cta{font-size:.77rem;color:var(--sage);font-weight:600}
+
+/* Single ultra-minimal Finder + Explorer toolbar */
+.chrome{flex:none;z-index:30;background:var(--rail);border-bottom:1px solid var(--border);padding:.42rem .8rem}
+.chrome-in{width:100%;display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;position:relative}
+.nav-grp{display:inline-flex;align-items:center;gap:2px;background:var(--canvas);border:1px solid var(--border);border-radius:8px;padding:2px}
+.nav-ic{width:1.72rem;height:1.62rem;display:grid;place-items:center;border:0;border-radius:6px;
+  background:transparent;color:var(--text);font-size:.86rem;padding:0}
+.nav-ic:hover:not(:disabled){background:var(--card);color:var(--sage)}
+.nav-ic:disabled{opacity:.3;cursor:not-allowed}
+.crumbs{display:flex;align-items:center;gap:.16rem;flex-wrap:wrap;font-size:.82rem;min-width:0;padding-left:.2rem}
+.crumb{border:0;background:transparent;color:var(--muted);padding:.16rem .38rem;border-radius:6px;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crumb:hover{background:var(--card);color:var(--text)}
+.crumb.cur{color:var(--text);font-weight:600;cursor:default}
+.crumb.cur:hover{background:transparent}
+.sep{color:var(--muted);opacity:.45;font-size:.75rem;user-select:none}
+.seg{display:inline-flex;background:var(--canvas);border:1px solid var(--border);border-radius:8px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--muted);padding:.2rem .52rem;border-radius:6px;font-size:.76rem;font-weight:600}
+.seg button.on{background:var(--card);color:var(--text)}
+.icon-btn{height:1.82rem;padding:0 .54rem;display:inline-flex;align-items:center;gap:.3rem;border-radius:8px;
+  border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:.76rem;font-weight:550}
+.icon-btn:hover{border-color:var(--sage);color:var(--text)}
+.icon-btn.on,.icon-btn.has-n{color:var(--sage);border-color:var(--sage);background:var(--sage-soft)}
+.pop{position:absolute;right:0;top:calc(100% + .4rem);z-index:45;width:16rem;background:var(--card);
+  border:1px solid var(--border-strong);border-radius:12px;padding:.75rem .85rem;box-shadow:var(--shadow)}
+.pop-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.35rem 0}
+.pop-row+.pop-row{border-top:1px solid var(--border)}
+
+/* Split-pane shell: Deconstruction Surface (left) + Post-Import Chat (right) */
+.shell{flex:1;min-height:0;display:flex;overflow:hidden}
+.pane-main{flex:1;min-width:0;overflow-y:auto;scrollbar-gutter:stable;padding:.9rem 1rem 2.2rem}
+.pane-inner{width:min(76rem,100%);margin:0 auto}
+
+/* Landing / Portable Import Gate (shown before import; zero chat sidebar) */
+.landing{min-height:100%;display:grid;place-items:center;padding:1.5rem 1rem}
+.drop-card{width:min(42rem,100%);background:var(--card);border:1px solid var(--border-strong);border-radius:18px;
+  padding:1.8rem 1.9rem;box-shadow:var(--shadow);text-align:center}
+.drop-card h1{margin:.4rem 0 .35rem;font-size:1.55rem;letter-spacing:-.02em}
+.drop-card p{margin:0 auto 1.2rem;max-width:34rem;color:var(--muted);font-size:.92rem}
+.drop-zone{border:1.5px dashed var(--border-strong);border-radius:14px;background:var(--surface);
+  padding:1.35rem 1.2rem;margin-bottom:1.1rem;transition:border-color .15s,background .15s}
+.drop-zone:hover{border-color:var(--sage);background:var(--raise)}
+.fmt-cloud{display:flex;justify-content:center;flex-wrap:wrap;gap:.35rem;margin:.7rem 0 1rem}
+.drop-actions{display:flex;justify-content:center;gap:.55rem;flex-wrap:wrap}
+.scan-card{width:min(36rem,100%);background:var(--card);border:1px solid var(--border-strong);border-radius:16px;
+  padding:1.4rem 1.6rem;box-shadow:var(--shadow)}
+.scan-bar{height:.45rem;border-radius:999px;background:var(--surface);overflow:hidden;margin:.8rem 0}
+.scan-fill{height:100%;background:var(--sage);border-radius:999px;transition:width .18s ease}
+.scan-log{display:flex;flex-direction:column;gap:.28rem;margin-top:.6rem}
+.scan-line{display:flex;align-items:center;gap:.45rem;font-size:.79rem;color:var(--muted)}
+.scan-line.done{color:var(--text)}
+
+/* Format architecture pills & cushion block colors */
+.fmt{display:inline-flex;align-items:center;padding:.08rem .4rem;border-radius:5px;font-size:.69rem;font-weight:700;
+  letter-spacing:.03em;font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace}
+.fmt-CSV{background:var(--sage-soft);color:var(--sage)}
+.fmt-TSV{background:var(--teal-soft);color:var(--teal)}
+.fmt-JSON{background:var(--sky-soft);color:var(--sky)}
+.fmt-JSONL{background:var(--violet-soft);color:var(--violet)}
+.fmt-XML{background:var(--amber-soft);color:var(--amber)}
+.fmt-YAML{background:rgba(122,182,217,.22);color:var(--sky)}
+.fmt-INI,.fmt-TOML{background:var(--slate-soft);color:var(--slate)}
+.fmt-MD,.fmt-TEXT{background:var(--danger-soft);color:var(--danger)}
+
+.pill{display:inline-flex;align-items:center;gap:.22rem;padding:.08rem .42rem;border-radius:999px;font-size:.71rem;font-weight:600}
+.p-amber{background:var(--amber-soft);color:var(--amber)}
+.p-danger{background:var(--danger-soft);color:var(--danger)}
+.p-sage{background:var(--sage-soft);color:var(--sage)}
+.p-sky{background:var(--sky-soft);color:var(--sky)}
+.p-muted{background:var(--surface);border:1px solid var(--border);color:var(--muted)}
+
+/* KPI Strip */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.55rem;margin-bottom:.75rem}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.62rem .78rem}
+.kpi .k{font-size:.69rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.kpi .v{font-size:1.18rem;font-weight:700;margin-top:.1rem}
+.kpi .s{font-size:.73rem;color:var(--muted);margin-top:.08rem}
+.kpi.amber{border-color:rgba(216,162,74,.38)}.kpi.amber .v{color:var(--amber)}
+.kpi.sage{border-color:rgba(94,168,126,.38)}.kpi.sage .v{color:var(--sage)}
+.kpi.danger{border-color:rgba(238,138,122,.35)}.kpi.danger .v{color:var(--danger)}
+
+/* Proportional Architecture Treemap */
+.wds-panel{background:var(--surface);border:1px solid var(--border);border-radius:13px;padding:.75rem .85rem;margin-bottom:.75rem}
+.wds-grid{display:grid;grid-template-columns:minmax(0,1fr) 12.5rem;gap:.75rem;margin-top:.55rem;align-items:stretch}
+.treemap{position:relative;width:100%;height:14.2rem;background:var(--canvas);border:1px solid var(--border);
+  border-radius:10px;overflow:hidden}
+.tm-folder{position:absolute;border:1px solid var(--border-strong);border-radius:7px;background:rgba(255,255,255,.02);
+  overflow:hidden;transition:border-color .14s,opacity .16s}
+.tm-folder.dim{opacity:.25}
+.tm-folder.lit{border-color:var(--sage)}
+.tm-flbl{position:absolute;top:2px;left:5px;right:4px;font-size:.65rem;font-weight:700;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;z-index:2;letter-spacing:.02em}
+.tm-block{position:absolute;border:1px solid rgba(0,0,0,.38);border-radius:5px;padding:.22rem .34rem;text-align:left;
+  display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;color:var(--text);
+  background-image:radial-gradient(circle at 26% 22%,rgba(255,255,255,.20),rgba(0,0,0,.18) 92%);
+  transition:transform .12s,opacity .15s,box-shadow .14s,filter .14s}
+html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
+  background-image:radial-gradient(circle at 26% 22%,rgba(255,255,255,.45),rgba(0,0,0,.05) 92%)}
+.tm-block:hover{z-index:5;box-shadow:0 0 0 2px var(--text);filter:brightness(1.12)}
+.tm-block.dim{opacity:.22}
+.tm-block.lit{z-index:4;box-shadow:0 0 0 1.5px var(--text)}
+.tm-name{font-size:.71rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+.tm-meta{display:flex;align-items:center;justify-content:space-between;gap:.2rem;font-size:.64rem;opacity:.92}
+.tm-dot{width:.45rem;height:.45rem;border-radius:999px;flex:none;display:inline-block}
+.tm-dot-conflict{background:var(--amber);box-shadow:0 0 0 2px rgba(216,162,74,.32)}
+.tm-dot-drift{background:var(--danger);box-shadow:0 0 0 2px rgba(238,138,122,.32)}
+.tm-dot-exc{background:var(--sage);box-shadow:0 0 0 2px rgba(94,168,126,.32)}
+
+.bk-CSV{background-color:rgba(94,168,126,.36)}
+.bk-TSV{background-color:rgba(90,183,178,.34)}
+.bk-JSON{background-color:rgba(122,182,217,.36)}
+.bk-JSONL{background-color:rgba(178,152,220,.36)}
+.bk-XML{background-color:rgba(216,162,74,.36)}
+.bk-YAML{background-color:rgba(82,152,196,.34)}
+.bk-INI,.bk-TOML{background-color:rgba(141,153,160,.30)}
+.bk-MD,.bk-TEXT{background-color:rgba(238,138,122,.34)}
+
+.legend{display:flex;flex-direction:column;gap:.28rem;background:var(--card);border:1px solid var(--border);
+  border-radius:10px;padding:.52rem .58rem;overflow-y:auto;scrollbar-gutter:stable;max-height:14.2rem}
+.leg-item{width:100%;display:flex;align-items:center;gap:.38rem;border:1px solid transparent;background:transparent;
+  border-radius:7px;padding:.24rem .36rem;font-size:.74rem;text-align:left}
+.leg-item:hover,.leg-item.on{background:var(--raise);border-color:var(--border-strong)}
+.leg-sw{width:.68rem;height:.68rem;border-radius:3px;flex:none}
+.leg-pct{margin-left:auto;font-size:.7rem;color:var(--muted)}
+
+/* Filter & X-Ray Flow Map */
+.map-bar{display:flex;align-items:center;gap:.38rem;flex-wrap:wrap;margin-bottom:.6rem}
+.chip{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:999px;
+  padding:.2rem .58rem;font-size:.75rem;font-weight:550}
+.chip:hover{border-color:var(--border-strong);color:var(--text)}
+.chip.on{background:var(--sage-soft);border-color:var(--sage);color:var(--sage)}
+.xray-hint{font-size:.75rem;color:var(--muted);background:var(--surface);border:1px solid var(--border);
+  border-radius:8px;padding:.22rem .58rem;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xray-hint strong{color:var(--text)}
+
+.canvas-wrap{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:13px;
+  padding:.85rem;overflow:hidden}
+.wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
+.wires path{fill:none;stroke-linecap:round;transition:opacity .15s,stroke-width .15s}
+.map-grid{position:relative;z-index:2;display:grid;grid-template-columns:minmax(9.2rem,.78fr) minmax(14rem,1.22fr) minmax(14rem,1.25fr);
+  gap:2.2rem;align-items:start}
+.col-head{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);
+  margin:0 0 .48rem;display:flex;align-items:center;justify-content:space-between}
+.col-stack{display:flex;flex-direction:column;gap:.44rem}
+.node{width:100%;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:10px;
+  padding:.52rem .66rem;transition:border-color .14s,opacity .15s,background .14s;position:relative}
+.node:hover{border-color:var(--sage);background:var(--raise)}
+.node.dim{opacity:.23}
+.node.lit{border-color:var(--sage);box-shadow:0 0 0 1px var(--sage)}
+.node.lit-amber{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber)}
+.node.lit-danger{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
+.node.sel{border-color:var(--sage);background:var(--sage-soft)}
+.node-title{font-weight:650;font-size:.82rem;display:flex;align-items:center;gap:.32rem;flex-wrap:wrap}
+.node-sub{font-size:.73rem;color:var(--muted);margin-top:.15rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.node-meta{display:flex;align-items:center;gap:.28rem;flex-wrap:wrap;margin-top:.28rem}
+
+.threads-strip{margin-top:.72rem;background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.62rem .78rem}
+.threads-list{display:flex;flex-wrap:wrap;gap:.32rem;margin-top:.4rem}
+.thread-pill{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:.22rem .5rem;
+  font-size:.73rem;display:inline-flex;align-items:center;gap:.3rem;color:var(--text)}
+.thread-pill:hover{border-color:var(--sage);background:var(--raise)}
+.thread-pill.dim{opacity:.24}
+
+/* Post-Import Sliding Text Chat Pane */
+.chat-pane{width:22.5rem;flex:none;background:var(--rail);border-left:1px solid var(--border);
+  display:flex;flex-direction:column;min-height:0;animation:slideIn .24s ease-out}
+@keyframes slideIn{from{opacity:0;transform:translateX(1.2rem)}to{opacity:1;transform:none}}
+.chat-head{flex:none;padding:.6rem .8rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.4rem}
+.chat-head h2{margin:0;font-size:.86rem;font-weight:650}
+.chat-log{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.75rem .8rem;display:flex;flex-direction:column;gap:.65rem}
+.msg{max-width:95%;padding:.58rem .74rem;border-radius:11px;font-size:.82rem;line-height:1.45;word-wrap:break-word}
+.msg.ai{align-self:flex-start;background:var(--card);border:1px solid var(--border)}
+.msg.user{align-self:flex-end;background:var(--sage-soft);border:1px solid rgba(94,168,126,.35)}
+.msg-links{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.45rem}
+.msg-jump{border:1px solid var(--border-strong);background:var(--surface);color:var(--sage);border-radius:7px;
+  padding:.18rem .46rem;font-size:.72rem;font-weight:600}
+.msg-jump:hover{border-color:var(--sage);background:var(--raise)}
+.chat-starters{flex:none;padding:.45rem .8rem .15rem;display:flex;flex-wrap:wrap;gap:.3rem}
+.starter{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:999px;
+  padding:.18rem .52rem;font-size:.72rem}
+.starter:hover{border-color:var(--sage);color:var(--text)}
+.chat-foot{flex:none;padding:.55rem .8rem .7rem;border-top:1px solid var(--border);background:var(--rail)}
+.ctx-pill{display:inline-flex;align-items:center;gap:.35rem;background:var(--sage-soft);border:1px solid rgba(94,168,126,.4);
+  color:var(--sage);border-radius:7px;padding:.15rem .45rem;font-size:.72rem;margin-bottom:.4rem;max-width:100%}
+.ctx-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctx-x{border:0;background:transparent;color:inherit;padding:0 .15rem;font-weight:700}
+.chat-form{display:flex;gap:.38rem;align-items:flex-end}
+.chat-in{flex:1;min-width:0;border:1px solid var(--border-strong);background:var(--surface);border-radius:9px;
+  padding:.46rem .62rem;font-size:.83rem;color:var(--text)}
+.chat-in:focus{border-color:var(--sage);outline:none}
+
+/* Tables, Full-Pane Drill-Down, Resolution Box */
+.panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.85rem .95rem}
+.tbl-wrap{overflow:auto;scrollbar-gutter:stable;border:1px solid var(--border);border-radius:11px;background:var(--card)}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{padding:.52rem .68rem;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;font-size:.83rem;word-wrap:break-word}
+th{background:var(--surface);font-size:.71rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+tr:last-child td{border-bottom:0}
+tbody tr.click-row{cursor:pointer}
+tbody tr.click-row:hover td{background:var(--raise)}
+
+.hero{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.9rem 1rem;margin-bottom:.8rem}
+.hero h2{margin:.2rem 0 .22rem;font-size:1.1rem;line-height:1.3}
+.ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15.5rem,1fr));gap:.62rem;margin-bottom:.8rem}
+.ev-card{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.72rem .82rem}
+.ev-card-head{display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin-bottom:.48rem;padding-bottom:.38rem;border-bottom:1px solid var(--border)}
+.ev-link{border:0;background:transparent;padding:0;color:var(--text);font-weight:650;font-size:.81rem;text-align:left}
+.ev-link:hover{color:var(--sage);text-decoration:underline}
+.kv{display:grid;grid-template-columns:minmax(5.2rem,.85fr) minmax(0,1.25fr);gap:.2rem .5rem;font-size:.79rem}
+.kv .k{color:var(--muted);word-break:break-word}
+.kv .v{word-break:break-word}
+.kv .v.hl-amber{color:var(--amber);font-weight:650}
+.kv .v.hl-danger{color:var(--danger);font-weight:650}
+.kv .v.hl-sage{color:var(--sage);font-weight:650}
+
+.res-box{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.88rem .98rem}
+.sec-lbl{font-size:.71rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 .48rem}
+.opt{display:flex;align-items:center;gap:.55rem;padding:.52rem .68rem;border:1px solid var(--border);
+  border-radius:10px;background:var(--surface);margin-bottom:.4rem;cursor:pointer;transition:border-color .14s,background .14s}
+.opt:hover{border-color:var(--border-strong);background:var(--raise)}
+.opt.chosen{border-color:var(--sage);background:var(--sage-soft)}
+.opt-k{width:1.68rem;height:1.68rem;border-radius:7px;border:1px solid var(--border-strong);background:var(--card);
+  color:var(--text);font-weight:700;font-size:.79rem;display:grid;place-items:center;flex:none;pointer-events:none}
+.opt.chosen .opt-k{background:var(--sage);border-color:var(--sage);color:var(--on-accent)}
+.opt-in{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font-size:.84rem;padding:.14rem .18rem}
+.opt-in:focus{outline:none}
+.rat{width:100%;min-height:3rem;padding:.48rem .62rem;border:1px solid var(--border);border-radius:9px;
+  background:var(--surface);color:var(--text);resize:vertical;margin-top:.28rem}
+.btn{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:8px;padding:.44rem .8rem;font-size:.82rem;font-weight:600}
+.btn:hover{border-color:var(--sage)}
+.btn.primary{background:var(--sage);border-color:var(--sage);color:var(--on-accent)}
+.btn.primary:hover{filter:brightness(1.06)}
+pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px solid var(--border);border-radius:9px;
+  overflow:auto;scrollbar-gutter:stable;font-size:.78rem;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.toast{position:fixed;bottom:1rem;left:1rem;z-index:85;background:var(--card);border:1px solid var(--sage);
+  color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem}
+
+@media (max-width: 1080px){
+  .shell{flex-direction:column}
+  .chat-pane{width:100%;height:19rem;border-left:0;border-top:1px solid var(--border)}
+}
+@media (max-width: 820px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wds-grid{grid-template-columns:1fr}
+  .legend{max-height:none;flex-direction:row;flex-wrap:wrap}
+  .leg-item{width:auto}
+  .map-grid{grid-template-columns:1fr;gap:1rem}
+  .wires{display:none}
+}
+</style>
+</head>
+<body>
+<header class="chrome" id="chromeBar" hidden></header>
+<input type="file" id="folderPicker" webkitdirectory multiple hidden>
+<input type="file" id="filesPicker" multiple hidden>
+<div class="shell" id="shell">
+  <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>
+  <aside class="chat-pane" id="chatPane" hidden></aside>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script id="cg-deconstruct-data" type="application/json">${safeJsonForScript(payload)}</script>
+<script>
+(${clientApp.toString()})();
+</script>
+</body>
+</html>
+`;
+}
+
+function clientApp() {
+const INITIAL = JSON.parse(document.getElementById('cg-deconstruct-data').textContent);
+let D = INITIAL;
+let stage = INITIAL.skipLanding ? 'ready' : 'import';
+let isCustomImport = false;
+let chatOpen = Boolean(INITIAL.skipLanding);
+let scale = 100;
+let showDisplayPop = false;
+let dimFilter = 'all';
+let formatFilter = null;
+let folderFilter = null;
+let mapLayout = 'both';
+let hoverTarget = null;
+let fileTabMode = 'table';
+let activeCtx = null;
+let messages = [];
+
+let R = {};
+function initResolutions(model) {
+  R = {};
+  for (const f of model.findings || []) {
+    R[f.id] = {
+      chosen: 'a',
+      opts: { a: f.defaultOpts.a, b: f.defaultOpts.b, c: f.defaultOpts.c },
+      rationale: '',
+      status: 'open'
+    };
+  }
+}
+initResolutions(D);
+
+let hist = [{ screen: 'root', tab: D.defaultView || 'map' }];
+let hIdx = 0;
+const cur = () => hist[hIdx];
+
+const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+const fmtUsd = c => '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function notify(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(notify._t);
+  notify._t = setTimeout(() => { el.hidden = true; }, 2600);
+}
+
+function seedChatWelcome() {
+  const s = D.summary;
+  const spend = s.costImpact ? (' · ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) recoverable') : '';
+  messages = [{
+    role: 'ai',
+    text: 'Import complete. Deconstructed ' + s.filesCount + ' files across ' + s.foldersCount + ' folders (' + s.formats.join(', ') + ') into ' + s.linksCount + ' cross-format threads and ' + s.findingsCount + ' open findings' + spend + (s.exceptionsCount ? (' (' + s.exceptionsCount + ' excused in Markdown)') : '') + '. Ask anything about this map or click any block to focus it.',
+    links: D.findings.slice(0, 2).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }))
+  }];
+}
+if (INITIAL.skipLanding) seedChatWelcome();
+
+function syncContextForScreen(st) {
+  if (st.screen === 'finding') {
+    const fn = D.findings.find(x => x.id === st.id);
+    if (fn) activeCtx = { label: fn.entityKey, kind: 'finding', id: fn.id };
+  } else if (st.screen === 'file') {
+    const fl = D.files.find(x => x.id === st.id);
+    if (fl) activeCtx = { label: fl.rel + ' (' + fl.format + ')', kind: 'file', id: fl.id };
+  } else if (st.screen === 'entity') {
+    const en = D.entities.find(x => x.id === st.id);
+    if (en) activeCtx = { label: en.key, kind: 'entity', id: en.id };
+  }
+}
+
+function go(next) {
+  const top = cur();
+  if (JSON.stringify(top) === JSON.stringify(next)) { render(); return; }
+  hist = hist.slice(0, hIdx + 1);
+  hist.push(next);
+  hIdx = hist.length - 1;
+  hoverTarget = null;
+  syncContextForScreen(next);
+  render();
+  document.getElementById('paneMain').scrollTop = 0;
+}
+
+function goBack() {
+  if (hIdx > 0) {
+    hIdx--; hoverTarget = null; syncContextForScreen(cur()); render();
+    document.getElementById('paneMain').scrollTop = 0;
+  }
+}
+
+function goUp() {
+  const st = cur();
+  if (st.screen === 'root') return;
+  if (st.screen === 'entity') go({ screen: 'root', tab: 'entities' });
+  else go({ screen: 'root', tab: 'map' });
+}
+
+function goHome() {
+  folderFilter = null; formatFilter = null; dimFilter = 'all';
+  go({ screen: 'root', tab: 'map' });
+}
+
+function resolvedCount() {
+  return Object.values(R).filter(x => x.status === 'resolved').length;
+}
+
+/* ==================== Progressive Deconstruction Import Animation ==================== */
+function runImportSequence(model, customFlag) {
+  D = model;
+  isCustomImport = customFlag;
+  initResolutions(D);
+  folderFilter = null; formatFilter = null; dimFilter = 'all';
+  activeCtx = null;
+  chatOpen = false;
+  stage = 'scanning';
+  hist = [{ screen: 'root', tab: 'map' }];
+  hIdx = 0;
+  render();
+
+  const totalSteps = Math.min(D.files.length + 1, 10);
+  let step = 0;
+  const tick = () => {
+    step++;
+    const fill = document.getElementById('scanFill');
+    const pct = Math.min(100, Math.round((step / totalSteps) * 100));
+    if (fill) fill.style.width = pct + '%';
+    const lines = document.querySelectorAll('.scan-line');
+    lines.forEach((el, idx) => { if (idx < step) el.classList.add('done'); });
+    if (step < totalSteps) {
+      setTimeout(tick, 70);
+    } else {
+      setTimeout(() => {
+        stage = 'ready';
+        seedChatWelcome();
+        render();
+        setTimeout(() => {
+          chatOpen = true;
+          render();
+        }, 160);
+      }, 130);
+    }
+  };
+  setTimeout(tick, 60);
+}
+
+/* ==================== Offline Browser Multi-Format Deconstructor ==================== */
+function parseCsvClient(text) {
+  const rows = []; let row = [], curCell = '', inQ = false;
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQ) {
+      if (ch === '"' && src[i + 1] === '"') { curCell += '"'; i++; }
+      else if (ch === '"') inQ = false;
+      else curCell += ch;
+    } else if (ch === '"') inQ = true;
+    else if (ch === ',') { row.push(curCell.trim()); curCell = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && src[i + 1] === '\n') i++;
+      row.push(curCell.trim()); curCell = '';
+      if (row.some(c => c !== '')) rows.push(row);
+      row = [];
+    } else curCell += ch;
+  }
+  row.push(curCell.trim());
+  if (row.some(c => c !== '')) rows.push(row);
+  if (!rows.length) return { headers: [], records: [], structurePath: 'rows[]' };
+  const headers = rows[0];
+  const records = rows.slice(1).map((r, i) => {
+    const obj = {}; headers.forEach((hd, ci) => { obj[hd] = r[ci] ?? ''; });
+    return { line: i + 2, fields: obj };
+  });
+  return { headers, records, structurePath: 'rows[]' };
+}
+
+function flattenClient(obj, pre = '', out = {}) {
+  if (!obj || typeof obj !== 'object') return out;
+  for (const [k, v] of Object.entries(obj)) {
+    const key = pre ? pre + '.' + k : k;
+    if (v === null || v === undefined) out[key] = '';
+    else if (Array.isArray(v)) out[key] = v.every(x => x === null || typeof x !== 'object') ? v.join(', ') : JSON.stringify(v);
+    else if (typeof v === 'object') flattenClient(v, key, out);
+    else out[key] = String(v);
+  }
+  return out;
+}
+
+function parseMoneyClient(v) {
+  const cl = String(v ?? '').replace(/[$,\s]/g, '');
+  if (!/^-?\d+(\.\d{1,2})?$/.test(cl)) return null;
+  return Math.round(Number(cl) * 100);
+}
+
+function deconstructClientFiles(fileObjs, rootName) {
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const ccRe = /^CC-\d+/i;
+  const assetRe = /^[A-Z]{2,5}-\d{3,6}$/;
+  const normH = s => String(s || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+
+  const files = [];
+  const folderMap = new Map();
+
+  for (let i = 0; i < fileObjs.length; i++) {
+    const f = fileObjs[i];
+    const rel = String(f.rel || f.name).replace(/\\/g, '/');
+    const dot = rel.lastIndexOf('.');
+    const ext = dot >= 0 ? rel.slice(dot).toLowerCase() : '';
+    const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.';
+    const name = rel.includes('/') ? rel.slice(rel.lastIndexOf('/') + 1) : rel;
+    const text = String(f.text || '');
+
+    let format = 'TEXT';
+    let parsed = { headers: [], records: [], structurePath: 'text' };
+
+    if (ext === '.csv') {
+      format = 'CSV'; parsed = parseCsvClient(text);
+    } else if (ext === '.tsv') {
+      format = 'TSV';
+      const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+      if (ls.length) {
+        const headers = ls[0].split('\t').map(x => x.trim());
+        const records = ls.slice(1).map((l, idx) => {
+          const cs = l.split('\t').map(x => x.trim());
+          const obj = {}; headers.forEach((hd, ci) => { obj[hd] = cs[ci] ?? ''; });
+          return { line: idx + 2, fields: obj };
+        });
+        parsed = { headers, records, structurePath: 'tab-rows[]' };
+      }
+    } else if (ext === '.json') {
+      format = 'JSON';
+      try {
+        const j = JSON.parse(text.replace(/^\uFEFF/, ''));
+        let best = null, bp = '$';
+        const walk = (n, p) => {
+          if (Array.isArray(n)) {
+            const os = n.filter(x => x && typeof x === 'object' && !Array.isArray(x));
+            if (os.length && (!best || os.length > best.length)) { best = os; bp = p + '[]'; }
+            return;
+          }
+          if (n && typeof n === 'object') for (const [k, v] of Object.entries(n)) walk(v, p === '$' ? k : p + '.' + k);
+        };
+        walk(j, '$');
+        const list = best || (j && typeof j === 'object' ? [j] : []);
+        const hs = new Set();
+        const records = list.map((it, idx) => {
+          const fl = flattenClient(it); Object.keys(fl).forEach(k => hs.add(k));
+          return { line: idx + 1, fields: fl };
+        });
+        parsed = { headers: [...hs], records, structurePath: best ? bp : 'root' };
+      } catch {}
+    } else if (ext === '.jsonl' || ext === '.ndjson') {
+      format = 'JSONL';
+      const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+      const hs = new Set(), records = [];
+      ls.forEach((l, idx) => {
+        if (!l.trim()) return;
+        try {
+          const o = JSON.parse(l.trim());
+          if (o && typeof o === 'object' && !Array.isArray(o)) {
+            const fl = flattenClient(o); Object.keys(fl).forEach(k => hs.add(k));
+            records.push({ line: idx + 1, fields: fl });
+          }
+        } catch {}
+      });
+      parsed = { headers: [...hs], records, structurePath: 'lines[]' };
+    } else if (ext === '.xml') {
+      format = 'XML';
+      const cl = text.replace(/<\?[\s\S]*?\?>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+      const rm = cl.match(/<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>([\s\S]*)<\/\1>/);
+      if (rm) {
+        const inner = rm[2], start = cl.indexOf(inner);
+        const re = /<([A-Za-z_][\w:.-]*)(\s[^>]*)?>([\s\S]*?)<\/\1>/g;
+        const blocks = [], counts = new Map(); let m;
+        while ((m = re.exec(inner)) !== null) {
+          counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+          blocks.push({ tag: m[1], attrs: m[2] || '', body: m[3] || '', line: cl.slice(0, start + m.index).split(/\r?\n/).length });
+        }
+        let bt = blocks[0] ? blocks[0].tag : '', bc = 0;
+        for (const [t, c] of counts.entries()) if (c > bc) { bt = t; bc = c; }
+        const hs = new Set(), records = [];
+        for (const b of blocks.filter(x => x.tag === bt)) {
+          const obj = {};
+          let am; const are = /([A-Za-z_][\w:.-]*)\s*=\s*"([^"]*)"/g;
+          while ((am = are.exec(b.attrs)) !== null) { obj[am[1]] = am[2].trim(); hs.add(am[1]); }
+          let lm; const lre = /<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>([^<]*)<\/\1>/g;
+          while ((lm = lre.exec(b.body)) !== null) { obj[lm[1]] = lm[2].trim(); hs.add(lm[1]); }
+          if (Object.keys(obj).length) records.push({ line: b.line, fields: obj });
+        }
+        parsed = { headers: [...hs], records, structurePath: rm[1] + '.' + bt + '[]' };
+      }
+    } else if (ext === '.yaml' || ext === '.yml') {
+      format = 'YAML';
+      const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+      const hs = new Set(), records = []; let sec = 'root', curRec = null;
+      const unq = v => String(v || '').trim().replace(/^["']|["']$/g, '');
+      ls.forEach((raw, idx) => {
+        const tr = raw.trim(); if (!tr || tr.startsWith('#')) return;
+        const ind = raw.match(/^\s*/)[0].length;
+        if (ind === 0 && /^[A-Za-z0-9_.-]+\s*:\s*$/.test(tr)) {
+          if (curRec) { records.push(curRec); curRec = null; }
+          sec = tr.replace(/:\s*$/, ''); return;
+        }
+        const li = raw.match(/^\s*-\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+        if (li) { if (curRec) records.push(curRec); curRec = { line: idx + 1, fields: { [li[1].trim()]: unq(li[2]) } }; hs.add(li[1].trim()); return; }
+        const kv = raw.match(/^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+        if (kv && curRec) { curRec.fields[kv[1].trim()] = unq(kv[2]); hs.add(kv[1].trim()); }
+      });
+      if (curRec) records.push(curRec);
+      parsed = { headers: [...hs], records, structurePath: sec + '[]' };
+    } else if (ext === '.ini' || ext === '.toml') {
+      format = ext === '.toml' ? 'TOML' : 'INI';
+      const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+      const records = []; let sec = 'default';
+      ls.forEach((l, idx) => {
+        const tr = l.trim(); if (!tr || tr.startsWith(';') || tr.startsWith('#')) return;
+        const sm = tr.match(/^\[([^\]]+)\]$/); if (sm) { sec = sm[1].trim(); return; }
+        const eq = tr.indexOf('=');
+        if (eq > 0) records.push({ line: idx + 1, fields: { section: sec, key: tr.slice(0, eq).trim(), value: tr.slice(eq + 1).trim().replace(/^["']|["']$/g, '') } });
+      });
+      parsed = { headers: records.length ? ['section', 'key', 'value'] : [], records, structurePath: '[sections]' };
+    } else if (ext === '.md') {
+      format = 'MD';
+      const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+      const hs = new Set(), records = [];
+      const splitR = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      for (let li = 0; li < ls.length; li++) {
+        if (ls[li].trim().startsWith('|') && li + 1 < ls.length && /^\|?[\s:-]+\|[\s|:-]*$/.test(ls[li + 1].trim())) {
+          const headers = splitR(ls[li]); headers.forEach(x => hs.add(x));
+          li += 2;
+          while (li < ls.length && ls[li].trim().startsWith('|')) {
+            const cols = splitR(ls[li]); const obj = {};
+            headers.forEach((hd, ci) => { obj[hd] = cols[ci] ?? ''; });
+            records.push({ line: li + 1, fields: obj }); li++;
+          }
+          li--;
+        }
+      }
+      parsed = { headers: [...hs], records, structurePath: 'md-table' };
+    }
+
+    const fieldDims = {}, joinFields = {};
+    for (const hd of parsed.headers) {
+      const vals = parsed.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+      const nh = normH(hd);
+      let dim = 'attribute';
+      if (vals.filter(v => emailRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(email|account|person|assigned_to|subject|owner_email|billing_contact|profile_email)$/.test(nh)) dim = 'person';
+      else if (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /cost_center/.test(nh)) dim = 'cost_center';
+      else if (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial)$/.test(nh)) dim = 'asset';
+      else if (/(monthly_usd|monthly_cost|price|cost|usd)/.test(nh) && vals.some(v => parseMoneyClient(v) !== null)) dim = 'money';
+      else if (/(^|_)(status|state|action)$/.test(nh)) dim = 'status';
+      fieldDims[hd] = dim;
+      if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) joinFields[dim] = hd;
+    }
+
+    const low = rel.toLowerCase();
+    const dset = new Set(Object.values(fieldDims));
+    let role = 'reference';
+    if (/exception|waiver|contractor/.test(low)) role = 'exception';
+    else if (format === 'INI' || /policy|config|rule/.test(low)) role = 'policy';
+    else if (/offboard|ticket|itsm/.test(low)) role = 'offboarding';
+    else if (/billing|seat|invoice|vendor/.test(low) && dset.has('person') && dset.has('money')) role = 'billing';
+    else if (/sso|identity|directory|hr/.test(low) && dset.has('person')) role = 'identity';
+    else if (/inventory|endpoint|device|hardware|asset/.test(low) && dset.has('asset')) role = 'inventory';
+    else if (dset.has('cost_center')) role = 'catalog';
+
+    const id = 'file-' + (i + 1);
+    const moneyField = parsed.headers.find(hd => fieldDims[hd] === 'money') || null;
+    const statusField = parsed.headers.find(hd => fieldDims[hd] === 'status') || null;
+    files.push({
+      id, rel, folder, name, ext, format, role, structurePath: parsed.structurePath,
+      size: text.length, recordCount: parsed.records.length, headers: parsed.headers,
+      fieldDims, joinFields, moneyField, statusField,
+      records: parsed.records.slice(0, 200), rawPreview: text.split(/\r?\n/).slice(0, 18).join('\n')
+    });
+    if (!folderMap.has(folder)) folderMap.set(folder, { path: folder, fileIds: [], formats: new Set(), recordCount: 0 });
+    const fm = folderMap.get(folder);
+    fm.fileIds.push(id); fm.formats.add(format); fm.recordCount += parsed.records.length;
+  }
+
+  const folders = [...folderMap.values()].sort((a, b) => a.path.localeCompare(b.path))
+    .map(f => ({ path: f.path, fileIds: f.fileIds, fileCount: f.fileIds.length, formats: [...f.formats], recordCount: f.recordCount }));
+
+  const fDimSets = new Map(), entMap = new Map();
+  for (const pf of files) {
+    const ds = {};
+    for (const [dim, field] of Object.entries(pf.joinFields)) {
+      const s = new Set();
+      for (const r of pf.records) {
+        const rv = String(r.fields[field] ?? '').trim(); if (!rv) continue;
+        const nv = dim === 'person' ? rv.toLowerCase() : rv.toUpperCase();
+        s.add(nv);
+        const ek = dim + ':' + nv;
+        if (!entMap.has(ek)) entMap.set(ek, { id: 'ent-' + (entMap.size + 1), key: dim === 'person' ? nv : rv, normKey: nv, dimension: dim, sources: [] });
+        entMap.get(ek).sources.push({ fileId: pf.id, rel: pf.rel, folder: pf.folder, name: pf.name, format: pf.format, role: pf.role, line: r.line, citation: '[line ' + r.line + ' · ' + pf.rel + ']', matchedField: field, fields: r.fields });
+      }
+      ds[dim] = s;
+    }
+    fDimSets.set(pf.id, ds);
+  }
+
+  const edges = [];
+  for (let i = 0; i < files.length; i++) {
+    for (let j = i + 1; j < files.length; j++) {
+      const a = files[i], b = files[j];
+      const as = fDimSets.get(a.id) || {}, bs = fDimSets.get(b.id) || {};
+      for (const dim of ['person', 'asset', 'cost_center']) {
+        if (!as[dim] || !bs[dim]) continue;
+        const shared = [...as[dim]].filter(v => bs[dim].has(v)).sort();
+        if (shared.length) edges.push({ id: 'edge-' + (edges.length + 1), fromId: a.id, toId: b.id, fromRel: a.rel, toRel: b.rel, fromFormat: a.format, toFormat: b.format, dimension: dim, fromField: a.joinFields[dim], toField: b.joinFields[dim], sharedCount: shared.length, sharedKeys: shared.slice(0, 25) });
+      }
+    }
+  }
+
+  const entities = [...entMap.values()].map(e => ({
+    ...e, fileCount: new Set(e.sources.map(s => s.fileId)).size,
+    formats: [...new Set(e.sources.map(s => s.format))], fileIds: [...new Set(e.sources.map(s => s.fileId))]
+  })).sort((a, b) => (b.fileCount - a.fileCount) || a.key.localeCompare(b.key));
+
+  const findings = [];
+  let monthlyCents = 0;
+  const inactiveRe = /^(suspended|inactive|disabled|terminated|offboarded|revoked)$/i;
+  const activeRe = /^(active|enabled|deployed|assigned)$/i;
+  const idMap = new Map(), offMap = new Map(), excMap = new Map();
+  files.filter(f => f.role === 'identity' && f.joinFields.person).forEach(f => f.records.forEach(r => {
+    const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+    if (k) idMap.set(k, { file: f, rec: r, status: f.statusField ? String(r.fields[f.statusField] || '') : '' });
+  }));
+  files.filter(f => f.role === 'offboarding' && f.joinFields.person).forEach(f => f.records.forEach(r => {
+    const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+    if (k) offMap.set(k, { file: f, rec: r });
+  }));
+  files.filter(f => f.role === 'exception' && f.joinFields.person).forEach(f => f.records.forEach(r => {
+    const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+    if (k) excMap.set(k, { file: f, rec: r });
+  }));
+  const pSrcs = p => (entMap.get('person:' + p) ? entMap.get('person:' + p).sources : []);
+
+  files.filter(f => f.role === 'billing' && f.joinFields.person).forEach(bf => {
+    const seen = new Map();
+    bf.records.forEach(rec => {
+      const p = String(rec.fields[bf.joinFields.person] || '').trim().toLowerCase(); if (!p) return;
+      const cents = bf.moneyField ? parseMoneyClient(rec.fields[bf.moneyField]) : null;
+      const st = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
+      const cnt = (seen.get(p) || 0) + 1; seen.set(p, cnt);
+      if (cnt === 2) {
+        const srcs = pSrcs(p); if (cents) monthlyCents += cents;
+        findings.push({ id: 'find-' + (findings.length + 1), kind: 'duplicate_seat', severity: 'conflict', label: 'Duplicate Billing Line', entityKey: p, dimension: 'person', costCents: cents, summary: p + ' is billed twice in ' + bf.rel, fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Remove duplicate line for ' + p, b: 'Keep both lines', c: 'Defer — confirm with owner' } });
+        return;
+      }
+      if (cnt > 2) return;
+      const ie = idMap.get(p), oe = offMap.get(p), ee = excMap.get(p);
+      if ((!st || activeRe.test(st)) && ((ie && inactiveRe.test(ie.status)) || oe)) {
+        const srcs = pSrcs(p); if (cents) monthlyCents += cents;
+        findings.push({ id: 'find-' + (findings.length + 1), kind: 'offboarded_billed', severity: 'conflict', label: 'Offboarded Account Billed Active', entityKey: p, dimension: 'person', costCents: cents, summary: p + ' is billed Active while suspended/offboarded', fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Cancel seat for ' + p, b: 'Keep temporarily & document exception', c: 'Defer — confirm revocation date' } });
+      } else if (idMap.size > 0 && !ie) {
+        const srcs = pSrcs(p);
+        if (ee) {
+          findings.push({ id: 'find-' + (findings.length + 1), kind: 'verified_exception', severity: 'exception', label: 'Documented Exception', entityKey: p, dimension: 'person', costCents: null, summary: p + ' excused in ' + ee.file.rel, fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Keep approved exception active', b: 'Revoke exception & remove seat', c: 'Defer — verify with sponsor' } });
+        } else {
+          if (cents) monthlyCents += cents;
+          findings.push({ id: 'find-' + (findings.length + 1), kind: 'ghost_seat', severity: 'conflict', label: 'Ghost Billed Seat', entityKey: p, dimension: 'person', costCents: cents, summary: p + ' billed in ' + bf.format + ' with no SSO record', fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Remove ghost seat for ' + p, b: 'Document approved exception', c: 'Defer — confirm owner' } });
+        }
+      }
+    });
+  });
+
+  files.filter(f => f.role === 'inventory' && f.joinFields.asset).forEach(inv => inv.records.forEach(rec => {
+    const asset = String(rec.fields[inv.joinFields.asset] || '').trim();
+    const st = inv.statusField ? String(rec.fields[inv.statusField] || '') : '';
+    const p = inv.joinFields.person ? String(rec.fields[inv.joinFields.person] || '').trim().toLowerCase() : '';
+    if (!asset || !activeRe.test(st)) return;
+    const ie = p ? idMap.get(p) : null, oe = p ? offMap.get(p) : null;
+    if ((ie && inactiveRe.test(ie.status)) || oe) {
+      const ae = entMap.get('asset:' + asset.toUpperCase());
+      const combined = [...(ae ? ae.sources : []), ...(p ? pSrcs(p) : [])];
+      const dedup = [], seenC = new Set();
+      combined.forEach(s => { const k = s.fileId + ':' + s.line; if (!seenC.has(k)) { seenC.add(k); dedup.push(s); } });
+      findings.push({ id: 'find-' + (findings.length + 1), kind: 'hardware_drift', severity: 'drift', label: 'Unreturned Hardware', entityKey: asset + (p ? ' · ' + p : ''), dimension: 'asset', costCents: null, summary: asset + ' still marked ' + st + ' while ' + p + ' is offboarded', fileIds: [...new Set(dedup.map(s => s.fileId))], formats: [...new Set(dedup.map(s => s.format))], citations: dedup.map(s => s.citation), sources: dedup, defaultOpts: { a: 'Start hardware retrieval & remote lock for ' + asset, b: 'Update inventory to Returned', c: 'Defer — verify with manager' } });
+    }
+  }));
+
+  const formats = [...new Set(files.map(f => f.format))];
+  return {
+    title: 'Common Ground — ' + rootName,
+    defaultView: 'map',
+    rootName,
+    computedBy: 'plain-code (0 AI calls · browser local)',
+    summary: {
+      rootName,
+      foldersCount: folders.length,
+      filesCount: files.length,
+      formats,
+      recordsCount: files.reduce((a, f) => a + f.recordCount, 0),
+      linksCount: edges.length,
+      entitiesCount: entities.length,
+      findingsCount: findings.filter(f => f.severity !== 'exception').length,
+      exceptionsCount: findings.filter(f => f.severity === 'exception').length,
+      costImpact: monthlyCents > 0 ? { monthlyCents, annualizedCents: monthlyCents * 12, monthlyFormatted: fmtUsd(monthlyCents), annualizedFormatted: fmtUsd(monthlyCents * 12) } : null
+    },
+    folders, files, edges, entities, findings
+  };
+}
+
+async function handleImportedFiles(fileList) {
+  const allowed = new Set(['.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.ini', '.toml', '.md', '.txt']);
+  const picked = [...fileList].filter(f => {
+    const nm = f.name || '';
+    const dot = nm.lastIndexOf('.');
+    return dot >= 0 && allowed.has(nm.slice(dot).toLowerCase()) && f.size <= 5 * 1024 * 1024;
+  }).slice(0, 60);
+  if (!picked.length) { notify('No supported data files found (CSV, TSV, JSON, JSONL, XML, YAML, INI, MD).'); return; }
+
+  const texts = await Promise.all(picked.map(f => new Promise(res => {
+    const fr = new FileReader();
+    fr.onload = () => res({ name: f.name, rel: f.webkitRelativePath || f.name, text: String(fr.result || '') });
+    fr.onerror = () => res(null);
+    fr.readAsText(f);
+  })));
+  const clean = texts.filter(Boolean);
+  let rootName = 'imported-drop';
+  if (clean[0] && clean[0].rel.includes('/')) {
+    const firstSeg = clean[0].rel.split('/')[0];
+    if (clean.every(x => x.rel.startsWith(firstSeg + '/'))) {
+      rootName = firstSeg;
+      clean.forEach(x => { x.rel = x.rel.slice(firstSeg.length + 1); });
+    }
+  }
+  const built = deconstructClientFiles(clean, rootName);
+  runImportSequence(built, true);
+}
+
+/* ==================== Offline Local Chat Query Engine ==================== */
+function answerChatQuestion(rawQ) {
+  const q = String(rawQ || '').trim();
+  const low = q.toLowerCase();
+  const scopedText = activeCtx ? (low + ' ' + activeCtx.label.toLowerCase()) : low;
+
+  // 1. Direct entity match (email, asset tag, cost center, or short name like cedar / hazel / elm)
+  const matchedEnt = D.entities.find(e => {
+    const k = e.key.toLowerCase();
+    const shortName = k.includes('@') ? k.split('@')[0] : k;
+    return low.includes(k) || (shortName.length >= 3 && new RegExp('\\b' + shortName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(low));
+  }) || (activeCtx && activeCtx.kind === 'entity' ? D.entities.find(e => e.id === activeCtx.id) : null);
+
+  if (matchedEnt) {
+    const relFinds = D.findings.filter(f => f.entityKey.toLowerCase().includes(matchedEnt.normKey.toLowerCase()));
+    const lines = matchedEnt.sources.map(s => s.format + ' (' + s.rel + ' line ' + s.line + ')').join(', ');
+    const findSummary = relFinds.length ? (' Findings: ' + relFinds.map(f => f.label + (f.costCents ? ' (' + fmtUsd(f.costCents) + '/mo)' : '')).join('; ') + '.') : ' No conflicts flagged for this entity.';
+    return {
+      text: matchedEnt.key + ' appears across ' + matchedEnt.fileCount + ' files (' + matchedEnt.formats.join(' + ') + '): ' + lines + '.' + findSummary,
+      links: [
+        ...relFinds.map(f => ({ kind: 'finding', id: f.id, label: 'Resolve: ' + f.label })),
+        { kind: 'entity', id: matchedEnt.id, label: 'Stitch view: ' + matchedEnt.key }
+      ]
+    };
+  }
+
+  // 2. Cost / savings / billing / money
+  if (/cost|money|spend|save|saving|dollar|price|waste|renew|billing/.test(scopedText)) {
+    const billed = D.findings.filter(f => f.costCents);
+    if (!billed.length) return { text: 'No recurring cost waste was detected in the current drop.', links: [] };
+    const total = D.summary.costImpact;
+    const parts = billed.map(f => f.entityKey + ' (' + f.label + ': ' + fmtUsd(f.costCents) + '/mo)').join('; ');
+    return {
+      text: 'Plain-code integer-cents math found ' + total.monthlyFormatted + '/mo (' + total.annualizedFormatted + '/yr annualized) across ' + billed.length + ' items: ' + parts + '.',
+      links: billed.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey + ' (' + fmtUsd(f.costCents) + '/mo)' }))
+    };
+  }
+
+  // 3. Exceptions / excused / markdown / contractor
+  if (/excuse|exception|markdown|md|contractor|waiver/.test(scopedText)) {
+    const excs = D.findings.filter(f => f.severity === 'exception');
+    if (!excs.length) return { text: 'No documented exception notes were detected in this folder.', links: [] };
+    return {
+      text: excs.map(e => e.summary).join(' '),
+      links: excs.map(e => ({ kind: 'finding', id: e.id, label: 'Inspect ' + e.entityKey }))
+    };
+  }
+
+  // 4. Hardware / laptop / asset / xml / unreturned
+  if (/hardware|laptop|device|tablet|asset|xml|return/.test(scopedText)) {
+    const hw = D.findings.filter(f => f.kind === 'hardware_drift');
+    if (!hw.length) return { text: 'No unreturned hardware drift was detected.', links: [] };
+    return {
+      text: 'Found ' + hw.length + ' unreturned devices marked Deployed after offboarding: ' + hw.map(x => x.summary).join('; ') + '.',
+      links: hw.map(x => ({ kind: 'finding', id: x.id, label: x.entityKey }))
+    };
+  }
+
+  // 5. Files / formats / folders / treemap / architecture
+  if (/format|file|folder|arch|schema|link|thread|map/.test(scopedText)) {
+    return {
+      text: 'Scanned ' + D.summary.filesCount + ' files across ' + D.summary.foldersCount + ' subfolders (' + D.summary.formats.join(', ') + '), inferring ' + D.summary.linksCount + ' cross-format schema threads across ' + D.summary.entitiesCount + ' entities.',
+      links: D.files.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.format + ' · ' + f.name }))
+    };
+  }
+
+  // 6. Status / open / resolved
+  const open = D.findings.filter(f => f.severity !== 'exception' && R[f.id] && R[f.id].status !== 'resolved');
+  return {
+    text: 'Workspace "' + D.rootName + '" has ' + open.length + ' open findings (' + resolvedCount() + ' resolved) across ' + D.summary.formats.length + ' formats. Try asking about a specific email, asset tag, cost impact, hardware drift, or Markdown exceptions.',
+    links: open.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }))
+  };
+}
+
+function submitChat(text) {
+  const clean = String(text || '').trim();
+  if (!clean) return;
+  messages.push({ role: 'user', text: clean });
+  const ans = answerChatQuestion(clean);
+  messages.push({ role: 'ai', text: ans.text, links: ans.links || [] });
+  renderChatPane();
+  const log = document.getElementById('chatLog');
+  if (log) log.scrollTop = log.scrollHeight;
+}
+
+/* ==================== Proportional Slice-and-Dice Architecture Treemap ==================== */
+function layoutRects(items, x, y, w, hBox, horizontal) {
+  const total = items.reduce((a, it) => a + it.weight, 0) || 1;
+  const out = [];
+  let cursor = horizontal ? x : y;
+  for (const it of items) {
+    const frac = it.weight / total;
+    if (horizontal) {
+      const rw = w * frac;
+      out.push({ item: it, x: cursor, y, w: rw, h: hBox });
+      cursor += rw;
+    } else {
+      const rh = hBox * frac;
+      out.push({ item: it, x, y: cursor, w, h: rh });
+      cursor += rh;
+    }
+  }
+  return out;
+}
+
+function buildTreemapHtml(vFiles) {
+  const byFolder = new Map();
+  for (const fl of vFiles) {
+    if (!byFolder.has(fl.folder)) byFolder.set(fl.folder, []);
+    byFolder.get(fl.folder).push(fl);
+  }
+  const folderNodes = [...byFolder.entries()].map(([fp, fls]) => ({
+    folder: fp,
+    files: fls,
+    weight: fls.reduce((a, f) => a + Math.max(2, f.recordCount), 0)
+  })).sort((a, b) => b.weight - a.weight);
+
+  // Split folders into 2 balanced rows for crisp proportional aspect ratios
+  const rowA = [], rowB = [];
+  let wA = 0, wB = 0;
+  for (const fn of folderNodes) {
+    if (wA <= wB) { rowA.push(fn); wA += fn.weight; }
+    else { rowB.push(fn); wB += fn.weight; }
+  }
+  const rows = [rowA, rowB].filter(r => r.length);
+  const rowTotals = rows.map(r => ({ items: r, weight: r.reduce((a, x) => a + x.weight, 0) }));
+  const rowBoxes = layoutRects(rowTotals, 0, 0, 100, 100, false);
+
+  const findingCountByFile = new Map();
+  const sevByFile = new Map();
+  for (const fn of D.findings) {
+    for (const fid of fn.fileIds) {
+      findingCountByFile.set(fid, (findingCountByFile.get(fid) || 0) + 1);
+      const prev = sevByFile.get(fid);
+      if (fn.severity === 'drift' || prev !== 'conflict') {
+        if (!prev || fn.severity === 'conflict') sevByFile.set(fid, fn.severity);
+      }
+    }
+  }
+
+  const folderHtml = [];
+  for (const rb of rowBoxes) {
+    const fBoxes = layoutRects(rb.item.items, rb.x, rb.y, rb.w, rb.h, true);
+    for (const fb of fBoxes) {
+      const fls = fb.item.files.map(f => ({ file: f, weight: Math.max(2, f.recordCount) }))
+        .sort((a, b) => b.weight - a.weight);
+      const horiz = fb.w >= fb.h * 0.9;
+      const innerBoxes = layoutRects(fls, 0, 0, 100, 100, horiz);
+      const blocks = innerBoxes.map(ib => {
+        const fl = ib.item.file;
+        const cnt = findingCountByFile.get(fl.id) || 0;
+        const sev = sevByFile.get(fl.id);
+        const dot = cnt
+          ? '<span class="tm-dot ' + (sev === 'exception' ? 'tm-dot-exc' : sev === 'drift' ? 'tm-dot-drift' : 'tm-dot-conflict') + '" title="' + cnt + ' cross-format item(s)"></span>'
+          : '';
+        return '<button class="tm-block bk-' + h(fl.format) + '" data-file-node="' + h(fl.id) + '" data-open-file="' + h(fl.id) + '" style="left:' + ib.x.toFixed(2) + '%;top:' + ib.y.toFixed(2) + '%;width:' + ib.w.toFixed(2) + '%;height:' + ib.h.toFixed(2) + '%" title="' + h(fl.rel) + ' (' + h(fl.format) + ', ' + fl.recordCount + ' records)">' +
+          '<div class="tm-name">' + h(fl.name) + '</div>' +
+          '<div class="tm-meta"><span class="mono">' + h(fl.format) + ' · ' + fl.recordCount + 'r</span>' + dot + '</div>' +
+        '</button>';
+      }).join('');
+      folderHtml.push(
+        '<div class="tm-folder" data-folder-node="' + h(fb.item.folder) + '" style="left:calc(' + fb.x.toFixed(2) + '% + 2px);top:calc(' + fb.y.toFixed(2) + '% + 2px);width:calc(' + fb.w.toFixed(2) + '% - 4px);height:calc(' + fb.h.toFixed(2) + '% - 4px)">' +
+          '<div class="tm-flbl">' + h(fb.item.folder === '.' ? '(root)' : fb.item.folder + '/') + '</div>' +
+          '<div style="position:absolute;left:3px;right:3px;top:17px;bottom:3px">' + blocks + '</div>' +
+        '</div>'
+      );
+    }
+  }
+
+  // Extension / Architecture Legend panel
+  const fmtTotals = new Map();
+  let grand = 0;
+  for (const fl of D.files) {
+    const w = Math.max(1, fl.recordCount);
+    grand += w;
+    const prev = fmtTotals.get(fl.format) || { format: fl.format, files: 0, records: 0 };
+    prev.files++; prev.records += fl.recordCount;
+    fmtTotals.set(fl.format, prev);
+  }
+  const legendRows = [...fmtTotals.values()].sort((a, b) => b.records - a.records).map(it => {
+    const pct = Math.max(1, Math.round((Math.max(1, it.records) / Math.max(1, grand)) * 100));
+    return '<button class="leg-item ' + (formatFilter === it.format ? 'on' : '') + '" data-fmt-filter="' + h(it.format) + '">' +
+      '<span class="leg-sw bk-' + h(it.format) + '"></span>' +
+      '<span class="mono" style="font-weight:700">' + h(it.format) + '</span>' +
+      '<span class="tiny muted">' + it.records + 'r</span>' +
+      '<span class="leg-pct">' + pct + '%</span>' +
+    '</button>';
+  }).join('');
+
+  return `
+    <section class="wds-panel">
+      <div class="row">
+        <span class="sec-lbl" style="margin:0">Architecture Treemap · Proportional by Records</span>
+        ${formatFilter ? '<button class="chip on" id="clearFmtChip">Format: ' + h(formatFilter) + ' ×</button>' : ''}
+        <div class="spacer"></div>
+        <div class="seg" role="group" aria-label="Map layout">
+          <button class="${mapLayout === 'both' ? 'on' : ''}" data-map-layout="both">Treemap + Flow</button>
+          <button class="${mapLayout === 'treemap' ? 'on' : ''}" data-map-layout="treemap">Treemap</button>
+          <button class="${mapLayout === 'flow' ? 'on' : ''}" data-map-layout="flow">Flow Map</button>
+        </div>
+      </div>
+      ${mapLayout !== 'flow' ? `
+        <div class="wds-grid">
+          <div class="treemap" id="treemapBox">${folderHtml.join('')}</div>
+          <div class="legend" aria-label="Architecture breakdown">
+            <div class="tiny muted" style="padding:0 .3rem .2rem;font-weight:650">Architectures (${fmtTotals.size})</div>
+            ${legendRows}
+          </div>
+        </div>
+      ` : ''}
+    </section>
+  `;
+}
+
+/* ==================== Navigation Bar (Finder + Explorer) ==================== */
+function renderNavBar() {
+  const bar = document.getElementById('chromeBar');
+  if (stage !== 'ready') { bar.hidden = true; return; }
+  bar.hidden = false;
+
+  const st = cur();
+  const canBack = hIdx > 0;
+  const canUp = st.screen !== 'root';
+  const crumbs = [{ label: D.rootName, act: 'home', cur: st.screen === 'root' && !folderFilter && !formatFilter }];
+
+  if (st.screen === 'root' && folderFilter) crumbs.push({ label: folderFilter + '/', act: null, cur: true });
+  else if (st.screen === 'root' && formatFilter) crumbs.push({ label: formatFilter, act: null, cur: true });
+  else if (st.screen === 'finding') {
+    const fn = D.findings.find(x => x.id === st.id);
+    crumbs.push({ label: 'Findings', act: 'tab:findings', cur: false });
+    crumbs.push({ label: fn ? fn.entityKey : 'Finding', act: null, cur: true });
+  } else if (st.screen === 'file') {
+    const fl = D.files.find(x => x.id === st.id);
+    crumbs.push({ label: 'Files', act: 'tab:files', cur: false });
+    crumbs.push({ label: fl ? fl.rel : 'File', act: null, cur: true });
+  } else if (st.screen === 'entity') {
+    const en = D.entities.find(x => x.id === st.id);
+    crumbs.push({ label: 'Entities', act: 'tab:entities', cur: false });
+    crumbs.push({ label: en ? en.key : 'Entity', act: null, cur: true });
+  } else if (st.screen === 'edge') {
+    const eg = D.edges.find(x => x.id === st.id);
+    crumbs.push({ label: eg ? (eg.fromField + ' ↔ ' + eg.toField) : 'Thread', act: null, cur: true });
+  } else if (st.screen === 'export') {
+    crumbs.push({ label: 'Export', act: null, cur: true });
+  }
+
+  const resN = resolvedCount();
+  const dark = document.documentElement.dataset.theme !== 'light';
+  const tab = st.screen === 'root' ? st.tab : '';
+
+  bar.innerHTML = `
+    <div class="chrome-in">
+      <div class="nav-grp" role="group" aria-label="Navigation">
+        <button class="nav-ic" id="btnBack" title="Back (Alt+Left)" ${canBack ? '' : 'disabled'}>←</button>
+        <button class="nav-ic" id="btnUp" title="Up one level (Alt+Up)" ${canUp ? '' : 'disabled'}>↑</button>
+        <button class="nav-ic" id="btnHome" title="Home">⌂</button>
+      </div>
+      <nav class="crumbs" aria-label="Breadcrumb">
+        ${crumbs.map((c, i) => (i ? '<span class="sep">›</span>' : '') + (c.cur
+          ? '<span class="crumb cur">' + h(c.label) + '</span>'
+          : '<button class="crumb" data-crumb="' + h(c.act) + '">' + h(c.label) + '</button>')).join('')}
+      </nav>
+      <div class="spacer"></div>
+      <div class="seg" role="tablist" aria-label="View mode">
+        <button class="${tab === 'map' ? 'on' : ''}" data-tab="map">Map</button>
+        <button class="${tab === 'findings' ? 'on' : ''}" data-tab="findings">Findings</button>
+        <button class="${tab === 'files' ? 'on' : ''}" data-tab="files">Files</button>
+        <button class="${tab === 'entities' ? 'on' : ''}" data-tab="entities">Entities</button>
+      </div>
+      <button class="icon-btn" id="btnImportFolder" title="Import a local folder offline">+ Folder</button>
+      ${isCustomImport ? '<button class="icon-btn" id="btnResetDemo">Demo</button>' : ''}
+      <button class="icon-btn ${resN ? 'has-n' : ''}" id="btnExport">Export${resN ? ' (' + resN + ')' : ''}</button>
+      <button class="icon-btn ${chatOpen ? 'on' : ''}" id="btnToggleChat" title="Toggle text chat">Chat</button>
+      <button class="icon-btn" id="btnDisplay" title="Display settings" aria-expanded="${showDisplayPop}">⚙</button>
+      ${showDisplayPop ? `
+        <div class="pop" role="dialog" aria-label="Display settings">
+          <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
+          <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
+          <div class="pop-row"><span class="tiny muted">Import files</span><button class="icon-btn" id="btnImportFiles">Choose files…</button></div>
+          <div class="pop-row"><span class="tiny muted">Landing screen</span><button class="icon-btn" id="btnReplayLanding">Replay import</button></div>
+          <div class="pop-row"><span class="tiny muted">Runtime</span><span class="tiny mono">Portable · 0 network</span></div>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+/* ==================== Hover X-Ray & Dynamic SVG Wires ==================== */
+function visibleFiles() {
+  let list = D.files;
+  if (folderFilter) list = list.filter(f => f.folder === folderFilter);
+  if (formatFilter) list = list.filter(f => f.format === formatFilter);
+  if (dimFilter === 'person' || dimFilter === 'asset' || dimFilter === 'cost_center') {
+    list = list.filter(f => Boolean(f.joinFields && f.joinFields[dimFilter]));
+  } else if (dimFilter === 'conflicts') {
+    const ids = new Set(D.findings.filter(x => x.severity !== 'exception').flatMap(x => x.fileIds));
+    list = list.filter(f => ids.has(f.id));
+  }
+  return list;
+}
+
+function visibleFindings() {
+  const vf = new Set(visibleFiles().map(f => f.id));
+  let list = D.findings.filter(fn => fn.fileIds.some(id => vf.has(id)));
+  if (dimFilter === 'conflicts') list = list.filter(fn => fn.severity !== 'exception');
+  else if (dimFilter === 'asset') list = list.filter(fn => fn.dimension === 'asset');
+  else if (dimFilter === 'person') list = list.filter(fn => fn.dimension === 'person');
+  return list;
+}
+
+function visibleEdges() {
+  const vf = new Set(visibleFiles().map(f => f.id));
+  let list = D.edges.filter(e => vf.has(e.fromId) && vf.has(e.toId));
+  if (dimFilter === 'person' || dimFilter === 'asset' || dimFilter === 'cost_center') {
+    list = list.filter(e => e.dimension === dimFilter);
+  }
+  return list;
+}
+
+function connectedForHover() {
+  if (!hoverTarget) return null;
+  const fIds = new Set(), foldSet = new Set(), findIds = new Set(), edgeIds = new Set();
+  let hint = '';
+
+  if (hoverTarget.type === 'folder') {
+    foldSet.add(hoverTarget.id);
+    const fls = D.files.filter(f => f.folder === hoverTarget.id);
+    fls.forEach(f => fIds.add(f.id));
+    D.edges.forEach(e => { if (fIds.has(e.fromId) || fIds.has(e.toId)) { edgeIds.add(e.id); fIds.add(e.fromId); fIds.add(e.toId); } });
+    D.findings.forEach(fn => { if (fn.fileIds.some(id => fls.some(f => f.id === id))) findIds.add(fn.id); });
+    hint = '<strong>' + h(hoverTarget.id) + '/</strong> → ' + fls.length + ' file(s), ' + findIds.size + ' linked finding(s)';
+  } else if (hoverTarget.type === 'file') {
+    const file = D.files.find(f => f.id === hoverTarget.id);
+    if (file) {
+      fIds.add(file.id); foldSet.add(file.folder);
+      const peers = [];
+      D.edges.forEach(e => {
+        if (e.fromId === file.id || e.toId === file.id) {
+          edgeIds.add(e.id);
+          const pid = e.fromId === file.id ? e.toId : e.fromId;
+          fIds.add(pid);
+          const pf = D.files.find(x => x.id === pid);
+          if (pf) foldSet.add(pf.folder);
+          peers.push(e.fromId === file.id ? (e.fromField + ' ↔ ' + e.toField) : (e.toField + ' ↔ ' + e.fromField));
+        }
+      });
+      D.findings.forEach(fn => { if (fn.fileIds.includes(file.id)) findIds.add(fn.id); });
+      hint = '<strong>' + h(file.rel) + '</strong> (' + file.format + ') · ' + edgeIds.size + ' cross-format links' + (peers.length ? ' · ' + h(peers.slice(0, 2).join(', ')) : '');
+    }
+  } else if (hoverTarget.type === 'finding') {
+    const fn = D.findings.find(x => x.id === hoverTarget.id);
+    if (fn) {
+      findIds.add(fn.id);
+      fn.fileIds.forEach(fid => {
+        fIds.add(fid);
+        const fl = D.files.find(x => x.id === fid);
+        if (fl) foldSet.add(fl.folder);
+      });
+      hint = '<strong>' + h(fn.entityKey) + '</strong> stitched across <strong>' + h(fn.formats.join(' + ')) + '</strong> (' + fn.sources.length + ' records)';
+    }
+  }
+  return { fIds, foldSet, findIds, edgeIds, hint };
+}
+
+function drawWires() {
+  const wrap = document.getElementById('mapCanvas');
+  const svg = document.getElementById('wireSvg');
+  if (!wrap || !svg) return;
+  const wr = wrap.getBoundingClientRect();
+  if (!wr.width || !wr.height) return;
+  svg.setAttribute('viewBox', '0 0 ' + Math.round(wr.width) + ' ' + Math.round(wr.height));
+
+  const conn = connectedForHover();
+  const pos = (sel, side) => {
+    const el = wrap.querySelector(sel);
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: side === 'right' ? (r.right - wr.left) : (r.left - wr.left), y: (r.top - wr.top) + r.height / 2 };
+  };
+  const paths = [];
+  const curve = (p1, p2, stroke, width, opacity, dash) => {
+    const dx = Math.max(24, Math.abs(p2.x - p1.x) * 0.48);
+    const d = 'M ' + p1.x.toFixed(1) + ' ' + p1.y.toFixed(1) + ' C ' + (p1.x + dx).toFixed(1) + ' ' + p1.y.toFixed(1) + ', ' + (p2.x - dx).toFixed(1) + ' ' + p2.y.toFixed(1) + ', ' + p2.x.toFixed(1) + ' ' + p2.y.toFixed(1);
+    return '<path d="' + d + '" stroke="' + stroke + '" stroke-width="' + width + '" stroke-opacity="' + opacity + '"' + (dash ? ' stroke-dasharray="' + dash + '"' : '') + ' />';
+  };
+
+  for (const fl of visibleFiles()) {
+    const p1 = pos('[data-folder-node="' + CSS.escape(fl.folder) + '"]', 'right');
+    const p2 = pos('[data-file-node="' + CSS.escape(fl.id) + '"]', 'left');
+    if (!p1 || !p2) continue;
+    const hot = conn && conn.foldSet.has(fl.folder) && conn.fIds.has(fl.id);
+    const dim = conn && !hot;
+    paths.push(curve(p1, p2, hot ? 'var(--sage)' : 'var(--muted)', hot ? 2.2 : 1.2, dim ? 0.08 : (hot ? 0.85 : 0.28), ''));
+  }
+
+  for (const fn of visibleFindings()) {
+    const p2 = pos('[data-finding-node="' + CSS.escape(fn.id) + '"]', 'left');
+    if (!p2) continue;
+    const col = fn.severity === 'exception' ? 'var(--sage)' : fn.severity === 'drift' ? 'var(--danger)' : 'var(--amber)';
+    const dash = fn.severity === 'exception' ? '4 4' : '';
+    for (const fid of fn.fileIds) {
+      const p1 = pos('[data-file-node="' + CSS.escape(fid) + '"]', 'right');
+      if (!p1) continue;
+      const hot = conn && conn.findIds.has(fn.id) && conn.fIds.has(fid);
+      const dim = conn && !hot;
+      paths.push(curve(p1, p2, col, hot ? 2.4 : 1.35, dim ? 0.07 : (hot ? 0.92 : 0.42), dash));
+    }
+  }
+  svg.innerHTML = paths.join('');
+}
+
+function applyHoverStyles() {
+  const conn = connectedForHover();
+  const hint = document.getElementById('xrayHint');
+  if (hint) hint.innerHTML = conn && conn.hint ? conn.hint : 'Hover any block, folder, or finding to X-ray threads · <strong>Click to peel open</strong>';
+
+  document.querySelectorAll('[data-folder-node]').forEach(el => {
+    const id = el.dataset.folderNode;
+    el.classList.toggle('dim', Boolean(conn && !conn.foldSet.has(id)));
+    el.classList.toggle('lit', Boolean(conn && conn.foldSet.has(id)));
+  });
+  document.querySelectorAll('[data-file-node]').forEach(el => {
+    const id = el.dataset.fileNode;
+    el.classList.toggle('dim', Boolean(conn && !conn.fIds.has(id)));
+    el.classList.toggle('lit', Boolean(conn && conn.fIds.has(id)));
+  });
+  document.querySelectorAll('[data-finding-node]').forEach(el => {
+    const id = el.dataset.findingNode;
+    const fn = D.findings.find(x => x.id === id);
+    el.classList.toggle('dim', Boolean(conn && !conn.findIds.has(id)));
+    el.classList.toggle('lit', Boolean(conn && conn.findIds.has(id) && fn && fn.severity === 'exception'));
+    el.classList.toggle('lit-amber', Boolean(conn && conn.findIds.has(id) && fn && fn.severity === 'conflict'));
+    el.classList.toggle('lit-danger', Boolean(conn && conn.findIds.has(id) && fn && fn.severity === 'drift'));
+  });
+  document.querySelectorAll('[data-edge-pill]').forEach(el => {
+    el.classList.toggle('dim', Boolean(conn && conn.edgeIds.size && !conn.edgeIds.has(el.dataset.edgePill)));
+  });
+  drawWires();
+}
+
+/* ==================== Render Landing, Scan, Map, Tables & Drill-Downs ==================== */
+function renderLanding() {
+  const s = INITIAL.summary;
+  return `
+    <section class="landing">
+      <div class="drop-card">
+        <span class="pill p-sage">Portable Self-Contained · Zero Install · Zero Network</span>
+        <h1>Common Ground Deconstruction Interface</h1>
+        <p>Point at any messy folder of mixed file architectures. Common Ground maps every subfolder, format, schema link, and contradiction visually — then opens text chat once import completes.</p>
+        <div class="drop-zone">
+          <div class="tiny muted">Drag &amp; drop a folder or mixed files anywhere on this window</div>
+          <div class="fmt-cloud">
+            ${['CSV', 'TSV', 'JSON', 'JSONL', 'XML', 'YAML', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
+          </div>
+          <div class="drop-actions">
+            <button class="btn primary" id="btnRunDemoImport">Run 8-Format Demo Import (${s.filesCount} files · ${s.foldersCount} folders)</button>
+            <button class="btn" id="btnLandingFolder">Choose Local Folder…</button>
+            <button class="btn" id="btnLandingFiles">Choose Files…</button>
+          </div>
+        </div>
+        <div class="tiny muted">100% local in-browser plain code · No data leaves your machine</div>
+      </div>
+    </section>
+  `;
+}
+
+function renderScanning() {
+  return `
+    <section class="landing">
+      <div class="scan-card">
+        <div class="row">
+          <span class="pill p-sage">Deconstructing ${h(D.rootName)}…</span>
+          <div class="spacer"></div>
+          <span class="tiny mono muted">${D.summary.filesCount} files · ${D.summary.formats.length} architectures</span>
+        </div>
+        <div class="scan-bar"><div class="scan-fill" id="scanFill" style="width:12%"></div></div>
+        <div class="scan-log">
+          ${D.files.slice(0, 8).map(fl => '<div class="scan-line"><span class="fmt fmt-' + h(fl.format) + '">' + h(fl.format) + '</span><span class="mono">' + h(fl.rel) + '</span><span class="spacer"></span><span class="tiny">' + fl.recordCount + ' records</span></div>').join('')}
+          <div class="scan-line"><span class="pill p-sky">X-Ray</span><span>Inferring ${D.summary.linksCount} cross-format schema threads &amp; ${D.summary.findingsCount} findings…</span></div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderKpis() {
+  const s = D.summary;
+  const openCount = D.findings.filter(f => f.severity !== 'exception' && R[f.id] && R[f.id].status !== 'resolved').length;
+  return `
+    <section class="kpis">
+      <div class="kpi sage">
+        <div class="k">Architectures Mapped</div>
+        <div class="v">${s.formats.length} formats</div>
+        <div class="s">${s.filesCount} files · ${s.foldersCount} folders · ${s.recordsCount} records</div>
+      </div>
+      <div class="kpi">
+        <div class="k">Cross-Format Threads</div>
+        <div class="v">${s.linksCount} links</div>
+        <div class="s">${s.entitiesCount} unified entities across schemas</div>
+      </div>
+      <div class="kpi ${openCount ? 'danger' : 'sage'}">
+        <div class="k">Findings</div>
+        <div class="v">${openCount} open</div>
+        <div class="s">${resolvedCount()} resolved · ${s.exceptionsCount} excused in MD</div>
+      </div>
+      <div class="kpi amber">
+        <div class="k">Recoverable Spend</div>
+        <div class="v">${s.costImpact ? h(s.costImpact.monthlyFormatted) + '/mo' : '$0.00/mo'}</div>
+        <div class="s">${s.costImpact ? h(s.costImpact.annualizedFormatted) + '/yr · integer cents' : 'No cost variance detected'}</div>
+      </div>
+    </section>
+  `;
+}
+
+function renderMapView() {
+  const vFiles = visibleFiles();
+  const vFinds = visibleFindings();
+  const vEdges = visibleEdges();
+  const shownFolders = D.folders.filter(fo => (!folderFilter || fo.path === folderFilter) && vFiles.some(f => f.folder === fo.path));
+
+  const filters = [
+    ['all', 'All Threads'],
+    ['person', 'Person / Email'],
+    ['asset', 'Asset Tag'],
+    ['cost_center', 'Cost Center'],
+    ['conflicts', 'Conflicts Only']
+  ];
+
+  const flowHtml = mapLayout === 'treemap' ? '' : `
+    <section class="canvas-wrap" id="mapCanvas">
+      <svg class="wires" id="wireSvg" aria-hidden="true"></svg>
+      <div class="map-grid">
+        <div>
+          <h3 class="col-head"><span>1 · Subfolders</span><span>${shownFolders.length}</span></h3>
+          <div class="col-stack">
+            ${shownFolders.map(fo => `
+              <button class="node ${folderFilter === fo.path ? 'sel' : ''}" data-folder-node="${h(fo.path)}" data-click-folder="${h(fo.path)}">
+                <div class="node-title"><span>${h(fo.path === '.' ? '(root)' : fo.path + '/')}</span></div>
+                <div class="node-meta">
+                  ${fo.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}
+                  <span class="tiny muted">${fo.recordCount}r</span>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        <div>
+          <h3 class="col-head"><span>2 · File Architectures</span><span>${vFiles.length}</span></h3>
+          <div class="col-stack">
+            ${vFiles.map(fl => {
+              const linkCount = D.edges.filter(e => e.fromId === fl.id || e.toId === fl.id).length;
+              const dims = Object.keys(fl.joinFields || {});
+              return `
+                <button class="node" data-file-node="${h(fl.id)}" data-open-file="${h(fl.id)}">
+                  <div class="node-title"><span class="fmt fmt-${h(fl.format)}">${h(fl.format)}</span><span>${h(fl.name)}</span></div>
+                  <div class="node-sub mono">${h(fl.folder === '.' ? '' : fl.folder + '/')} · ${h(fl.structurePath)}</div>
+                  <div class="node-meta">
+                    <span class="pill p-muted">${fl.recordCount}r</span>
+                    ${dims.map(d => '<span class="pill p-sky">' + h(d.replace('_', ' ')) + '</span>').join('')}
+                    ${linkCount ? '<span class="tiny muted">' + linkCount + ' links</span>' : '<span class="tiny muted">' + h(fl.role) + '</span>'}
+                  </div>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+        <div>
+          <h3 class="col-head"><span>3 · Findings &amp; Exceptions</span><span>${vFinds.length}</span></h3>
+          <div class="col-stack">
+            ${vFinds.length ? vFinds.map(fn => {
+              const res = R[fn.id];
+              const isDone = res && res.status === 'resolved';
+              const badgeCls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
+              return `
+                <button class="node" data-finding-node="${h(fn.id)}" data-open-finding="${h(fn.id)}">
+                  <div class="node-title">
+                    <span class="pill ${badgeCls}">${h(fn.label)}</span>
+                    ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : ''}
+                    ${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : ''}
+                  </div>
+                  <div class="node-sub mono">${h(fn.entityKey)}</div>
+                  <div class="node-meta">
+                    ${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}
+                    <span class="spacer"></span>
+                    <span class="cta">Inspect →</span>
+                  </div>
+                </button>
+              `;
+            }).join('') : '<div class="panel tiny muted">No cross-format findings in this filter.</div>'}
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+
+  return renderKpis() + buildTreemapHtml(vFiles) + `
+    <div class="map-bar">
+      ${filters.map(([id, lbl]) => '<button class="chip ' + (dimFilter === id ? 'on' : '') + '" data-dim="' + id + '">' + lbl + '</button>').join('')}
+      ${folderFilter ? '<button class="chip on" id="clearFolderChip">Folder: ' + h(folderFilter) + '/ ×</button>' : ''}
+      <div class="spacer"></div>
+      <div class="xray-hint" id="xrayHint">Hover any block, folder, or finding to X-ray threads · <strong>Click to peel open</strong></div>
+    </div>
+  ` + flowHtml + `
+    <section class="threads-strip">
+      <div class="row">
+        <span class="sec-lbl" style="margin:0">Inferred Schema Join Threads (${vEdges.length})</span>
+        <span class="tiny muted">Click any thread to inspect matched records across formats</span>
+      </div>
+      <div class="threads-list">
+        ${vEdges.slice(0, 16).map(e => `
+          <button class="thread-pill" data-edge-pill="${h(e.id)}" data-open-edge="${h(e.id)}">
+            <span class="fmt fmt-${h(e.fromFormat)}">${h(e.fromFormat)}</span>
+            <span class="mono">${h(e.fromField)}</span>
+            <span class="muted">↔</span>
+            <span class="fmt fmt-${h(e.toFormat)}">${h(e.toFormat)}</span>
+            <span class="mono">${h(e.toField)}</span>
+            <span class="pill p-sage">${e.sharedCount}</span>
+          </button>
+        `).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function renderFindingsView() {
+  return renderKpis() + `
+    <div class="tbl-wrap">
+      <table>
+        <colgroup><col style="width:19%"><col style="width:21%"><col style="width:16%"><col style="width:31%"><col style="width:13%"></colgroup>
+        <thead><tr><th>Category</th><th>Entity</th><th>Formats</th><th>Cross-Format Finding</th><th>Status</th></tr></thead>
+        <tbody>
+          ${D.findings.map(fn => {
+            const res = R[fn.id];
+            const isDone = res && res.status === 'resolved';
+            const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
+            return `
+              <tr class="click-row" data-open-finding="${h(fn.id)}">
+                <td><span class="pill ${cls}">${h(fn.label)}</span>${fn.costCents ? '<div class="tiny mono" style="margin-top:.2rem">' + h(fmtUsd(fn.costCents)) + '/mo</div>' : ''}</td>
+                <td class="mono">${h(fn.entityKey)}</td>
+                <td><div class="row">${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
+                <td>${h(fn.summary)}</td>
+                <td>${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : '<span class="cta">Resolve →</span>'}</td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderFilesView() {
+  return renderKpis() + `
+    <div class="tbl-wrap">
+      <table>
+        <colgroup><col style="width:10%"><col style="width:27%"><col style="width:16%"><col style="width:9%"><col style="width:26%"><col style="width:12%"></colgroup>
+        <thead><tr><th>Format</th><th>Relative Path</th><th>Structure</th><th>Records</th><th>Detected Join Keys</th><th>Action</th></tr></thead>
+        <tbody>
+          ${D.files.map(fl => `
+            <tr class="click-row" data-open-file="${h(fl.id)}">
+              <td><span class="fmt fmt-${h(fl.format)}">${h(fl.format)}</span></td>
+              <td class="mono">${h(fl.rel)}</td>
+              <td class="mono tiny muted">${h(fl.structurePath)}</td>
+              <td>${fl.recordCount}</td>
+              <td><div class="row">${Object.entries(fl.joinFields || {}).map(([dim, field]) => '<span class="pill p-sky">' + h(dim) + ': ' + h(field) + '</span>').join('') || '<span class="tiny muted">' + h(fl.role) + '</span>'}</div></td>
+              <td><span class="cta">Inspect →</span></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderEntitiesView() {
+  return renderKpis() + `
+    <div class="tbl-wrap">
+      <table>
+        <colgroup><col style="width:28%"><col style="width:14%"><col style="width:14%"><col style="width:30%"><col style="width:14%"></colgroup>
+        <thead><tr><th>Unified Entity</th><th>Dimension</th><th>Presence</th><th>Architectures</th><th>Action</th></tr></thead>
+        <tbody>
+          ${D.entities.map(en => `
+            <tr class="click-row" data-open-entity="${h(en.id)}">
+              <td class="mono">${h(en.key)}</td>
+              <td><span class="pill p-sky">${h(en.dimension.replace('_', ' '))}</span></td>
+              <td>${en.fileCount} files (${en.sources.length}r)</td>
+              <td><div class="row">${en.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
+              <td><span class="cta">Stitch →</span></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderEvidenceCards(sources) {
+  return `
+    <div class="ev-grid">
+      ${sources.map(src => `
+        <div class="ev-card">
+          <div class="ev-card-head">
+            <div class="row">
+              <span class="fmt fmt-${h(src.format)}">${h(src.format)}</span>
+              <button class="ev-link mono" data-open-file="${h(src.fileId)}">${h(src.rel)}</button>
+            </div>
+            <span class="tiny mono muted">line ${src.line}</span>
+          </div>
+          <div class="kv">
+            ${Object.entries(src.fields || {}).map(([k, v]) => {
+              const vs = String(v ?? '');
+              const low = vs.toLowerCase();
+              let cls = '';
+              if (/suspended|offboard|inactive|terminated/.test(low)) cls = 'hl-danger';
+              else if (/active|deployed/.test(low) && (src.role === 'billing' || src.role === 'inventory')) cls = 'hl-amber';
+              else if (/returned|approved|contractor|exception/.test(low) || src.role === 'exception') cls = 'hl-sage';
+              else if (/^\$/.test(vs)) cls = 'hl-amber';
+              return '<div class="k">' + h(k) + '</div><div class="v ' + cls + '">' + h(vs) + '</div>';
+            }).join('')}
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function renderFindingDetail(id) {
+  const fn = D.findings.find(x => x.id === id);
+  if (!fn) return '<div class="panel">Finding not found.</div>';
+  const res = R[fn.id];
+  const badgeCls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
+  const openNext = D.findings.find(x => x.id !== fn.id && x.severity !== 'exception' && R[x.id] && R[x.id].status !== 'resolved');
+
+  return `
+    <section class="hero">
+      <div class="row">
+        <span class="pill ${badgeCls}">${h(fn.label)}</span>
+        ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo (' + h(fmtUsd(fn.costCents * 12)) + '/yr)</span>' : ''}
+        ${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}
+        <div class="spacer"></div>
+        ${res.status === 'resolved' ? '<span class="pill p-sage">✓ Resolved (' + h(res.chosen) + ')</span>' : '<span class="pill p-muted">Open</span>'}
+      </div>
+      <h2 class="mono">${h(fn.entityKey)}</h2>
+      <p class="muted" style="margin:.15rem 0 0">${h(fn.summary)}</p>
+    </section>
+
+    <div class="sec-lbl">Deconstructed Cross-Format Evidence (${fn.sources.length} records across ${fn.formats.length} architectures)</div>
+    ${renderEvidenceCards(fn.sources)}
+
+    <section class="res-box">
+      <div class="sec-lbl">Resolve This Item (Click anywhere on an option to select · Edit text inline)</div>
+      ${['a', 'b', 'c'].map(k => `
+        <div class="opt ${res.chosen === k ? 'chosen' : ''}" data-pick-opt="${k}">
+          <span class="opt-k">${k}</span>
+          <input class="opt-in" data-edit-opt="${k}" value="${h(res.opts[k])}" aria-label="Option ${k}">
+        </div>
+      `).join('')}
+      <label class="tiny muted" for="ratBox" style="display:block;margin-top:.55rem">Private rationale (optional — stays local only)</label>
+      <textarea class="rat" id="ratBox" placeholder="Optional note explaining why you chose this option...">${h(res.rationale)}</textarea>
+      <div class="row" style="margin-top:.65rem">
+        <button class="btn primary" id="btnMarkResolved">${res.status === 'resolved' ? 'Update Decision' : 'Mark Resolved'}</button>
+        ${openNext ? '<button class="btn" data-open-finding="' + h(openNext.id) + '">Next Open →</button>' : ''}
+        <div class="spacer"></div>
+        <span class="tiny mono muted">${h(fn.citations.slice(0, 2).join(' '))}</span>
+      </div>
+    </section>
+  `;
+}
+
+function renderFileDetail(id) {
+  const fl = D.files.find(x => x.id === id);
+  if (!fl) return '<div class="panel">File not found.</div>';
+  const relEdges = D.edges.filter(e => e.fromId === fl.id || e.toId === fl.id);
+
+  return `
+    <section class="hero">
+      <div class="row">
+        <span class="fmt fmt-${h(fl.format)}">${h(fl.format)}</span>
+        <span class="pill p-muted">${h(fl.role)}</span>
+        <span class="pill p-muted">${fl.recordCount} records</span>
+        <span class="mono tiny muted">${h(fl.structurePath)}</span>
+        <div class="spacer"></div>
+        <div class="seg">
+          <button class="${fileTabMode === 'table' ? 'on' : ''}" data-file-mode="table">Parsed Table</button>
+          <button class="${fileTabMode === 'raw' ? 'on' : ''}" data-file-mode="raw">Raw Source</button>
+        </div>
+      </div>
+      <h2 class="mono">${h(fl.rel)}</h2>
+      <div class="row" style="margin-top:.4rem">
+        ${fl.headers.map(hd => {
+          const dm = (fl.fieldDims && fl.fieldDims[hd]) || 'attribute';
+          const cls = dm === 'person' || dm === 'asset' || dm === 'cost_center' ? 'p-sky' : dm === 'money' ? 'p-amber' : dm === 'status' ? 'p-danger' : 'p-muted';
+          return '<span class="pill ' + cls + '">' + h(hd) + ' <span style="opacity:.7">(' + h(dm) + ')</span></span>';
+        }).join('')}
+      </div>
+    </section>
+    ${relEdges.length ? `
+      <section class="threads-strip" style="margin-top:0;margin-bottom:.75rem">
+        <div class="sec-lbl" style="margin:0">Connected Cross-Format Threads (${relEdges.length})</div>
+        <div class="threads-list">
+          ${relEdges.map(e => {
+            const isFrom = e.fromId === fl.id;
+            return '<button class="thread-pill" data-open-edge="' + h(e.id) + '"><span class="mono">' + h(isFrom ? e.fromField : e.toField) + '</span><span class="muted">↔</span><span class="fmt fmt-' + h(isFrom ? e.toFormat : e.fromFormat) + '">' + h(isFrom ? e.toFormat : e.fromFormat) + '</span><span>' + h(isFrom ? e.toRel : e.fromRel) + '</span><span class="pill p-sage">' + e.sharedCount + '</span></button>';
+          }).join('')}
+        </div>
+      </section>
+    ` : ''}
+    ${fileTabMode === 'raw'
+      ? '<div class="panel"><div class="sec-lbl">Raw File Preview</div><pre class="code mono">' + h(fl.rawPreview) + '</pre></div>'
+      : '<div class="tbl-wrap"><table><colgroup><col style="width:4.2rem">' + fl.headers.map(() => '<col style="width:' + Math.max(12, Math.floor(92 / Math.max(1, fl.headers.length))) + '%">').join('') + '</colgroup><thead><tr><th>Line</th>' + fl.headers.map(hd => '<th>' + h(hd) + '</th>').join('') + '</tr></thead><tbody>' + fl.records.map(r => '<tr><td class="mono muted">' + r.line + '</td>' + fl.headers.map(hd => '<td>' + h(r.fields[hd]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'
+    }
+  `;
+}
+
+function renderEntityDetail(id) {
+  const en = D.entities.find(x => x.id === id);
+  if (!en) return '<div class="panel">Entity not found.</div>';
+  const relFindings = D.findings.filter(f => f.entityKey.toLowerCase().includes(en.normKey.toLowerCase()));
+  return `
+    <section class="hero">
+      <div class="row">
+        <span class="pill p-sky">${h(en.dimension.replace('_', ' '))}</span>
+        ${en.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}
+        <div class="spacer"></div>
+        ${relFindings.map(f => '<button class="btn primary" data-open-finding="' + h(f.id) + '">Resolve: ' + h(f.label) + ' →</button>').join('')}
+      </div>
+      <h2 class="mono">${h(en.key)}</h2>
+      <p class="muted tiny" style="margin:.15rem 0 0">Stitched across ${en.fileCount} files (${en.sources.length} records) with zero ETL.</p>
+    </section>
+    ${renderEvidenceCards(en.sources)}
+  `;
+}
+
+function renderEdgeDetail(id) {
+  const e = D.edges.find(x => x.id === id);
+  if (!e) return '<div class="panel">Thread not found.</div>';
+  return `
+    <section class="hero">
+      <div class="row"><span class="pill p-sky">${h(e.dimension.replace('_', ' '))}</span><span class="pill p-sage">${e.sharedCount} shared keys</span></div>
+      <h2>
+        <span class="fmt fmt-${h(e.fromFormat)}">${h(e.fromFormat)}</span> <button class="ev-link mono" data-open-file="${h(e.fromId)}">${h(e.fromRel)}</button>
+        <span class="muted">[${h(e.fromField)}] ↔</span>
+        <span class="fmt fmt-${h(e.toFormat)}">${h(e.toFormat)}</span> <button class="ev-link mono" data-open-file="${h(e.toId)}">${h(e.toRel)}</button>
+        <span class="muted">[${h(e.toField)}]</span>
+      </h2>
+    </section>
+    <div class="panel">
+      <div class="sec-lbl">Shared Entity Keys</div>
+      <div class="threads-list">
+        ${e.sharedKeys.map(k => {
+          const ent = D.entities.find(x => x.dimension === e.dimension && x.normKey.toLowerCase() === k.toLowerCase());
+          return ent
+            ? '<button class="thread-pill mono" data-open-entity="' + h(ent.id) + '">' + h(ent.key) + ' <span class="pill p-muted">' + ent.formats.join(' · ') + '</span></button>'
+            : '<span class="thread-pill mono">' + h(k) + '</span>';
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderExportView() {
+  const resolved = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved').map(f => ({
+    findingId: f.id, label: f.label, entityKey: f.entityKey,
+    chosen: R[f.id].chosen, chosenText: R[f.id].opts[R[f.id].chosen],
+    options: R[f.id].opts, citations: f.citations
+  }));
+  const bundle = { schema: 'common-ground.deconstruction-decisions.v1', rootName: D.rootName, formats: D.summary.formats, resolvedCount: resolved.length, decisions: resolved };
+  return `
+    <section class="hero">
+      <h2>Export Resolved Decisions (${resolved.length})</h2>
+      <p class="muted tiny" style="margin:.15rem 0 .6rem">Private rationales stay local. Sign locally with <span class="mono">node app/mcp.mjs --approve</span> or <span class="mono">node app/server.mjs</span>.</p>
+      <div class="row">
+        <button class="btn primary" id="btnCopyExport">Copy JSON Bundle</button>
+        <button class="btn" id="btnDlExport">Download JSON</button>
+      </div>
+    </section>
+    <pre class="code mono" id="exportPre">${h(JSON.stringify(bundle, null, 2))}</pre>
+  `;
+}
+
+function renderChatPane() {
+  const pane = document.getElementById('chatPane');
+  if (stage !== 'ready' || !chatOpen) { pane.hidden = true; return; }
+  pane.hidden = false;
+
+  const starters = ['What is costing us money?', 'Trace cedar@example.invalid', 'Why is hazel excused?', 'Unreturned hardware'];
+  pane.innerHTML = `
+    <div class="chat-head">
+      <h2>Workspace Chat</h2>
+      <span class="pill p-sage">Grounded</span>
+      <div class="spacer"></div>
+      <button class="nav-ic" id="btnCloseChat" title="Hide chat">×</button>
+    </div>
+    <div class="chat-log" id="chatLog">
+      ${messages.map(m => `
+        <div class="msg ${m.role}">
+          <div>${h(m.text)}</div>
+          ${m.links && m.links.length ? '<div class="msg-links">' + m.links.map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') + '</div>' : ''}
+        </div>
+      `).join('')}
+    </div>
+    <div class="chat-starters">
+      ${starters.map(q => '<button class="starter" data-ask="' + h(q) + '">' + h(q) + '</button>').join('')}
+    </div>
+    <div class="chat-foot">
+      ${activeCtx ? '<div class="ctx-pill"><span>Context: ' + h(activeCtx.label) + '</span><button class="ctx-x" id="btnClearCtx" title="Clear context">×</button></div>' : ''}
+      <form class="chat-form" id="chatForm">
+        <input class="chat-in" id="chatInput" placeholder="Ask about files, costs, or entities..." autocomplete="off">
+        <button class="btn primary" type="submit">Ask</button>
+      </form>
+    </div>
+  `;
+}
+
+function selectOptionInPlace(optKey) {
+  const st = cur();
+  if (st.screen !== 'finding' || !R[st.id]) return;
+  R[st.id].chosen = optKey;
+  document.querySelectorAll('[data-pick-opt]').forEach(el => {
+    el.classList.toggle('chosen', el.dataset.pickOpt === optKey);
+  });
+}
+
+function render() {
+  renderNavBar();
+  renderChatPane();
+  const app = document.getElementById('app');
+  if (stage === 'import') { app.innerHTML = renderLanding(); return; }
+  if (stage === 'scanning') { app.innerHTML = renderScanning(); return; }
+
+  const st = cur();
+  if (st.screen === 'root') {
+    if (st.tab === 'findings') app.innerHTML = renderFindingsView();
+    else if (st.tab === 'files') app.innerHTML = renderFilesView();
+    else if (st.tab === 'entities') app.innerHTML = renderEntitiesView();
+    else app.innerHTML = renderMapView();
+  } else if (st.screen === 'finding') app.innerHTML = renderFindingDetail(st.id);
+  else if (st.screen === 'file') app.innerHTML = renderFileDetail(st.id);
+  else if (st.screen === 'entity') app.innerHTML = renderEntityDetail(st.id);
+  else if (st.screen === 'edge') app.innerHTML = renderEdgeDetail(st.id);
+  else if (st.screen === 'export') app.innerHTML = renderExportView();
+
+  if (st.screen === 'root' && st.tab === 'map') {
+    requestAnimationFrame(() => drawWires());
+  }
+}
+
+/* ==================== Event Delegation ==================== */
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (showDisplayPop && !t.closest('.pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavBar(); }
+
+  if (t.closest('#btnRunDemoImport')) { runImportSequence(INITIAL, false); return; }
+  if (t.closest('#btnLandingFolder') || t.closest('#btnImportFolder')) { document.getElementById('folderPicker').click(); return; }
+  if (t.closest('#btnLandingFiles') || t.closest('#btnImportFiles')) { showDisplayPop = false; document.getElementById('filesPicker').click(); return; }
+  if (t.closest('#btnReplayLanding')) { showDisplayPop = false; stage = 'import'; chatOpen = false; render(); return; }
+  if (t.closest('#btnResetDemo')) { runImportSequence(INITIAL, false); return; }
+
+  if (t.closest('#btnBack')) { goBack(); return; }
+  if (t.closest('#btnUp')) { goUp(); return; }
+  if (t.closest('#btnHome')) { goHome(); return; }
+  if (t.closest('#btnExport')) { go({ screen: 'export' }); return; }
+  if (t.closest('#btnToggleChat')) { chatOpen = !chatOpen; render(); requestAnimationFrame(() => drawWires()); return; }
+  if (t.closest('#btnCloseChat')) { chatOpen = false; render(); requestAnimationFrame(() => drawWires()); return; }
+  if (t.closest('#btnClearCtx')) { activeCtx = null; renderChatPane(); return; }
+  if (t.closest('#btnDisplay')) { showDisplayPop = !showDisplayPop; renderNavBar(); return; }
+  if (t.closest('#themeBtn')) {
+    document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    renderNavBar(); requestAnimationFrame(() => drawWires()); return;
+  }
+  if (t.closest('#scaleDown') || t.closest('#scaleUp')) {
+    scale = Math.max(85, Math.min(135, scale + (t.closest('#scaleUp') ? 5 : -5)));
+    document.documentElement.style.fontSize = scale + '%';
+    renderNavBar(); requestAnimationFrame(() => drawWires()); return;
+  }
+
+  const crumb = t.closest('[data-crumb]');
+  if (crumb) {
+    const act = crumb.dataset.crumb;
+    if (act === 'home') goHome();
+    else if (act.startsWith('tab:')) go({ screen: 'root', tab: act.slice(4) });
+    return;
+  }
+  const tabBtn = t.closest('[data-tab]');
+  if (tabBtn) { go({ screen: 'root', tab: tabBtn.dataset.tab }); return; }
+  const layoutBtn = t.closest('[data-map-layout]');
+  if (layoutBtn) { mapLayout = layoutBtn.dataset.mapLayout; render(); return; }
+  const dimBtn = t.closest('[data-dim]');
+  if (dimBtn) { dimFilter = dimBtn.dataset.dim; hoverTarget = null; render(); return; }
+  const fmtBtn = t.closest('[data-fmt-filter]');
+  if (fmtBtn) {
+    const ft = fmtBtn.dataset.fmtFilter;
+    formatFilter = formatFilter === ft ? null : ft;
+    hoverTarget = null; render(); return;
+  }
+  if (t.closest('#clearFmtChip')) { formatFilter = null; render(); return; }
+  if (t.closest('#clearFolderChip')) { folderFilter = null; render(); return; }
+  const fBtn = t.closest('[data-click-folder]');
+  if (fBtn) {
+    const fp = fBtn.dataset.clickFolder;
+    folderFilter = folderFilter === fp ? null : fp;
+    hoverTarget = null; render(); return;
+  }
+
+  const openFile = t.closest('[data-open-file]');
+  if (openFile) { go({ screen: 'file', id: openFile.dataset.openFile }); return; }
+  const openFind = t.closest('[data-open-finding]');
+  if (openFind) { go({ screen: 'finding', id: openFind.dataset.openFinding }); return; }
+  const openEnt = t.closest('[data-open-entity]');
+  if (openEnt) { go({ screen: 'entity', id: openEnt.dataset.openEntity }); return; }
+  const openEdge = t.closest('[data-open-edge]');
+  if (openEdge) { go({ screen: 'edge', id: openEdge.dataset.openEdge }); return; }
+  const fmBtn = t.closest('[data-file-mode]');
+  if (fmBtn) { fileTabMode = fmBtn.dataset.fileMode; render(); return; }
+
+  const askBtn = t.closest('[data-ask]');
+  if (askBtn) { submitChat(askBtn.dataset.ask); return; }
+  const jumpBtn = t.closest('[data-jump-kind]');
+  if (jumpBtn) { go({ screen: jumpBtn.dataset.jumpKind, id: jumpBtn.dataset.jumpId }); return; }
+
+  const pickOpt = t.closest('[data-pick-opt]');
+  if (pickOpt) { selectOptionInPlace(pickOpt.dataset.pickOpt); return; }
+  if (t.closest('#btnMarkResolved')) {
+    const st = cur();
+    if (st.screen === 'finding' && R[st.id]) {
+      R[st.id].status = 'resolved';
+      notify('Marked resolved as option ' + R[st.id].chosen + '.');
+      render();
+    }
+    return;
+  }
+  if (t.closest('#btnCopyExport')) {
+    const pre = document.getElementById('exportPre');
+    if (pre && navigator.clipboard) navigator.clipboard.writeText(pre.textContent).then(() => notify('Copied decision JSON bundle.'));
+    return;
+  }
+  if (t.closest('#btnDlExport')) {
+    const pre = document.getElementById('exportPre');
+    if (pre) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([pre.textContent], { type: 'application/json' }));
+      a.download = 'common-ground-deconstruction-decisions.json';
+      a.click();
+    }
+    return;
+  }
+});
+
+document.addEventListener('submit', e => {
+  if (e.target && e.target.id === 'chatForm') {
+    e.preventDefault();
+    const inp = document.getElementById('chatInput');
+    if (inp && inp.value.trim()) {
+      const q = inp.value;
+      inp.value = '';
+      submitChat(q);
+    }
+  }
+});
+
+document.addEventListener('mouseover', e => {
+  if (stage !== 'ready' || cur().screen !== 'root' || cur().tab !== 'map') return;
+  const flNode = e.target.closest('[data-file-node]');
+  const fNode = e.target.closest('[data-folder-node]');
+  const fnNode = e.target.closest('[data-finding-node]');
+  let next = null;
+  if (flNode) next = { type: 'file', id: flNode.dataset.fileNode };
+  else if (fnNode) next = { type: 'finding', id: fnNode.dataset.findingNode };
+  else if (fNode) next = { type: 'folder', id: fNode.dataset.folderNode };
+  const prevKey = hoverTarget ? hoverTarget.type + ':' + hoverTarget.id : '';
+  const nextKey = next ? next.type + ':' + next.id : '';
+  if (prevKey !== nextKey) { hoverTarget = next; applyHoverStyles(); }
+});
+
+document.addEventListener('mouseleave', () => {
+  if (hoverTarget) { hoverTarget = null; applyHoverStyles(); }
+});
+
+document.addEventListener('focusin', e => {
+  if (stage === 'ready' && cur().screen === 'finding' && e.target.dataset && e.target.dataset.editOpt) {
+    selectOptionInPlace(e.target.dataset.editOpt);
+  }
+});
+
+document.addEventListener('input', e => {
+  const st = cur();
+  if (stage !== 'ready' || st.screen !== 'finding' || !R[st.id]) return;
+  if (e.target.id === 'ratBox') R[st.id].rationale = e.target.value;
+  else if (e.target.dataset && e.target.dataset.editOpt) R[st.id].opts[e.target.dataset.editOpt] = e.target.value;
+});
+
+document.addEventListener('keydown', e => {
+  if (stage !== 'ready') return;
+  if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
+  if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); goUp(); return; }
+  if (e.key === 'Escape') {
+    if (showDisplayPop) { showDisplayPop = false; renderNavBar(); return; }
+    if (cur().screen !== 'root') { goBack(); return; }
+  }
+});
+
+document.getElementById('folderPicker').addEventListener('change', e => {
+  if (e.target.files && e.target.files.length) handleImportedFiles(e.target.files);
+  e.target.value = '';
+});
+document.getElementById('filesPicker').addEventListener('change', e => {
+  if (e.target.files && e.target.files.length) handleImportedFiles(e.target.files);
+  e.target.value = '';
+});
+
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('drag-over'); });
+window.addEventListener('dragover', e => { e.preventDefault(); });
+window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('drag-over'); });
+window.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('drag-over');
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+    handleImportedFiles(e.dataTransfer.files);
+  }
+});
+
+window.addEventListener('resize', () => {
+  if (stage === 'ready' && cur().screen === 'root' && cur().tab === 'map') drawWires();
+});
+
+render();
+}

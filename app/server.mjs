@@ -28,7 +28,8 @@ import {
   grantSourceFolder,
   allowedConnectorsForMember,
   listAllowedFiles,
-  readAllowedFile
+  readAllowedFile,
+  deconstructFolder
 } from './core.mjs';
 
 export { jcs };
@@ -337,6 +338,16 @@ export function createCommonGroundServer(options = {}) {
         }
         const record = signDecisionReceipt(store, localKey, b);
         return sendJson(res, 200, { ok: true, record, verification: verifyAllMemberReceipts(store) });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/deconstruct') {
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        const sourceId = url.searchParams.get('sourceId') || '';
+        const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
+        const listed = listAllowedFiles(scoped).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60);
+        const loaded = listed.map(f => readAllowedFile(scoped, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
+        const rootName = scoped.length === 1 ? scoped[0].label : 'granted-sources';
+        return sendJson(res, 200, deconstructFolder(loaded, { rootName }));
       }
 
       if (req.method === 'POST' && url.pathname === '/api/chat') {

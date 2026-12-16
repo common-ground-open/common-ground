@@ -31,11 +31,12 @@ import {
   grantSourceFolder,
   allowedConnectorsForMember,
   listAllowedFiles,
-  readAllowedFile
+  readAllowedFile,
+  deconstructFolder
 } from './core.mjs';
-import { renderReconcileViewHtml } from './view.mjs';
+import { renderReconcileViewHtml, renderDeconstructionViewHtml } from './view.mjs';
 
-const SERVER_INFO = { name: 'common-ground-mcp', version: '0.2.0' };
+const SERVER_INFO = { name: 'common-ground-mcp', version: '0.4.0' };
 const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 
 const TOOLS = [
@@ -137,6 +138,55 @@ const TOOLS = [
         keyColumn: { type: 'string' },
         defaultView: { type: 'string', enum: ['summary', 'table', 'cards'], description: 'Initial view mode (default: summary).' },
         title: { type: 'string', description: 'Optional heading for the generated view.' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'cg_deconstruct_folder',
+    description: 'Recursively deconstruct a granted source folder (or inline files array) across mixed data architectures (CSV, TSV, JSON, JSONL, XML, YAML, INI, Markdown tables) in plain code (0 AI calls). Infers cross-format join threads, unified entities, integer-cents cost anomalies, hardware drift, and documented Markdown exceptions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourceId: { type: 'string', description: 'Optional granted source ID to scope the scan (defaults to all granted sources).' },
+        rootName: { type: 'string', description: 'Optional display name for the root drop.' },
+        files: {
+          type: 'array',
+          description: 'Optional inline array of { rel, text } files for zero-setup deconstruction.',
+          items: {
+            type: 'object',
+            required: ['rel', 'text'],
+            properties: {
+              rel: { type: 'string' },
+              text: { type: 'string' }
+            }
+          }
+        }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'cg_render_deconstruction_view',
+    description: 'Deconstruct a granted multi-format folder (or inline files) and return a portable, self-contained, zero-network HTML Deconstruction Interface (proportional architecture treemap + X-Ray flow map + post-import text chat + full-pane drill-down and a/b/c resolution).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourceId: { type: 'string' },
+        rootName: { type: 'string' },
+        title: { type: 'string' },
+        skipLanding: { type: 'boolean', description: 'Start directly on the Visual Map instead of the Import Gate.' },
+        files: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['rel', 'text'],
+            properties: {
+              rel: { type: 'string' },
+              text: { type: 'string' }
+            }
+          }
+        }
       },
       additionalProperties: false
     }
@@ -282,6 +332,39 @@ export function createCommonGroundMcpHandler(options = {}) {
           { type: 'text', text: `${recon.markdown}\n\n\`\`\`html\n${html}\n\`\`\`` }
         ],
         structuredContent: meta
+      };
+    }
+
+    if (name === 'cg_deconstruct_folder' || name === 'cg_render_deconstruction_view') {
+      let loadedFiles = [];
+      let rootName = String(args.rootName || '').trim();
+      if (Array.isArray(args.files) && args.files.length) {
+        loadedFiles = args.files.slice(0, 60).map(f => ({
+          name: path.basename(String(f.rel || 'file.txt')),
+          rel: String(f.rel || 'file.txt'),
+          text: String(f.text || '')
+        }));
+        if (!rootName) rootName = 'inline-drop';
+      } else {
+        const scoped = args.sourceId ? mine.filter(c => c.id === String(args.sourceId)) : mine;
+        if (!scoped.length) {
+          throw Object.assign(new Error('No granted source folders available. Grant a folder via `node app/mcp.mjs --grant <folder>` or pass inline `files`.'), { status: 400 });
+        }
+        const listed = listAllowedFiles(scoped).filter(f => f.ext !== '.png' && f.ext !== '.jpg' && f.ext !== '.jpeg' && f.ext !== '.webp').slice(0, 60);
+        loadedFiles = listed.map(f => readAllowedFile(scoped, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
+        if (!rootName) rootName = scoped.length === 1 ? scoped[0].label : 'granted-sources';
+      }
+      if (!loadedFiles.length) {
+        throw Object.assign(new Error('No readable structured data files found in the target source.'), { status: 400 });
+      }
+      const model = deconstructFolder(loadedFiles, { rootName });
+      if (name === 'cg_deconstruct_folder') {
+        return { content: [{ type: 'text', text: model.markdown }], structuredContent: model };
+      }
+      const html = renderDeconstructionViewHtml(model, { title: args.title, skipLanding: args.skipLanding });
+      return {
+        content: [{ type: 'text', text: `${model.markdown}\n\n\`\`\`html\n${html}\n\`\`\`` }],
+        structuredContent: { mimeType: 'text/html', summary: model.summary, html }
       };
     }
 

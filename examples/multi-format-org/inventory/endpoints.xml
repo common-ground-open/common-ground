@@ -1,0 +1,44 @@
+<inventory exported="2026-12-15T00:00:00Z">
+  <device asset_tag="LT-4401">
+    <assigned_to>alder@example.invalid</assigned_to>
+    <model>Workstation 14</model>
+    <ip>198.51.100.11</ip>
+    <status>Deployed</status>
+    <cost_center>CC-410</cost_center>
+  </device>
+  <device asset_tag="LT-4402">
+    <assigned_to>birch@example.invalid</assigned_to>
+    <model>Workstation 14</model>
+    <ip>198.51.100.12</ip>
+    <status>Deployed</status>
+    <cost_center>CC-420</cost_center>
+  </device>
+  <device asset_tag="LT-4404">
+    <assigned_to>oak@example.invalid</assigned_to>
+    <model>Workstation 16</model>
+    <ip>198.51.100.14</ip>
+    <status>Deployed</status>
+    <cost_center>CC-410</cost_center>
+  </device>
+  <device asset_tag="LT-4410">
+    <assigned_to>cedar@example.invalid</assigned_to>
+    <model>Workstation 14</model>
+    <ip>198.51.100.24</ip>
+    <status>Deployed</status>
+    <cost_center>CC-410</cost_center>
+  </device>
+  <device asset_tag="LT-4422">
+    <assigned_to>elm@example.invalid</assigned_to>
+    <model>Workstation 14</model>
+    <ip>198.51.100.28</ip>
+    <status>Returned</status>
+    <cost_center>CC-420</cost_center>
+  </device>
+  <device asset_tag="LT-4488">
+    <assigned_to>larch@example.invalid</assigned_to>
+    <model>Field Tablet 11</model>
+    <ip>198.51.100.41</ip>
+    <status>Deployed</status>
+    <cost_center>CC-430</cost_center>
+  </device>
+</inventory>

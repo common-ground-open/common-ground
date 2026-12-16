@@ -24,7 +24,7 @@ import zlib from 'node:zlib';
 
 export const VALID_ADDONS = new Set(['files', 'decisions', 'redact']);
 export const VALID_ROLES = new Set(['founder', 'member', 'auditor']);
-export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.yaml', '.yml', '.log', '.js', '.ts', '.py', '.html', '.css', '.xml']);
+export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.yaml', '.yml', '.xml', '.ini', '.toml', '.log', '.js', '.ts', '.py', '.html', '.css']);
 export const IMG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build']);
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
@@ -927,4 +927,771 @@ export function readAllowedFile(connectors, sourceId, relPath) {
     return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8').slice(0, 24000) };
   }
   throw Object.assign(new Error('Unsupported file type'), { status: 415 });
+}
+
+/* ===================== Multi-Format Deconstruction Engine (Zero AI, Zero Deps) ===================== */
+
+function flattenObject(obj, prefix = '', out = {}) {
+  if (!obj || typeof obj !== 'object') return out;
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v === null || v === undefined) {
+      out[key] = '';
+    } else if (Array.isArray(v)) {
+      out[key] = v.every(x => x === null || typeof x !== 'object')
+        ? v.join(', ')
+        : JSON.stringify(v);
+    } else if (typeof v === 'object') {
+      flattenObject(v, key, out);
+    } else {
+      out[key] = String(v);
+    }
+  }
+  return out;
+}
+
+export function parseTsv(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() !== '');
+  if (!lines.length) return { headers: [], records: [] };
+  const headers = lines[0].split('\t').map(h => h.trim());
+  const records = lines.slice(1).map((line, idx) => {
+    const cols = line.split('\t').map(c => c.trim());
+    const obj = {};
+    headers.forEach((h, cIdx) => { obj[h] = cols[cIdx] ?? ''; });
+    return Object.assign(obj, { __row: idx + 2 });
+  });
+  return { headers, records };
+}
+
+export function parseJsonRecords(text) {
+  let parsed;
+  try { parsed = JSON.parse(String(text || '').replace(/^\uFEFF/, '')); }
+  catch { return { headers: [], records: [], structurePath: 'invalid-json' }; }
+
+  let bestArr = null;
+  let bestPath = '$';
+  function visit(node, p) {
+    if (Array.isArray(node)) {
+      const objs = node.filter(x => x && typeof x === 'object' && !Array.isArray(x));
+      if (objs.length && (!bestArr || objs.length > bestArr.length)) {
+        bestArr = objs;
+        bestPath = `${p}[]`;
+      }
+      return;
+    }
+    if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) visit(v, p === '$' ? k : `${p}.${k}`);
+    }
+  }
+  visit(parsed, '$');
+
+  const sourceList = bestArr || (parsed && typeof parsed === 'object' ? [parsed] : []);
+  const headerSet = new Set();
+  const records = sourceList.map((item, idx) => {
+    const flat = flattenObject(item);
+    for (const k of Object.keys(flat)) headerSet.add(k);
+    return Object.assign(flat, { __row: idx + 1 });
+  });
+  return { headers: [...headerSet], records, structurePath: bestArr ? bestPath : 'root' };
+}
+
+export function parseJsonlRecords(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const headerSet = new Set();
+  const records = [];
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        const flat = flattenObject(obj);
+        for (const k of Object.keys(flat)) headerSet.add(k);
+        records.push(Object.assign(flat, { __row: i + 1 }));
+      }
+    } catch { /* skip malformed line */ }
+  }
+  return { headers: [...headerSet], records, structurePath: 'lines[]' };
+}
+
+function decodeXmlEntities(s) {
+  return String(s || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+export function parseXmlRecords(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const clean = src.replace(/<\?[\s\S]*?\?>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+  const rootMatch = clean.match(/<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>([\s\S]*)<\/\1>/);
+  if (!rootMatch) return { headers: [], records: [], structurePath: 'xml' };
+  const rootTag = rootMatch[1];
+  const inner = rootMatch[2];
+  const innerStart = clean.indexOf(inner);
+
+  const tagCounts = new Map();
+  const childRe = /<([A-Za-z_][\w:.-]*)(\s[^>]*)?>([\s\S]*?)<\/\1>/g;
+  const blocks = [];
+  let m;
+  while ((m = childRe.exec(inner)) !== null) {
+    const tag = m[1];
+    tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
+    const absIdx = innerStart + m.index;
+    const lineNo = clean.slice(0, absIdx).split(/\r?\n/).length;
+    blocks.push({ tag, attrs: m[2] || '', body: m[3] || '', lineNo });
+  }
+  if (!blocks.length) return { headers: [], records: [], structurePath: rootTag };
+
+  let bestTag = blocks[0].tag;
+  let bestCount = 0;
+  for (const [t, c] of tagCounts.entries()) {
+    if (c > bestCount) { bestTag = t; bestCount = c; }
+  }
+
+  const headerSet = new Set();
+  const records = [];
+  for (const b of blocks.filter(x => x.tag === bestTag)) {
+    const obj = {};
+    const attrRe = /([A-Za-z_][\w:.-]*)\s*=\s*"([^"]*)"/g;
+    let am;
+    while ((am = attrRe.exec(b.attrs)) !== null) {
+      obj[am[1]] = decodeXmlEntities(am[2].trim());
+      headerSet.add(am[1]);
+    }
+    const leafRe = /<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>([^<]*)<\/\1>/g;
+    let lm;
+    while ((lm = leafRe.exec(b.body)) !== null) {
+      obj[lm[1]] = decodeXmlEntities(lm[2].trim());
+      headerSet.add(lm[1]);
+    }
+    if (Object.keys(obj).length) {
+      records.push(Object.assign(obj, { __row: b.lineNo }));
+    }
+  }
+  return { headers: [...headerSet], records, structurePath: `${rootTag}.${bestTag}[]` };
+}
+
+function unquoteScalar(v) {
+  const s = String(v || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+export function parseYamlRecords(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const records = [];
+  const headerSet = new Set();
+  let section = 'root';
+  let cur = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = raw.match(/^\s*/)[0].length;
+
+    if (indent === 0 && /^[A-Za-z0-9_.-]+\s*:\s*$/.test(trimmed)) {
+      if (cur) { records.push(cur); cur = null; }
+      section = trimmed.replace(/:\s*$/, '');
+      continue;
+    }
+
+    const listItem = raw.match(/^\s*-\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+    if (listItem) {
+      if (cur) records.push(cur);
+      const k = listItem[1].trim();
+      const v = unquoteScalar(listItem[2]);
+      cur = { [k]: v, __row: i + 1 };
+      headerSet.add(k);
+      continue;
+    }
+
+    const kv = raw.match(/^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+    if (kv && cur) {
+      const k = kv[1].trim();
+      const v = unquoteScalar(kv[2]);
+      cur[k] = v;
+      headerSet.add(k);
+      continue;
+    }
+
+    const rootKv = raw.match(/^([A-Za-z0-9_.-]+)\s*:\s*(.+)$/);
+    if (rootKv) {
+      if (cur) { records.push(cur); cur = null; }
+      headerSet.add('key');
+      headerSet.add('value');
+      records.push({ key: rootKv[1].trim(), value: unquoteScalar(rootKv[2]), __row: i + 1 });
+    }
+  }
+  if (cur) records.push(cur);
+  return { headers: [...headerSet], records, structurePath: section !== 'root' ? `${section}[]` : 'yaml' };
+}
+
+export function parseIniRecords(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const records = [];
+  let section = 'default';
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('#')) continue;
+    const sec = trimmed.match(/^\[([^\]]+)\]$/);
+    if (sec) { section = sec[1].trim(); continue; }
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      const key = trimmed.slice(0, eq).trim();
+      const value = unquoteScalar(trimmed.slice(eq + 1));
+      records.push({ section, key, value, __row: i + 1 });
+    }
+  }
+  return { headers: records.length ? ['section', 'key', 'value'] : [], records, structurePath: '[sections]' };
+}
+
+export function parseMarkdownTables(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const records = [];
+  const headerSet = new Set();
+  let heading = '';
+
+  const splitRow = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^#{1,6}\s+/.test(trimmed)) {
+      heading = trimmed.replace(/^#{1,6}\s+/, '').trim();
+      continue;
+    }
+    if (trimmed.startsWith('|') && i + 1 < lines.length && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1].trim())) {
+      const headers = splitRow(trimmed);
+      headers.forEach(h => headerSet.add(h));
+      i += 2;
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        const cols = splitRow(lines[i]);
+        const obj = {};
+        headers.forEach((h, idx) => { obj[h] = cols[idx] ?? ''; });
+        records.push(Object.assign(obj, { __row: i + 1 }));
+        i++;
+      }
+      i--;
+    }
+  }
+  return { headers: [...headerSet], records, structurePath: heading ? `md-table (${heading})` : 'md-table' };
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const COST_CENTER_RE = /^CC-\d+/i;
+const ASSET_TAG_RE = /^[A-Z]{2,5}-\d{3,6}$/;
+
+function detectFieldDimension(header, values) {
+  const nh = normHeader(header);
+  const nonEmpty = values.filter(v => v !== '');
+  const emailHits = nonEmpty.filter(v => EMAIL_RE.test(v)).length;
+  if (emailHits > 0 && emailHits >= Math.ceil(nonEmpty.length * 0.5)) return 'person';
+  if (/^(email|account|person|assigned_to|subject|owner_email|billing_contact|user_email|profile_email)$/.test(nh)) return 'person';
+
+  const ccHits = nonEmpty.filter(v => COST_CENTER_RE.test(v)).length;
+  if (ccHits > 0 && ccHits >= Math.ceil(nonEmpty.length * 0.5)) return 'cost_center';
+  if (/cost_center/.test(nh)) return 'cost_center';
+
+  const assetHits = nonEmpty.filter(v => ASSET_TAG_RE.test(v) && !COST_CENTER_RE.test(v) && !/^OFF-/i.test(v)).length;
+  if (assetHits > 0 && assetHits >= Math.ceil(nonEmpty.length * 0.5)) return 'asset';
+  if (/^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) return 'asset';
+
+  if (/(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd)/.test(nh)) {
+    const moneyHits = nonEmpty.filter(v => parseMoneyCents(v) !== null).length;
+    if (moneyHits > 0) return 'money';
+  }
+  if (/(^|_)(status|state|action)$/.test(nh)) return 'status';
+  return 'attribute';
+}
+
+function classifyFileRole(rel, format, fieldDims) {
+  const low = rel.toLowerCase();
+  const dims = new Set(Object.values(fieldDims));
+  if (/exception|waiver|contractor/.test(low)) return 'exception';
+  if (format === 'INI' || /policy|threshold|config|rule/.test(low)) return 'policy';
+  if (/offboard|ticket|incident|itsm/.test(low)) return 'offboarding';
+  if (/billing|seat|invoice|vendor/.test(low) && dims.has('person') && dims.has('money')) return 'billing';
+  if (/sso|identity|directory|hr/.test(low) && dims.has('person')) return 'identity';
+  if (/inventory|endpoint|device|hardware|asset/.test(low) && dims.has('asset')) return 'inventory';
+  if (/service|catalog|ledger|department/.test(low) && dims.has('cost_center')) return 'catalog';
+  if (dims.has('person') && dims.has('money')) return 'billing';
+  if (dims.has('asset')) return 'inventory';
+  return 'reference';
+}
+
+export function loadFolderFiles(rootDir, maxFiles = 60) {
+  const realRoot = fs.realpathSync(rootDir);
+  if (!fs.statSync(realRoot).isDirectory()) {
+    throw Object.assign(new Error(`Not a directory: ${rootDir}`), { status: 400 });
+  }
+  const files = [];
+  function walk(dir, depth) {
+    if (depth > 4 || files.length >= maxFiles) return;
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const ent of entries) {
+      if (files.length >= maxFiles) break;
+      if (ent.name.startsWith('.') || SKIP_DIRS.has(ent.name)) continue;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) { walk(full, depth + 1); continue; }
+      if (!ent.isFile()) continue;
+      const ext = path.extname(ent.name).toLowerCase();
+      if (!TEXT_EXTS.has(ext)) continue;
+      const st = fs.statSync(full);
+      if (st.size > 5 * 1024 * 1024) continue;
+      const raw = fs.readFileSync(full);
+      const rel = path.relative(realRoot, full).replace(/\\/g, '/');
+      files.push({
+        name: ent.name,
+        rel,
+        ext,
+        size: st.size,
+        hash: 'sha256:' + sha256(raw).toString('hex'),
+        text: raw.toString('utf8')
+      });
+    }
+  }
+  walk(realRoot, 0);
+  return { rootName: path.basename(realRoot), files };
+}
+
+function parseFileByExt(f) {
+  const rel = String(f.rel || f.name || 'file.txt').replace(/\\/g, '/');
+  const ext = (f.ext || path.extname(rel)).toLowerCase();
+  const text = String(f.text || '');
+  let format = 'TEXT';
+  let parsed = { headers: [], records: [], structurePath: 'text' };
+
+  if (ext === '.csv') {
+    format = 'CSV';
+    parsed = { ...parseCsv(text), structurePath: 'rows[]' };
+  } else if (ext === '.tsv') {
+    format = 'TSV';
+    parsed = { ...parseTsv(text), structurePath: 'tab-rows[]' };
+  } else if (ext === '.json') {
+    format = 'JSON';
+    parsed = parseJsonRecords(text);
+  } else if (ext === '.jsonl' || ext === '.ndjson') {
+    format = 'JSONL';
+    parsed = parseJsonlRecords(text);
+  } else if (ext === '.xml') {
+    format = 'XML';
+    parsed = parseXmlRecords(text);
+  } else if (ext === '.yaml' || ext === '.yml') {
+    format = 'YAML';
+    parsed = parseYamlRecords(text);
+  } else if (ext === '.ini' || ext === '.toml') {
+    format = ext === '.toml' ? 'TOML' : 'INI';
+    parsed = parseIniRecords(text);
+  } else if (ext === '.md') {
+    format = 'MD';
+    parsed = parseMarkdownTables(text);
+  }
+  return { rel, ext, format, parsed };
+}
+
+function stripRowMeta(rec) {
+  const out = {};
+  for (const [k, v] of Object.entries(rec || {})) {
+    if (k !== '__row') out[k] = v;
+  }
+  return out;
+}
+
+export function deconstructFolder(fileList, options = {}) {
+  const rootName = String(options.rootName || 'workspace-drop');
+  const parsedFiles = [];
+  const folderMap = new Map();
+
+  for (let i = 0; i < (fileList || []).length; i++) {
+    const f = fileList[i];
+    const { rel, ext, format, parsed } = parseFileByExt(f);
+    const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.';
+    const name = rel.includes('/') ? rel.slice(rel.lastIndexOf('/') + 1) : rel;
+    const hash = f.hash || ('sha256:' + sha256(Buffer.from(String(f.text || ''), 'utf8')).toString('hex'));
+
+    const fieldDims = {};
+    const joinFields = {};
+    for (const h of parsed.headers) {
+      const vals = parsed.records.map(r => String(r[h] ?? '').trim());
+      const dim = detectFieldDimension(h, vals);
+      fieldDims[h] = dim;
+      if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) {
+        joinFields[dim] = h;
+      }
+    }
+    const role = classifyFileRole(rel, format, fieldDims);
+    const id = `file-${i + 1}`;
+    const moneyField = parsed.headers.find(h => fieldDims[h] === 'money') || null;
+    const statusField = parsed.headers.find(h => fieldDims[h] === 'status') || null;
+
+    const entry = {
+      id,
+      rel,
+      folder,
+      name,
+      ext,
+      format,
+      role,
+      structurePath: parsed.structurePath,
+      hash,
+      size: f.size || Buffer.byteLength(String(f.text || ''), 'utf8'),
+      recordCount: parsed.records.length,
+      headers: parsed.headers,
+      fieldDims,
+      joinFields,
+      moneyField,
+      statusField,
+      records: parsed.records.slice(0, 200).map(r => ({ line: r.__row, fields: stripRowMeta(r) })),
+      rawPreview: String(f.text || '').split(/\r?\n/).slice(0, 18).join('\n')
+    };
+    parsedFiles.push(entry);
+
+    if (!folderMap.has(folder)) {
+      folderMap.set(folder, { path: folder, fileIds: [], formats: new Set(), recordCount: 0 });
+    }
+    const fm = folderMap.get(folder);
+    fm.fileIds.push(id);
+    fm.formats.add(format);
+    fm.recordCount += entry.recordCount;
+  }
+
+  const folders = [...folderMap.values()]
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .map(f => ({ path: f.path, fileIds: f.fileIds, fileCount: f.fileIds.length, formats: [...f.formats], recordCount: f.recordCount }));
+
+  // Build value sets per file & dimension + unified entity index
+  const fileDimValues = new Map();
+  const entityMap = new Map();
+
+  for (const pf of parsedFiles) {
+    const dimSets = {};
+    for (const [dim, field] of Object.entries(pf.joinFields)) {
+      const vals = new Set();
+      for (const rec of pf.records) {
+        const rawVal = String(rec.fields[field] ?? '').trim();
+        if (!rawVal) continue;
+        const normVal = dim === 'person' ? rawVal.toLowerCase() : rawVal.toUpperCase();
+        vals.add(normVal);
+        const eKey = `${dim}:${normVal}`;
+        if (!entityMap.has(eKey)) {
+          entityMap.set(eKey, {
+            id: `ent-${entityMap.size + 1}`,
+            key: dim === 'person' ? normVal : rawVal,
+            normKey: normVal,
+            dimension: dim,
+            sources: []
+          });
+        }
+        entityMap.get(eKey).sources.push({
+          fileId: pf.id,
+          rel: pf.rel,
+          folder: pf.folder,
+          name: pf.name,
+          format: pf.format,
+          role: pf.role,
+          line: rec.line,
+          citation: `[line ${rec.line} · ${pf.rel}]`,
+          matchedField: field,
+          fields: rec.fields
+        });
+      }
+      dimSets[dim] = vals;
+    }
+    fileDimValues.set(pf.id, dimSets);
+  }
+
+  // Infer cross-format join edges
+  const edges = [];
+  const dimsOrder = ['person', 'asset', 'cost_center'];
+  for (let i = 0; i < parsedFiles.length; i++) {
+    for (let j = i + 1; j < parsedFiles.length; j++) {
+      const a = parsedFiles[i];
+      const b = parsedFiles[j];
+      const aSets = fileDimValues.get(a.id) || {};
+      const bSets = fileDimValues.get(b.id) || {};
+      for (const dim of dimsOrder) {
+        if (!aSets[dim] || !bSets[dim]) continue;
+        const shared = [...aSets[dim]].filter(v => bSets[dim].has(v)).sort();
+        if (shared.length > 0) {
+          edges.push({
+            id: `edge-${edges.length + 1}`,
+            fromId: a.id,
+            toId: b.id,
+            fromRel: a.rel,
+            toRel: b.rel,
+            fromFormat: a.format,
+            toFormat: b.format,
+            dimension: dim,
+            fromField: a.joinFields[dim],
+            toField: b.joinFields[dim],
+            sharedCount: shared.length,
+            sharedKeys: shared.slice(0, 25)
+          });
+        }
+      }
+    }
+  }
+
+  // Unified entities sorted by richness (most cross-format links first)
+  const entities = [...entityMap.values()].map(e => {
+    const fileSet = new Set(e.sources.map(s => s.fileId));
+    const fmtSet = new Set(e.sources.map(s => s.format));
+    return {
+      ...e,
+      fileCount: fileSet.size,
+      formats: [...fmtSet],
+      fileIds: [...fileSet]
+    };
+  }).sort((a, b) => (b.fileCount - a.fileCount) || a.key.localeCompare(b.key));
+
+  // Deterministic cross-format contradiction & exception analysis (0 AI calls)
+  const findings = [];
+  let recoverableMonthlyCents = 0;
+
+  const billingFiles = parsedFiles.filter(f => f.role === 'billing' && f.joinFields.person);
+  const identityFiles = parsedFiles.filter(f => f.role === 'identity' && f.joinFields.person);
+  const offboardFiles = parsedFiles.filter(f => f.role === 'offboarding' && f.joinFields.person);
+  const inventoryFiles = parsedFiles.filter(f => f.role === 'inventory' && f.joinFields.asset);
+  const exceptionFiles = parsedFiles.filter(f => f.role === 'exception' && f.joinFields.person);
+
+  const inactiveRe = /^(suspended|inactive|disabled|terminated|offboarded|revoked)$/i;
+  const activeRe = /^(active|enabled|deployed|assigned)$/i;
+
+  const identityByPerson = new Map();
+  for (const f of identityFiles) {
+    for (const r of f.records) {
+      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+      if (k) identityByPerson.set(k, { file: f, rec: r, status: f.statusField ? String(r.fields[f.statusField] || '') : '' });
+    }
+  }
+
+  const offboardByPerson = new Map();
+  for (const f of offboardFiles) {
+    for (const r of f.records) {
+      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+      if (k) offboardByPerson.set(k, { file: f, rec: r });
+    }
+  }
+
+  const exceptionByPerson = new Map();
+  for (const f of exceptionFiles) {
+    for (const r of f.records) {
+      const k = String(r.fields[f.joinFields.person] || '').trim().toLowerCase();
+      if (k) exceptionByPerson.set(k, { file: f, rec: r });
+    }
+  }
+
+  function personSources(email) {
+    const ent = entityMap.get(`person:${email}`);
+    return ent ? ent.sources : [];
+  }
+
+  // 1. Billing vs Identity + Offboarding + Markdown Exceptions + Duplicate lines
+  for (const bf of billingFiles) {
+    const seenCounts = new Map();
+    for (const rec of bf.records) {
+      const person = String(rec.fields[bf.joinFields.person] || '').trim().toLowerCase();
+      if (!person) continue;
+      const cents = bf.moneyField ? parseMoneyCents(rec.fields[bf.moneyField]) : null;
+      const seatStatus = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
+      const count = (seenCounts.get(person) || 0) + 1;
+      seenCounts.set(person, count);
+
+      if (count === 2) {
+        const srcs = personSources(person);
+        if (cents !== null) recoverableMonthlyCents += cents;
+        findings.push({
+          id: `find-${findings.length + 1}`,
+          kind: 'duplicate_seat',
+          severity: 'conflict',
+          label: 'Duplicate Billing Line',
+          entityKey: person,
+          dimension: 'person',
+          costCents: cents,
+          summary: `${person} is billed twice in ${bf.rel}${cents ? ` (+${fmtUsd(cents)}/mo extra)` : ''}`,
+          fileIds: [...new Set(srcs.map(s => s.fileId))],
+          formats: [...new Set(srcs.map(s => s.format))],
+          citations: srcs.filter(s => s.fileId === bf.id).map(s => s.citation),
+          sources: srcs,
+          defaultOpts: {
+            a: `Remove duplicate seat line for ${person} and request ${cents ? fmtUsd(cents) + '/mo ' : ''}credit`,
+            b: `Keep both lines (intentional dual allocation for ${person})`,
+            c: `Defer — confirm with department cost-center owner`
+          }
+        });
+        continue;
+      }
+      if (count > 2) continue;
+
+      const idEntry = identityByPerson.get(person);
+      const offEntry = offboardByPerson.get(person);
+      const excEntry = exceptionByPerson.get(person);
+      const isBilledActive = !seatStatus || activeRe.test(seatStatus);
+
+      if (isBilledActive && ((idEntry && inactiveRe.test(idEntry.status)) || offEntry)) {
+        const srcs = personSources(person);
+        if (cents !== null) recoverableMonthlyCents += cents;
+        const whyParts = [];
+        if (idEntry && inactiveRe.test(idEntry.status)) whyParts.push(`${idEntry.file.format} ${idEntry.status}`);
+        if (offEntry) whyParts.push(`${offEntry.file.format} offboarding closed`);
+        findings.push({
+          id: `find-${findings.length + 1}`,
+          kind: 'offboarded_billed',
+          severity: 'conflict',
+          label: 'Offboarded Account Billed Active',
+          entityKey: person,
+          dimension: 'person',
+          costCents: cents,
+          summary: `${person} is billed ${seatStatus || 'Active'} in ${bf.format} (${cents ? fmtUsd(cents) + '/mo' : 'seat'}) while ${whyParts.join(' & ')}`,
+          fileIds: [...new Set(srcs.map(s => s.fileId))],
+          formats: [...new Set(srcs.map(s => s.format))],
+          citations: srcs.map(s => s.citation),
+          sources: srcs,
+          defaultOpts: {
+            a: `Cancel ${person}'s seat in vendor billing (${cents ? fmtUsd(cents) + '/mo' : 'reclaim'}) and log receipt`,
+            b: `Keep seat active temporarily and document retention exception`,
+            c: `Defer — confirm final revocation date with IT & Finance`
+          }
+        });
+      } else if (identityFiles.length > 0 && !idEntry) {
+        const srcs = personSources(person);
+        if (excEntry) {
+          findings.push({
+            id: `find-${findings.length + 1}`,
+            kind: 'verified_exception',
+            severity: 'exception',
+            label: 'Documented Exception',
+            entityKey: person,
+            dimension: 'person',
+            costCents: null,
+            summary: `${person} is absent from ${identityFiles[0].format} directory, but excused in ${excEntry.file.rel} (${excEntry.rec.fields['Exception Type'] || 'approved exception'})`,
+            fileIds: [...new Set(srcs.map(s => s.fileId))],
+            formats: [...new Set(srcs.map(s => s.format))],
+            citations: srcs.map(s => s.citation),
+            sources: srcs,
+            defaultOpts: {
+              a: `Keep exception active through approved expiry date`,
+              b: `Revoke exception early and remove seat (${cents ? fmtUsd(cents) + '/mo' : 'seat'})`,
+              c: `Defer — verify renewal window with sponsor`
+            }
+          });
+        } else {
+          if (cents !== null) recoverableMonthlyCents += cents;
+          findings.push({
+            id: `find-${findings.length + 1}`,
+            kind: 'ghost_seat',
+            severity: 'conflict',
+            label: 'Ghost Billed Seat',
+            entityKey: person,
+            dimension: 'person',
+            costCents: cents,
+            summary: `${person} is billed in ${bf.format} (${cents ? fmtUsd(cents) + '/mo' : 'seat'}) with no record in ${identityFiles[0].format} SSO or exception notes`,
+            fileIds: [...new Set(srcs.map(s => s.fileId))],
+            formats: [...new Set(srcs.map(s => s.format))],
+            citations: srcs.map(s => s.citation),
+            sources: srcs,
+            defaultOpts: {
+              a: `Remove ghost seat for ${person} and reclaim ${cents ? fmtUsd(cents) + '/mo' : 'cost'}`,
+              b: `Add ${person} to renewal-exceptions.md as an authorized external seat`,
+              c: `Defer — verify account owner with department lead`
+            }
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Unreturned Hardware Drift (XML/TSV inventory vs JSON SSO / JSONL offboarding)
+  for (const inv of inventoryFiles) {
+    for (const rec of inv.records) {
+      const asset = String(rec.fields[inv.joinFields.asset] || '').trim();
+      const status = inv.statusField ? String(rec.fields[inv.statusField] || '') : '';
+      const person = inv.joinFields.person ? String(rec.fields[inv.joinFields.person] || '').trim().toLowerCase() : '';
+      if (!asset || !activeRe.test(status)) continue;
+      const idEntry = person ? identityByPerson.get(person) : null;
+      const offEntry = person ? offboardByPerson.get(person) : null;
+      if ((idEntry && inactiveRe.test(idEntry.status)) || offEntry) {
+        const assetEnt = entityMap.get(`asset:${asset.toUpperCase()}`);
+        const combined = [...(assetEnt ? assetEnt.sources : []), ...(person ? personSources(person) : [])];
+        const dedup = [];
+        const seenCit = new Set();
+        for (const s of combined) {
+          const k = `${s.fileId}:${s.line}`;
+          if (!seenCit.has(k)) { seenCit.add(k); dedup.push(s); }
+        }
+        findings.push({
+          id: `find-${findings.length + 1}`,
+          kind: 'hardware_drift',
+          severity: 'drift',
+          label: 'Unreturned Hardware',
+          entityKey: `${asset}${person ? ' · ' + person : ''}`,
+          dimension: 'asset',
+          costCents: null,
+          summary: `${asset} (${rec.fields.model || 'device'}) is still marked ${status} in ${inv.format} even though ${person} is offboarded/suspended`,
+          fileIds: [...new Set(dedup.map(s => s.fileId))],
+          formats: [...new Set(dedup.map(s => s.format))],
+          citations: dedup.map(s => s.citation),
+          sources: dedup,
+          defaultOpts: {
+            a: `Open hardware retrieval & remote lock for ${asset} (${person})`,
+            b: `Update ${inv.name} status to Returned (physical intake confirmed)`,
+            c: `Defer — confirm device handoff with manager`
+          }
+        });
+      }
+    }
+  }
+
+  const formats = [...new Set(parsedFiles.map(f => f.format))];
+  const conflictFindings = findings.filter(f => f.severity !== 'exception');
+  const exceptionFindings = findings.filter(f => f.severity === 'exception');
+  const annualizedCents = recoverableMonthlyCents * 12;
+
+  const summary = {
+    rootName,
+    foldersCount: folders.length,
+    filesCount: parsedFiles.length,
+    formats,
+    recordsCount: parsedFiles.reduce((acc, f) => acc + f.recordCount, 0),
+    linksCount: edges.length,
+    entitiesCount: entities.length,
+    findingsCount: conflictFindings.length,
+    exceptionsCount: exceptionFindings.length,
+    costImpact: recoverableMonthlyCents > 0 ? {
+      monthlyCents: recoverableMonthlyCents,
+      annualizedCents,
+      monthlyFormatted: fmtUsd(recoverableMonthlyCents),
+      annualizedFormatted: fmtUsd(annualizedCents)
+    } : null
+  };
+
+  const md = [
+    `### Multi-Format Folder Deconstruction — \`${rootName}\` (Plain Code · 0 AI Calls)`,
+    `- **Scanned:** ${summary.filesCount} files across ${summary.foldersCount} folders · **${summary.formats.length} architectures** (${summary.formats.join(', ')}) · **${summary.recordsCount} records**`,
+    `- **Inferred Cross-Format Links:** ${summary.linksCount} schema edges connecting ${summary.entitiesCount} unified entities`,
+    summary.costImpact
+      ? `- **Recoverable Spend:** **${summary.costImpact.monthlyFormatted}/mo** (**${summary.costImpact.annualizedFormatted}/yr** annualized · integer cents) across ${summary.findingsCount} flagged items (${summary.exceptionsCount} documented exception excused)`
+      : `- **Cross-Format Findings:** ${summary.findingsCount} flagged items (${summary.exceptionsCount} documented exception)`,
+    '',
+    '#### Flagged Findings & Exceptions',
+    ...findings.map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary} — ${f.citations.slice(0, 3).join(' ')}`)
+  ].join('\n');
+
+  return {
+    rootName,
+    computedBy: 'plain-code (0 AI calls)',
+    summary,
+    folders,
+    files: parsedFiles,
+    edges,
+    entities,
+    findings,
+    markdown: md
+  };
 }

@@ -2,6 +2,14 @@
 
 All records in `examples/` are 100% synthetic (`example.invalid`, tree-named accounts, fictional asset/ticket IDs). They let anyone test-drive Common Ground inside **OpenCode**, **Claude Desktop**, **Open WebUI**, or `node app/server.mjs` in under a minute without preparing data first.
 
+## Demo 0: `multi-format-org/` (Flagship Multi-Architecture Deconstruction Map)
+- **Structure:** 8 different file architectures across 7 subfolders (`finance/vendor-seats.csv`, `finance/department-ledger.tsv`, `identity/sso-directory.json`, `tickets/offboarding-events.jsonl`, `inventory/endpoints.xml`, `infra/services.yaml`, `ops/policy.ini`, `ops/notes/renewal-exceptions.md`).
+- **What plain code deconstructs (0 AI calls):**
+  - Parses all 8 formats and infers 30 cross-format schema join threads connecting 19 unified entities (`Account` ↔ `profile.email` ↔ `subject` ↔ `assigned_to` ↔ `Person`, `Cost Center` ↔ `cost_center`, `asset_tag`).
+  - Catches `7` open cross-format findings (`$225.00/mo` = `$2,700.00/yr` excess seat spend + `2` unreturned laptops marked `Deployed` in XML after closed JSONL offboarding tickets).
+  - Recognizes `1` documented contractor exception (`hazel@example.invalid`) in `ops/notes/renewal-exceptions.md` so it is excused rather than flagged as a false alarm.
+- **Portable zero-install view:** Open `../common-ground-portable.html` in any browser (or regenerate via `node app/demo.mjs --save-map common-ground-portable.html`) — drop any local folder to deconstruct offline, explore the proportional Architecture Treemap + X-Ray Flow Map, and chat with the workspace once import completes.
+
 ## Demo 1: `renewal-seat-leak/` (Hard Dollar Savings)
 - **Files:** `identity-active.csv` (active directory export) vs. `vendor-billing.csv` (upcoming SaaS renewal invoice at `$45.00/mo` per seat).
 - **What plain code catches (0 AI math):**

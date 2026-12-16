@@ -1,0 +1,17 @@
+# Synthetic service catalog & cost-center ownership
+cost_centers:
+  - cost_center: CC-410
+    service: core-platform
+    owner_email: alder@example.invalid
+    tier: production
+    monthly_budget_usd: 250
+  - cost_center: CC-420
+    service: operations-desk
+    owner_email: birch@example.invalid
+    tier: internal
+    monthly_budget_usd: 180
+  - cost_center: CC-430
+    service: field-telemetry
+    owner_email: maple@example.invalid
+    tier: edge
+    monthly_budget_usd: 150
