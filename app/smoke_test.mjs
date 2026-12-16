@@ -11,6 +11,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createCommonGroundServer, jcs } from './server.mjs';
+import { snapshotPublicUrl } from './core.mjs';
 
 const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-app-test-'));
 const sharedDir = path.join(tmpBase, 'shared-data');
@@ -23,7 +24,7 @@ fs.writeFileSync(path.join(srcDir, 'inventory.csv'), 'Tool,Active Seats\nSuiteA,
 fs.writeFileSync(path.join(srcDir, 'procurement.csv'), 'Tool,Billed Seats\nSuiteA,45\n', 'utf8');
 fs.writeFileSync(outsideFile, 'must-never-be-read', 'utf8');
 
-const app = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, skipModelProbes: true });
+const app = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, dropDir: path.join(tmpBase, 'drop-empty'), skipModelProbes: true });
 const { url, token } = await app.start();
 
 try {
@@ -216,7 +217,61 @@ try {
     await new Promise(r => mockProxy.close(r));
   }
 
-  console.log('OK: app/smoke_test.mjs passed (11/11 security, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 12. SSRF Guard on POST /api/sources/fetch-url + mocked public HTTPS snapshot & redirect SSRF block
+  const ssrfCases = [
+    ['http://127.0.0.1:4174/', 400],
+    ['file:///etc/passwd', 400],
+    ['https://user:pass@example.invalid/', 400],
+    ['https://169.254.169.254/latest/meta-data', 403],
+    ['https://10.0.0.1/admin', 403],
+    ['https://192.168.1.1/', 403],
+    ['https://127.0.0.1/secret', 403],
+    ['https://[::1]/secret', 403],
+    ['https://localhost/secret', 403],
+    ['https://intranet.internal/team', 403]
+  ];
+  for (const [badUrl, expectedStatus] of ssrfCases) {
+    const r = await fetch(`${url}/api/sources/fetch-url`, {
+      method: 'POST', headers: auth, body: JSON.stringify({ url: badUrl })
+    });
+    assert.equal(r.status, expectedStatus, `SSRF guard must reject ${badUrl} with ${expectedStatus} (got ${r.status})`);
+  }
+
+  const fakeLookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  const fakeFetch = async () => new Response(
+    '<!DOCTYPE html><html><head><title>Public Org</title></head><body><table><tr><th>Dept</th><th>Contact</th></tr><tr><td>Ops</td><td>alder@example.invalid</td></tr></table></body></html>',
+    { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+  );
+  const snapOut = await snapshotPublicUrl(app.store, 'https://org.example.invalid/team', { lookup: fakeLookup, fetch: fakeFetch });
+  assert.ok(snapOut.snapshot.hash.startsWith('sha256:'));
+  assert.equal(snapOut.connector.label, 'Public Web Snapshots');
+  assert.ok(fs.existsSync(path.join(sharedDir, 'public-snapshots', snapOut.snapshot.fileName)));
+
+  const redirectToPrivate = async () => new Response('', { status: 302, headers: { location: 'https://127.0.0.1/internal' } });
+  await assert.rejects(
+    () => snapshotPublicUrl(app.store, 'https://org.example.invalid/redirect', { lookup: fakeLookup, fetch: redirectToPrivate }),
+    err => err.status === 403
+  );
+
+  // 13. drop-files-here/ auto-load (ignores README.txt, auto-opens Focus Picker on user files)
+  const testDropDir = path.join(tmpBase, 'drop-files-here');
+  fs.mkdirSync(testDropDir, { recursive: true });
+  fs.writeFileSync(path.join(testDropDir, 'README.txt'), 'Drop files here', 'utf8');
+  fs.writeFileSync(path.join(testDropDir, 'seats.csv'), 'Account,Monthly USD\nalder@example.invalid,45.00\n', 'utf8');
+  const dropApp = createCommonGroundServer({ port: 0, dataDir: path.join(tmpBase, 'drop-data'), localDir: path.join(tmpBase, 'drop-local'), dropDir: testDropDir, skipModelProbes: true });
+  const dropInfo = await dropApp.start();
+  try {
+    const dJson = await (await fetch(`${dropInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': dropInfo.token } })).json();
+    assert.equal(dJson.rootName, 'drop-files-here');
+    assert.equal(dJson.files.length, 1, 'must ignore README.txt and load dropped user files');
+    assert.equal(dJson.files[0].name, 'seats.csv');
+    const dPage = await (await fetch(`${dropInfo.url}/deconstruct`)).text();
+    assert.ok(dPage.includes('"initialStage":"focus"'), 'must auto-open Focus Picker when drop-files-here/ contains user files');
+  } finally {
+    await dropApp.stop();
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (13/13 security, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

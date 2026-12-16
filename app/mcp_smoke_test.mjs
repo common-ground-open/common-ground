@@ -141,7 +141,7 @@ try {
   assert.ok(recon.result.content[0].text.includes('[row 2 · inventory.csv]'));
 
   // 4. Built-in synthetic demo packs (renewal-seat-leak integer-cents cost math + itsm-inventory-drift)
-  const exDir = path.resolve(__dirname, '..', 'examples');
+  const exDir = path.join(__dirname, 'examples');
   const leakRecon = await client.request('tools/call', {
     name: 'cg_reconcile_csv',
     arguments: {
@@ -319,7 +319,7 @@ try {
   assert.ok(listPropsRes.stdout.includes(prop2.result.structuredContent.proposal.id));
 
   // 11. Multi-format subfolder deconstruction (cg_deconstruct_folder & cg_render_deconstruction_view)
-  const multiDir = path.join(__dirname, '..', 'examples', 'multi-format-org');
+  const multiDir = path.join(__dirname, 'examples', 'multi-format-org');
   const grantMulti = spawnSync(process.execPath, [MCP_PATH, '--grant', multiDir, '--label', 'Multi Format Demo'], { env, encoding: 'utf8' });
   assert.equal(grantMulti.status, 0, grantMulti.stderr);
   const deRes = await client.request('tools/call', {
@@ -327,14 +327,16 @@ try {
     arguments: { sourceId: 'multi-format-demo' }
   });
   const deData = deRes.result.structuredContent;
-  assert.equal(deData.summary.filesCount, 13);
-  assert.equal(deData.summary.formats.length, 12);
+  assert.equal(deData.summary.filesCount, 14);
+  assert.equal(deData.summary.formats.length, 13);
   assert.equal(deData.summary.costImpact.annualizedCents, 270000);
   assert.equal(deData.summary.exceptionsCount, 1);
   assert.ok(deData.edges.length >= 20, 'must infer cross-format schema join threads');
   assert.ok(deData.edges.some(e => e.dimension === 'value_overlap' && e.fromField === 'emp_ref' && e.toField === 'uid'), 'must infer legacy SQL emp_ref <-> JSON uid via value-overlap');
   assert.ok(deData.files.some(f => f.format === 'XLSX' && f.rel.includes('#Budget')) && deData.files.some(f => f.format === 'XLSX' && f.rel.includes('#Approvers')), 'must unpack multi-sheet .xlsx workbooks');
   assert.ok(deData.files.some(f => f.format === 'EML'), 'must parse .eml email records');
+  assert.ok(deData.files.some(f => f.format === 'HTML'), 'must parse .html public webpage records');
+  assert.ok(deData.findings.some(f => f.kind === 'stale_public_contact' && f.entityKey === 'cedar@example.invalid'), 'must catch stale offboarded contact on public webpage');
 
   const mapRes = await client.request('tools/call', {
     name: 'cg_render_deconstruction_view',

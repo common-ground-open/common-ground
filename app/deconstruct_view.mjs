@@ -33,6 +33,8 @@ export function renderDeconstructionViewHtml(model, options = {}) {
   const validViews = new Set(['map', 'findings', 'files', 'entities']);
   const defaultView = validViews.has(options.defaultView) ? options.defaultView : 'map';
   const skipLanding = Boolean(options.skipLanding);
+  const validStages = new Set(['import', 'focus', 'ready']);
+  const initialStage = validStages.has(options.initialStage) ? options.initialStage : (skipLanding ? 'ready' : 'import');
   const liveToken = options.liveToken ? String(options.liveToken) : null;
   const title = String(options.title || `Common Ground — Deconstruction Interface (${model.rootName || 'workspace'})`).slice(0, 120);
   const cspConnect = liveToken ? "'self'" : "'none'";
@@ -41,6 +43,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     title,
     defaultView,
     skipLanding,
+    initialStage,
     liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
@@ -195,6 +198,7 @@ button{cursor:pointer}
 .fmt-LOG{background:rgba(216,162,74,.22);color:var(--amber)}
 .fmt-DOCX{background:var(--sky-soft);color:var(--sky)}
 .fmt-EML{background:var(--amber-soft);color:var(--amber)}
+.fmt-HTML{background:var(--teal-soft);color:var(--teal)}
 .fmt-INI,.fmt-TOML{background:var(--slate-soft);color:var(--slate)}
 .fmt-MD,.fmt-TEXT{background:var(--danger-soft);color:var(--danger)}
 
@@ -253,6 +257,7 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .bk-LOG{background-color:rgba(206,136,68,.38)}
 .bk-DOCX{background-color:rgba(98,154,202,.36)}
 .bk-EML{background-color:rgba(216,162,74,.42)}
+.bk-HTML{background-color:rgba(90,183,178,.42)}
 .bk-INI,.bk-TOML{background-color:rgba(141,153,160,.30)}
 .bk-MD,.bk-TEXT{background-color:rgba(238,138,122,.34)}
 
@@ -438,7 +443,7 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 function clientApp() {
 const INITIAL = JSON.parse(document.getElementById('cg-deconstruct-data').textContent);
 let D = INITIAL;
-let stage = INITIAL.skipLanding ? 'ready' : 'import';
+let stage = INITIAL.initialStage || (INITIAL.skipLanding ? 'ready' : 'import');
 let activeFocus = 'spend';
 let focusViewMode = 'cards';
 let showFlowMap = false;
@@ -462,7 +467,7 @@ let messages = [];
 
 const ROLE_LENSES = [
   { id: 'spend', label: 'Spend & Renewals', practice: 'FinOps / ITAM', defaultMode: 'cards', desc: 'Cost center budget vs. actuals rollup, ghost or duplicate seats, and approved exceptions.' },
-  { id: 'access', label: 'Access & Offboarding', practice: 'Service Desk / IAM', defaultMode: 'cards', desc: 'Closed offboarding tickets that still left active billing seats or deployed endpoints behind.' },
+  { id: 'access', label: 'Access & Offboarding', practice: 'Service Desk / IAM', defaultMode: 'cards', desc: 'Closed offboarding tickets that still left active billing seats, deployed endpoints, or public webpage contacts behind.' },
   { id: 'assets', label: 'Assets & CMDB Drift', practice: 'Endpoint / Config', defaultMode: 'cards', desc: 'Deployed hardware belonging to offboarded users, cross-checked against VPN security logs.' },
   { id: 'architecture', label: 'Architecture & Links', practice: 'Infra / Treemap', defaultMode: 'treemap', desc: 'Proportional folder & format treemap plus value-overlap links across legacy columns.' },
   { id: 'executive', label: 'Executive Brief', practice: 'Governance / Summary', defaultMode: 'cards', desc: 'One-page rollup of recoverable spend, open risks, honored exceptions, and next actions.' }
@@ -562,8 +567,8 @@ function seedChatWelcome(focusId) {
     line = 'Found ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) in recoverable seats across 3 cost centers, plus ' + s.exceptionsCount + ' documented exception. Where would you like to drill in?';
     links = [{ kind: 'export', id: 'email', label: 'Vendor Email →' }, { kind: 'export', id: 'csv', label: 'Clean CSV Patch →' }];
   } else if (fid === 'access') {
-    line = 'Found offboarding handoffs where closed tickets left active billing or deployed devices behind. Click any card or ask about a specific user.';
-    links = D.findings.filter(f => f.kind === 'offboarded_billed').slice(0, 2).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }));
+    line = 'Found offboarding handoffs where closed tickets left active billing, deployed devices, or stale public website contacts behind. Click any card or ask about a specific user.';
+    links = D.findings.filter(f => f.kind === 'offboarded_billed' || f.kind === 'stale_public_contact').slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }));
   } else if (fid === 'assets') {
     line = 'Cross-checked XML endpoints against offboarding tickets and VPN logs. Two deployed devices still show denied post-offboarding auth attempts.';
     links = [{ kind: 'export', id: 'tickets', label: 'ITSM Retrieval Tickets →' }];
@@ -879,6 +884,111 @@ function parseMoneyClient(v) {
   return Math.round(Number(cl) * 100);
 }
 
+function parseHtmlClient(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const unesc = s => String(s || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#39;|&#x27;|&apos;/gi, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+  const stripT = s => unesc(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  const titleM = src.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  const pageTitle = titleM ? stripT(titleM[1]).slice(0, 80) : '';
+
+  const tHs = new Set(), tRecs = [];
+  const tRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+  let tm;
+  while ((tm = tRe.exec(src)) !== null) {
+    const body = tm[1], tStart = tm.index + tm[0].indexOf(body);
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    let headers = null, rm;
+    while ((rm = trRe.exec(body)) !== null) {
+      const cRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      const cells = []; let hasTh = false, cm;
+      while ((cm = cRe.exec(rm[1])) !== null) {
+        if (cm[1].toLowerCase() === 'th') hasTh = true;
+        let val = stripT(cm[2]);
+        if (!val.includes('@')) {
+          const mm = cm[2].match(/href\s*=\s*["']mailto:([^"'?\s]+)/i);
+          if (mm) val = val ? (val + ' (' + mm[1] + ')') : mm[1];
+        }
+        cells.push(val);
+      }
+      if (!cells.length) continue;
+      if (!headers && (hasTh || tRecs.length === 0)) {
+        headers = cells.map((hd, idx) => hd || ('col_' + (idx + 1)));
+        headers.forEach(hd => tHs.add(hd));
+        continue;
+      }
+      if (!headers) continue;
+      const obj = {};
+      headers.forEach((hd, idx) => { obj[hd] = cells[idx] ?? ''; });
+      tRecs.push({ line: src.slice(0, tStart + rm.index).split(/\r?\n/).length, fields: obj });
+    }
+  }
+  if (tRecs.length) {
+    return { headers: [...tHs], records: tRecs, structurePath: pageTitle ? ('html:table (' + pageTitle.slice(0, 44) + ')') : 'html:table[]' };
+  }
+
+  const ldHs = new Set(), ldRecs = [];
+  const ldRe = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let lm;
+  while ((lm = ldRe.exec(src)) !== null) {
+    const ln = src.slice(0, lm.index).split(/\r?\n/).length;
+    try {
+      const j = JSON.parse(lm[1].trim());
+      const items = [];
+      const collect = nd => {
+        if (!nd || typeof nd !== 'object') return;
+        if (Array.isArray(nd)) { nd.forEach(collect); return; }
+        let nested = false;
+        for (const k of ['@graph', 'department', 'member', 'employee', 'subOrganization', 'itemListElement', 'contactPoint']) {
+          if (Array.isArray(nd[k]) && nd[k].some(x => x && typeof x === 'object')) {
+            nested = true;
+            nd[k].forEach(x => { if (x && typeof x === 'object') items.push(x); });
+          }
+        }
+        if (!nested) items.push(nd);
+      };
+      collect(j);
+      items.forEach(it => {
+        const fl = flattenClient(it);
+        Object.keys(fl).forEach(k => ldHs.add(k));
+        if (Object.keys(fl).length) ldRecs.push({ line: ln, fields: fl });
+      });
+    } catch {}
+  }
+  if (ldRecs.length) {
+    return { headers: [...ldHs], records: ldRecs, structurePath: pageTitle ? ('html:json-ld (' + pageTitle.slice(0, 44) + ')') : 'html:json-ld[]' };
+  }
+
+  const cl = src.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  const cRecs = [], seenE = new Set(), lines = cl.split(/\r?\n/);
+  let curH = pageTitle || 'Page Body';
+  lines.forEach((ln, idx) => {
+    const hm = ln.match(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i);
+    if (hm) { const ht = stripT(hm[1]); if (ht) curH = ht.slice(0, 80); }
+    (ln.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).forEach(em => {
+      const lowE = em.toLowerCase();
+      if (seenE.has(lowE)) return;
+      seenE.add(lowE);
+      cRecs.push({ line: idx + 1, fields: { page_title: pageTitle || 'Webpage', section: curH, email: lowE, excerpt: stripT(ln).slice(0, 140) } });
+    });
+  });
+  if (cRecs.length) return { headers: ['page_title', 'section', 'email', 'excerpt'], records: cRecs, structurePath: 'html:contacts[]' };
+
+  const hRecs = [];
+  const hRe = /<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  let hm;
+  while ((hm = hRe.exec(cl)) !== null && hRecs.length < 60) {
+    const txt = stripT(hm[2]);
+    if (txt) hRecs.push({ line: cl.slice(0, hm.index).split(/\r?\n/).length, fields: { page_title: pageTitle || 'Webpage', level: hm[1].toUpperCase(), heading: txt.slice(0, 120) } });
+  }
+  return { headers: hRecs.length ? ['page_title', 'level', 'heading'] : [], records: hRecs, structurePath: pageTitle ? ('html:outline (' + pageTitle.slice(0, 44) + ')') : 'html:outline' };
+}
+
 function deconstructClientFiles(fileObjs, rootName) {
   const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const ccRe = /^CC-\d+/i;
@@ -1086,6 +1196,9 @@ function deconstructClientFiles(fileObjs, rootName) {
       const records = [{ line: 1, fields: { ...base, person: fromAddr || ems[0] || '' } }];
       ems.filter(e => e !== fromAddr).slice(0, 8).forEach(e => records.push({ line: 1, fields: { ...base, person: e } }));
       parsed = { headers: ['person', 'from', 'to', 'date', 'subject', 'cost_center', 'asset_tag', 'excerpt'], records, structurePath: 'rfc822:email' };
+    } else if (ext === '.html' || ext === '.htm') {
+      format = 'HTML';
+      parsed = parseHtmlClient(text);
     } else if (ext === '.log' || ext === '.txt') {
       format = ext === '.log' ? 'LOG' : 'TEXT';
       const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -1131,7 +1244,8 @@ function deconstructClientFiles(fileObjs, rootName) {
     const low = rel.toLowerCase();
     const dset = new Set(Object.values(fieldDims));
     let role = 'reference';
-    if (format === 'EML' || /\.eml$/.test(low)) role = 'email';
+    if (format === 'HTML' || /\.html?$/i.test(low)) role = 'public_web';
+    else if (format === 'EML' || /\.eml$/.test(low)) role = 'email';
     else if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) role = 'security_log';
     else if (format === 'SQL') role = 'database';
     else if (/exception|waiver|contractor/.test(low)) role = 'exception';
@@ -1289,6 +1403,37 @@ function deconstructClientFiles(fileObjs, rootName) {
     }
   }));
 
+  const seenPubStale = new Set();
+  files.filter(f => f.role === 'public_web' && f.joinFields.person).forEach(pf => pf.records.forEach(rec => {
+    const p = String(rec.fields[pf.joinFields.person] || '').trim().toLowerCase();
+    if (!p || seenPubStale.has(pf.id + ':' + p)) return;
+    const ie = idMap.get(p), oe = offMap.get(p);
+    if ((ie && inactiveRe.test(ie.status)) || oe) {
+      seenPubStale.add(pf.id + ':' + p);
+      const srcs = pSrcs(p);
+      const secVal = rec.fields['Page Section'] || rec.fields.section || rec.fields.Department || rec.fields.department || pf.name;
+      findings.push({
+        id: 'find-' + (findings.length + 1),
+        kind: 'stale_public_contact',
+        severity: 'drift',
+        label: 'Stale Public Web Listing',
+        entityKey: p,
+        dimension: 'person',
+        costCents: null,
+        summary: p + ' is still listed publicly in ' + pf.rel + ' (' + secVal + ') while offboarded/suspended',
+        fileIds: [...new Set(srcs.map(s => s.fileId))],
+        formats: [...new Set(srcs.map(s => s.format))],
+        citations: srcs.map(s => s.citation),
+        sources: srcs,
+        defaultOpts: {
+          a: 'Open webmaster ticket to remove ' + p + ' from ' + pf.name + ' (' + secVal + ')',
+          b: 'Replace ' + p + ' with active department owner on ' + pf.name,
+          c: 'Defer — confirm public listing handoff with team lead'
+        }
+      });
+    }
+  }));
+
   const formats = [...new Set(files.map(f => f.format))];
   return {
     title: 'Common Ground — ' + rootName,
@@ -1312,7 +1457,7 @@ function deconstructClientFiles(fileObjs, rootName) {
 }
 
 async function handleImportedFiles(fileList) {
-  const allowed = new Set(['.csv', '.tsv', '.xlsx', '.docx', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.sql', '.log', '.eml', '.ini', '.toml', '.md', '.txt']);
+  const allowed = new Set(['.csv', '.tsv', '.xlsx', '.docx', '.html', '.htm', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.sql', '.log', '.eml', '.ini', '.toml', '.md', '.txt']);
   const allArr = [...fileList];
   const skipped = [];
   const picked = allArr.filter(f => {
@@ -1327,7 +1472,7 @@ async function handleImportedFiles(fileList) {
     const hasOldXls = skipped.some(x => x.ext === '.xls');
     const hasMsg = skipped.some(x => x.ext === '.msg');
     const hint = hasOldXls ? ' Tip: save .xls as .xlsx or .csv.' : hasMsg ? ' Tip: save Outlook .msg as .eml.' : '';
-    notify('No supported files found (CSV, TSV, XLSX, DOCX, EML, JSON, XML, YAML, SQL, LOG, INI, MD).' + hint);
+    notify('No supported files found (CSV, TSV, XLSX, DOCX, EML, HTML, JSON, XML, YAML, SQL, LOG, INI, MD).' + hint);
     return;
   }
   if (skipped.length) {
@@ -1408,11 +1553,30 @@ function answerChatQuestion(rawQ) {
     };
   }
   if (/offboard|access behind|left behind|handoff/.test(low)) {
-    const hits = D.findings.filter(f => f.kind === 'offboarded_billed' || f.kind === 'hardware_drift');
+    const hits = D.findings.filter(f => f.kind === 'offboarded_billed' || f.kind === 'hardware_drift' || f.kind === 'stale_public_contact');
     return {
-      text: 'Found ' + hits.length + ' offboarding handoff gaps where closed tickets left billed seats or deployed devices active: ' + hits.map(f => f.entityKey + ' (' + f.label + ')').join('; ') + '.',
-      links: hits.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+      text: 'Found ' + hits.length + ' offboarding handoff gaps where closed tickets left billed seats, deployed devices, or public webpage contacts active: ' + hits.map(f => f.entityKey + ' (' + f.label + ')').join('; ') + '.',
+      links: hits.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }))
     };
+  }
+  if (/public|website|webpage|html|webmaster/.test(low)) {
+    const pubFinds = D.findings.filter(f => f.kind === 'stale_public_contact');
+    const pubFiles = D.files.filter(f => f.role === 'public_web');
+    if (pubFinds.length) {
+      return {
+        text: 'Cross-checked ' + pubFiles.length + ' public webpage(s) against internal identity & offboarding logs: ' + pubFinds.map(f => f.summary).join('; ') + '.',
+        links: [
+          ...pubFinds.map(f => ({ kind: 'finding', id: f.id, label: 'Resolve: ' + f.entityKey })),
+          { kind: 'export', id: 'tickets', label: 'Webmaster Ticket →' }
+        ]
+      };
+    }
+    if (pubFiles.length) {
+      return {
+        text: 'Parsed ' + pubFiles.length + ' public webpage(s) (' + pubFiles.map(f => f.rel).join(', ') + ') with 0 stale offboarded contacts detected.',
+        links: pubFiles.slice(0, 2).map(f => ({ kind: 'file', id: f.id, label: f.rel }))
+      };
+    }
   }
 
   // 1. Direct entity match (email, asset tag, cost center, or short name like cedar / hazel / elm)
@@ -1769,6 +1933,7 @@ function renderNavBar() {
         <div class="pop" role="dialog" aria-label="Display settings">
           <div class="pop-row"><span class="tiny muted">Browse raw</span><div class="row"><button class="icon-btn" data-tab="files">Files</button><button class="icon-btn" data-tab="entities">Entities</button></div></div>
           <div class="pop-row"><span class="tiny muted">Import</span><div class="row"><button class="icon-btn" id="btnImportFolder">Folder…</button><button class="icon-btn" id="btnImportFiles">Files…</button></div></div>
+          ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="example.invalid/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
           ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Demo data</span><button class="icon-btn" id="btnResetDemo">Load Demo</button></div>' : ''}
           <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
           <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
@@ -1945,7 +2110,7 @@ function renderLanding() {
         <div class="drop-zone">
           <div class="tiny muted">Drag &amp; drop a local folder or files anywhere on this window</div>
           <div class="fmt-cloud">
-            ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
+            ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'HTML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
             <button class="btn primary" id="btnRunDemoImport">Try ${s.formats.length}-Format Interactive Demo</button>
@@ -2012,7 +2177,7 @@ function renderKpis() {
 function findingsForFocus(focusId) {
   const all = D.findings || [];
   if (focusId === 'spend') return all.filter(f => f.kind === 'offboarded_billed' || f.kind === 'ghost_seat' || f.kind === 'duplicate_seat' || f.kind === 'verified_exception');
-  if (focusId === 'access') return all.filter(f => f.kind === 'offboarded_billed' || f.kind === 'hardware_drift' || f.kind === 'verified_exception');
+  if (focusId === 'access') return all.filter(f => f.kind === 'offboarded_billed' || f.kind === 'stale_public_contact' || f.kind === 'hardware_drift' || f.kind === 'verified_exception');
   if (focusId === 'assets') return all.filter(f => f.kind === 'hardware_drift');
   return all;
 }
@@ -2788,6 +2953,7 @@ function buildActionPack() {
   );
   const keptExceptions = D.findings.filter(f => f.kind === 'verified_exception' && (!R[f.id] || R[f.id].chosen !== 'b'));
   const hwActions = working.filter(w => w.finding.kind === 'hardware_drift' && w.chosen !== 'c');
+  const pubActions = working.filter(w => w.finding.kind === 'stale_public_contact' && w.chosen !== 'c');
 
   const monthlySavedCents = seatReclaims.reduce((a, w) => a + (w.finding.costCents || 0), 0);
   const annualSavedCents = monthlySavedCents * 12;
@@ -2834,8 +3000,8 @@ function buildActionPack() {
   emailLines.push('', 'Please confirm once updated so we can complete renewal sign-off.', '', 'Best regards,', 'Workspace Operations');
   const vendorEmail = emailLines.join('\n');
 
-  // 2. ITSM / Endpoint Retrieval Tickets (enriched across XML + JSONL + JSON + YAML/TSV!)
-  const tickets = hwActions.map((w, idx) => {
+  // 2. ITSM / Endpoint Retrieval & Public Website Update Tickets (enriched across XML + HTML + JSONL + JSON + YAML/TSV!)
+  const hwTickets = hwActions.map((w, idx) => {
     const f = w.finding;
     const xmlSrc = f.sources.find(s => s.format === 'XML');
     const jsonlSrc = f.sources.find(s => s.format === 'JSONL');
@@ -2863,6 +3029,34 @@ function buildActionPack() {
       citations: f.citations
     };
   });
+  const pubTickets = pubActions.map((w, idx) => {
+    const f = w.finding;
+    const htmlSrc = f.sources.find(s => s.format === 'HTML');
+    const jsonlSrc = f.sources.find(s => s.format === 'JSONL');
+    const jsonSrc = f.sources.find(s => s.format === 'JSON');
+    const cc = (jsonSrc && jsonSrc.fields.cost_center) || '';
+    const ownerInfo = cc ? owners.get(String(cc).toUpperCase()) : null;
+    const pagePath = (htmlSrc && (htmlSrc.fields['Page Section'] || htmlSrc.fields.section)) || (htmlSrc ? htmlSrc.rel : 'public webpage');
+    return {
+      ticketRef: 'CG-WEB-' + String(idx + 1).padStart(3, '0'),
+      actionType: 'public_website_update',
+      priority: 'P2 - Stale Public Listing',
+      summary: (w.chosen === 'a' ? 'Remove offboarded contact ' : 'Update department owner for ') + f.entityKey + ' on ' + pagePath,
+      assetTag: htmlSrc ? htmlSrc.rel : 'public.html',
+      model: pagePath,
+      lastKnownIp: 'Public HTML',
+      assignedPerson: f.entityKey,
+      ssoState: (jsonSrc && (jsonSrc.fields['access.state'] || jsonSrc.fields.state)) || 'Suspended',
+      offboardingRef: (jsonlSrc && jsonlSrc.fields.ticket_id) || 'N/A',
+      offboardedAt: (jsonlSrc && jsonlSrc.fields.closed_at) || 'N/A',
+      costCenter: cc || 'N/A',
+      routedOwner: (ownerInfo && ownerInfo.owner) || 'webmaster@example.invalid',
+      service: (ownerInfo && ownerInfo.service) || 'public-web',
+      decisionText: w.chosenText,
+      citations: f.citations
+    };
+  });
+  const tickets = [...hwTickets, ...pubTickets];
 
   // 3. Clean Reconciled CSV Patch (from primary billing CSV)
   const billingFile = D.files.find(f => f.role === 'billing') || D.files.find(f => f.format === 'CSV') || null;
@@ -2915,7 +3109,7 @@ function buildActionPack() {
     '- **Scope Deconstructed:** ' + D.summary.filesCount + ' files across ' + D.summary.foldersCount + ' folders (' + D.summary.formats.join(', ') + ') · ' + D.summary.linksCount + ' inferred cross-format links',
     '- **Mode:** ' + (previewMode ? 'Preview (recommended a options staged — confirm decisions to lock)' : ('Human-reviewed (' + activeFinds.length + ' decision(s) confirmed)')),
     '- **Recoverable Spend:** **' + fmtUsd(monthlySavedCents) + '/mo** (**' + fmtUsd(annualSavedCents) + '/yr** annualized · plain-code integer cents) across ' + seatReclaims.length + ' seat line(s)',
-    '- **Endpoint Risks Actioned:** ' + tickets.length + ' unreturned device ticket(s) routed to cost-center owners',
+    '- **Endpoint & Public Web Risks Actioned:** ' + tickets.length + ' ITSM ticket(s) (' + hwTickets.length + ' hardware retrieval, ' + pubTickets.length + ' public website update) routed to cost-center owners',
     '- **Exceptions Honored:** ' + keptExceptions.length + ' documented Markdown exception(s) kept active with zero disruption',
     '',
     '## Decision Audit Trail',
@@ -2989,8 +3183,8 @@ function renderExportView() {
               </div>
               <div style="font-weight:650;font-size:.86rem;margin-bottom:.45rem">${h(tk.summary)}</div>
               <div class="kv">
-                <div class="k">Asset / Model</div><div class="v mono">${h(tk.assetTag)} · ${h(tk.model)}</div>
-                <div class="k">Last IP (XML)</div><div class="v mono">${h(tk.lastKnownIp)}</div>
+                <div class="k">${tk.actionType === 'public_website_update' ? 'Public Page' : 'Asset / Model'}</div><div class="v mono">${h(tk.assetTag)} · ${h(tk.model)}</div>
+                <div class="k">${tk.actionType === 'public_website_update' ? 'Surface' : 'Last IP (XML)'}</div><div class="v mono">${h(tk.lastKnownIp)}</div>
                 <div class="k">Offboard (JSONL)</div><div class="v mono hl-danger">${h(tk.offboardingRef)} (${h(tk.offboardedAt)})</div>
                 <div class="k">Owner (YAML/TSV)</div><div class="v mono hl-sage">${h(tk.routedOwner)} (${h(tk.costCenter)} · ${h(tk.service)})</div>
               </div>
@@ -3254,6 +3448,26 @@ document.addEventListener('click', e => {
   if (t.closest('#btnRunDemoImport')) { runImportSequence(INITIAL, false); return; }
   if (t.closest('#btnLandingFolder') || t.closest('#btnImportFolder')) { document.getElementById('folderPicker').click(); return; }
   if (t.closest('#btnLandingFiles') || t.closest('#btnImportFiles')) { showDisplayPop = false; document.getElementById('filesPicker').click(); return; }
+  if (t.closest('#btnFetchPublicUrl')) {
+    if (!INITIAL.liveToken) return;
+    const inp = document.getElementById('publicUrlIn');
+    let raw = inp ? inp.value.trim() : '';
+    if (!raw) { notify('Enter a public HTTPS webpage address first.'); return; }
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(raw)) raw = 'https:' + String.fromCharCode(47, 47) + raw;
+    if (!/^https:/i.test(raw)) { notify('Only public HTTPS URLs are allowed.'); return; }
+    notify('Fetching public webpage snapshot…');
+    fetch('/api/sources/fetch-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ url: raw })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok) throw new Error((j && j.error) || 'Could not snapshot URL');
+      showDisplayPop = false;
+      notify('Saved ' + (j.snapshot && j.snapshot.fileName ? j.snapshot.fileName : 'webpage snapshot') + ' — reloading map…');
+      setTimeout(() => window.location.reload(), 450);
+    }).catch(err => notify(err.message));
+    return;
+  }
   if (t.closest('#btnReplayLanding')) { showDisplayPop = false; stage = 'import'; chatOpen = false; render(); return; }
   if (t.closest('#btnResetDemo')) { runImportSequence(INITIAL, false); return; }
 
