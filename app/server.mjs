@@ -24,6 +24,7 @@ import {
   signDecisionReceipt,
   approveAndSignProposal,
   verifyAllMemberReceipts,
+  grantSourceFolder,
   allowedConnectorsForMember,
   listAllowedFiles,
   readAllowedFile
@@ -286,19 +287,7 @@ export function createCommonGroundServer(options = {}) {
 
       if (req.method === 'POST' && url.pathname === '/api/sources/add') {
         const b = await readBody(req);
-        const rawPath = String(b.path || '').trim();
-        if (!rawPath) return sendJson(res, 400, { error: 'Folder path is required' });
-        let real;
-        try { real = fs.realpathSync(rawPath); } catch { return sendJson(res, 400, { error: 'Folder does not exist on disk' }); }
-        if (!fs.statSync(real).isDirectory()) return sendJson(res, 400, { error: 'Path is not a directory' });
-        const list = store.getConnectors();
-        const id = safeSlug(b.label || path.basename(real));
-        let conn = list.find(c => c.path === real);
-        if (!conn) {
-          conn = { id, label: String(b.label || path.basename(real)).trim().slice(0, 60), path: real, addedAt: nowISO() };
-          list.push(conn);
-          store.saveConnectors(list);
-        }
+        const { connector: conn } = grantSourceFolder(store, b.path, b.label);
         const cfg = store.getLocalConfig();
         if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
         const mine = allowedConnectorsForMember(store, localKey.memberId);

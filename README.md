@@ -11,7 +11,23 @@ Most AI tools make you choose between letting an LLM guess at spreadsheet math o
 
 ---
 
-## 60-Second MCP Setup (Zero `npm install`)
+## Try It in 3 Seconds (Zero Config, Zero `npm install`)
+
+Requires **Node 18+**. See the full plain-code renewal seat leak (**`$270/mo` = `$3,240/yr`**), ITSM vs. inventory drift check, human-only Ed25519 signing fence, and 1-byte tamper catch right in your terminal:
+
+```sh
+node app/demo.mjs
+```
+
+Want to inspect the self-contained interactive **Summary / Table / Cards** HTML report in your browser?
+
+```sh
+node app/demo.mjs --save-view demo-report.html
+```
+
+---
+
+## 60-Second MCP Setup (OpenCode, Claude Desktop, Open WebUI)
 
 Requires **Node 18+**. Clone once and point your AI host at `app/mcp.mjs`:
 
@@ -60,11 +76,16 @@ Both packs use 100% synthetic data (`example.invalid`) — see [`examples/README
 1. **[`examples/renewal-seat-leak/`](examples/renewal-seat-leak/)** (`identity-active.csv` vs. `vendor-billing.csv`): Plain code flags 6 excess seats (2 offboarded, 3 missing from directory, 1 duplicate line) = **`$270.00/mo` (`$3,240.00/yr` annualized)** with exact row citations.
 2. **[`examples/itsm-inventory-drift/`](examples/itsm-inventory-drift/)** (`itsm-offboarding.csv` vs. `inventory-assigned.csv`): Catches closed offboarding tickets whose assets remain Active in inventory plus owner mismatches — leaving both systems of record 100% untouched.
 
-### MCP Surface (7 Tools · 3 Resources · 2 Prompts)
+### MCP Surface (8 Tools · 3 Resources · 2 Prompts)
 - **Read-only sources & plain-code checks:** `cg_status`, `cg_list_sources`, `cg_read_file` (`realpath`-jailed), `cg_reconcile_csv` (row diff + integer-cents cost math + Markdown citation table).
+- **User-shaped interactive views:** `cg_render_view` emits a self-contained, strict-CSP (`connect-src 'none'`) interactive **Summary / Table / Cards** HTML artifact (zero external URLs, XSS-escaped) ready for Open WebUI Artifacts or local viewing.
 - **Multi-member verification:** `cg_list_members`, `cg_verify_receipts` (offline `RFC-0001` Ed25519 + hash-chain check catching 1-byte tampering).
-- **Human-only signing boundary:** `cg_propose_decision` stages a `pending_human_approval` card with `secret-lint` scanning and prints the explicit human sign-off command:
+- **Human-only signing boundary & terminal setup CLI:** `cg_propose_decision` stages a `pending_human_approval` card with `secret-lint` scanning; humans manage folders, members, and signing straight from the terminal:
   ```sh
+  node app/mcp.mjs --whoami
+  node app/mcp.mjs --grant ./examples/renewal-seat-leak --label "Renewal Exports"
+  node app/mcp.mjs --enroll "Alder" --role member --pubkey ed25519:...
+  node app/mcp.mjs --proposals
   node app/mcp.mjs --approve <proposal-id> --choose b --rationale "Optional local-only note"
   ```
   *(Withheld rationales stay strictly in `~/.common-ground/local/disclosures.json` and never enter shared `CG_DATA_DIR`.)*

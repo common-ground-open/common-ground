@@ -101,7 +101,7 @@ try {
   client.notify('notifications/initialized');
 
   const tools = await client.request('tools/list');
-  assert.equal(tools.result.tools.length, 7);
+  assert.equal(tools.result.tools.length, 8);
   const resources = await client.request('resources/list');
   assert.equal(resources.result.resources.length, 3);
   const prompts = await client.request('prompts/list');
@@ -264,7 +264,55 @@ try {
   });
   assert.equal(httpNotify.status, 202);
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (8/8 stdio + Streamable HTTP MCP, integer-cents CSV diff, human-only signing, tamper & Origin/Bearer checks)');
+  // 9. cg_render_view (XSS escaping, strict CSP, zero external URLs, layout invariants)
+  const viewRes = await client.request('tools/call', {
+    name: 'cg_render_view',
+    arguments: {
+      leftCsv: 'Account,Status\n<script>alert(1)</script>,Inactive\n',
+      leftName: 'left.csv',
+      rightCsv: 'Account,Status,Monthly Cost\n<script>alert(1)</script>,Active,45.00\n',
+      rightName: 'right.csv',
+      keyColumn: 'Account',
+      defaultView: 'table',
+      title: 'XSS & Cost Test <img src=x onerror=alert(1)>'
+    }
+  });
+  const vh = viewRes.result.structuredContent.html;
+  assert.equal(viewRes.result.structuredContent.mimeType, 'text/html');
+  assert.ok(!vh.includes('<script>alert(1)</script>'), 'raw <script> must be escaped');
+  assert.ok(!vh.includes('<img src=x'), 'raw title HTML must be escaped');
+  assert.ok(vh.includes("connect-src 'none'"), 'strict CSP must block network');
+  assert.ok(vh.includes('scrollbar-gutter:stable'), 'scrollbar-gutter:stable required');
+  assert.ok(vh.includes('table-layout:fixed'), 'table-layout:fixed required');
+  assert.ok(!/https?:\/\//i.test(vh), 'generated view must contain zero external URLs');
+
+  // 10. Terminal Setup CLI (--whoami, --grant, --enroll, --proposals)
+  const whoamiRes = spawnSync(process.execPath, [MCP_PATH, '--whoami'], { env, encoding: 'utf8' });
+  assert.equal(whoamiRes.status, 0, whoamiRes.stderr);
+  assert.ok(whoamiRes.stdout.includes('Public Key:  ed25519:'));
+  assert.ok(!whoamiRes.stdout.includes('PRIVATE KEY'));
+
+  const extraSrc = path.join(tmpBase, 'cli-exports');
+  fs.mkdirSync(extraSrc, { recursive: true });
+  fs.writeFileSync(path.join(extraSrc, 'sample.csv'), 'id,val\n1,2\n', 'utf8');
+  const grantRes = spawnSync(process.execPath, [MCP_PATH, '--grant', extraSrc, '--label', 'CLI Exports'], { env, encoding: 'utf8' });
+  assert.equal(grantRes.status, 0, grantRes.stderr);
+  assert.ok(grantRes.stdout.includes('Granted read-only source "CLI Exports"'));
+
+  const enrollRes = spawnSync(process.execPath, [MCP_PATH, '--enroll', 'Birch', '--role', 'auditor'], { env, encoding: 'utf8' });
+  assert.equal(enrollRes.status, 0, enrollRes.stderr);
+  assert.ok(enrollRes.stdout.includes('Enrolled member "Birch"'));
+
+  // Stage one fresh proposal and verify --proposals lists it
+  const prop2 = await client.request('tools/call', {
+    name: 'cg_propose_decision',
+    arguments: { question: 'Approve quarterly audit?', options: { a: 'Yes', b: 'Hold' }, recommended: 'a' }
+  });
+  const listPropsRes = spawnSync(process.execPath, [MCP_PATH, '--proposals'], { env, encoding: 'utf8' });
+  assert.equal(listPropsRes.status, 0, listPropsRes.stderr);
+  assert.ok(listPropsRes.stdout.includes(prop2.result.structuredContent.proposal.id));
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (10/10 stdio + Streamable HTTP MCP, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();

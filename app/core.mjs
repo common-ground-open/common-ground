@@ -819,6 +819,27 @@ export function verifyAllMemberReceipts(store) {
 }
 
 /* ===================== Read-Only Shared Sources (Realpath Jail + Per-Member Access) ===================== */
+export function grantSourceFolder(store, rawPath, label = '') {
+  const clean = String(rawPath || '').trim();
+  if (!clean) throw Object.assign(new Error('Folder path is required'), { status: 400 });
+  let real;
+  try { real = fs.realpathSync(clean); } catch { throw Object.assign(new Error(`Folder does not exist: ${clean}`), { status: 400 }); }
+  if (!fs.statSync(real).isDirectory()) throw Object.assign(new Error(`Path is not a directory: ${clean}`), { status: 400 });
+  const list = store.getConnectors();
+  let conn = list.find(c => c.path === real);
+  if (!conn) {
+    const cleanLabel = String(label || path.basename(real)).trim().slice(0, 60);
+    const baseId = safeSlug(cleanLabel);
+    let id = baseId;
+    let n = 2;
+    while (list.some(c => c.id === id)) { id = `${baseId}-${n++}`; }
+    conn = { id, label: cleanLabel, path: real, addedAt: nowISO() };
+    list.push(conn);
+    store.saveConnectors(list);
+  }
+  return { connector: conn, connectors: list, files: listAllowedFiles([conn]) };
+}
+
 export function allowedConnectorsForMember(store, memberId) {
   const members = store.listMembers();
   const me = members.find(m => m.id === memberId);

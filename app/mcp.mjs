@@ -28,12 +28,14 @@ import {
   stageDecisionProposal,
   approveAndSignProposal,
   verifyAllMemberReceipts,
+  grantSourceFolder,
   allowedConnectorsForMember,
   listAllowedFiles,
   readAllowedFile
 } from './core.mjs';
+import { renderReconcileViewHtml } from './view.mjs';
 
-const SERVER_INFO = { name: 'common-ground-mcp', version: '0.1.0' };
+const SERVER_INFO = { name: 'common-ground-mcp', version: '0.2.0' };
 const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 
 const TOOLS = [
@@ -117,6 +119,27 @@ const TOOLS = [
     name: 'cg_verify_receipts',
     description: 'Deterministically verify every enrolled member\'s RFC-0001 Ed25519 signed decision receipts and per-member hash chains in CG_DATA_DIR (0 AI calls). Catches 1-byte tampering or unenrolled keys.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'cg_render_view',
+    description: 'Run deterministic plain-code CSV reconciliation and return a self-contained, strict-CSP interactive HTML view (Executive Summary / Discrepancy Table / Action Cards with zero external URLs) ready for Open WebUI Artifacts or local browser viewing.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        leftSourceId: { type: 'string' },
+        leftRel: { type: 'string' },
+        rightSourceId: { type: 'string' },
+        rightRel: { type: 'string' },
+        leftCsv: { type: 'string' },
+        leftName: { type: 'string' },
+        rightCsv: { type: 'string' },
+        rightName: { type: 'string' },
+        keyColumn: { type: 'string' },
+        defaultView: { type: 'string', enum: ['summary', 'table', 'cards'], description: 'Initial view mode (default: summary).' },
+        title: { type: 'string', description: 'Optional heading for the generated view.' }
+      },
+      additionalProperties: false
+    }
   }
 ];
 
@@ -168,6 +191,27 @@ export function createCommonGroundMcpHandler(options = {}) {
     };
   }
 
+  function resolveReconcileInputs(mine, args) {
+    if (typeof args.leftCsv === 'string' && typeof args.rightCsv === 'string') {
+      return {
+        leftFile: { name: String(args.leftName || 'left.csv'), rel: String(args.leftName || 'left.csv'), text: args.leftCsv },
+        rightFile: { name: String(args.rightName || 'right.csv'), rel: String(args.rightName || 'right.csv'), text: args.rightCsv }
+      };
+    }
+    if (args.leftSourceId && args.leftRel && args.rightSourceId && args.rightRel) {
+      return {
+        leftFile: readAllowedFile(mine, String(args.leftSourceId), String(args.leftRel)),
+        rightFile: readAllowedFile(mine, String(args.rightSourceId), String(args.rightRel))
+      };
+    }
+    const csvFiles = listAllowedFiles(mine).filter(f => f.ext === '.csv').slice(0, 12);
+    if (csvFiles.length < 2) return { csvFiles };
+    return {
+      leftFile: readAllowedFile(mine, csvFiles[0].sourceId, csvFiles[0].rel),
+      rightFile: readAllowedFile(mine, csvFiles[1].sourceId, csvFiles[1].rel)
+    };
+  }
+
   function callTool(name, args = {}) {
     const mine = allowedConnectorsForMember(store, localKey.memberId);
 
@@ -205,29 +249,40 @@ export function createCommonGroundMcpHandler(options = {}) {
     }
 
     if (name === 'cg_reconcile_csv') {
-      let leftFile = null;
-      let rightFile = null;
-      if (typeof args.leftCsv === 'string' && typeof args.rightCsv === 'string') {
-        leftFile = { name: String(args.leftName || 'left.csv'), rel: String(args.leftName || 'left.csv'), text: args.leftCsv };
-        rightFile = { name: String(args.rightName || 'right.csv'), rel: String(args.rightName || 'right.csv'), text: args.rightCsv };
-      } else if (args.leftSourceId && args.leftRel && args.rightSourceId && args.rightRel) {
-        leftFile = readAllowedFile(mine, String(args.leftSourceId), String(args.leftRel));
-        rightFile = readAllowedFile(mine, String(args.rightSourceId), String(args.rightRel));
-      } else {
-        const csvFiles = listAllowedFiles(mine).filter(f => f.ext === '.csv').slice(0, 12);
-        if (csvFiles.length < 2) {
-          if (csvFiles.length === 1) {
-            const loaded = [readAllowedFile(mine, csvFiles[0].sourceId, csvFiles[0].rel)];
-            const sum = summarizeCsvFiles(loaded);
-            return { content: [{ type: 'text', text: JSON.stringify(sum, null, 2) }], structuredContent: sum };
-          }
-          throw Object.assign(new Error('Provide leftCsv+rightCsv, leftSourceId/leftRel+rightSourceId/rightRel, or grant a folder containing at least 2 CSV files.'), { status: 400 });
+      const resolved = resolveReconcileInputs(mine, args);
+      if (!resolved.leftFile) {
+        if (resolved.csvFiles && resolved.csvFiles.length === 1) {
+          const loaded = [readAllowedFile(mine, resolved.csvFiles[0].sourceId, resolved.csvFiles[0].rel)];
+          const sum = summarizeCsvFiles(loaded);
+          return { content: [{ type: 'text', text: JSON.stringify(sum, null, 2) }], structuredContent: sum };
         }
-        leftFile = readAllowedFile(mine, csvFiles[0].sourceId, csvFiles[0].rel);
-        rightFile = readAllowedFile(mine, csvFiles[1].sourceId, csvFiles[1].rel);
+        throw Object.assign(new Error('Provide leftCsv+rightCsv, leftSourceId/leftRel+rightSourceId/rightRel, or grant a folder containing at least 2 CSV files.'), { status: 400 });
       }
-      const recon = reconcileCsvPair(leftFile, rightFile, { keyColumn: args.keyColumn });
+      const recon = reconcileCsvPair(resolved.leftFile, resolved.rightFile, { keyColumn: args.keyColumn });
       return { content: [{ type: 'text', text: recon.markdown }], structuredContent: recon };
+    }
+
+    if (name === 'cg_render_view') {
+      const resolved = resolveReconcileInputs(mine, args);
+      if (!resolved.leftFile) {
+        throw Object.assign(new Error('Provide leftCsv+rightCsv, leftSourceId/leftRel+rightSourceId/rightRel, or grant a folder containing at least 2 CSV files.'), { status: 400 });
+      }
+      const recon = reconcileCsvPair(resolved.leftFile, resolved.rightFile, { keyColumn: args.keyColumn });
+      const html = renderReconcileViewHtml(recon, { defaultView: args.defaultView, title: args.title });
+      const meta = {
+        mimeType: 'text/html',
+        defaultView: args.defaultView || 'summary',
+        exactMatches: recon.exactMatches,
+        flaggedCount: recon.fieldMismatches.length + recon.onlyInLeft.length + recon.onlyInRight.length + recon.duplicateKeys.left.length + recon.duplicateKeys.right.length,
+        costImpact: recon.costImpact,
+        html
+      };
+      return {
+        content: [
+          { type: 'text', text: `${recon.markdown}\n\n\`\`\`html\n${html}\n\`\`\`` }
+        ],
+        structuredContent: meta
+      };
     }
 
     if (name === 'cg_list_members') {
@@ -466,13 +521,38 @@ export function createCommonGroundMcpHttpServer(options = {}) {
   };
 }
 
-/* ===================== CLI Entrypoint: stdio | --http | --approve ===================== */
+/* ===================== CLI Entrypoint: stdio | --http | --approve | --grant | --enroll | --proposals | --whoami ===================== */
 function parseCliArgs(argv) {
-  const out = { http: false, approve: null, choose: null, rationale: '', publicRationale: false, port: undefined };
+  const out = {
+    help: false,
+    http: false,
+    whoami: false,
+    proposals: false,
+    grant: null,
+    label: '',
+    enroll: null,
+    role: 'member',
+    pubkey: '',
+    sources: '',
+    approve: null,
+    choose: null,
+    rationale: '',
+    publicRationale: false,
+    port: undefined
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--http') out.http = true;
+    if (a === '--help' || a === '-h') out.help = true;
+    else if (a === '--http') out.http = true;
+    else if (a === '--whoami') out.whoami = true;
+    else if (a === '--proposals') out.proposals = true;
     else if (a === '--port' && argv[i + 1]) out.port = Number(argv[++i]);
+    else if (a === '--grant' && argv[i + 1]) out.grant = argv[++i];
+    else if (a === '--label' && argv[i + 1]) out.label = argv[++i];
+    else if (a === '--enroll' && argv[i + 1]) out.enroll = argv[++i];
+    else if (a === '--role' && argv[i + 1]) out.role = argv[++i];
+    else if (a === '--pubkey' && argv[i + 1]) out.pubkey = argv[++i];
+    else if (a === '--sources' && argv[i + 1]) out.sources = argv[++i];
     else if (a === '--approve' && argv[i + 1]) out.approve = argv[++i];
     else if (a === '--choose' && argv[i + 1]) out.choose = argv[++i];
     else if (a === '--rationale' && argv[i + 1]) out.rationale = argv[++i];
@@ -484,11 +564,84 @@ function parseCliArgs(argv) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cli = parseCliArgs(process.argv.slice(2));
 
-  if (cli.approve) {
+  if (cli.help) {
+    console.log([
+      'Common Ground MCP Server & Setup CLI (Zero Dependencies)',
+      '',
+      '  node app/mcp.mjs                                       Run stdio MCP server (OpenCode / Claude Desktop)',
+      '  node app/mcp.mjs --http [--port 4175]                  Run Streamable HTTP MCP server (Open WebUI)',
+      '  node app/mcp.mjs --whoami                              Print your memberId, Ed25519 public key, and storage paths',
+      '  node app/mcp.mjs --grant <dir> [--label "Exports"]     Grant a read-only source folder',
+      '  node app/mcp.mjs --enroll <name> [--role member] [--pubkey ed25519:...] [--sources id1,id2]',
+      '  node app/mcp.mjs --proposals                           List staged a/b/c decision proposals awaiting human sign-off',
+      '  node app/mcp.mjs --approve <id> --choose a|b|c [--rationale "Local note"]'
+    ].join('\n'));
+    process.exit(0);
+  }
+
+  const initLocalWorkspace = () => {
     const { dataDir, localDir } = resolveDefaultDirs();
     const store = createWorkspaceStore(dataDir, localDir);
     const localKey = store.ensureDeviceKey();
-    store.ensureWorkspace(localKey);
+    const workspace = store.ensureWorkspace(localKey);
+    return { store, localKey, workspace };
+  };
+
+  if (cli.whoami) {
+    const { store, localKey, workspace } = initLocalWorkspace();
+    console.log(`Workspace:   ${workspace.name} (${workspace.id})`);
+    console.log(`Member ID:   ${localKey.memberId}`);
+    console.log(`Public Key:  ed25519:${localKey.pubB64u}`);
+    console.log(`Shared Dir:  ${store.dataDir}`);
+    console.log(`Private Dir: ${store.localDir} (machine-local only, never shared)`);
+    process.exit(0);
+  } else if (cli.grant) {
+    const { store } = initLocalWorkspace();
+    try {
+      const { connector, files } = grantSourceFolder(store, cli.grant, cli.label);
+      console.log(`Granted read-only source "${connector.label}" (id: ${connector.id})`);
+      console.log(`Path:  ${connector.path}`);
+      console.log(`Files: ${files.length} readable file(s)`);
+      process.exit(0);
+    } catch (err) {
+      console.error(`Grant failed: ${err.message}`);
+      process.exit(1);
+    }
+  } else if (cli.enroll) {
+    const { store } = initLocalWorkspace();
+    try {
+      const allowedSources = cli.sources ? cli.sources.split(',').map(s => s.trim()).filter(Boolean) : ['*'];
+      const profile = store.enrollMember({
+        name: cli.enroll,
+        role: cli.role,
+        pubKey: cli.pubkey,
+        allowedSources
+      });
+      console.log(`Enrolled member "${profile.name}" (id: ${profile.id}, role: ${profile.role})`);
+      console.log(`Public Key: ${profile.pubKey || '(pending)'}`);
+      console.log(`Sources:    ${profile.allowedSources.join(', ')}`);
+      process.exit(0);
+    } catch (err) {
+      console.error(`Enroll failed: ${err.message}`);
+      process.exit(1);
+    }
+  } else if (cli.proposals) {
+    const { store } = initLocalWorkspace();
+    const pending = store.listProposals().filter(p => p.status === 'pending_human_approval');
+    if (!pending.length) {
+      console.log('No pending decision proposals.');
+      process.exit(0);
+    }
+    for (const p of pending) {
+      console.log(`${p.id}  [${p.createdAt}]  ${p.question}`);
+      if (p.options.a) console.log(`  a) ${p.options.a}`);
+      if (p.options.b) console.log(`  b) ${p.options.b}`);
+      if (p.options.c) console.log(`  c) ${p.options.c}`);
+      console.log(`  Sign: node app/mcp.mjs --approve ${p.id} --choose ${p.recommended || 'a'}`);
+    }
+    process.exit(0);
+  } else if (cli.approve) {
+    const { store, localKey } = initLocalWorkspace();
     try {
       const out = approveAndSignProposal(store, localKey, {
         proposalId: cli.approve,
