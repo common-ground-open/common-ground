@@ -347,6 +347,7 @@ try {
   assert.ok(mh.includes('scrollbar-gutter:stable'), 'scrollbar-gutter:stable required on portable map');
   assert.ok(mh.includes('table-layout:fixed'), 'table-layout:fixed required on portable map');
   assert.ok(mh.includes('Architecture Treemap'), 'proportional architecture treemap must be rendered');
+  assert.ok(mh.includes('Where do you want to start?') && mh.includes('Cost Center Budget vs. Actuals'), 'calm 1-click Focus Picker and Cost Center Variance Rollup must be present');
   assert.ok(mh.includes('chatPane'), 'post-import text chat pane must be present');
   assert.ok(mh.includes('Reconstructed Action Pack') && mh.includes('Vendor Email') && mh.includes('Clean CSV Patch'), 'Action Pack agency outputs must be present');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');

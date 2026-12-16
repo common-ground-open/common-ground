@@ -155,6 +155,32 @@ button{cursor:pointer}
 .scan-line{display:flex;align-items:center;gap:.45rem;font-size:.79rem;color:var(--muted)}
 .scan-line.done{color:var(--text)}
 
+/* Calm 1-Click Focus Picker & Roomy Focus Cards */
+.focus-wrap{width:min(54rem,100%);margin:0 auto;padding:1.2rem .5rem 2rem}
+.focus-head{text-align:center;margin-bottom:1.35rem}
+.focus-head h1{margin:.45rem 0 .25rem;font-size:1.5rem;letter-spacing:-.02em}
+.focus-head p{margin:0 auto;max-width:34rem;color:var(--muted);font-size:.9rem}
+.focus-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(16.5rem,1fr));gap:.75rem}
+.focus-card{width:100%;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:14px;
+  padding:1.05rem 1.1rem;display:flex;flex-direction:column;gap:.45rem;transition:border-color .15s,background .15s,transform .12s}
+.focus-card:hover{border-color:var(--sage);background:var(--raise);transform:translateY(-1px)}
+.focus-card .f-top{display:flex;align-items:center;justify-content:space-between;gap:.4rem;flex-wrap:wrap}
+.focus-card .f-title{font-size:.98rem;font-weight:700;color:var(--text)}
+.focus-card .f-tag{font-size:.69rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.focus-card .f-desc{font-size:.82rem;color:var(--muted);line-height:1.45}
+.focus-card .f-foot{margin-top:auto;padding-top:.45rem;display:flex;align-items:center;justify-content:space-between;gap:.4rem}
+
+.cards-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(20rem,1fr));gap:.7rem}
+.f-card{width:100%;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:12px;
+  padding:.88rem 1rem;display:flex;flex-direction:column;gap:.42rem;transition:border-color .14s,background .14s}
+.f-card:hover{border-color:var(--sage);background:var(--raise)}
+.f-card-title{font-weight:650;font-size:.9rem;color:var(--text)}
+.f-card-desc{font-size:.82rem;color:var(--muted);line-height:1.45}
+.cc-panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.9rem 1rem;margin-bottom:.9rem}
+.cc-panel h3{margin:0 0 .2rem;font-size:.95rem}
+.cc-var-pos{color:var(--amber);font-weight:700}
+.cc-var-ok{color:var(--sage);font-weight:650}
+
 /* Format architecture pills & cushion block colors */
 .fmt{display:inline-flex;align-items:center;padding:.08rem .4rem;border-radius:5px;font-size:.69rem;font-weight:700;
   letter-spacing:.03em;font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace}
@@ -406,6 +432,9 @@ function clientApp() {
 const INITIAL = JSON.parse(document.getElementById('cg-deconstruct-data').textContent);
 let D = INITIAL;
 let stage = INITIAL.skipLanding ? 'ready' : 'import';
+let activeFocus = 'spend';
+let focusViewMode = 'cards';
+let showFlowMap = false;
 let isCustomImport = false;
 let chatOpen = Boolean(INITIAL.skipLanding);
 let scale = 100;
@@ -413,43 +442,45 @@ let showDisplayPop = false;
 let dimFilter = 'all';
 let formatFilter = null;
 let folderFilter = null;
-let mapLayout = 'both';
+let mapLayout = 'treemap';
 let hoverTarget = null;
 let fileTabMode = 'table';
 let actionTab = 'email';
 let localReceiptDigest = null;
 let activeCtx = null;
-let roleLens = 'leadership';
+let roleLens = 'budget';
 let showAiPanel = false;
 let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, busy: false };
 let messages = [];
 
 const ROLE_LENSES = [
-  { id: 'leadership', label: 'Leadership' },
-  { id: 'budget', label: 'Budget' },
-  { id: 'helpdesk', label: 'Helpdesk' },
-  { id: 'inventory', label: 'Inventory' },
-  { id: 'infra', label: 'Infra Ops' }
+  { id: 'spend', label: 'Spend & Renewals', practice: 'FinOps / ITAM', defaultMode: 'cards', desc: 'Cost center budget vs. actuals rollup, ghost or duplicate seats, and approved exceptions.' },
+  { id: 'access', label: 'Access & Offboarding', practice: 'Service Desk / IAM', defaultMode: 'cards', desc: 'Closed offboarding tickets that still left active billing seats or deployed endpoints behind.' },
+  { id: 'assets', label: 'Assets & CMDB Drift', practice: 'Endpoint / Config', defaultMode: 'cards', desc: 'Deployed hardware belonging to offboarded users, cross-checked against VPN security logs.' },
+  { id: 'architecture', label: 'Architecture & Links', practice: 'Infra / Treemap', defaultMode: 'treemap', desc: 'Proportional folder & format treemap plus value-overlap links across legacy columns.' },
+  { id: 'executive', label: 'Executive Brief', practice: 'Governance / Summary', defaultMode: 'cards', desc: 'One-page rollup of recoverable spend, open risks, honored exceptions, and next actions.' }
 ];
+
+function focusMeta(id) {
+  return ROLE_LENSES.find(x => x.id === id) || ROLE_LENSES[0];
+}
 
 function detectRoleLens(model) {
   const roles = new Set((model.files || []).map(f => f.role));
-  const fmts = new Set((model.summary && model.summary.formats) || []);
-  if (roles.has('email') && (roles.has('billing') || fmts.has('XLSX'))) return 'leadership';
-  if (roles.has('billing') && !roles.has('inventory')) return 'budget';
-  if (roles.has('offboarding') && !roles.has('billing')) return 'helpdesk';
-  if (roles.has('inventory') && !roles.has('billing')) return 'inventory';
-  if (roles.has('database') || roles.has('policy')) return 'infra';
-  return 'leadership';
+  if (roles.has('billing')) return 'spend';
+  if (roles.has('offboarding')) return 'access';
+  if (roles.has('inventory')) return 'assets';
+  return 'architecture';
 }
-roleLens = detectRoleLens(D);
+activeFocus = detectRoleLens(D);
+roleLens = activeFocus;
 
 function startersForLens(lens) {
-  if (lens === 'budget') return ['What is costing us money?', 'Why is hazel excused?', 'Draft vendor credit email', 'Build Clean CSV Patch'];
-  if (lens === 'helpdesk') return ['Which offboardings left access behind?', 'Trace cedar@example.invalid', 'Open ITSM tickets', 'Build Action Pack'];
-  if (lens === 'inventory') return ['Unreturned hardware', 'Trace LT-4410', 'Open ITSM tickets', 'Show value-match links'];
-  if (lens === 'infra') return ['Show value-match links', 'Trace CC-410', 'What formats are linked?', 'Build Action Pack'];
-  return ['What questions does this folder raise?', 'What is costing us money?', 'Trace cedar@example.invalid', 'Build Action Pack'];
+  if (lens === 'spend') return ['What is costing us money?', 'Draft vendor credit email'];
+  if (lens === 'access') return ['Which offboardings left access behind?', 'Trace cedar@example.invalid'];
+  if (lens === 'assets') return ['Unreturned hardware', 'Open ITSM tickets'];
+  if (lens === 'architecture') return ['Show value-match links', 'What formats are linked?'];
+  return ['What questions does this folder raise?', 'Build Action Pack'];
 }
 
 async function fetchLiveModels() {
@@ -514,26 +545,32 @@ function notify(msg) {
   notify._t = setTimeout(() => { el.hidden = true; }, 2600);
 }
 
-function seedChatWelcome() {
-  roleLens = detectRoleLens(D);
+function seedChatWelcome(focusId) {
+  const fid = focusId || activeFocus || detectRoleLens(D);
+  const fm = focusMeta(fid);
   const s = D.summary;
-  const spend = s.costImpact ? (' (' + s.costImpact.monthlyFormatted + '/mo = ' + s.costImpact.annualizedFormatted + '/yr)') : '';
-  const hasValOverlap = (D.edges || []).some(e => e.dimension === 'value_overlap');
-  const qs = [];
-  if (s.costImpact) qs.push('Why is ' + s.costImpact.monthlyFormatted + '/mo still billed across inactive or missing accounts?');
-  if ((D.findings || []).some(f => f.kind === 'hardware_drift')) qs.push('Why are offboarded endpoints still marked Deployed and hitting VPN logs?');
-  if (hasValOverlap) qs.push('What else connects to those legacy SQL/JSON identifiers we matched automatically?');
-  if (s.exceptionsCount) qs.push('Which spreadsheet exceptions were already approved in email or Markdown?');
-  messages = [{
-    role: 'ai',
-    text: 'Import complete — mapped ' + s.filesCount + ' items across ' + s.foldersCount + ' folders (' + s.formats.join(', ') + ') into ' + s.linksCount + ' cross-format threads' + spend + '. Here are a few threads worth pulling: ' + (qs.slice(0, 2).join(' ') || 'Click any block on the treemap or ask what connects across your files.'),
-    links: [
-      ...D.findings.slice(0, 2).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey })),
-      { kind: 'export', id: 'email', label: 'Explore Action Pack →' }
-    ]
-  }];
+  let line = 'Viewing ' + fm.label + ' across ' + s.filesCount + ' items (' + s.formats.length + ' formats). Ask anything or click any card to inspect the raw records.';
+  let links = [];
+  if (fid === 'spend' && s.costImpact) {
+    line = 'Found ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) in recoverable seats across 3 cost centers, plus ' + s.exceptionsCount + ' documented exception. Where would you like to drill in?';
+    links = [{ kind: 'export', id: 'email', label: 'Vendor Email →' }, { kind: 'export', id: 'csv', label: 'Clean CSV Patch →' }];
+  } else if (fid === 'access') {
+    line = 'Found offboarding handoffs where closed tickets left active billing or deployed devices behind. Click any card or ask about a specific user.';
+    links = D.findings.filter(f => f.kind === 'offboarded_billed').slice(0, 2).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }));
+  } else if (fid === 'assets') {
+    line = 'Cross-checked XML endpoints against offboarding tickets and VPN logs. Two deployed devices still show denied post-offboarding auth attempts.';
+    links = [{ kind: 'export', id: 'tickets', label: 'ITSM Retrieval Tickets →' }];
+  } else if (fid === 'architecture') {
+    line = 'Mapped ' + s.formats.length + ' formats and ' + s.linksCount + ' cross-file links (including value-overlap joins across legacy column names). Click any block on the treemap to inspect its schema.';
+    const ve = (D.edges || []).find(e => e.dimension === 'value_overlap');
+    if (ve) links = [{ kind: 'edge', id: ve.id, label: ve.fromField + ' ↔ ' + ve.toField }];
+  } else if (fid === 'executive') {
+    line = 'Rolled up ' + s.filesCount + ' disjointed files into one summary: ' + (s.costImpact ? (s.costImpact.monthlyFormatted + '/mo recoverable, ') : '') + s.findingsCount + ' open items, and ' + s.exceptionsCount + ' honored exception.';
+    links = [{ kind: 'export', id: 'brief', label: 'Copy Exec Brief →' }];
+  }
+  messages = [{ role: 'ai', text: line, links }];
 }
-if (INITIAL.skipLanding) seedChatWelcome();
+if (INITIAL.skipLanding) seedChatWelcome(activeFocus);
 
 function syncContextForScreen(st) {
   if (st.screen === 'finding') {
@@ -569,14 +606,35 @@ function goBack() {
 
 function goUp() {
   const st = cur();
-  if (st.screen === 'root') return;
+  if (st.screen === 'root') {
+    if (st.tab === 'files' || st.tab === 'entities') go({ screen: 'root', tab: 'focus' });
+    return;
+  }
   if (st.screen === 'entity') go({ screen: 'root', tab: 'entities' });
-  else go({ screen: 'root', tab: 'map' });
+  else go({ screen: 'root', tab: 'focus' });
+}
+
+function enterFocus(focusId) {
+  activeFocus = focusId;
+  roleLens = focusId;
+  const fm = focusMeta(focusId);
+  focusViewMode = fm.defaultMode || 'cards';
+  showFlowMap = false;
+  folderFilter = null; formatFilter = null; dimFilter = 'all';
+  stage = 'ready';
+  hist = [{ screen: 'root', tab: 'focus' }];
+  hIdx = 0;
+  seedChatWelcome(focusId);
+  render();
+  setTimeout(() => {
+    chatOpen = true;
+    render();
+  }, 120);
 }
 
 function goHome() {
   folderFilter = null; formatFilter = null; dimFilter = 'all';
-  go({ screen: 'root', tab: 'map' });
+  go({ screen: 'root', tab: 'focus' });
 }
 
 function resolvedCount() {
@@ -592,11 +650,11 @@ function runImportSequence(model, customFlag) {
   activeCtx = null;
   chatOpen = false;
   stage = 'scanning';
-  hist = [{ screen: 'root', tab: 'map' }];
+  hist = [{ screen: 'root', tab: 'focus' }];
   hIdx = 0;
   render();
 
-  const totalSteps = Math.min(D.files.length + 1, 10);
+  const totalSteps = Math.min(D.files.length + 1, 8);
   let step = 0;
   const tick = () => {
     step++;
@@ -606,20 +664,16 @@ function runImportSequence(model, customFlag) {
     const lines = document.querySelectorAll('.scan-line');
     lines.forEach((el, idx) => { if (idx < step) el.classList.add('done'); });
     if (step < totalSteps) {
-      setTimeout(tick, 70);
+      setTimeout(tick, 60);
     } else {
       setTimeout(() => {
-        stage = 'ready';
-        seedChatWelcome();
+        stage = 'focus';
+        chatOpen = false;
         render();
-        setTimeout(() => {
-          chatOpen = true;
-          render();
-        }, 160);
-      }, 130);
+      }, 110);
     }
   };
-  setTimeout(tick, 60);
+  setTimeout(tick, 55);
 }
 
 /* ==================== Offline Browser Multi-Format Deconstructor ==================== */
@@ -1612,21 +1666,15 @@ function buildTreemapHtml(vFiles) {
         <span class="sec-lbl" style="margin:0">Architecture Treemap · Proportional by Records</span>
         ${formatFilter ? '<button class="chip on" id="clearFmtChip">Format: ' + h(formatFilter) + ' ×</button>' : ''}
         <div class="spacer"></div>
-        <div class="seg" role="group" aria-label="Map layout">
-          <button class="${mapLayout === 'both' ? 'on' : ''}" data-map-layout="both">Treemap + Flow</button>
-          <button class="${mapLayout === 'treemap' ? 'on' : ''}" data-map-layout="treemap">Treemap</button>
-          <button class="${mapLayout === 'flow' ? 'on' : ''}" data-map-layout="flow">Flow Map</button>
+        <span class="tiny muted">${vFiles.length} file${vFiles.length === 1 ? '' : 's'} shown</span>
+      </div>
+      <div class="wds-grid">
+        <div class="treemap" id="treemapBox">${folderHtml.join('')}</div>
+        <div class="legend" aria-label="Architecture breakdown">
+          <div class="tiny muted" style="padding:0 .3rem .2rem;font-weight:650">Architectures (${fmtTotals.size})</div>
+          ${legendRows}
         </div>
       </div>
-      ${mapLayout !== 'flow' ? `
-        <div class="wds-grid">
-          <div class="treemap" id="treemapBox">${folderHtml.join('')}</div>
-          <div class="legend" aria-label="Architecture breakdown">
-            <div class="tiny muted" style="padding:0 .3rem .2rem;font-weight:650">Architectures (${fmtTotals.size})</div>
-            ${legendRows}
-          </div>
-        </div>
-      ` : ''}
     </section>
   `;
 }
@@ -1639,22 +1687,25 @@ function renderNavBar() {
 
   const st = cur();
   const canBack = hIdx > 0;
-  const canUp = st.screen !== 'root';
-  const crumbs = [{ label: D.rootName, act: 'home', cur: st.screen === 'root' && !folderFilter && !formatFilter }];
+  const canUp = st.screen !== 'root' || st.tab === 'files' || st.tab === 'entities';
+  const fm = focusMeta(activeFocus);
+  const crumbs = [
+    { label: D.rootName, act: 'picker', cur: false },
+    { label: fm.label, act: 'home', cur: st.screen === 'root' && st.tab === 'focus' && !folderFilter && !formatFilter }
+  ];
 
-  if (st.screen === 'root' && folderFilter) crumbs.push({ label: folderFilter + '/', act: null, cur: true });
+  if (st.screen === 'root' && st.tab === 'files') crumbs.push({ label: 'All Files', act: null, cur: true });
+  else if (st.screen === 'root' && st.tab === 'entities') crumbs.push({ label: 'Entities', act: null, cur: true });
+  else if (st.screen === 'root' && folderFilter) crumbs.push({ label: folderFilter + '/', act: null, cur: true });
   else if (st.screen === 'root' && formatFilter) crumbs.push({ label: formatFilter, act: null, cur: true });
   else if (st.screen === 'finding') {
     const fn = D.findings.find(x => x.id === st.id);
-    crumbs.push({ label: 'Findings', act: 'tab:findings', cur: false });
     crumbs.push({ label: fn ? fn.entityKey : 'Finding', act: null, cur: true });
   } else if (st.screen === 'file') {
     const fl = D.files.find(x => x.id === st.id);
-    crumbs.push({ label: 'Files', act: 'tab:files', cur: false });
     crumbs.push({ label: fl ? fl.rel : 'File', act: null, cur: true });
   } else if (st.screen === 'entity') {
     const en = D.entities.find(x => x.id === st.id);
-    crumbs.push({ label: 'Entities', act: 'tab:entities', cur: false });
     crumbs.push({ label: en ? en.key : 'Entity', act: null, cur: true });
   } else if (st.screen === 'edge') {
     const eg = D.edges.find(x => x.id === st.id);
@@ -1665,14 +1716,14 @@ function renderNavBar() {
 
   const resN = resolvedCount();
   const dark = document.documentElement.dataset.theme !== 'light';
-  const tab = st.screen === 'root' ? st.tab : '';
+  const onFocusRoot = st.screen === 'root' && st.tab === 'focus';
 
   bar.innerHTML = `
     <div class="chrome-in">
       <div class="nav-grp" role="group" aria-label="Navigation">
         <button class="nav-ic" id="btnBack" title="Back (Alt+Left)" ${canBack ? '' : 'disabled'}>←</button>
         <button class="nav-ic" id="btnUp" title="Up one level (Alt+Up)" ${canUp ? '' : 'disabled'}>↑</button>
-        <button class="nav-ic" id="btnHome" title="Home">⌂</button>
+        <button class="nav-ic" id="btnHome" title="Focus Home">⌂</button>
       </div>
       <nav class="crumbs" aria-label="Breadcrumb">
         ${crumbs.map((c, i) => (i ? '<span class="sep">›</span>' : '') + (c.cur
@@ -1680,24 +1731,25 @@ function renderNavBar() {
           : '<button class="crumb" data-crumb="' + h(c.act) + '">' + h(c.label) + '</button>')).join('')}
       </nav>
       <div class="spacer"></div>
-      <div class="seg" role="tablist" aria-label="View mode">
-        <button class="${tab === 'map' ? 'on' : ''}" data-tab="map">Map</button>
-        <button class="${tab === 'findings' ? 'on' : ''}" data-tab="findings">Findings</button>
-        <button class="${tab === 'files' ? 'on' : ''}" data-tab="files">Files</button>
-        <button class="${tab === 'entities' ? 'on' : ''}" data-tab="entities">Entities</button>
-      </div>
-      <button class="icon-btn" id="btnImportFolder" title="Import a local folder offline">+ Folder</button>
-      ${isCustomImport ? '<button class="icon-btn" id="btnResetDemo">Demo</button>' : ''}
-      <button class="icon-btn ${resN ? 'has-n' : ''}" id="btnExport" title="Reconstruct emails, tickets, clean CSV patches, and signed receipts">Actions${resN ? ' (' + resN + ')' : ''}</button>
-      <button class="icon-btn ${chatOpen ? 'on' : ''}" id="btnToggleChat" title="Toggle text chat">Chat</button>
-      <button class="icon-btn" id="btnDisplay" title="Display settings" aria-expanded="${showDisplayPop}">⚙</button>
+      ${onFocusRoot ? `
+        <div class="seg" role="tablist" aria-label="Layout">
+          <button class="${focusViewMode === 'cards' ? 'on' : ''}" data-focus-mode="cards">Cards</button>
+          <button class="${focusViewMode === 'table' ? 'on' : ''}" data-focus-mode="table">Table</button>
+          <button class="${focusViewMode === 'treemap' ? 'on' : ''}" data-focus-mode="treemap">Treemap</button>
+        </div>
+      ` : ''}
+      <button class="icon-btn" id="btnSwitchFocus" title="Switch practice focus">Switch Focus</button>
+      <button class="icon-btn ${resN ? 'has-n' : ''}" id="btnExport" title="Reconstruct emails, tickets, clean CSV patches, and receipts">Actions${resN ? ' (' + resN + ')' : ''}</button>
+      <button class="icon-btn ${chatOpen ? 'on' : ''}" id="btnToggleChat" title="Toggle chat">Chat</button>
+      <button class="icon-btn" id="btnDisplay" title="More views &amp; display settings" aria-expanded="${showDisplayPop}">⚙</button>
       ${showDisplayPop ? `
         <div class="pop" role="dialog" aria-label="Display settings">
+          <div class="pop-row"><span class="tiny muted">Browse raw</span><div class="row"><button class="icon-btn" data-tab="files">Files</button><button class="icon-btn" data-tab="entities">Entities</button></div></div>
+          <div class="pop-row"><span class="tiny muted">Import</span><div class="row"><button class="icon-btn" id="btnImportFolder">Folder…</button><button class="icon-btn" id="btnImportFiles">Files…</button></div></div>
+          ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Demo data</span><button class="icon-btn" id="btnResetDemo">Load Demo</button></div>' : ''}
           <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
           <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
-          <div class="pop-row"><span class="tiny muted">Import files</span><button class="icon-btn" id="btnImportFiles">Choose files…</button></div>
-          <div class="pop-row"><span class="tiny muted">Landing screen</span><button class="icon-btn" id="btnReplayLanding">Replay import</button></div>
-          <div class="pop-row"><span class="tiny muted">Runtime</span><span class="tiny mono">Portable · 0 network</span></div>
+          <div class="pop-row"><span class="tiny muted">Start over</span><button class="icon-btn" id="btnReplayLanding">Import screen</button></div>
         </div>
       ` : ''}
     </div>
@@ -1931,6 +1983,326 @@ function renderKpis() {
   `;
 }
 
+/* ==================== Cost Center Variance Rollup & Focus Views ==================== */
+function findingsForFocus(focusId) {
+  const all = D.findings || [];
+  if (focusId === 'spend') return all.filter(f => f.kind === 'offboarded_billed' || f.kind === 'ghost_seat' || f.kind === 'duplicate_seat' || f.kind === 'verified_exception');
+  if (focusId === 'access') return all.filter(f => f.kind === 'offboarded_billed' || f.kind === 'hardware_drift' || f.kind === 'verified_exception');
+  if (focusId === 'assets') return all.filter(f => f.kind === 'hardware_drift');
+  return all;
+}
+
+function buildCostCenterRollup() {
+  const map = new Map();
+  const ensure = cc => {
+    const k = String(cc || '').trim().toUpperCase();
+    if (!k) return null;
+    if (!map.has(k)) {
+      map.set(k, {
+        costCenter: k, department: '', service: '', owner: '',
+        approvedSeats: null, targetCents: null, capCents: null, signThresholdCents: null,
+        billedSeats: 0, billedCents: 0, reclaimSeats: 0, reclaimCents: 0, sources: new Set()
+      });
+    }
+    return map.get(k);
+  };
+
+  // Pull policy threshold from INI if present
+  let globalSignCents = null;
+  for (const fl of D.files) {
+    if (fl.format === 'INI') {
+      for (const r of fl.records) {
+        if (/signed_decision_over_usd/i.test(String(r.fields.key || ''))) {
+          const c = parseMoneyClient(r.fields.value);
+          if (c !== null) globalSignCents = c;
+        }
+      }
+    }
+  }
+
+  for (const fl of D.files) {
+    const ccField = fl.joinFields && fl.joinFields.cost_center;
+    if (!ccField) continue;
+    for (const r of fl.records) {
+      const row = ensure(r.fields[ccField]);
+      if (!row) continue;
+      row.sources.add(fl.format);
+      if (r.fields.Department && !row.department) row.department = r.fields.Department;
+      if (r.fields.service && !row.service) row.service = r.fields.service;
+      const own = r.fields.owner_email || r.fields['Finance Lead'] || r.fields['Approver Email'] || r.fields['Billing Contact'];
+      if (own && !row.owner) row.owner = own;
+      if (r.fields['Approved Seats'] != null && r.fields['Approved Seats'] !== '') {
+        const n = Number(r.fields['Approved Seats']);
+        if (Number.isFinite(n)) row.approvedSeats = n;
+      }
+      if (r.fields['Q4 Target USD']) {
+        const c = parseMoneyClient(r.fields['Q4 Target USD']);
+        if (c !== null) row.targetCents = c;
+      }
+      if (r.fields['Monthly Cap USD'] || r.fields.monthly_budget_usd) {
+        const c = parseMoneyClient(r.fields['Monthly Cap USD'] || r.fields.monthly_budget_usd);
+        if (c !== null) row.capCents = c;
+      }
+      if (r.fields['Sign Threshold USD']) {
+        const c = parseMoneyClient(r.fields['Sign Threshold USD']);
+        if (c !== null) row.signThresholdCents = c;
+      }
+      if (fl.role === 'billing') {
+        row.billedSeats++;
+        const mc = fl.moneyField ? parseMoneyClient(r.fields[fl.moneyField]) : null;
+        if (mc !== null) row.billedCents += mc;
+      }
+    }
+  }
+
+  // Compute reclaim savings per CC from active (or recommended a) spend findings
+  for (const fn of D.findings) {
+    if (!fn.costCents) continue;
+    const res = R[fn.id];
+    const willReclaim = !res || res.status !== 'resolved' ? true : res.chosen === 'a';
+    if (!willReclaim) continue;
+    const srcWithCc = (fn.sources || []).find(s => s.fields && (s.fields['Cost Center'] || s.fields.cost_center));
+    if (!srcWithCc) continue;
+    const row = ensure(srcWithCc.fields['Cost Center'] || srcWithCc.fields.cost_center);
+    if (row) {
+      row.reclaimSeats++;
+      row.reclaimCents += fn.costCents;
+    }
+  }
+
+  return [...map.values()].sort((a, b) => a.costCenter.localeCompare(b.costCenter)).map(r => {
+    const threshold = r.signThresholdCents ?? globalSignCents;
+    const postCents = Math.max(0, r.billedCents - r.reclaimCents);
+    const seatDiff = r.approvedSeats !== null ? (r.billedSeats - r.approvedSeats) : null;
+    const needsSign = threshold !== null && r.reclaimCents >= threshold;
+    return { ...r, postCents, seatDiff, threshold, needsSign, formats: [...r.sources] };
+  });
+}
+
+function renderCostCenterTable() {
+  const rows = buildCostCenterRollup();
+  if (!rows.length || !rows.some(r => r.billedSeats > 0)) return '';
+  return `
+    <section class="cc-panel">
+      <div class="row" style="margin-bottom:.5rem">
+        <div>
+          <h3>Cost Center Budget vs. Actuals</h3>
+          <div class="tiny muted">Plain-code rollup stitched across Excel Budget, TSV Ledger, YAML Owners, INI Policy, and CSV Billing (0 AI math).</div>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn primary" data-jump-kind="export" data-jump-id="email">Draft Vendor Email →</button>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <colgroup><col style="width:12%"><col style="width:18%"><col style="width:14%"><col style="width:14%"><col style="width:14%"><col style="width:14%"><col style="width:14%"></colgroup>
+          <thead><tr><th>Cost Center</th><th>Owner / Service</th><th>Seats (Act / Appr)</th><th>Billed / mo</th><th>Cap / mo</th><th>Post-Reclaim</th><th>Reclaimable</th></tr></thead>
+          <tbody>
+            ${rows.map(r => {
+              const ent = D.entities.find(e => e.dimension === 'cost_center' && e.normKey === r.costCenter);
+              return `
+                <tr class="${ent ? 'click-row' : ''}" ${ent ? 'data-open-entity="' + h(ent.id) + '"' : ''}>
+                  <td><strong class="mono">${h(r.costCenter)}</strong><div class="tiny muted">${h(r.department || '')}</div></td>
+                  <td><div class="mono tiny">${h(r.owner || '—')}</div><div class="tiny muted">${h(r.service || '')}</div></td>
+                  <td class="${r.seatDiff > 0 ? 'cc-var-pos' : 'cc-var-ok'}">${r.billedSeats}${r.approvedSeats !== null ? ' / ' + r.approvedSeats + (r.seatDiff > 0 ? ' (+' + r.seatDiff + ')' : '') : ''}</td>
+                  <td class="mono">${h(fmtUsd(r.billedCents))}</td>
+                  <td class="mono muted">${r.capCents !== null ? h(fmtUsd(r.capCents)) : (r.targetCents !== null ? h(fmtUsd(r.targetCents)) : '—')}</td>
+                  <td class="mono cc-var-ok">${h(fmtUsd(r.postCents))}</td>
+                  <td>
+                    <span class="pill ${r.reclaimCents ? 'p-amber' : 'p-sage'}">${h(fmtUsd(r.reclaimCents))}/mo</span>
+                    ${r.needsSign ? '<div class="tiny muted" style="margin-top:.15rem">Sign-off req.</div>' : ''}
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderFocusPicker() {
+  const s = D.summary;
+  const spendList = findingsForFocus('spend');
+  const accessList = findingsForFocus('access');
+  const assetList = findingsForFocus('assets');
+  const ccRows = buildCostCenterRollup();
+
+  const cards = [
+    {
+      id: 'spend', show: spendList.length > 0 || ccRows.length > 0,
+      badge: (s.costImpact ? (s.costImpact.monthlyFormatted + '/mo · ') : '') + spendList.length + ' items',
+      badgeCls: s.costImpact ? 'p-amber' : 'p-sage'
+    },
+    {
+      id: 'access', show: accessList.length > 0,
+      badge: accessList.length + ' handoff item' + (accessList.length === 1 ? '' : 's'),
+      badgeCls: 'p-amber'
+    },
+    {
+      id: 'assets', show: assetList.length > 0,
+      badge: assetList.length + ' unreturned device' + (assetList.length === 1 ? '' : 's'),
+      badgeCls: 'p-danger'
+    },
+    {
+      id: 'architecture', show: true,
+      badge: s.formats.length + ' formats · ' + s.linksCount + ' links',
+      badgeCls: 'p-sky'
+    },
+    {
+      id: 'executive', show: true,
+      badge: '1-page rollup',
+      badgeCls: 'p-sage'
+    }
+  ].filter(c => c.show);
+
+  return `
+    <section class="focus-wrap">
+      <div class="focus-head">
+        <span class="pill p-sage">✓ Mapped ${s.filesCount} items · ${s.formats.length} formats · ${s.linksCount} cross-file links</span>
+        <h1>Where do you want to start?</h1>
+        <p>Pick one focus below to open a single calm view tailored to what we found. You can switch focuses or open the full map anytime.</p>
+      </div>
+      <div class="focus-grid">
+        ${cards.map(c => {
+          const fm = focusMeta(c.id);
+          return `
+            <button class="focus-card" data-pick-focus="${fm.id}">
+              <div class="f-top">
+                <span class="f-tag">${h(fm.practice)}</span>
+                <span class="pill ${c.badgeCls}">${h(c.badge)}</span>
+              </div>
+              <div class="f-title">${h(fm.label)}</div>
+              <div class="f-desc">${h(fm.desc)}</div>
+              <div class="f-foot"><span class="cta">Open view →</span></div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function renderFindingCards(list) {
+  if (!list.length) {
+    return '<div class="panel tiny muted">No flagged contradictions in this focus. Switch to <strong>Treemap</strong> or <strong>Files</strong> to browse the parsed data directly.</div>';
+  }
+  return `
+    <div class="cards-grid">
+      ${list.map(fn => {
+        const res = R[fn.id];
+        const isDone = res && res.status === 'resolved';
+        const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
+        return `
+          <button class="f-card" data-open-finding="${h(fn.id)}">
+            <div class="row">
+              <span class="pill ${cls}">${h(fn.label)}</span>
+              ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : ''}
+              <div class="spacer"></div>
+              ${isDone ? '<span class="pill p-sage">✓ Option ' + h(res.chosen) + '</span>' : '<span class="cta">Inspect →</span>'}
+            </div>
+            <div class="f-card-title mono">${h(fn.entityKey)}</div>
+            <div class="f-card-desc">${h(fn.summary)}</div>
+            <div class="row" style="margin-top:auto;padding-top:.2rem">
+              ${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}
+            </div>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderFocusView() {
+  const fm = focusMeta(activeFocus);
+  const list = findingsForFocus(activeFocus);
+  const s = D.summary;
+
+  if (focusViewMode === 'treemap') {
+    const vFiles = visibleFiles();
+    const vEdges = visibleEdges();
+    const flowBtn = '<button class="btn" id="btnToggleFlow">' + (showFlowMap ? 'Hide X-Ray Flow Map' : 'Show X-Ray Flow Map &amp; Threads (' + vEdges.length + ')') + '</button>';
+    return `
+      <section class="hero">
+        <div class="row">
+          <span class="pill p-sky">${h(fm.practice)}</span>
+          <div class="spacer"></div>
+          ${flowBtn}
+        </div>
+        <h2>${h(fm.label)} — Visual Architecture Treemap</h2>
+        <p class="muted tiny" style="margin:.15rem 0 0">Block size reflects record count. Click any block to inspect its schema and records, or filter by format on the right.</p>
+      </section>
+      ${buildTreemapHtml(vFiles)}
+      ${showFlowMap ? renderMapView() : ''}
+    `;
+  }
+
+  if (focusViewMode === 'table') {
+    return `
+      <section class="hero">
+        <div class="row">
+          <span class="pill p-sage">${h(fm.practice)}</span>
+          <span class="pill p-muted">${list.length} item(s)</span>
+          <div class="spacer"></div>
+          <button class="btn primary" data-jump-kind="export" data-jump-id="${activeFocus === 'assets' ? 'tickets' : activeFocus === 'executive' ? 'brief' : 'email'}">Open Action Pack →</button>
+        </div>
+        <h2>${h(fm.label)}</h2>
+      </section>
+      ${activeFocus === 'spend' ? renderCostCenterTable() : ''}
+      <div class="tbl-wrap">
+        <table>
+          <colgroup><col style="width:20%"><col style="width:22%"><col style="width:16%"><col style="width:30%"><col style="width:12%"></colgroup>
+          <thead><tr><th>Category</th><th>Entity</th><th>Formats</th><th>Cross-Format Evidence</th><th>Status</th></tr></thead>
+          <tbody>
+            ${list.map(fn => {
+              const res = R[fn.id];
+              const isDone = res && res.status === 'resolved';
+              const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
+              return `
+                <tr class="click-row" data-open-finding="${h(fn.id)}">
+                  <td><span class="pill ${cls}">${h(fn.label)}</span>${fn.costCents ? '<div class="tiny mono" style="margin-top:.2rem">' + h(fmtUsd(fn.costCents)) + '/mo</div>' : ''}</td>
+                  <td class="mono">${h(fn.entityKey)}</td>
+                  <td><div class="row">${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
+                  <td>${h(fn.summary)}</td>
+                  <td>${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : '<span class="cta">Inspect →</span>'}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // Calm default: Cards view (with Executive rollup or Cost Center table when relevant)
+  if (activeFocus === 'executive') {
+    return renderKpis() + renderCostCenterTable() + `
+      <div class="row" style="margin-bottom:.55rem">
+        <span class="sec-lbl" style="margin:0">Priority Cross-System Findings (${list.length})</span>
+        <div class="spacer"></div>
+        <button class="btn primary" data-jump-kind="export" data-jump-id="brief">Open Executive Brief &amp; Action Pack →</button>
+      </div>
+      ${renderFindingCards(list)}
+    `;
+  }
+
+  return `
+    <section class="hero">
+      <div class="row">
+        <span class="pill p-sage">${h(fm.practice)}</span>
+        <span class="pill p-muted">${list.length} focused item${list.length === 1 ? '' : 's'}</span>
+        ${activeFocus === 'spend' && s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo (' + h(s.costImpact.annualizedFormatted) + '/yr)</span>' : ''}
+        <div class="spacer"></div>
+        <button class="btn primary" data-jump-kind="export" data-jump-id="${activeFocus === 'assets' ? 'tickets' : 'email'}">${activeFocus === 'assets' ? 'ITSM Tickets →' : 'Action Pack →'}</button>
+      </div>
+      <h2>${h(fm.label)}</h2>
+      <p class="muted tiny" style="margin:.15rem 0 0">${h(fm.desc)} Click any item to inspect raw multi-format records and resolve with <span class="mono">a / b / c</span>.</p>
+    </section>
+    ${activeFocus === 'spend' ? renderCostCenterTable() : ''}
+    ${renderFindingCards(list)}
+  `;
+}
+
 function renderMapView() {
   const vFiles = visibleFiles();
   const vFinds = visibleFindings();
@@ -1946,7 +2318,7 @@ function renderMapView() {
     ['conflicts', 'Conflicts Only']
   ];
 
-  const flowHtml = mapLayout === 'treemap' ? '' : `
+  const flowHtml = `
     <section class="canvas-wrap" id="mapCanvas">
       <svg class="wires" id="wireSvg" aria-hidden="true"></svg>
       <div class="map-grid">
@@ -2013,7 +2385,7 @@ function renderMapView() {
     </section>
   `;
 
-  return renderKpis() + buildTreemapHtml(vFiles) + `
+  return `
     <div class="map-bar">
       ${filters.map(([id, lbl]) => '<button class="chip ' + (dimFilter === id ? 'on' : '') + '" data-dim="' + id + '">' + lbl + '</button>').join('')}
       ${folderFilter ? '<button class="chip on" id="clearFolderChip">Folder: ' + h(folderFilter) + '/ ×</button>' : ''}
@@ -2672,9 +3044,6 @@ node app/mcp.mjs --http</pre>
       <button class="nav-ic" id="btnCloseChat" title="Hide chat">×</button>
     </div>
     ${aiDrawerHtml}
-    <div class="lens-bar" role="group" aria-label="Role perspective">
-      ${ROLE_LENSES.map(l => '<button class="lens-pill ' + (roleLens === l.id ? 'on' : '') + '" data-role-lens="' + l.id + '">' + h(l.label) + '</button>').join('')}
-    </div>
     <div class="chat-log" id="chatLog">
       ${messages.map(m => `
         <div class="msg ${m.role}">
@@ -2712,20 +3081,21 @@ function render() {
   const app = document.getElementById('app');
   if (stage === 'import') { app.innerHTML = renderLanding(); return; }
   if (stage === 'scanning') { app.innerHTML = renderScanning(); return; }
+  if (stage === 'focus') { app.innerHTML = renderFocusPicker(); return; }
 
   const st = cur();
   if (st.screen === 'root') {
     if (st.tab === 'findings') app.innerHTML = renderFindingsView();
     else if (st.tab === 'files') app.innerHTML = renderFilesView();
     else if (st.tab === 'entities') app.innerHTML = renderEntitiesView();
-    else app.innerHTML = renderMapView();
+    else app.innerHTML = renderFocusView();
   } else if (st.screen === 'finding') app.innerHTML = renderFindingDetail(st.id);
   else if (st.screen === 'file') app.innerHTML = renderFileDetail(st.id);
   else if (st.screen === 'entity') app.innerHTML = renderEntityDetail(st.id);
   else if (st.screen === 'edge') app.innerHTML = renderEdgeDetail(st.id);
   else if (st.screen === 'export') app.innerHTML = renderExportView();
 
-  if (st.screen === 'root' && st.tab === 'map') {
+  if (st.screen === 'root' && st.tab === 'focus' && focusViewMode === 'treemap' && showFlowMap) {
     requestAnimationFrame(() => drawWires());
   }
 }
@@ -2741,6 +3111,13 @@ document.addEventListener('click', e => {
   if (t.closest('#btnReplayLanding')) { showDisplayPop = false; stage = 'import'; chatOpen = false; render(); return; }
   if (t.closest('#btnResetDemo')) { runImportSequence(INITIAL, false); return; }
 
+  const pickFocus = t.closest('[data-pick-focus]');
+  if (pickFocus) { enterFocus(pickFocus.dataset.pickFocus); return; }
+  if (t.closest('#btnSwitchFocus')) { stage = 'focus'; chatOpen = false; showDisplayPop = false; render(); return; }
+  const fMode = t.closest('[data-focus-mode]');
+  if (fMode) { focusViewMode = fMode.dataset.focusMode; render(); return; }
+  if (t.closest('#btnToggleFlow')) { showFlowMap = !showFlowMap; render(); return; }
+
   if (t.closest('#btnBack')) { goBack(); return; }
   if (t.closest('#btnUp')) { goUp(); return; }
   if (t.closest('#btnHome')) { goHome(); return; }
@@ -2749,7 +3126,7 @@ document.addEventListener('click', e => {
   if (t.closest('#btnCloseChat')) { chatOpen = false; render(); requestAnimationFrame(() => drawWires()); return; }
   if (t.closest('#btnAiPanel')) { showAiPanel = !showAiPanel; renderChatPane(); return; }
   const roleBtn = t.closest('[data-role-lens]');
-  if (roleBtn) { roleLens = roleBtn.dataset.roleLens; renderChatPane(); return; }
+  if (roleBtn) { enterFocus(roleBtn.dataset.roleLens); return; }
   if (t.closest('#btnRefreshModels')) { fetchLiveModels().then(() => notify('Refreshed available models.')); return; }
   if (t.closest('#btnSaveProxy')) {
     if (!INITIAL.liveToken) return;
@@ -2786,12 +3163,13 @@ document.addEventListener('click', e => {
   const crumb = t.closest('[data-crumb]');
   if (crumb) {
     const act = crumb.dataset.crumb;
-    if (act === 'home') goHome();
+    if (act === 'picker') { stage = 'focus'; chatOpen = false; render(); }
+    else if (act === 'home') goHome();
     else if (act.startsWith('tab:')) go({ screen: 'root', tab: act.slice(4) });
     return;
   }
   const tabBtn = t.closest('[data-tab]');
-  if (tabBtn) { go({ screen: 'root', tab: tabBtn.dataset.tab }); return; }
+  if (tabBtn) { showDisplayPop = false; go({ screen: 'root', tab: tabBtn.dataset.tab }); return; }
   const layoutBtn = t.closest('[data-map-layout]');
   if (layoutBtn) { mapLayout = layoutBtn.dataset.mapLayout; render(); return; }
   const dimBtn = t.closest('[data-dim]');
@@ -2909,7 +3287,7 @@ document.addEventListener('submit', e => {
 });
 
 document.addEventListener('mouseover', e => {
-  if (stage !== 'ready' || cur().screen !== 'root' || cur().tab !== 'map') return;
+  if (stage !== 'ready' || cur().screen !== 'root' || cur().tab !== 'focus' || focusViewMode !== 'treemap') return;
   const flNode = e.target.closest('[data-file-node]');
   const fNode = e.target.closest('[data-folder-node]');
   const fnNode = e.target.closest('[data-finding-node]');
@@ -2982,7 +3360,7 @@ window.addEventListener('drop', e => {
 });
 
 window.addEventListener('resize', () => {
-  if (stage === 'ready' && cur().screen === 'root' && cur().tab === 'map') drawWires();
+  if (stage === 'ready' && cur().screen === 'root' && cur().tab === 'focus' && focusViewMode === 'treemap' && showFlowMap) drawWires();
 });
 
 render();
