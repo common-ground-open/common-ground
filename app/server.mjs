@@ -42,6 +42,68 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_PATH = path.join(__dirname, 'ui.html');
 const DEMO_MULTI_DIR = path.join(__dirname, 'examples', 'multi-format-org');
 const DEFAULT_DROP_DIR = path.resolve(__dirname, '..', 'drop-files-here');
+const DEFAULT_OUTPUT_DIR = path.resolve(__dirname, '..', 'outputs');
+const ALLOWED_OUTPUT_EXTS = new Set(['.csv', '.tsv', '.md', '.txt', '.json', '.html']);
+
+function listOutputFiles(outputDir) {
+  if (!outputDir || !fs.existsSync(outputDir)) return [];
+  try {
+    const out = [];
+    for (const ent of fs.readdirSync(outputDir, { withFileTypes: true })) {
+      if (!ent.isFile() || ent.isSymbolicLink()) continue;
+      if (ent.name.startsWith('.') || ent.name.toLowerCase() === 'readme.txt' || ent.name.endsWith('.tmp')) continue;
+      const full = path.join(outputDir, ent.name);
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink() || !st.isFile()) continue;
+      out.push({ name: ent.name, rel: 'outputs/' + ent.name, bytes: st.size, modifiedAt: st.mtime.toISOString() });
+    }
+    return out.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, 60);
+  } catch {
+    return [];
+  }
+}
+
+function safeSaveOutputFile(outputDir, rawName, content) {
+  if (!outputDir) throw Object.assign(new Error('Output directory unavailable'), { status: 500 });
+  const text = String(content ?? '');
+  const buf = Buffer.from(text, 'utf8');
+  if (!buf.length) throw Object.assign(new Error('Output content cannot be empty'), { status: 400 });
+  if (buf.length > 5 * 1024 * 1024) throw Object.assign(new Error('Output exceeds 5 MB limit'), { status: 413 });
+
+  const baseRaw = path.basename(String(rawName || 'output.txt').replace(/\\/g, '/').trim());
+  const dot = baseRaw.lastIndexOf('.');
+  const rawExt = dot > 0 ? baseRaw.slice(dot).toLowerCase() : '.txt';
+  if (!ALLOWED_OUTPUT_EXTS.has(rawExt)) {
+    throw Object.assign(new Error(`Output extension ${rawExt} is not allowed (use .csv, .tsv, .md, .txt, .json, or .html)`), { status: 400 });
+  }
+  const stemRaw = (dot > 0 ? baseRaw.slice(0, dot) : baseRaw).replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'common-ground-output';
+  const datePrefix = nowISO().slice(0, 10);
+  const datedStem = /^\d{4}-\d{2}-\d{2}-/.test(stemRaw) ? stemRaw : `${datePrefix}-${stemRaw}`;
+
+  fs.mkdirSync(outputDir, { recursive: true });
+  const dirReal = fs.realpathSync(outputDir);
+  if (fs.lstatSync(outputDir).isSymbolicLink()) {
+    throw Object.assign(new Error('Refusing to write through a symlinked outputs directory'), { status: 403 });
+  }
+
+  let fileName = `${datedStem}${rawExt}`;
+  let dest = path.join(dirReal, fileName);
+  let suffix = 2;
+  while (fs.existsSync(dest) && suffix < 1000) {
+    fileName = `${datedStem}-${suffix}${rawExt}`;
+    dest = path.join(dirReal, fileName);
+    suffix++;
+  }
+  if (fs.existsSync(dest)) throw Object.assign(new Error('Too many output collisions for filename'), { status: 409 });
+  if (path.dirname(path.resolve(dest)) !== dirReal) {
+    throw Object.assign(new Error('Invalid output path'), { status: 403 });
+  }
+
+  const tmp = path.join(dirReal, `.cg-out-${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`);
+  fs.writeFileSync(tmp, buf, { mode: 0o600 });
+  fs.renameSync(tmp, dest);
+  return { fileName, rel: 'outputs/' + fileName, bytes: buf.length, savedAt: nowISO() };
+}
 
 function openInDefaultBrowser(targetUrl) {
   try {
@@ -256,6 +318,7 @@ export function createCommonGroundServer(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
   const skipModelProbes = !!options.skipModelProbes;
   const dropDir = options.dropDir !== undefined ? options.dropDir : DEFAULT_DROP_DIR;
+  const outputDir = options.outputDir !== undefined ? options.outputDir : DEFAULT_OUTPUT_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
   const localKey = store.ensureDeviceKey();
   store.ensureWorkspace(localKey);
@@ -454,6 +517,16 @@ export function createCommonGroundServer(options = {}) {
         if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         return sendJson(res, 200, { ok: true, snapshot: out.snapshot, connector: out.connector, connectors: mine, files: listAllowedFiles(mine) });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/outputs') {
+        return sendJson(res, 200, { ok: true, outputs: listOutputFiles(outputDir) });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/outputs/save') {
+        const b = await readBody(req, 6 * 1024 * 1024);
+        const saved = safeSaveOutputFile(outputDir, b.filename, b.content);
+        return sendJson(res, 200, { ok: true, saved, outputs: listOutputFiles(outputDir) });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/files') {

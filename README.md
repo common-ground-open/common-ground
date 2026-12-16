@@ -10,11 +10,12 @@ Drop a copy of the spreadsheets, emails, exports, configs, and logs you touch ev
 
 ### 1. Download / Unzip & Double-Click (Recommended Local Flow)
 After downloading and unzipping this repo:
-1. Drag a copy of your spreadsheets, emails, exports, or saved webpages into **[`drop-files-here/`](drop-files-here/)** *(git-ignored automatically so your files stay private)*.
+1. Drag a copy of your spreadsheets, emails, exports, or saved webpages into **[`drop-files-here/`](drop-files-here/)** *(strictly read-only and git-ignored automatically so your source files stay untouched and private)*.
 2. Double-click **`Start Common Ground.command`** (macOS) or **`Start Common Ground.bat`** (Windows) *(not `index.html`)* — leave the small terminal window open while working.
-   - Starts the local zero-dep web app and opens **`http://127.0.0.1:4174/deconstruct`** automatically with your files mapped (or opens the interactive demo if `drop-files-here/` is empty).
+   - Starts the local zero-dep web app and opens **`http://127.0.0.1:4174/deconstruct`** automatically with a calm **Read-Only Breakdown + 1 / 2 / 3** starting sheet (or the interactive demo if `drop-files-here/` is empty).
+   - Anything you export, clean, or draft with an LLM can be saved via 1-click **`Save to outputs/`** into **[`outputs/`](outputs/)** *(git-ignored, dated, never overwrites existing files, never touches `drop-files-here/`)*.
    - If Node.js 18+ is not installed yet, the launcher gracefully opens [`app/common-ground-portable.html`](app/common-ground-portable.html) offline in your browser instead.
-   - Use the **Connect LLM / Proxy →** highlight card on first launch — or click **`LLM`** on the left rail / **`Proxy ▾`** in the left Chat pane (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`) — to auto-fetch `GET /v1/models` and select directly from your available models (such as `qwen*`), while keeping keys strictly machine-local in `~/.common-ground/local/compute.json`.
+   - Click **`⚡ Connect LLM`** on the start sheet — or **`LLM`** on the left rail / **`Proxy ▾`** in the left Chat pane (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`) — to auto-fetch `GET /v1/models` and select directly from your available models (such as `qwen*`), while keeping keys strictly machine-local in `~/.common-ground/local/compute.json`.
 
 ### 2. Zero-Install Portable Edition (No Node, No Python, No Network)
 Try it immediately in your browser — **https://common-ground-open.github.io/common-ground/** — or double-click [`index.html`](index.html) / [`app/common-ground-portable.html`](app/common-ground-portable.html) offline:
@@ -41,10 +42,10 @@ node app/demo.mjs --save-map app/common-ground-portable.html
    - Connects silos automatically via semantic keys (`email`, `asset_tag`, `cost_center`) **and value-overlap fingerprinting** — linking ugly legacy headers like `erp_allocations.emp_ref ↔ sso_directory.uid` or `endpoints.ip ↔ vpn-auth.log.ip` without manual mapping.
    - Renders a clean **3-column workspace**: **Slim Vertical Nav Rail** (far left: Focus, Files, Entities, Actions, Chat, LLM, Re-scan, More) | **Collapsible Left Chat Pane** | **Right-Hand Data & Context Window** with a minimal Finder/Explorer breadcrumb bar (`←` Back, `↑` Up, `⌂` Home, `Cards | Table | Treemap` switcher, full-pane drill-down), a **Dynamic BI & Architecture Treemap** (`Group by` × `Size by` across any discovered dollar/numeric metric like equipment cost, maintenance, or spend, plus Record Count, File Size in bytes, 1-click presets, and CSV export), a **3-Column X-Ray Flow Map**, and **Plain-Code Cost Center & Numeric Totals Rollups**.
 
-2. **Ask Better Questions (Schema Extrapolation, Focus Picker & Left Chat Pane):**
-   - After import, a calm **1-Click Focus Picker** organizes findings by real-world practice (**Spend & Renewals**, **Access & Offboarding**, **Assets & CMDB Drift**, **Data Map & Links**, **Executive Brief**) alongside a **Connect LLM / Proxy** card and a **`Chat Across All Files →`** entry point.
-   - **Schema-Only AI Extrapolation:** When a local LLM/proxy is connected, Common Ground automatically sends **file & column schemas only (0 raw rows)** to infer your likely role (e.g., *Equipment Inventory & Maintenance Steward*, *Financial Systems Advisor*), suggest plain-code-validated **1-click BI Treemap slices**, and generate domain-specific starter questions — falling back cleanly to a deterministic plain-code read offline.
-   - The collapsible **Left Chat Pane** frames starter questions around the actual files and contradictions in your folder, supports live `Context:` pills as you click through the right-hand data window, and works in plain code offline or against your local Ollama / OpenAI-compatible proxy (`qwen*`, etc.).
+2. **Ask Better Questions (Calm Read-Only Breakdown + 1 / 2 / 3 Start & Left Chat Pane):**
+   - After import, a single uncluttered **Read-Only Breakdown** summarizes what was detected and offers **3 clear paths**: **(1)** the primary focused view for your data, **(2)** go deeper in the **BI Treemap** & cross-format links, or **(3)** type your own question/goal directly to open the **Left Chat Pane**.
+   - **Schema-Only AI Extrapolation:** When a local LLM/proxy is connected, Common Ground automatically sends **file & column schemas only (0 raw rows)** to infer your likely role (e.g., *Equipment Inventory & Maintenance Steward*, *Financial Systems Advisor*), suggest plain-code-validated **BI Treemap slices**, and generate domain-specific starter questions — falling back cleanly to a deterministic plain-code read offline.
+   - The collapsible **Left Chat Pane** supports live `Context:` pills as you click through the right-hand data window, 1-click **`Save to outputs/`** on AI drafts (extracting CSV tables or Markdown without touching source files), and works in plain code offline or against your local Ollama / OpenAI-compatible proxy (`qwen*`, etc.).
 
 3. **Take Verifiable Action (5-Tab Action Pack + Human-Only Signing):**
    - Click any finding to inspect stitched multi-format evidence side-by-side and choose **`a / b / c`**.
