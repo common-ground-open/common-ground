@@ -9,7 +9,7 @@ Drop a copy of the spreadsheets, emails, exports, configs, and logs you touch ev
 ## Try It in 10 Seconds
 
 ### 1. Zero-Install Portable Edition (No Node, No Python, No Network)
-Download and open [`common-ground-portable.html`](common-ground-portable.html) in any browser:
+Try it immediately in your browser — **https://common-ground-open.github.io/common-ground/** — or download and open [`common-ground-portable.html`](common-ground-portable.html) offline:
 - Click **Run 12-Format Demo Import** to watch a synthetic multi-subfolder drop deconstruct live, **or** drag-and-drop a folder of your own working files (`.xlsx`, `.docx`, `.eml`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, `.md`).
 - Runs 100% locally in your browser (`connect-src 'none'`). Nothing leaves your machine.
 
