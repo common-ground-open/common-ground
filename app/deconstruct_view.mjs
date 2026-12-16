@@ -96,7 +96,7 @@ html[data-theme="light"]{
 html{scrollbar-gutter:stable;height:100%;overflow:hidden;background:var(--canvas);color:var(--text);
   font:400 .9375rem/1.48 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 body{margin:0;height:100%;display:flex;flex-direction:column;background:var(--canvas);color:var(--text);overflow:hidden}
-body.drag-over::after{content:"Drop any folder or files to deconstruct locally (zero install · zero network)";
+body.drag-over::after{content:"Drop files to deconstruct locally (zero install · zero network)";
   position:fixed;inset:.85rem;z-index:95;border:2px dashed var(--sage);border-radius:16px;
   background:rgba(11,13,14,.88);color:#eaeeec;display:grid;place-items:center;font-weight:650;font-size:1.05rem;pointer-events:none}
 .mono{font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace;font-size:.8rem}
@@ -241,10 +241,15 @@ button{cursor:pointer}
 .kpi.sage{border-color:rgba(94,168,126,.38)}.kpi.sage .v{color:var(--sage)}
 .kpi.danger{border-color:rgba(238,138,122,.35)}.kpi.danger .v{color:var(--danger)}
 
-/* Proportional Architecture Treemap */
+/* Proportional BI & Architecture Treemap */
 .wds-panel{background:var(--surface);border:1px solid var(--border);border-radius:13px;padding:.75rem .85rem;margin-bottom:.75rem}
-.wds-grid{display:grid;grid-template-columns:minmax(0,1fr) 12.5rem;gap:.75rem;margin-top:.55rem;align-items:stretch}
-.treemap{position:relative;width:100%;height:14.2rem;background:var(--canvas);border:1px solid var(--border);
+.bi-bar{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-top:.5rem;padding:.44rem .58rem;
+  background:var(--card);border:1px solid var(--border);border-radius:10px}
+.bi-lbl{font-size:.7rem;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.bi-sel{height:1.8rem;max-width:16.5rem;padding:0 .48rem;border-radius:7px;border:1px solid var(--border-strong);
+  background:var(--surface);color:var(--text);font-size:.76rem;font-weight:550}
+.wds-grid{display:grid;grid-template-columns:minmax(0,1fr) 13.5rem;gap:.75rem;margin-top:.55rem;align-items:stretch}
+.treemap{position:relative;width:100%;height:16.4rem;background:var(--canvas);border:1px solid var(--border);
   border-radius:10px;overflow:hidden}
 .tm-folder{position:absolute;border:1px solid var(--border-strong);border-radius:7px;background:rgba(255,255,255,.02);
   overflow:hidden;transition:border-color .14s,opacity .16s}
@@ -284,7 +289,7 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .bk-MD,.bk-TEXT{background-color:rgba(238,138,122,.34)}
 
 .legend{display:flex;flex-direction:column;gap:.28rem;background:var(--card);border:1px solid var(--border);
-  border-radius:10px;padding:.52rem .58rem;overflow-y:auto;scrollbar-gutter:stable;max-height:14.2rem}
+  border-radius:10px;padding:.52rem .58rem;overflow-y:auto;scrollbar-gutter:stable;max-height:16.4rem}
 .leg-item{width:100%;display:flex;align-items:center;gap:.38rem;border:1px solid transparent;background:transparent;
   border-radius:7px;padding:.24rem .36rem;font-size:.74rem;text-align:left}
 .leg-item:hover,.leg-item.on{background:var(--raise);border-color:var(--border-strong)}
@@ -449,7 +454,6 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 </style>
 </head>
 <body>
-<input type="file" id="folderPicker" webkitdirectory multiple hidden>
 <input type="file" id="filesPicker" multiple hidden>
 <div class="shell" id="shell">
   <nav class="vrail" id="navRail" aria-label="Workspace navigation" hidden></nav>
@@ -484,6 +488,10 @@ let showDisplayPop = false;
 let dimFilter = 'all';
 let formatFilter = null;
 let folderFilter = null;
+let treemapGroup = 'folder_file';
+let treemapMetric = 'records';
+let biGroupFilter = null;
+let lastBiExport = null;
 let mapLayout = 'treemap';
 let hoverTarget = null;
 let fileTabMode = 'table';
@@ -501,7 +509,7 @@ const ROLE_LENSES = [
   { id: 'spend', label: 'Spend & Renewals', practice: 'FinOps / ITAM', defaultMode: 'cards', desc: 'Cost center budget vs. actuals rollup, numeric totals, duplicate checks, and seat variances.' },
   { id: 'access', label: 'Access & Offboarding', practice: 'Service Desk / IAM', defaultMode: 'cards', desc: 'Closed offboarding tickets leaving active seats/endpoints, stale public webpage contacts, or unowned public services.' },
   { id: 'assets', label: 'Assets & CMDB Drift', practice: 'Endpoint / Config', defaultMode: 'cards', desc: 'Deployed hardware belonging to offboarded users, cross-checked against directory and security logs.' },
-  { id: 'architecture', label: 'Data Map & Links', practice: 'Schema / Treemap', defaultMode: 'treemap', desc: 'Proportional folder & format treemap, numeric column totals, and inferred cross-file links.' },
+  { id: 'architecture', label: 'Data Map & Links', practice: 'BI Treemap / Schema', defaultMode: 'treemap', desc: 'Proportional BI treemap (slice by cost, maintenance, equipment type, or file size), numeric totals, and inferred cross-file links.' },
   { id: 'executive', label: 'Executive Brief', practice: 'Governance / Summary', defaultMode: 'cards', desc: 'One-page rollup of numeric totals, recoverable spend, open risks, and next actions.' }
 ];
 
@@ -713,6 +721,7 @@ function runImportSequence(model, customFlag) {
   isCustomImport = customFlag;
   initResolutions(D);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
+  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; lastBiExport = null;
   activeCtx = null;
   chatOpen = false;
   stage = 'scanning';
@@ -2048,7 +2057,125 @@ async function submitChat(text) {
   if (log) log.scrollTop = log.scrollHeight;
 }
 
-/* ==================== Proportional Slice-and-Dice Architecture Treemap ==================== */
+/* ==================== Proportional BI & Architecture Treemap ==================== */
+const BI_PALETTE = ['CSV', 'JSON', 'XML', 'TSV', 'JSONL', 'MD', 'YAML', 'INI', 'SQL', 'LOG'];
+
+function fmtBytes(b) {
+  const n = Math.max(0, Number(b) || 0);
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function isSummaryRowBi(fields, headers) {
+  const re = /^(?:grand\s+)?(?:sub-?\s*)?totals?$/i;
+  for (const hd of headers || []) {
+    const v = String((fields && fields[hd]) ?? '').trim();
+    if (!v) continue;
+    return re.test(v);
+  }
+  return false;
+}
+
+function discoverBiOptions() {
+  const metrics = [];
+  const groups = [];
+  const moneyRe = /(usd|cost|price|budget|actual|variance|amount|cap|target|spend|forecast|balance|maint|maintenance|replace|replacement|value|fee|deprec|annual|monthly)/i;
+  const countRe = /(seat|qty|count|hours|units|devices|assets)/i;
+  const badNumRe = /(date|year|_id$|_code$|pct|percent|phone|zip|^id$)/i;
+  const prefCatRe = /(cost_center|dept|department|type|category|equipment|model|vendor|service|tier|status|location|division|program|class|owner|role|fund|region)/i;
+
+  for (const fl of D.files || []) {
+    if (!fl.headers || !fl.headers.length || !fl.records || !fl.records.length) continue;
+    const dataRows = fl.records.filter(r => !isSummaryRowBi(r.fields, fl.headers));
+    if (!dataRows.length) continue;
+
+    // 1. Discover numeric / dollar metrics in this file
+    const seenCols = new Set();
+    if (fl.numericSummary && Array.isArray(fl.numericSummary.cols)) {
+      for (const c of fl.numericSummary.cols) {
+        if (!c || !c.header || seenCols.has(c.header)) continue;
+        seenCols.add(c.header);
+        metrics.push({
+          key: 'num:' + fl.id + '::' + c.header,
+          fileId: fl.id, fileName: fl.name, rel: fl.rel,
+          col: c.header, isMoney: Boolean(c.isMoney),
+          label: c.header + (c.isMoney ? ' ($)' : '') + ' · ' + fl.name
+        });
+      }
+    }
+    for (const hd of fl.headers) {
+      if (seenCols.has(hd)) continue;
+      const dm = fl.fieldDims && fl.fieldDims[hd];
+      if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
+      if (badNumRe.test(hd.toLowerCase().replace(/[^a-z0-9]+/g, '_'))) continue;
+      let cnt = 0, hasDollar = false;
+      for (const r of dataRows) {
+        const raw = String(r.fields[hd] ?? '').trim();
+        if (!raw) continue;
+        if (/[$€£]/.test(raw)) hasDollar = true;
+        if (parseMoneyClient(raw) !== null) cnt++;
+      }
+      const isMoney = dm === 'money' || hasDollar || moneyRe.test(hd);
+      if ((isMoney && cnt >= 1) || (countRe.test(hd) && cnt >= 2)) {
+        seenCols.add(hd);
+        metrics.push({
+          key: 'num:' + fl.id + '::' + hd,
+          fileId: fl.id, fileName: fl.name, rel: fl.rel,
+          col: hd, isMoney,
+          label: hd + (isMoney ? ' ($)' : '') + ' · ' + fl.name
+        });
+      }
+    }
+
+    // 2. Discover categorical grouping dimensions in this file
+    for (const hd of fl.headers) {
+      if (seenCols.has(hd)) continue;
+      const dm = fl.fieldDims && fl.fieldDims[hd];
+      if (dm === 'money') continue;
+      const vals = dataRows.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+      if (!vals.length) continue;
+      const avgLen = vals.reduce((a, v) => a + v.length, 0) / vals.length;
+      if (avgLen > 48) continue;
+      const uniq = new Set(vals);
+      if (uniq.size > 40) continue;
+      // Skip pure unique IDs unless it is a preferred category or small table
+      const nh = hd.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const isPref = dm === 'cost_center' || dm === 'status' || prefCatRe.test(nh);
+      if (!isPref && uniq.size === vals.length && vals.length > 8) continue;
+      const score = (isPref ? 100 : 0) + (uniq.size >= 2 && uniq.size <= 12 ? 40 : 0) - Math.abs(uniq.size - 5);
+      groups.push({
+        key: 'col:' + fl.id + '::' + hd,
+        fileId: fl.id, fileName: fl.name, rel: fl.rel,
+        col: hd, distinctCount: uniq.size, score,
+        label: hd + ' · ' + fl.name
+      });
+    }
+  }
+
+  groups.sort((a, b) => (b.score - a.score) || a.label.localeCompare(b.label));
+
+  // Build up to 3 smart 1-click BI presets from the user's actual loaded files
+  const presets = [];
+  const usedFiles = new Set();
+  for (const m of metrics.filter(x => x.isMoney)) {
+    if (presets.length >= 2) break;
+    if (usedFiles.has(m.fileId)) continue;
+    const bestG = groups.find(g => g.fileId === m.fileId);
+    if (bestG) {
+      usedFiles.add(m.fileId);
+      presets.push({ label: m.col + ' by ' + bestG.col, group: bestG.key, metric: m.key });
+    }
+  }
+  if (presets.length < 2) {
+    const invG = groups.find(g => !usedFiles.has(g.fileId) && /(model|type|category|equipment|asset|status|department|cost_center)/i.test(g.col));
+    if (invG) presets.push({ label: 'Count by ' + invG.col, group: invG.key, metric: 'records' });
+  }
+  presets.push({ label: 'File Size (Bytes)', group: 'folder_file', metric: 'bytes' });
+
+  return { metrics, groups, presets };
+}
+
 function layoutRects(items, x, y, w, hBox, horizontal) {
   const total = items.reduce((a, it) => a + it.weight, 0) || 1;
   const out = [];
@@ -2069,102 +2196,293 @@ function layoutRects(items, x, y, w, hBox, horizontal) {
 }
 
 function buildTreemapHtml(vFiles) {
-  const byFolder = new Map();
-  for (const fl of vFiles) {
-    if (!byFolder.has(fl.folder)) byFolder.set(fl.folder, []);
-    byFolder.get(fl.folder).push(fl);
-  }
-  const folderNodes = [...byFolder.entries()].map(([fp, fls]) => ({
-    folder: fp,
-    files: fls,
-    weight: fls.reduce((a, f) => a + Math.max(2, f.recordCount), 0)
-  })).sort((a, b) => b.weight - a.weight);
+  const bi = discoverBiOptions();
+  const validGroups = new Set(['folder_file', 'format', ...bi.groups.map(g => g.key)]);
+  const validMetrics = new Set(['records', 'bytes', ...bi.metrics.map(m => m.key)]);
+  if (!validGroups.has(treemapGroup)) { treemapGroup = 'folder_file'; biGroupFilter = null; }
+  if (!validMetrics.has(treemapMetric)) { treemapMetric = 'records'; }
 
-  // Split folders into 2 balanced rows for crisp proportional aspect ratios
-  const rowA = [], rowB = [];
-  let wA = 0, wB = 0;
-  for (const fn of folderNodes) {
-    if (wA <= wB) { rowA.push(fn); wA += fn.weight; }
-    else { rowB.push(fn); wB += fn.weight; }
-  }
-  const rows = [rowA, rowB].filter(r => r.length);
-  const rowTotals = rows.map(r => ({ items: r, weight: r.reduce((a, x) => a + x.weight, 0) }));
-  const rowBoxes = layoutRects(rowTotals, 0, 0, 100, 100, false);
+  const isDataBi = treemapGroup.startsWith('col:') || treemapMetric.startsWith('num:');
 
-  const findingCountByFile = new Map();
-  const sevByFile = new Map();
-  for (const fn of D.findings) {
-    for (const fid of fn.fileIds) {
-      findingCountByFile.set(fid, (findingCountByFile.get(fid) || 0) + 1);
-      const prev = sevByFile.get(fid);
-      if (fn.severity === 'drift' || prev !== 'conflict') {
-        if (!prev || fn.severity === 'conflict') sevByFile.set(fid, fn.severity);
+  const groupOptsHtml = [
+    '<option value="folder_file"' + (treemapGroup === 'folder_file' ? ' selected' : '') + '>Folder → File (Architecture)</option>',
+    '<option value="format"' + (treemapGroup === 'format' ? ' selected' : '') + '>File Format / Type</option>',
+    ...(bi.groups.length ? [
+      '<optgroup label="Data Columns (BI)">',
+      ...bi.groups.slice(0, 40).map(g => '<option value="' + h(g.key) + '"' + (treemapGroup === g.key ? ' selected' : '') + '>' + h(g.label) + '</option>'),
+      '</optgroup>'
+    ] : [])
+  ].join('');
+
+  const metricOptsHtml = [
+    '<option value="records"' + (treemapMetric === 'records' ? ' selected' : '') + '>Record Count</option>',
+    '<option value="bytes"' + (treemapMetric === 'bytes' ? ' selected' : '') + '>File Size (Bytes)</option>',
+    ...(bi.metrics.length ? [
+      '<optgroup label="Dollar &amp; Numeric Columns">',
+      ...bi.metrics.slice(0, 40).map(m => '<option value="' + h(m.key) + '"' + (treemapMetric === m.key ? ' selected' : '') + '>' + h(m.label) + '</option>'),
+      '</optgroup>'
+    ] : [])
+  ].join('');
+
+  const presetChips = bi.presets.map(p => {
+    const active = treemapGroup === p.group && treemapMetric === p.metric;
+    return '<button class="chip ' + (active ? 'on' : '') + '" data-bi-preset-g="' + h(p.group) + '" data-bi-preset-m="' + h(p.metric) + '">' + h(p.label) + '</button>';
+  }).join('');
+
+  let innerCanvasHtml = '';
+  let legendTitle = 'Architectures';
+  let legendHtml = '';
+  let summaryMeta = '';
+  let titleText = '';
+
+  if (isDataBi) {
+    // BI Column Mode: scope cleanly to a single source file/sheet so metrics never double-count
+    const metricObj = treemapMetric.startsWith('num:') ? bi.metrics.find(m => m.key === treemapMetric) : null;
+    const groupObj = treemapGroup.startsWith('col:') ? bi.groups.find(g => g.key === treemapGroup) : null;
+    const targetFileId = (metricObj && metricObj.fileId) || (groupObj && groupObj.fileId) || null;
+    const fl = D.files.find(x => x.id === targetFileId) || null;
+    const activeGroupObj = (groupObj && fl && groupObj.fileId === fl.id) ? groupObj : (fl ? bi.groups.find(g => g.fileId === fl.id) : null);
+    const gCol = activeGroupObj ? activeGroupObj.col : (fl && fl.headers ? fl.headers[0] : '');
+    const mCol = (metricObj && fl && metricObj.fileId === fl.id) ? metricObj.col : null;
+    const isMoney = Boolean(metricObj && metricObj.isMoney);
+
+    if (fl && gCol) {
+      const dataRows = (fl.records || []).filter(r => !isSummaryRowBi(r.fields, fl.headers));
+      // Choose an informative item-label column for inner sub-blocks
+      const itemCol = fl.headers.find(hd => hd !== gCol && hd !== mCol && (fl.fieldDims[hd] === 'person' || fl.fieldDims[hd] === 'asset' || /(name|email|asset|tag|service|title|item|device|id)/i.test(hd)))
+        || fl.headers.find(hd => hd !== gCol && hd !== mCol)
+        || gCol;
+
+      const byGrp = new Map();
+      let grandSigned = 0, grandAbs = 0, rowCountUsed = 0;
+
+      for (const r of dataRows) {
+        const gVal = String(r.fields[gCol] ?? '').trim() || '(Blank)';
+        let val = 1;
+        if (mCol) {
+          const parsed = parseMoneyClient(r.fields[mCol]);
+          if (parsed === null) continue;
+          val = parsed; // integer cents (or *100 for counts)
+        }
+        const absW = Math.max(1, Math.abs(val));
+        rowCountUsed++;
+        grandSigned += val;
+        grandAbs += absW;
+        if (!byGrp.has(gVal)) byGrp.set(gVal, { name: gVal, signed: 0, weight: 0, count: 0, items: [] });
+        const bucket = byGrp.get(gVal);
+        bucket.signed += val;
+        bucket.weight += absW;
+        bucket.count++;
+        const lbl = String(r.fields[itemCol] ?? '').trim() || ('Line ' + r.line);
+        bucket.items.push({ label: lbl, line: r.line, signed: val, weight: absW });
       }
-    }
-  }
 
-  const folderHtml = [];
-  for (const rb of rowBoxes) {
-    const fBoxes = layoutRects(rb.item.items, rb.x, rb.y, rb.w, rb.h, true);
-    for (const fb of fBoxes) {
-      const fls = fb.item.files.map(f => ({ file: f, weight: Math.max(2, f.recordCount) }))
-        .sort((a, b) => b.weight - a.weight);
-      const horiz = fb.w >= fb.h * 0.9;
-      const innerBoxes = layoutRects(fls, 0, 0, 100, 100, horiz);
-      const blocks = innerBoxes.map(ib => {
-        const fl = ib.item.file;
-        const cnt = findingCountByFile.get(fl.id) || 0;
-        const sev = sevByFile.get(fl.id);
-        const dot = cnt
-          ? '<span class="tm-dot ' + (sev === 'exception' ? 'tm-dot-exc' : sev === 'drift' ? 'tm-dot-drift' : 'tm-dot-conflict') + '" title="' + cnt + ' cross-format item(s)"></span>'
-          : '';
-        return '<button class="tm-block bk-' + h(fl.format) + '" data-file-node="' + h(fl.id) + '" data-open-file="' + h(fl.id) + '" style="left:' + ib.x.toFixed(2) + '%;top:' + ib.y.toFixed(2) + '%;width:' + ib.w.toFixed(2) + '%;height:' + ib.h.toFixed(2) + '%" aria-label="' + h(fl.rel + ' (' + fl.format + ', ' + fl.recordCount + ' rows)') + '" title="' + h(fl.rel) + ' (' + h(fl.format) + ', ' + fl.recordCount + ' records)">' +
-          '<div class="tm-name">' + h(fl.name) + '</div>' +
-          '<div class="tm-meta"><span class="mono">' + h(fl.format) + ' · ' + fl.recordCount + ' rows</span>' + dot + '</div>' +
+      const fmtVal = v => mCol ? (isMoney ? fmtUsd(v) : (Math.round(v) % 100 === 0 ? String(Math.round(v / 100)) : (v / 100).toFixed(2))) : (v + (v === 1 ? ' row' : ' rows'));
+      const allGroups = [...byGrp.values()].sort((a, b) => b.weight - a.weight);
+      allGroups.forEach((g, idx) => { g.colorKey = BI_PALETTE[idx % BI_PALETTE.length]; });
+
+      lastBiExport = {
+        filename: ('bi-' + gCol + '-by-' + (mCol || 'count')).toLowerCase().replace(/[^a-z0-9-]+/g, '-') + '.csv',
+        headers: [gCol, 'Items', mCol || 'Record Count', 'Share %', 'Source File'],
+        rows: allGroups.map(g => [
+          g.name,
+          g.count,
+          fmtVal(g.signed),
+          (grandAbs ? ((g.weight / grandAbs) * 100).toFixed(1) : '0.0') + '%',
+          fl.rel
+        ])
+      };
+
+      const shownGroups = biGroupFilter ? allGroups.filter(g => g.name === biGroupFilter) : allGroups;
+      const rowA = [], rowB = [];
+      let wA = 0, wB = 0;
+      for (const g of shownGroups) {
+        if (wA <= wB) { rowA.push(g); wA += g.weight; }
+        else { rowB.push(g); wB += g.weight; }
+      }
+      const rows = [rowA, rowB].filter(r => r.length);
+      const rowTotals = rows.map(r => ({ items: r, weight: r.reduce((a, x) => a + x.weight, 0) }));
+      const rowBoxes = layoutRects(rowTotals, 0, 0, 100, 100, false);
+
+      const groupHtml = [];
+      for (const rb of rowBoxes) {
+        const gBoxes = layoutRects(rb.item.items, rb.x, rb.y, rb.w, rb.h, true);
+        for (const gb of gBoxes) {
+          const g = gb.item;
+          const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+          const sortedItems = [...g.items].sort((a, b) => b.weight - a.weight);
+          const displayItems = sortedItems.length > 14
+            ? [
+                ...sortedItems.slice(0, 13),
+                {
+                  label: '+' + (sortedItems.length - 13) + ' more items',
+                  line: sortedItems[13].line,
+                  signed: sortedItems.slice(13).reduce((a, x) => a + x.signed, 0),
+                  weight: sortedItems.slice(13).reduce((a, x) => a + x.weight, 0)
+                }
+              ]
+            : sortedItems;
+          const horiz = gb.w >= gb.h * 0.9;
+          const innerBoxes = layoutRects(displayItems, 0, 0, 100, 100, horiz);
+          const grpEnt = D.entities.find(e => e.normKey.toLowerCase() === g.name.toLowerCase());
+          const blocks = innerBoxes.map(ib => {
+            const it = ib.item;
+            const itemEnt = D.entities.find(e => e.normKey.toLowerCase() === it.label.toLowerCase()) || grpEnt;
+            const clickAttr = itemEnt ? ('data-open-entity="' + h(itemEnt.id) + '"') : ('data-open-file="' + h(fl.id) + '"');
+            const ctxStr = g.name + ' · ' + it.label + ' (' + (mCol || 'Rows') + ': ' + fmtVal(it.signed) + ')';
+            return '<button class="tm-block bk-' + h(g.colorKey) + '" ' + clickAttr + ' data-bi-ctx="' + h(ctxStr) + '" style="left:' + ib.x.toFixed(2) + '%;top:' + ib.y.toFixed(2) + '%;width:' + ib.w.toFixed(2) + '%;height:' + ib.h.toFixed(2) + '%" title="' + h(g.name + ' — ' + it.label + ': ' + fmtVal(it.signed) + ' (line ' + it.line + ')') + '">' +
+              '<div class="tm-name">' + h(it.label) + '</div>' +
+              '<div class="tm-meta"><span class="mono">' + h(fmtVal(it.signed)) + '</span></div>' +
+            '</button>';
+          }).join('');
+          groupHtml.push(
+            '<div class="tm-folder" style="left:calc(' + gb.x.toFixed(2) + '% + 2px);top:calc(' + gb.y.toFixed(2) + '% + 2px);width:calc(' + gb.w.toFixed(2) + '% - 4px);height:calc(' + gb.h.toFixed(2) + '% - 4px)">' +
+              '<div class="tm-flbl" title="' + h(g.name + ' · ' + fmtVal(g.signed) + ' (' + pct + '%)') + '">' + h(g.name) + ' · ' + h(fmtVal(g.signed)) + ' (' + pct + '%)</div>' +
+              '<div style="position:absolute;left:3px;right:3px;top:17px;bottom:3px">' + blocks + '</div>' +
+            '</div>'
+          );
+        }
+      }
+
+      innerCanvasHtml = groupHtml.length ? groupHtml.join('') : '<div style="display:grid;place-items:center;height:100%" class="tiny muted">No non-empty numeric values in this column.</div>';
+      legendTitle = gCol + ' (' + allGroups.length + ')';
+      legendHtml = allGroups.map(g => {
+        const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+        const ctxStr = g.name + ' (' + gCol + ' · ' + (mCol || 'Rows') + ': ' + fmtVal(g.signed) + ', ' + pct + '%)';
+        return '<button class="leg-item ' + (biGroupFilter === g.name ? 'on' : '') + '" data-bi-group="' + h(g.name) + '" data-bi-ctx="' + h(ctxStr) + '">' +
+          '<span class="leg-sw bk-' + h(g.colorKey) + '"></span>' +
+          '<span style="font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(g.name) + '</span>' +
+          '<span class="tiny mono muted" style="white-space:nowrap">' + h(fmtVal(g.signed)) + '</span>' +
+          '<span class="leg-pct">' + pct + '%</span>' +
         '</button>';
       }).join('');
-      folderHtml.push(
-        '<div class="tm-folder" data-folder-node="' + h(fb.item.folder) + '" style="left:calc(' + fb.x.toFixed(2) + '% + 2px);top:calc(' + fb.y.toFixed(2) + '% + 2px);width:calc(' + fb.w.toFixed(2) + '% - 4px);height:calc(' + fb.h.toFixed(2) + '% - 4px)">' +
-          '<div class="tm-flbl">' + h(fb.item.folder === '.' ? '(root)' : fb.item.folder + '/') + '</div>' +
-          '<div style="position:absolute;left:3px;right:3px;top:17px;bottom:3px">' + blocks + '</div>' +
-        '</div>'
-      );
+      titleText = (mCol ? (mCol + ' by ' + gCol) : ('Items by ' + gCol)) + ' · ' + fl.name;
+      summaryMeta = '<span class="pill p-amber">Total: ' + h(fmtVal(grandSigned)) + '</span>' +
+        '<span class="pill p-muted">' + rowCountUsed + ' rows · ' + h(fl.rel) + '</span>' +
+        (fl.truncated ? '<span class="pill p-sky">First 200 of ' + fl.recordCount + ' rows</span>' : '') +
+        (biGroupFilter ? '<button class="chip on" id="clearBiGrpChip">' + h(gCol) + ': ' + h(biGroupFilter) + ' ×</button>' : '') +
+        '<button class="icon-btn" id="btnDlBiCsv" title="Download this BI breakdown as CSV">Download CSV</button>';
     }
-  }
+  } else {
+    // Architectural Mode: Folder -> File OR File Format -> File, sized by Record Count or File Size (Bytes)
+    const byBytes = treemapMetric === 'bytes';
+    const fileW = f => byBytes ? Math.max(64, f.size || 64) : Math.max(2, f.recordCount);
+    const fileLbl = f => byBytes ? fmtBytes(f.size || 0) : (f.recordCount + ' rows');
+    const byContainer = new Map();
+    for (const fl of vFiles) {
+      const k = treemapGroup === 'format' ? fl.format : fl.folder;
+      if (!byContainer.has(k)) byContainer.set(k, []);
+      byContainer.get(k).push(fl);
+    }
+    const containerNodes = [...byContainer.entries()].map(([k, fls]) => ({
+      key: k,
+      label: treemapGroup === 'format' ? (k + ' (' + fls.length + ')') : (k === '.' ? '(root)' : k + '/'),
+      files: fls,
+      weight: fls.reduce((a, f) => a + fileW(f), 0)
+    })).sort((a, b) => b.weight - a.weight);
 
-  // Extension / Architecture Legend panel
-  const fmtTotals = new Map();
-  let grand = 0;
-  for (const fl of D.files) {
-    const w = Math.max(1, fl.recordCount);
-    grand += w;
-    const prev = fmtTotals.get(fl.format) || { format: fl.format, files: 0, records: 0 };
-    prev.files++; prev.records += fl.recordCount;
-    fmtTotals.set(fl.format, prev);
+    const rowA = [], rowB = [];
+    let wA = 0, wB = 0;
+    for (const cn of containerNodes) {
+      if (wA <= wB) { rowA.push(cn); wA += cn.weight; }
+      else { rowB.push(cn); wB += cn.weight; }
+    }
+    const rows = [rowA, rowB].filter(r => r.length);
+    const rowTotals = rows.map(r => ({ items: r, weight: r.reduce((a, x) => a + x.weight, 0) }));
+    const rowBoxes = layoutRects(rowTotals, 0, 0, 100, 100, false);
+
+    const findingCountByFile = new Map();
+    const sevByFile = new Map();
+    for (const fn of D.findings) {
+      for (const fid of fn.fileIds) {
+        findingCountByFile.set(fid, (findingCountByFile.get(fid) || 0) + 1);
+        const prev = sevByFile.get(fid);
+        if (fn.severity === 'drift' || prev !== 'conflict') {
+          if (!prev || fn.severity === 'conflict') sevByFile.set(fid, fn.severity);
+        }
+      }
+    }
+
+    const folderHtml = [];
+    for (const rb of rowBoxes) {
+      const fBoxes = layoutRects(rb.item.items, rb.x, rb.y, rb.w, rb.h, true);
+      for (const fb of fBoxes) {
+        const fls = fb.item.files.map(f => ({ file: f, weight: fileW(f) })).sort((a, b) => b.weight - a.weight);
+        const horiz = fb.w >= fb.h * 0.9;
+        const innerBoxes = layoutRects(fls, 0, 0, 100, 100, horiz);
+        const blocks = innerBoxes.map(ib => {
+          const fl = ib.item.file;
+          const cnt = findingCountByFile.get(fl.id) || 0;
+          const sev = sevByFile.get(fl.id);
+          const dot = cnt
+            ? '<span class="tm-dot ' + (sev === 'exception' ? 'tm-dot-exc' : sev === 'drift' ? 'tm-dot-drift' : 'tm-dot-conflict') + '" title="' + cnt + ' cross-format item(s)"></span>'
+            : '';
+          return '<button class="tm-block bk-' + h(fl.format) + '" data-file-node="' + h(fl.id) + '" data-open-file="' + h(fl.id) + '" style="left:' + ib.x.toFixed(2) + '%;top:' + ib.y.toFixed(2) + '%;width:' + ib.w.toFixed(2) + '%;height:' + ib.h.toFixed(2) + '%" aria-label="' + h(fl.rel + ' (' + fl.format + ', ' + fileLbl(fl) + ')') + '" title="' + h(fl.rel) + ' (' + h(fl.format) + ', ' + fileLbl(fl) + ')">' +
+            '<div class="tm-name">' + h(fl.name) + '</div>' +
+            '<div class="tm-meta"><span class="mono">' + h(fl.format) + ' · ' + h(fileLbl(fl)) + '</span>' + dot + '</div>' +
+          '</button>';
+        }).join('');
+        folderHtml.push(
+          '<div class="tm-folder" ' + (treemapGroup === 'folder_file' ? ('data-folder-node="' + h(fb.item.key) + '"') : '') + ' style="left:calc(' + fb.x.toFixed(2) + '% + 2px);top:calc(' + fb.y.toFixed(2) + '% + 2px);width:calc(' + fb.w.toFixed(2) + '% - 4px);height:calc(' + fb.h.toFixed(2) + '% - 4px)">' +
+            '<div class="tm-flbl">' + h(fb.item.label) + '</div>' +
+            '<div style="position:absolute;left:3px;right:3px;top:17px;bottom:3px">' + blocks + '</div>' +
+          '</div>'
+        );
+      }
+    }
+
+    const fmtTotals = new Map();
+    let grand = 0;
+    for (const fl of D.files) {
+      const w = byBytes ? Math.max(1, fl.size || 1) : Math.max(1, fl.recordCount);
+      grand += w;
+      const prev = fmtTotals.get(fl.format) || { format: fl.format, files: 0, total: 0 };
+      prev.files++; prev.total += byBytes ? (fl.size || 0) : fl.recordCount;
+      fmtTotals.set(fl.format, prev);
+    }
+    const sortedFmts = [...fmtTotals.values()].sort((a, b) => b.total - a.total);
+    lastBiExport = {
+      filename: byBytes ? 'architecture-file-sizes.csv' : 'architecture-record-counts.csv',
+      headers: ['Format', 'Files', byBytes ? 'Bytes' : 'Records', 'Share %'],
+      rows: sortedFmts.map(it => [it.format, it.files, it.total, Math.max(1, Math.round((Math.max(1, it.total) / Math.max(1, grand)) * 100)) + '%'])
+    };
+
+    innerCanvasHtml = folderHtml.join('');
+    legendTitle = 'Architectures (' + fmtTotals.size + ')';
+    legendHtml = sortedFmts.map(it => {
+      const pct = Math.max(1, Math.round((Math.max(1, it.total) / Math.max(1, grand)) * 100));
+      return '<button class="leg-item ' + (formatFilter === it.format ? 'on' : '') + '" data-fmt-filter="' + h(it.format) + '">' +
+        '<span class="leg-sw bk-' + h(it.format) + '"></span>' +
+        '<span class="mono" style="font-weight:700">' + h(it.format) + '</span>' +
+        '<span class="tiny muted">' + h(byBytes ? fmtBytes(it.total) : (it.total + 'r')) + '</span>' +
+        '<span class="leg-pct">' + pct + '%</span>' +
+      '</button>';
+    }).join('');
+    titleText = 'Architecture Treemap · Proportional by ' + (byBytes ? 'File Size (Bytes)' : 'Records');
+    summaryMeta = (formatFilter ? '<button class="chip on" id="clearFmtChip">Format: ' + h(formatFilter) + ' ×</button>' : '') +
+      '<span class="tiny muted">' + vFiles.length + ' file' + (vFiles.length === 1 ? '' : 's') + ' · ' + h(byBytes ? fmtBytes(grand) : (D.summary.recordsCount + ' rows')) + '</span>';
   }
-  const legendRows = [...fmtTotals.values()].sort((a, b) => b.records - a.records).map(it => {
-    const pct = Math.max(1, Math.round((Math.max(1, it.records) / Math.max(1, grand)) * 100));
-    return '<button class="leg-item ' + (formatFilter === it.format ? 'on' : '') + '" data-fmt-filter="' + h(it.format) + '">' +
-      '<span class="leg-sw bk-' + h(it.format) + '"></span>' +
-      '<span class="mono" style="font-weight:700">' + h(it.format) + '</span>' +
-      '<span class="tiny muted">' + it.records + 'r</span>' +
-      '<span class="leg-pct">' + pct + '%</span>' +
-    '</button>';
-  }).join('');
 
   return `
     <section class="wds-panel">
       <div class="row">
-        <span class="sec-lbl" style="margin:0">Architecture Treemap · Proportional by Records</span>
-        ${formatFilter ? '<button class="chip on" id="clearFmtChip">Format: ' + h(formatFilter) + ' ×</button>' : ''}
+        <span class="sec-lbl" style="margin:0">${h(titleText)}</span>
         <div class="spacer"></div>
-        <span class="tiny muted">${vFiles.length} file${vFiles.length === 1 ? '' : 's'} shown</span>
+        ${summaryMeta}
+      </div>
+      <div class="bi-bar" aria-label="Treemap BI lens controls">
+        <label class="bi-lbl" for="biGroupSel">Group by</label>
+        <select class="bi-sel" id="biGroupSel">${groupOptsHtml}</select>
+        <label class="bi-lbl" for="biMetricSel">Size by</label>
+        <select class="bi-sel" id="biMetricSel">${metricOptsHtml}</select>
+        <div class="spacer"></div>
+        ${presetChips}
       </div>
       <div class="wds-grid">
-        <div class="treemap" id="treemapBox">${folderHtml.join('')}</div>
-        <div class="legend" aria-label="Architecture breakdown">
-          <div class="tiny muted" style="padding:0 .3rem .2rem;font-weight:650">Architectures (${fmtTotals.size})</div>
-          ${legendRows}
+        <div class="treemap" id="treemapBox">${innerCanvasHtml}</div>
+        <div class="legend" aria-label="Treemap breakdown legend">
+          <div class="tiny muted" style="padding:0 .3rem .2rem;font-weight:650">${h(legendTitle)}</div>
+          ${legendHtml}
         </div>
       </div>
     </section>
@@ -2215,7 +2533,7 @@ function renderNavRail() {
     </button>
     ${showDisplayPop ? `
       <div class="r-pop" role="dialog" aria-label="Workspace &amp; display settings">
-        <div class="pop-row"><span class="tiny muted">Import</span><div class="row"><button class="icon-btn" id="btnImportFolder">Folder…</button><button class="icon-btn" id="btnImportFiles">Files…</button></div></div>
+        <div class="pop-row"><span class="tiny muted">Add files</span><button class="icon-btn" id="btnImportFiles">Choose Files…</button></div>
         ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
         ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
@@ -2513,18 +2831,17 @@ function renderLanding() {
         <span class="pill p-sage">${isLive ? 'Local Web App · Read-Only · Zero Cloud Uploads' : 'Portable · Zero Install · Zero Uploads'}</span>
         <h1>Common Ground</h1>
         <p>${isLive
-          ? 'Drop spreadsheets, emails, exports, or saved webpages into <strong>drop-files-here/</strong> (or directly onto this window) to map how they connect on your machine.'
-          : 'A portable deconstruction interface for disjointed data. Explore the interactive sample below, or save a local copy to drop your own spreadsheets, emails, and exports completely offline.'}</p>
+          ? 'Only files you copy into <strong>drop-files-here/</strong> (or explicitly pick below) are read — strictly read-only on your machine.'
+          : 'A portable deconstruction interface for disjointed data. Explore the interactive sample below, or save a local copy to drop specific spreadsheets, emails, and exports completely offline.'}</p>
         ${renderConnectLlmCard()}
         <div class="drop-zone">
-          <div class="tiny muted">Drag &amp; drop a local folder or files anywhere on this window</div>
+          <div class="tiny muted">Drag &amp; drop specific files anywhere on this window (never scans other folders)</div>
           <div class="fmt-cloud">
             ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'HTML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
             <button class="btn primary" id="btnRunDemoImport">${isDemoInitial ? ('Try ' + s.formats.length + '-Format Interactive Demo') : ('Open Loaded Workspace (' + s.filesCount + ' items)')}</button>
             ${isLive ? '<button class="btn" id="btnRescanDrop">↻ Re-scan drop-files-here/</button>' : '<button class="btn" id="btnDlPortable">Download Offline Copy (.html)</button>'}
-            <button class="btn" id="btnLandingFolder">Choose Folder…</button>
             <button class="btn" id="btnLandingFiles">Choose Files…</button>
           </div>
         </div>
@@ -2870,7 +3187,6 @@ function renderFocusPicker() {
         <div class="row" style="justify-content:center;margin-top:.75rem">
           <button class="btn primary" id="btnChatAllFiles">Chat Across All Files →</button>
           ${INITIAL.liveToken ? '<button class="btn" id="btnRescanDrop">↻ Re-scan drop-files-here/</button>' : ''}
-          <button class="btn" id="btnLandingFolder">Choose Folder…</button>
           <button class="btn" id="btnLandingFiles">Choose Files…</button>
           ${INITIAL.liveToken ? '<button class="btn" id="btnPickerUrlToggle">+ Snapshot Public URL</button>' : ''}
         </div>
@@ -2943,8 +3259,8 @@ function renderFocusView() {
           <div class="spacer"></div>
           ${flowBtn}
         </div>
-        <h2>${h(fm.label)} — Visual Architecture Treemap</h2>
-        <p class="muted tiny" style="margin:.15rem 0 0">Block size reflects record count. Click any block to inspect its schema and records, or filter by format on the right.</p>
+        <h2>${h(fm.label)} — Proportional BI &amp; Architecture Treemap</h2>
+        <p class="muted tiny" style="margin:.15rem 0 0">Slice any loaded dataset by dollar metric (cost, budget, maintenance), categorical group (cost center, department, equipment model), record count, or file size — 100% plain code.</p>
       </section>
       ${buildTreemapHtml(vFiles)}
       ${renderUniversalRollupPanel()}
@@ -3889,7 +4205,6 @@ function downloadOfflineCopy() {
     cleanHead,
     '</head>',
     '<body>',
-    '<input type="file" id="folderPicker" webkitdirectory multiple hidden>',
     '<input type="file" id="filesPicker" multiple hidden>',
     '<div class="shell" id="shell">',
     '  <nav class="vrail" id="navRail" aria-label="Workspace navigation" hidden></nav>',
@@ -4011,8 +4326,33 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#btnRunDemoImport')) { runImportSequence(INITIAL, false); return; }
-  if (t.closest('#btnLandingFolder') || t.closest('#btnImportFolder')) { document.getElementById('folderPicker').click(); return; }
   if (t.closest('#btnLandingFiles') || t.closest('#btnImportFiles')) { showDisplayPop = false; document.getElementById('filesPicker').click(); return; }
+  const biPreset = t.closest('[data-bi-preset-g]');
+  if (biPreset) {
+    treemapGroup = biPreset.dataset.biPresetG;
+    treemapMetric = biPreset.dataset.biPresetM;
+    biGroupFilter = null;
+    render();
+    return;
+  }
+  const biGrpBtn = t.closest('[data-bi-group]');
+  if (biGrpBtn) {
+    const g = biGrpBtn.dataset.biGroup;
+    biGroupFilter = biGroupFilter === g ? null : g;
+    if (biGrpBtn.dataset.biCtx) activeCtx = { label: biGrpBtn.dataset.biCtx, kind: 'bi', id: '' };
+    render();
+    return;
+  }
+  if (t.closest('#clearBiGrpChip')) { biGroupFilter = null; render(); return; }
+  if (t.closest('#btnDlBiCsv') && lastBiExport) {
+    const lines = [
+      lastBiExport.headers.map(csvEscapeCell).join(','),
+      ...lastBiExport.rows.map(r => r.map(csvEscapeCell).join(','))
+    ];
+    triggerBlobDownload(lastBiExport.filename, 'text/csv;charset=utf-8', lines.join('\n') + '\n');
+    notify('Downloaded ' + lastBiExport.filename + '.');
+    return;
+  }
   if (t.closest('#btnFetchPublicUrl')) {
     if (!INITIAL.liveToken) return;
     const inp = document.getElementById('publicUrlIn');
@@ -4289,6 +4629,42 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'biGroupSel') {
+    const nextG = e.target.value;
+    treemapGroup = nextG;
+    biGroupFilter = null;
+    const bi = discoverBiOptions();
+    if (nextG.startsWith('col:')) {
+      const gObj = bi.groups.find(g => g.key === nextG);
+      const curM = bi.metrics.find(m => m.key === treemapMetric);
+      if (gObj && (!curM || curM.fileId !== gObj.fileId)) {
+        const sameFileM = bi.metrics.find(m => m.fileId === gObj.fileId && m.isMoney) || bi.metrics.find(m => m.fileId === gObj.fileId);
+        treemapMetric = sameFileM ? sameFileM.key : 'records';
+      }
+    } else if (treemapMetric.startsWith('num:')) {
+      treemapMetric = 'records';
+    }
+    render();
+    return;
+  }
+  if (e.target && e.target.id === 'biMetricSel') {
+    const nextM = e.target.value;
+    treemapMetric = nextM;
+    biGroupFilter = null;
+    const bi = discoverBiOptions();
+    if (nextM.startsWith('num:')) {
+      const mObj = bi.metrics.find(m => m.key === nextM);
+      const curG = bi.groups.find(g => g.key === treemapGroup);
+      if (mObj && (!curG || curG.fileId !== mObj.fileId)) {
+        const sameFileG = bi.groups.find(g => g.fileId === mObj.fileId);
+        if (sameFileG) treemapGroup = sameFileG.key;
+      }
+    } else if (nextM === 'bytes' && treemapGroup.startsWith('col:')) {
+      treemapGroup = 'folder_file';
+    }
+    render();
+    return;
+  }
   if (e.target && e.target.id === 'liveModelSel' && INITIAL.liveToken) {
     const parts = String(e.target.value || 'offline::offline').split('::');
     liveState.selected = { provider: parts[0] || 'offline', model: parts.slice(1).join('::') || 'offline' };
@@ -4301,10 +4677,6 @@ document.addEventListener('change', e => {
   }
 });
 
-document.getElementById('folderPicker').addEventListener('change', e => {
-  if (e.target.files && e.target.files.length) handleImportedFiles(e.target.files);
-  e.target.value = '';
-});
 document.getElementById('filesPicker').addEventListener('change', e => {
   if (e.target.files && e.target.files.length) handleImportedFiles(e.target.files);
   e.target.value = '';

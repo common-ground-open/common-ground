@@ -205,6 +205,8 @@ try {
     const ctxIdx = deconHtml.indexOf('class="ctx-col"');
     assert.ok(railIdx > 0 && chatIdx > railIdx && ctxIdx > chatIdx, '3-column DOM order must be [navRail | left chatPane | right ctx-col]');
     assert.ok(deconHtml.includes('Connect your LLM to ask across all files') && deconHtml.includes('btnChatAllFiles'), 'first-launch Connect LLM card and Chat Across All Files action must be present');
+    assert.ok(!deconHtml.includes('folderPicker') && !deconHtml.includes('Choose Folder'), 'startup must not include a folder picker');
+    assert.ok(deconHtml.includes('biGroupSel') && deconHtml.includes('biMetricSel') && deconHtml.includes('File Size (Bytes)'), 'BI Treemap Group by x Size by controls must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,
