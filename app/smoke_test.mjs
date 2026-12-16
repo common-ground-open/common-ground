@@ -170,7 +170,16 @@ try {
     }
     if (req.method === 'GET' && req.url === '/v1/models') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ data: [{ id: 'qwen2.5-coder:32b' }, { id: 'qwen3:14b' }] }));
+      res.end(JSON.stringify({
+        data: [
+          { id: 'text-embedding-3-small' },
+          { id: 'bge-reranker-large' },
+          { id: 'whisper-large-v3' },
+          { id: 'qwen2.5-coder:32b' },
+          { id: 'qwen3:14b' },
+          { id: 'qwen4:3b' }
+        ]
+      }));
       return;
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
@@ -215,7 +224,24 @@ try {
 
     const modelsRes = await (await fetch(`${url}/api/models`, { headers: { 'X-CG-Token': token } })).json();
     const proxyGroup = modelsRes.groups.find(g => g.id === 'proxy');
-    assert.ok(proxyGroup && proxyGroup.models.some(m => m.model === 'qwen2.5-coder:32b'), 'must auto-discover proxy models');
+    assert.ok(proxyGroup && proxyGroup.models.some(m => m.model === 'qwen2.5-coder:32b') && proxyGroup.models.some(m => m.model === 'qwen4:3b'), 'must auto-discover chat proxy models');
+    assert.ok(!proxyGroup.models.some(m => /embedding|reranker|whisper/i.test(m.model)), 'must filter out non-chat embedding/rerank/whisper models');
+
+    // Sticky default model must persist across server restart (compute.json)
+    await fetch(`${url}/api/config`, {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({ selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    const restartedApp = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, dropDir: path.join(tmpBase, 'drop-empty'), outputDir: testOutputDir, skipModelProbes: true });
+    const restarted = await restartedApp.start();
+    try {
+      const mAfter = await (await fetch(`${restarted.url}/api/models`, { headers: { 'X-CG-Token': restarted.token } })).json();
+      assert.equal(mAfter.selected.provider, 'proxy');
+      assert.equal(mAfter.selected.model, 'qwen4:3b', 'saved default model must stick across sessions/restarts');
+      assert.equal(mAfter.modelChosen, true);
+    } finally {
+      await restartedApp.stop();
+    }
 
     const deconPage = await fetch(`${url}/deconstruct`);
     assert.equal(deconPage.status, 200);
@@ -230,6 +256,7 @@ try {
     assert.ok(deconHtml.includes('biGroupSel') && deconHtml.includes('biMetricSel') && deconHtml.includes('File Size (Bytes)'), 'BI Treemap Group by x Size by controls must be present');
     assert.ok(deconHtml.includes('Read-Only Breakdown') && deconHtml.includes('startAskForm') && deconHtml.includes('Save to outputs/'), 'calm 1/2/3 breakdown and Save to outputs/ actions must be present');
     assert.ok(deconHtml.includes('data-bi-vis="treemap"') && deconHtml.includes('data-bi-vis="bars"') && deconHtml.includes('data-bi-vis="totals"') && deconHtml.includes('data-bi-vis="flow"'), 'toggleable BI visual aids must be present');
+    assert.ok(deconHtml.includes('renderSearchableModelPicker') && deconHtml.includes('data-model-filter') && deconHtml.includes('data-model-sel'), 'searchable sticky model picker must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,
