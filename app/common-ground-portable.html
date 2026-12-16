@@ -50,6 +50,9 @@ button{cursor:pointer}
 .muted{color:var(--muted)}
 .tiny{font-size:.76rem}
 .cta{font-size:.77rem;color:var(--sage);font-weight:600}
+.tip-i{display:inline-grid;place-items:center;width:1.05rem;height:1.05rem;border-radius:999px;
+  border:1px solid var(--border-strong);color:var(--muted);font-size:.66rem;font-weight:700;cursor:help;vertical-align:middle;margin-left:.25rem}
+.tip-i:hover,.tip-i:focus-visible{border-color:var(--sage);color:var(--sage)}
 
 /* 3-Column Shell: Slim Vertical Nav Rail (far left) | Chat Pane (left) | Context Window (right) */
 .shell{flex:1;min-height:0;display:flex;overflow:hidden}
@@ -255,6 +258,15 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .leg-item:hover,.leg-item.on{background:var(--raise);border-color:var(--border-strong)}
 .leg-sw{width:.68rem;height:.68rem;border-radius:3px;flex:none}
 .leg-pct{margin-left:auto;font-size:.7rem;color:var(--muted)}
+.bi-bars{margin-top:.6rem;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:.58rem .72rem;display:flex;flex-direction:column;gap:.36rem}
+.bi-bar-row{width:100%;display:grid;grid-template-columns:minmax(7.5rem,11rem) minmax(0,1fr) 7.5rem;align-items:center;gap:.55rem;
+  border:1px solid transparent;background:transparent;border-radius:7px;padding:.24rem .35rem;text-align:left}
+.bi-bar-row:hover,.bi-bar-row.on{background:var(--raise);border-color:var(--border-strong)}
+.bi-bar-lbl{display:flex;align-items:center;gap:.35rem;font-size:.77rem;font-weight:600;min-width:0}
+.bi-bar-lbl span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bi-bar-track{height:.62rem;background:var(--surface);border-radius:999px;overflow:hidden;border:1px solid var(--border)}
+.bi-bar-fill{height:100%;border-radius:999px;transition:width .18s ease}
+.bi-bar-val{font-size:.73rem;text-align:right;white-space:nowrap}
 
 /* Filter & X-Ray Flow Map */
 .map-bar{display:flex;align-items:center;gap:.38rem;flex-wrap:wrap;margin-bottom:.6rem}
@@ -445,6 +457,7 @@ let treemapGroup = 'folder_file';
 let treemapMetric = 'records';
 let biGroupFilter = null;
 let lastBiExport = null;
+let biVisuals = { treemap: true, bars: false, totals: false, flow: false };
 let mapLayout = 'treemap';
 let hoverTarget = null;
 let fileTabMode = 'table';
@@ -753,36 +766,30 @@ function notify(msg) {
 
 function seedChatWelcome(focusId) {
   const fid = focusId || activeFocus || detectRoleLens(D);
-  const fm = focusMeta(fid);
   const s = D.summary;
   const ccRows = buildCostCenterRollup();
-  let line = 'Viewing ' + fm.label + ' across ' + s.filesCount + ' item(s) (' + s.formats.length + ' format' + (s.formats.length === 1 ? '' : 's') + '). Ask anything or click any card or table row to inspect the raw records.';
+  let line = s.filesCount + ' items · ' + s.formats.length + ' formats · ' + s.linksCount + ' links. Ask anything or click a row.';
   let links = [];
   if (fid === 'spend' && s.costImpact) {
-    line = 'Found ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) in recoverable seats' + (ccRows.length ? (' across ' + ccRows.length + ' cost center(s)') : '') + (s.exceptionsCount ? (', plus ' + s.exceptionsCount + ' documented exception(s)') : '') + '. Where would you like to drill in?';
+    line = s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) recoverable' + (ccRows.length ? (' across ' + ccRows.length + ' cost centers') : '') + '. Ask anything.';
     links = [{ kind: 'export', id: 'email', label: 'Vendor Email →' }, { kind: 'export', id: 'csv', label: 'Clean CSV Patch →' }];
   } else if (fid === 'spend' && ccRows.length) {
-    line = 'Rolled up ' + ccRows.length + ' cost center / department group(s) across ' + s.filesCount + ' file(s) in plain code. Click any row to inspect records or download the CSV.';
-    links = [];
+    line = ccRows.length + ' cost centers rolled up across ' + s.filesCount + ' files. Ask anything or click a row.';
   } else if (fid === 'access') {
     const accHits = findingsForFocus('access');
-    line = accHits.length
-      ? ('Found ' + accHits.length + ' access, offboarding, or public-listing item(s) across ' + s.formats.join(', ') + '. Click any card or ask about a specific person or service.')
-      : ('No offboarding or public-listing contradictions were flagged across these ' + s.filesCount + ' file(s).');
-    links = accHits.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }));
+    line = accHits.length ? (accHits.length + ' access/public-listing item(s) across ' + s.formats.join(', ') + '.') : ('0 access conflicts across ' + s.filesCount + ' files.');
+    links = accHits.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }));
   } else if (fid === 'assets') {
     const hw = D.findings.filter(f => f.kind === 'hardware_drift');
-    line = hw.length
-      ? ('Cross-checked inventory records against directory & offboarding data: found ' + hw.length + ' unreturned device(s) still marked active.')
-      : ('No unreturned hardware drift was detected across these ' + s.filesCount + ' file(s).');
-    links = hw.length ? [{ kind: 'export', id: 'tickets', label: 'ITSM Retrieval Tickets →' }] : [];
+    line = hw.length ? (hw.length + ' unreturned device(s) still marked active.') : ('0 hardware drift items across ' + s.filesCount + ' files.');
+    links = hw.length ? [{ kind: 'export', id: 'tickets', label: 'ITSM Tickets →' }] : [];
   } else if (fid === 'architecture') {
-    line = 'Mapped ' + s.formats.length + ' format(s) (' + s.formats.join(', ') + ') and ' + s.linksCount + ' cross-file link(s). Click any block on the treemap to inspect its schema and rows.';
+    line = s.formats.length + ' formats · ' + s.linksCount + ' links. Slice with Group by / Size by or ask anything.';
     const ve = (D.edges || []).find(e => e.dimension === 'value_overlap');
     if (ve) links = [{ kind: 'edge', id: ve.id, label: ve.fromField + ' ↔ ' + ve.toField }];
   } else if (fid === 'executive') {
-    line = 'Rolled up ' + s.filesCount + ' file(s) into one summary: ' + (s.costImpact ? (s.costImpact.monthlyFormatted + '/mo recoverable, ') : '') + s.findingsCount + ' open item(s)' + (s.exceptionsCount ? (', and ' + s.exceptionsCount + ' documented exception(s)') : '') + '.';
-    links = [{ kind: 'export', id: 'brief', label: 'Copy Exec Brief →' }];
+    line = s.filesCount + ' files · ' + (s.costImpact ? (s.costImpact.monthlyFormatted + '/mo · ') : '') + s.findingsCount + ' open item(s).';
+    links = [{ kind: 'export', id: 'brief', label: 'Exec Brief →' }];
   }
   messages = [{ role: 'ai', text: line, links }];
 }
@@ -2378,6 +2385,7 @@ function buildTreemapHtml(vFiles) {
   let legendHtml = '';
   let summaryMeta = '';
   let titleText = '';
+  let barRows = [];
 
   if (isDataBi) {
     // BI Column Mode: scope cleanly to a single source file/sheet so metrics never double-count
@@ -2490,6 +2498,13 @@ function buildTreemapHtml(vFiles) {
 
       innerCanvasHtml = groupHtml.length ? groupHtml.join('') : '<div style="display:grid;place-items:center;height:100%" class="tiny muted">No non-empty numeric values in this column.</div>';
       legendTitle = gCol + ' (' + allGroups.length + ')';
+      const maxBarW = allGroups.length ? Math.max(...allGroups.map(x => x.weight)) : 1;
+      barRows = allGroups.map(g => {
+        const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+        const barPct = maxBarW ? Math.max(2, Math.round((g.weight / maxBarW) * 100)) : 0;
+        const ctxStr = g.name + ' (' + gCol + ' · ' + (mCol || 'Rows') + ': ' + fmtVal(g.signed) + ', ' + pct + '%)';
+        return { label: g.name, colorKey: g.colorKey, valText: fmtVal(g.signed), pct, barPct, active: biGroupFilter === g.name, attr: 'data-bi-group="' + h(g.name) + '" data-bi-ctx="' + h(ctxStr) + '"' };
+      });
       legendHtml = allGroups.map(g => {
         const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
         const ctxStr = g.name + ' (' + gCol + ' · ' + (mCol || 'Rows') + ': ' + fmtVal(g.signed) + ', ' + pct + '%)';
@@ -2594,6 +2609,12 @@ function buildTreemapHtml(vFiles) {
 
     innerCanvasHtml = folderHtml.join('');
     legendTitle = 'Architectures (' + fmtTotals.size + ')';
+    const maxFmtW = sortedFmts.length ? Math.max(...sortedFmts.map(x => Math.max(1, x.total))) : 1;
+    barRows = sortedFmts.map(it => {
+      const pct = Math.max(1, Math.round((Math.max(1, it.total) / Math.max(1, grand)) * 100));
+      const barPct = Math.max(2, Math.round((Math.max(1, it.total) / maxFmtW) * 100));
+      return { label: it.format, colorKey: it.format, valText: byBytes ? fmtBytes(it.total) : (it.total + 'r'), pct, barPct, active: formatFilter === it.format, attr: 'data-fmt-filter="' + h(it.format) + '"' };
+    });
     legendHtml = sortedFmts.map(it => {
       const pct = Math.max(1, Math.round((Math.max(1, it.total) / Math.max(1, grand)) * 100));
       return '<button class="leg-item ' + (formatFilter === it.format ? 'on' : '') + '" data-fmt-filter="' + h(it.format) + '">' +
@@ -2607,6 +2628,18 @@ function buildTreemapHtml(vFiles) {
     summaryMeta = (formatFilter ? '<button class="chip on" id="clearFmtChip">Format: ' + h(formatFilter) + ' ×</button>' : '') +
       '<span class="tiny muted">' + vFiles.length + ' file' + (vFiles.length === 1 ? '' : 's') + ' · ' + h(byBytes ? fmtBytes(grand) : (D.summary.recordsCount + ' rows')) + '</span>';
   }
+
+  const barsHtml = biVisuals.bars && barRows.length ? `
+    <div class="bi-bars" aria-label="Ranked bar chart">
+      ${barRows.map(r => `
+        <button class="bi-bar-row ${r.active ? 'on' : ''}" ${r.attr}>
+          <span class="bi-bar-lbl"><span class="leg-sw bk-${h(r.colorKey)}"></span><span>${h(r.label)}</span></span>
+          <span class="bi-bar-track"><span class="bi-bar-fill bk-${h(r.colorKey)}" style="display:block;width:${r.barPct}%"></span></span>
+          <span class="bi-bar-val mono">${h(r.valText)} <span class="muted">(${r.pct}%)</span></span>
+        </button>
+      `).join('')}
+    </div>
+  ` : '';
 
   return `
     <section class="wds-panel">
@@ -2623,13 +2656,17 @@ function buildTreemapHtml(vFiles) {
         <div class="spacer"></div>
         ${presetChips}
       </div>
-      <div class="wds-grid">
-        <div class="treemap" id="treemapBox">${innerCanvasHtml}</div>
-        <div class="legend" aria-label="Treemap breakdown legend">
-          <div class="tiny muted" style="padding:0 .3rem .2rem;font-weight:650">${h(legendTitle)}</div>
-          ${legendHtml}
+      ${biVisuals.treemap ? `
+        <div class="wds-grid">
+          <div class="treemap" id="treemapBox">${innerCanvasHtml}</div>
+          <div class="legend" aria-label="Treemap breakdown legend">
+            <div class="tiny muted" style="padding:0 .3rem .2rem;font-weight:650">${h(legendTitle)}</div>
+            ${legendHtml}
+          </div>
         </div>
-      </div>
+      ` : ''}
+      ${barsHtml}
+      ${!biVisuals.treemap && !biVisuals.bars ? '<div class="tiny muted" style="padding:.6rem .2rem 0">Toggle <strong>Treemap</strong> or <strong>Bars</strong> above to display a chart.</div>' : ''}
     </section>
   `;
 }
@@ -2933,15 +2970,11 @@ function renderConnectLlmCard() {
     return `
       <section class="llm-banner ready">
         <div class="row">
-          <div>
-            <div class="row" style="gap:.4rem">
-              <span class="pill p-sage">✓ LLM Ready</span>
-              <span class="mono" style="font-weight:700;font-size:.82rem">${h(liveState.selected.model)}</span>
-            </div>
-            <div class="tiny muted" style="margin-top:.2rem">Ready to answer questions across all ${D.summary.filesCount} mapped items in the left chat pane.</div>
-          </div>
+          <span class="pill p-sage">✓ LLM Ready</span>
+          <span class="mono" style="font-weight:700;font-size:.82rem">${h(liveState.selected.model)}</span>
+          <span class="tip-i" tabindex="0" title="Connected to your local/proxy model to answer across all ${D.summary.filesCount} items.">?</span>
           <div class="spacer"></div>
-          <button class="btn primary" id="btnChatAllFiles">Chat Across All Files →</button>
+          <button class="btn primary" id="btnChatAllFiles">Chat →</button>
           <button class="btn" id="btnToggleLaunchLlm">${showLaunchLlmForm ? 'Hide' : 'Change'}</button>
         </div>
         ${formHtml}
@@ -2952,13 +2985,12 @@ function renderConnectLlmCard() {
   return `
     <section class="llm-banner">
       <div class="row">
-        <div style="min-width:14rem;flex:1">
-          <h3>Connect your LLM to ask across all files <span class="pill p-muted" style="margin-left:.25rem">Optional</span></h3>
-          <div class="tiny muted">Plain-code mapping &amp; math already run with 0 AI calls. Add your proxy URL &amp; key once (or start local Ollama) to query everything together.</div>
+        <div style="min-width:12rem;flex:1">
+          <h3>Connect your LLM to ask across all files <span class="pill p-muted" style="margin-left:.25rem">Optional</span><span class="tip-i" tabindex="0" title="Plain-code mapping and math already run with 0 AI calls. Add your proxy URL and key once (or start local Ollama) to query everything together.">?</span></h3>
         </div>
         <div class="row">
-          <button class="btn primary" id="btnToggleLaunchLlm">${showLaunchLlmForm ? 'Hide Setup' : 'Connect LLM / Proxy →'}</button>
-          <button class="btn" id="btnDismissLaunchLlm">Stay in Plain Code</button>
+          <button class="btn primary" id="btnToggleLaunchLlm">${showLaunchLlmForm ? 'Hide' : 'Connect →'}</button>
+          <button class="btn" id="btnDismissLaunchLlm">Plain Code</button>
         </div>
       </div>
       ${formHtml}
@@ -2974,24 +3006,24 @@ function renderLanding() {
   return `
     <section class="landing">
       <div class="drop-card">
-        <span class="pill p-sage">${isLive ? 'Local Web App · Read-Only · Zero Cloud Uploads' : 'Portable · Zero Install · Zero Uploads'}</span>
+        <span class="pill p-sage" title="${isLive ? 'Runs strictly on 127.0.0.1. Source files stay read-only; zero cloud uploads.' : "Runs 100% offline in your browser (CSP: connect-src 'none'). Zero data leaves your device."}">${isLive ? 'Local · Read-Only' : 'Offline · Zero Uploads'}</span>
         <h1>Common Ground</h1>
         <p>${isLive
-          ? 'Only files you copy into <strong>drop-files-here/</strong> (or explicitly pick below) are read — strictly read-only on your machine.'
-          : 'A portable deconstruction interface for disjointed data. Explore the interactive sample below, or save a local copy to drop specific spreadsheets, emails, and exports completely offline.'}</p>
+          ? 'Copy files into <strong>drop-files-here/</strong> or pick them below.'
+          : 'Drop spreadsheets, emails, and exports locally — or try the sample below.'}</p>
         ${renderConnectLlmCard()}
         <div class="drop-zone">
-          <div class="tiny muted">Drag &amp; drop specific files anywhere on this window (never scans other folders)</div>
+          <div class="tiny muted" title="Reads only files you explicitly drop or place in drop-files-here/ — never scans other folders.">Drop files here</div>
           <div class="fmt-cloud">
             ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'HTML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
-            <button class="btn primary" id="btnRunDemoImport">${isDemoInitial ? ('Try ' + s.formats.length + '-Format Interactive Demo') : ('Open Loaded Workspace (' + s.filesCount + ' items)')}</button>
-            ${isLive ? '<button class="btn" id="btnRescanDrop">↻ Re-scan drop-files-here/</button>' : '<button class="btn" id="btnDlPortable">Download Offline Copy (.html)</button>'}
+            <button class="btn primary" id="btnRunDemoImport">${isDemoInitial ? ('Try ' + s.formats.length + '-Format Demo') : ('Open Workspace (' + s.filesCount + ')')}</button>
+            ${isLive ? '<button class="btn" id="btnRescanDrop">↻ Re-scan</button>' : '<button class="btn" id="btnDlPortable">Save Offline Copy</button>'}
             <button class="btn" id="btnLandingFiles">Choose Files…</button>
           </div>
         </div>
-        <div class="tiny muted">${isLive ? 'Runs strictly on 127.0.0.1 (your machine only) · Leave the small terminal window open while working' : "Best run locally on your machine · Runs 100% in your browser (CSP: connect-src 'none') · Zero data leaves your device"}</div>
+        <div class="tiny muted" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
       </div>
     </section>
   `;
@@ -3167,10 +3199,7 @@ function renderCostCenterTable() {
   return `
     <section class="cc-panel">
       <div class="row" style="margin-bottom:.5rem">
-        <div>
-          <h3>Cost Center / Department Budget vs. Actuals</h3>
-          <div class="tiny muted">Plain-code rollup stitched across ${h(fmtsUsed || 'tabular')} sources (0 AI math).</div>
-        </div>
+        <h3>Cost Center / Department Budget vs. Actuals<span class="tip-i" tabindex="0" title="Plain-code integer-cents rollup stitched across ${h(fmtsUsed || 'tabular')} sources (0 AI math).">?</span></h3>
         <div class="spacer"></div>
         <button class="btn" id="btnDlCcCsv">Download CSV</button>
         ${INITIAL.liveToken ? '<button class="btn" id="btnSaveCcOut">Save to outputs/</button>' : ''}
@@ -3261,10 +3290,7 @@ function renderUniversalRollupPanel() {
   return `
     <section class="cc-panel" style="margin-top:.85rem">
       <div class="row" style="margin-bottom:.5rem">
-        <div>
-          <h3>Plain-Code Numeric Totals &amp; Duplicate Checks</h3>
-          <div class="tiny muted">Computed deterministically across all rows of every tabular sheet/file (0 AI math · Total/Subtotal rows excluded from sums).</div>
-        </div>
+        <h3>Numeric Totals &amp; Duplicates<span class="tip-i" tabindex="0" title="Computed deterministically across all rows of every tabular sheet/file (0 AI math; Total/Subtotal rows excluded).">?</span></h3>
         <div class="spacer"></div>
         <button class="btn" id="btnDlNumericCsv">Download Totals CSV</button>
         ${INITIAL.liveToken ? '<button class="btn" id="btnSaveNumOut">Save to outputs/</button>' : ''}
@@ -3304,45 +3330,43 @@ function renderFocusPicker() {
   const baseFm = focusMeta(baseId);
   const baseHits = findingsForFocus(baseId);
   const baseTitle = baseId === 'spend'
-    ? ('Review ' + baseFm.label + (s.costImpact ? (' (' + s.costImpact.monthlyFormatted + '/mo)') : ''))
-    : (baseId === 'architecture' && views[0] ? ('Open ' + views[0].label) : ('Review ' + baseFm.label));
+    ? (baseFm.label + (s.costImpact ? (' · ' + s.costImpact.monthlyFormatted + '/mo') : ''))
+    : (baseId === 'architecture' && views[0] ? views[0].label : baseFm.label);
   const baseDesc = baseHits.length
-    ? (baseHits.length + ' cross-file item' + (baseHits.length === 1 ? '' : 's') + ' surfaced in plain code — inspect raw records side-by-side and decide with a / b / c.')
-    : baseFm.desc;
+    ? (baseHits.length + ' cross-file item' + (baseHits.length === 1 ? '' : 's'))
+    : '';
 
-  const deepView = views[0] || { label: 'BI Treemap & Cross-Format Links', group: 'folder_file', metric: 'records', why: '' };
-  const deepTitle = 'Go Deeper: ' + deepView.label + ' + All ' + s.linksCount + ' Links';
-  const deepDesc = deepView.why
-    ? (deepView.why + ' Re-slice by any column, dollar metric, or file size and save breakdowns to outputs/.')
-    : ('Open the interactive BI Treemap (slice by cost, category, or file size) alongside full numeric totals and cross-file links.');
+  const deepView = views[0] || { label: 'BI Treemap & Links', group: 'folder_file', metric: 'records', why: '' };
+  const deepTitle = 'BI Visuals: ' + deepView.label;
+  const deepDesc = s.linksCount + ' links · Treemap, Bars, Totals & Flow';
 
   const llmPill = isLive
     ? (liveConnected
       ? '<button class="icon-btn on" id="btnToggleLaunchLlm" title="Change connected proxy or model">✓ ' + h(liveState.selected.model) + '</button>'
-      : '<button class="icon-btn" id="btnToggleLaunchLlm" title="Connect your LLM or proxy (optional)">⚡ Connect LLM</button>')
+      : '<button class="icon-btn" id="btnToggleLaunchLlm" title="Connect your LLM or proxy (optional). Plain-code mapping runs with 0 AI calls.">⚡ Connect LLM</button>')
     : '';
 
   const inlineLlmForm = isLive && showLaunchLlmForm ? `
     <div class="calm-llm-box">
       <div class="row" style="margin-bottom:.3rem">
-        <strong style="font-size:.82rem">Connect your LLM / Proxy (Optional)</strong>
+        <strong style="font-size:.82rem">Connect LLM / Proxy</strong>
+        <span class="tip-i" tabindex="0" title="Plain-code mapping runs with 0 AI calls. Keys stay strictly machine-local (never shared).">?</span>
         <div class="spacer"></div>
         <button class="calm-link" id="btnToggleLaunchLlm">Close</button>
       </div>
-      <div class="tiny muted">Plain-code mapping runs with 0 AI calls. Add your proxy endpoint &amp; key once (or local Ollama) to extrapolate schemas and chat across all files.</div>
       <div class="llm-grid">
         <div>
-          <label for="launchProxyUrlIn">Proxy Base URL (HTTPS auto-added if omitted)</label>
-          <input class="ai-in mono" id="launchProxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1 (or set OPENAI_BASE_URL)">
+          <label for="launchProxyUrlIn">Proxy URL</label>
+          <input class="ai-in mono" id="launchProxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1">
         </div>
         <div>
           <label for="launchProxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
-          <input class="ai-in mono" id="launchProxyKeyIn" type="password" placeholder="Paste proxy key (stored machine-local only)">
+          <input class="ai-in mono" id="launchProxyKeyIn" type="password" placeholder="Paste key (machine-local)">
         </div>
       </div>
       <div class="row" style="margin-top:.5rem">
         <button class="btn primary" id="btnSaveLaunchProxy">Save &amp; Load Models</button>
-        <button class="btn" id="btnRefreshModels">Refresh Local Models</button>
+        <button class="btn" id="btnRefreshModels">Refresh</button>
       </div>
     </div>
   ` : '';
@@ -3350,54 +3374,53 @@ function renderFocusPicker() {
   const aiTag = liveConnected && aiSuggest.status === 'loading'
     ? '<span class="pill p-sky">✨ Reading schemas…</span>'
     : (isAi
-      ? '<span class="pill p-sage">✨ ' + h(extrap.inferredRole) + '</span><button class="calm-link" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻</button>'
-      : '<span class="pill p-muted">' + h(extrap.inferredRole) + '</span>');
+      ? '<span class="pill p-sage" title="Inferred from file and column schemas only (0 raw rows sent).">✨ ' + h(extrap.inferredRole) + '</span><button class="calm-link" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻</button>'
+      : '<span class="pill p-muted" title="Detected in plain code from headers and file roles.">' + h(extrap.inferredRole) + '</span>');
 
   return `
     <section class="calm-wrap">
       <div class="calm-sheet">
         <div class="row">
-          <span class="pill p-sage">Read-Only Breakdown · ${h(D.rootName)}</span>
+          <span class="pill p-sage" title="${isLive ? 'Source files stay strictly read-only. Exports and AI drafts save cleanly into outputs/.' : 'Read-only local breakdown.'}">Read-Only Breakdown · ${h(D.rootName)}</span>
           ${aiTag}
           <div class="spacer"></div>
           ${llmPill}
         </div>
         <h1>Where do you want to start?</h1>
-        <p class="calm-summary">${h(extrap.summary)}${isLive ? ' Source files stay strictly read-only; anything you export or draft can be saved into <span class="mono">outputs/</span>.' : ''}</p>
+        ${isAi && extrap.summary ? '<p class="calm-summary">' + h(extrap.summary) + '</p>' : ''}
         <div class="calm-stats" aria-label="Detected dataset summary">
           <span class="pill p-muted">${s.filesCount} items · ${s.formats.length} formats</span>
-          <span class="pill p-sky">${s.linksCount} cross-file links</span>
-          ${s.findingsCount ? '<span class="pill p-amber">' + s.findingsCount + ' item' + (s.findingsCount === 1 ? '' : 's') + ' to review</span>' : '<span class="pill p-sage">0 conflicts flagged</span>'}
-          ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo recoverable</span>' : ''}
+          <span class="pill p-sky">${s.linksCount} links</span>
+          ${s.findingsCount ? '<span class="pill p-amber">' + s.findingsCount + ' to review</span>' : '<span class="pill p-sage">0 conflicts</span>'}
+          ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
         </div>
-        ${skipped.length ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem">Skipped ' + skipped.length + ' unsupported file(s): ' + skipped.slice(0, 3).map(x => h(x.name)).join(', ') + '</div>' : ''}
+        ${skipped.length ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem" title="' + h(skipped.map(x => x.name).join(', ')) + '">Skipped ' + skipped.length + ' unsupported file(s)</div>' : ''}
         ${inlineLlmForm}
         <div class="path-list">
-          <button class="path-item" ${baseId === 'architecture' && views[0] ? ('data-jump-bi-g="' + h(views[0].group) + '" data-jump-bi-m="' + h(views[0].metric) + '"') : ('data-pick-focus="' + h(baseId) + '"')}>
+          <button class="path-item" title="${h(baseFm.desc)}" ${baseId === 'architecture' && views[0] ? ('data-jump-bi-g="' + h(views[0].group) + '" data-jump-bi-m="' + h(views[0].metric) + '"') : ('data-pick-focus="' + h(baseId) + '"')}>
             <span class="path-num">1</span>
             <div class="path-body">
               <div class="path-title">${h(baseTitle)}</div>
-              <div class="path-desc">${h(baseDesc)}</div>
+              ${baseDesc ? '<div class="path-desc">' + h(baseDesc) + '</div>' : ''}
             </div>
-            <span class="cta" style="align-self:center">Open →</span>
+            <span class="cta" style="align-self:center">→</span>
           </button>
 
-          <button class="path-item" data-jump-bi-g="${h(deepView.group)}" data-jump-bi-m="${h(deepView.metric)}">
+          <button class="path-item" title="${h(deepView.why || 'Interactive BI Treemap, Ranked Bars, Totals, and Flow Map.')}" data-jump-bi-g="${h(deepView.group)}" data-jump-bi-m="${h(deepView.metric)}">
             <span class="path-num">2</span>
             <div class="path-body">
               <div class="path-title">${h(deepTitle)}</div>
               <div class="path-desc">${h(deepDesc)}</div>
             </div>
-            <span class="cta" style="align-self:center">Explore →</span>
+            <span class="cta" style="align-self:center">→</span>
           </button>
 
           <div class="path-item">
             <span class="path-num">3</span>
             <div class="path-body">
-              <div class="path-title">Type your own question or goal</div>
-              <div class="path-desc">Jump straight into the workspace with the left chat pane grounded in all ${s.filesCount} items.</div>
+              <div class="path-title">Ask your own question</div>
               <form class="path-form" id="startAskForm">
-                <input class="path-in" id="startAskInput" placeholder="e.g. ${h(qs[0] || 'Show cost by department or what connects these files?')}" autocomplete="off">
+                <input class="path-in" id="startAskInput" placeholder="${h(qs[0] || 'Ask about this data...')}" autocomplete="off">
                 <button class="btn primary" type="submit" id="btnChatAllFiles">Go →</button>
               </form>
               ${qs.length ? '<div class="row" style="margin-top:.45rem">' + qs.slice(0, 2).map(q => '<button type="button" class="starter" data-ask-jump="' + h(q) + '">' + h(q) + '</button>').join('') + '</div>' : ''}
@@ -3405,15 +3428,14 @@ function renderFocusPicker() {
           </div>
         </div>
         <div class="calm-foot">
-          <span>Direct views:</span>
           <button class="calm-link" data-pick-focus="spend">Spend</button>
           <button class="calm-link" data-pick-focus="access">Access</button>
           <button class="calm-link" data-pick-focus="assets">Assets</button>
-          <button class="calm-link" data-pick-focus="architecture">BI Treemap</button>
+          <button class="calm-link" data-pick-focus="architecture">BI Visuals</button>
           <button class="calm-link" data-pick-focus="executive">Exec Brief</button>
           <span>·</span>
-          <button class="calm-link" id="btnLandingFiles">Choose Files…</button>
-          ${isLive ? '<button class="calm-link" id="btnRescanDrop">↻ Re-scan</button><button class="calm-link" id="btnPickerUrlToggle">+ Public URL</button>' : ''}
+          <button class="calm-link" id="btnLandingFiles">Files…</button>
+          ${isLive ? '<button class="calm-link" id="btnRescanDrop">↻ Re-scan</button><button class="calm-link" id="btnPickerUrlToggle">+ URL</button>' : ''}
         </div>
       </div>
     </section>
@@ -3458,20 +3480,21 @@ function renderFocusView() {
   if (focusViewMode === 'treemap') {
     const vFiles = visibleFiles();
     const vEdges = visibleEdges();
-    const flowBtn = '<button class="btn" id="btnToggleFlow">' + (showFlowMap ? 'Hide X-Ray Flow Map' : 'Show X-Ray Flow Map &amp; Threads (' + vEdges.length + ')') + '</button>';
     return `
       <section class="hero">
         <div class="row">
-          <span class="pill p-sky">${h(fm.practice)}</span>
+          <h2 style="margin:0">${h(fm.label)}<span class="tip-i" tabindex="0" title="Slice any dataset by dollar metric, category, record count, or file size in plain code. Toggle which BI visual aids you want to display.">?</span></h2>
           <div class="spacer"></div>
-          ${flowBtn}
+          <span class="bi-lbl">Visuals</span>
+          <button class="chip ${biVisuals.treemap ? 'on' : ''}" data-bi-vis="treemap" title="Proportional nested blocks">Treemap</button>
+          <button class="chip ${biVisuals.bars ? 'on' : ''}" data-bi-vis="bars" title="Ranked horizontal bars for exact comparison">Bars</button>
+          <button class="chip ${biVisuals.totals ? 'on' : ''}" data-bi-vis="totals" title="Plain-code numeric totals & duplicate checks">Totals</button>
+          <button class="chip ${biVisuals.flow ? 'on' : ''}" data-bi-vis="flow" title="3-column X-Ray flow map & schema threads">Flow (${vEdges.length})</button>
         </div>
-        <h2>${h(fm.label)} — Proportional BI &amp; Architecture Treemap</h2>
-        <p class="muted tiny" style="margin:.15rem 0 0">Slice any loaded dataset by dollar metric (cost, budget, maintenance), categorical group (cost center, department, equipment model), record count, or file size — 100% plain code.</p>
       </section>
       ${buildTreemapHtml(vFiles)}
-      ${renderUniversalRollupPanel()}
-      ${showFlowMap ? renderMapView() : ''}
+      ${biVisuals.totals ? renderUniversalRollupPanel() : ''}
+      ${biVisuals.flow ? renderMapView() : ''}
     `;
   }
 
@@ -3534,8 +3557,7 @@ function renderFocusView() {
         <div class="spacer"></div>
         ${D.findings.length ? '<button class="btn primary" data-jump-kind="export" data-jump-id="' + (activeFocus === 'assets' ? 'tickets' : 'email') + '">' + (activeFocus === 'assets' ? 'ITSM Tickets →' : 'Action Pack →') + '</button>' : ''}
       </div>
-      <h2>${h(fm.label)}</h2>
-      <p class="muted tiny" style="margin:.15rem 0 0">${h(fm.desc)}${list.length ? ' Click any item to inspect raw multi-format records and resolve with <span class="mono">a / b / c</span>.' : ''}</p>
+      <h2>${h(fm.label)}<span class="tip-i" tabindex="0" title="${h(fm.desc)}${list.length ? ' Click any item to inspect raw records and resolve with a / b / c.' : ''}">?</span></h2>
     </section>
     ${activeFocus === 'spend' ? (renderCostCenterTable() + renderUniversalRollupPanel()) : ''}
     ${renderFindingCards(list)}
@@ -4260,9 +4282,8 @@ function renderExportView() {
         ${pk.totalCount ? '<button class="btn primary" id="btnApplyAllRec">Confirm All Recommended (a)</button>' : ''}
         ${pk.activeCount ? '<button class="btn" id="btnClearResolved">Reset Decisions</button>' : ''}
       </div>
-      <h2>Reconstructed Action Pack</h2>
-      <p class="muted tiny" style="margin:.15rem 0 .7rem">Every artifact below is synthesized live in plain code directly from your workspace (${h(D.summary.formats.join(', ') || 'loaded files')}) and your <span class="mono">a / b / c</span> choices.</p>
-      <div class="seg" role="tablist" aria-label="Action pack outputs">
+      <h2>Reconstructed Action Pack<span class="tip-i" tabindex="0" title="Synthesized live in plain code from your workspace (${h(D.summary.formats.join(', ') || 'loaded files')}) and your a / b / c choices.">?</span></h2>
+      <div class="seg" style="margin-top:.45rem" role="tablist" aria-label="Action pack outputs">
         ${tabs.map(([id, lbl]) => '<button class="' + (actionTab === id ? 'on' : '') + '" data-action-tab="' + id + '">' + lbl + '</button>').join('')}
       </div>
     </section>
@@ -4299,12 +4320,11 @@ function renderChatPane() {
     if (isLive) {
       aiDrawerHtml = `
         <div class="ai-drawer">
-          <div style="font-weight:650">OpenAI-Compatible Proxy (LiteLLM / Open WebUI / vLLM)</div>
-          <div class="tiny muted">Import your existing proxy endpoint &amp; key once to populate available models (e.g. qwen) directly in the dropdown. Stored machine-local only.</div>
-          <label for="proxyUrlIn">Proxy Base URL (HTTPS auto-added if omitted)</label>
-          <input class="ai-in mono" id="proxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1 (or set OPENAI_BASE_URL)">
+          <div style="font-weight:650">Proxy / Model Setup<span class="tip-i" tabindex="0" title="Connect an OpenAI-compatible proxy (LiteLLM, Open WebUI, vLLM) to populate available models like qwen. Keys stay machine-local only.">?</span></div>
+          <label for="proxyUrlIn">Proxy URL</label>
+          <input class="ai-in mono" id="proxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1">
           <label for="proxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
-          <input class="ai-in mono" id="proxyKeyIn" type="password" placeholder="Paste proxy key (leave blank to keep saved)">
+          <input class="ai-in mono" id="proxyKeyIn" type="password" placeholder="Paste key (blank keeps saved)">
           <div class="row" style="margin-top:.5rem">
             <button class="btn primary" id="btnSaveProxy">Save &amp; Load Models</button>
             <button class="btn" id="btnRefreshModels">Refresh</button>
@@ -4353,7 +4373,7 @@ node app/mcp.mjs --http</pre>
     <div class="chat-foot">
       ${activeCtx ? '<div class="ctx-pill"><span>Context: ' + h(activeCtx.label) + '</span><button class="ctx-x" id="btnClearCtx" title="Clear context">×</button></div>' : ''}
       <form class="chat-form" id="chatForm">
-        <input class="chat-in" id="chatInput" placeholder="Ask a question about this map..." autocomplete="off" ${liveState.busy ? 'disabled' : ''}>
+        <input class="chat-in" id="chatInput" placeholder="Ask about this data..." autocomplete="off" ${liveState.busy ? 'disabled' : ''}>
         <button class="btn primary" type="submit" ${liveState.busy ? 'disabled' : ''}>Ask</button>
       </form>
     </div>
@@ -4390,7 +4410,7 @@ function render() {
   else if (st.screen === 'edge') app.innerHTML = renderEdgeDetail(st.id);
   else if (st.screen === 'export') app.innerHTML = renderExportView();
 
-  if (st.screen === 'root' && st.tab === 'focus' && focusViewMode === 'treemap' && showFlowMap) {
+  if (st.screen === 'root' && st.tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) {
     requestAnimationFrame(() => drawWires());
   }
 }
@@ -4638,7 +4658,18 @@ document.addEventListener('click', e => {
   if (t.closest('#btnSwitchFocus')) { stage = 'focus'; chatOpen = false; showDisplayPop = false; render(); maybeRunAiSuggest(false); return; }
   const fMode = t.closest('[data-focus-mode]');
   if (fMode) { focusViewMode = fMode.dataset.focusMode; render(); return; }
-  if (t.closest('#btnToggleFlow')) { showFlowMap = !showFlowMap; render(); return; }
+  const biVis = t.closest('[data-bi-vis]');
+  if (biVis) {
+    const k = biVis.dataset.biVis;
+    if (k in biVisuals) {
+      biVisuals[k] = !biVisuals[k];
+      showFlowMap = biVisuals.flow;
+      render();
+      if (biVisuals.flow) requestAnimationFrame(() => drawWires());
+    }
+    return;
+  }
+  if (t.closest('#btnToggleFlow')) { biVisuals.flow = !biVisuals.flow; showFlowMap = biVisuals.flow; render(); return; }
 
   if (t.closest('#btnBack')) { goBack(); return; }
   if (t.closest('#btnUp')) { goUp(); return; }
@@ -4990,7 +5021,7 @@ window.addEventListener('drop', e => {
 });
 
 window.addEventListener('resize', () => {
-  if (stage === 'ready' && cur().screen === 'root' && cur().tab === 'focus' && focusViewMode === 'treemap' && showFlowMap) drawWires();
+  if (stage === 'ready' && cur().screen === 'root' && cur().tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) drawWires();
 });
 
 render();
