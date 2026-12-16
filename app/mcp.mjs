@@ -514,6 +514,10 @@ export function createCommonGroundMcpHttpServer(options = {}) {
   const bearerToken = options.token !== undefined
     ? String(options.token || '')
     : String(process.env.CG_MCP_TOKEN || process.env.GROVE_MCP_TOKEN || '');
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (!isLoopback && !bearerToken) {
+    throw new Error(`Refusing to bind Streamable HTTP MCP server to non-loopback host "${host}" without CG_MCP_TOKEN`);
+  }
   const tokenBuf = bearerToken ? Buffer.from(bearerToken, 'utf8') : null;
 
   function allowedHosts() { return new Set([`127.0.0.1:${boundPort}`, `localhost:${boundPort}`, `${host}:${boundPort}`]); }
@@ -564,6 +568,10 @@ export function createCommonGroundMcpHttpServer(options = {}) {
       }
       if (req.method !== 'POST') {
         return sendJson(res, 405, { error: 'Method not allowed' });
+      }
+      const ctype = String(req.headers['content-type'] || '').toLowerCase();
+      if (!ctype.startsWith('application/json')) {
+        return sendJson(res, 415, { error: 'Content-Type must be application/json' });
       }
       const chunks = [];
       let total = 0;

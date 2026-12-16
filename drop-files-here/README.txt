@@ -5,10 +5,11 @@ Drop a copy of your working files in this folder (subfolders welcome):
   Email & Web:   .eml, .html, .htm
   Exports/Logs:  .json, .jsonl, .xml, .yaml, .sql, .log, .ini
 
-Then double-click:
+Then double-click (NOT index.html):
   - "Start Common Ground.command"  (macOS)
   - "Start Common Ground.bat"      (Windows)
 
-Common Ground reads this folder strictly read-only on your machine and maps
-how your files connect automatically. Nothing is uploaded, and everything you
-drop here is ignored by git so your files can never be accidentally committed.
+Leave the small terminal window open while you work (closing it stops the local
+app). Common Ground reads this folder strictly read-only on your machine and
+maps how your files connect automatically. Nothing is uploaded, and files you
+place here stay strictly local on your device.

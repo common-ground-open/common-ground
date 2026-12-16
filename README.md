@@ -11,7 +11,7 @@ Drop a copy of the spreadsheets, emails, exports, configs, and logs you touch ev
 ### 1. Download / Unzip & Double-Click (Recommended Local Flow)
 After downloading and unzipping this repo:
 1. Drag a copy of your spreadsheets, emails, exports, or saved webpages into **[`drop-files-here/`](drop-files-here/)** *(git-ignored automatically so your files stay private)*.
-2. Double-click **`Start Common Ground.command`** (macOS) or **`Start Common Ground.bat`** (Windows).
+2. Double-click **`Start Common Ground.command`** (macOS) or **`Start Common Ground.bat`** (Windows) *(not `index.html`)* — leave the small terminal window open while working.
    - Starts the local zero-dep web app and opens **`http://127.0.0.1:4174/deconstruct`** automatically with your files mapped (or opens the interactive demo if `drop-files-here/` is empty).
    - If Node.js 18+ is not installed yet, the launcher gracefully opens [`app/common-ground-portable.html`](app/common-ground-portable.html) offline in your browser instead.
    - Click **`Proxy ▾`** in the Chat header (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`) to auto-fetch `GET /v1/models` and select directly from your available models (such as `qwen*`), while keeping keys strictly machine-local in `~/.common-ground/local/compute.json`.
@@ -137,7 +137,7 @@ Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs 
 - **Architecture & Solo → SMB → VM Storage Split:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **Security Policy & Threat Model:** [`docs/SECURITY.md`](docs/SECURITY.md)
 - **Contributing & Scope Policy:** [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md)
-- **Wire Protocol Specs (`RFC-0001` & `RFC-0002`):** [`docs/spec/README.md`](docs/spec/README.md) *(byte-for-byte compatible with the public-domain `grove-packet.v1` conformance suite)*
+- **Wire Protocol Specs (`RFC-0001` & `RFC-0002`):** [`docs/spec/README.md`](docs/spec/README.md) *(Wire protocol IDs such as `grove-packet.v1` intentionally retain their `grove-*` lineage for byte-for-byte conformance with the CC0 public-domain RFC specs.)*
 
 ## Licensing
 

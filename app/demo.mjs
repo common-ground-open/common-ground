@@ -66,6 +66,7 @@ try {
   assert.equal(deconstructed.summary.exceptionsCount, 1);
   assert.ok(deconstructed.edges.some(e => e.dimension === 'value_overlap'), 'must infer value-overlap joins across legacy headers');
   assert.ok(deconstructed.findings.some(f => f.kind === 'stale_public_contact' && f.entityKey === 'cedar@example.invalid'), 'must flag stale offboarded contact on public webpage');
+  assert.ok(deconstructed.findings.some(f => f.kind === 'unowned_public_service' && f.entityKey === 'legacy-portal'), 'must flag public service with no internal catalog owner');
 
   console.log('[0/4] Multi-Format Folder Deconstruction (0 AI calls · 13 architectures)');
   console.log(`      Scanned:              ${deconstructed.summary.filesCount} files across ${deconstructed.summary.foldersCount} folders (${deconstructed.summary.formats.join(', ')})`);

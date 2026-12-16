@@ -695,7 +695,11 @@ document.addEventListener('click', async e => {
     return;
   }
   if (e.target.id === 'dlCsvBtn') {
-    const csvCell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const csvCell = v => {
+      let s = String(v == null ? '' : v);
+      if (/^[\\t\\r]/.test(s) || (/^[\\t\\r]*[=+\\-@]/.test(s) && !/^-\\d+(\\.\\d+)?$/.test(s))) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    };
     const rows = [['Key', 'Issue', 'Details', 'Citation', 'Status', 'Chosen', 'Action']];
     for (const it of D.items) {
       const st = R[it.id];
