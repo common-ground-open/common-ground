@@ -14,7 +14,7 @@ After downloading and unzipping this repo:
 2. Double-click **`Start Common Ground.command`** (macOS) or **`Start Common Ground.bat`** (Windows) *(not `index.html`)* — leave the small terminal window open while working.
    - Starts the local zero-dep web app and opens **`http://127.0.0.1:4174/deconstruct`** automatically with your files mapped (or opens the interactive demo if `drop-files-here/` is empty).
    - If Node.js 18+ is not installed yet, the launcher gracefully opens [`app/common-ground-portable.html`](app/common-ground-portable.html) offline in your browser instead.
-   - Click **`Proxy ▾`** in the Chat header (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`) to auto-fetch `GET /v1/models` and select directly from your available models (such as `qwen*`), while keeping keys strictly machine-local in `~/.common-ground/local/compute.json`.
+   - Use the **Connect LLM / Proxy →** highlight card on first launch — or click **`LLM`** on the left rail / **`Proxy ▾`** in the left Chat pane (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`) — to auto-fetch `GET /v1/models` and select directly from your available models (such as `qwen*`), while keeping keys strictly machine-local in `~/.common-ground/local/compute.json`.
 
 ### 2. Zero-Install Portable Edition (No Node, No Python, No Network)
 Try it immediately in your browser — **https://common-ground-open.github.io/common-ground/** — or double-click [`index.html`](index.html) / [`app/common-ground-portable.html`](app/common-ground-portable.html) offline:
@@ -39,11 +39,12 @@ node app/demo.mjs --save-map app/common-ground-portable.html
    - Recursively parses multi-sheet binary **`.xlsx`** workbooks, **`.docx`** Word tables, **`.eml`** email threads, **`.html`/`.htm`** public webpages (HTML tables, JSON-LD org schemas, and `mailto:` contacts), auto-delimited **`.csv`** (`,` / `;` / `|`), **`.tsv`**, nested **`.json`**, **`.jsonl`**, **`.xml`**, **`.yaml`**, **`.sql`** dumps, **`.log`** streams, **`.ini`**, and **`.md`** tables.
    - Optionally snapshot live public HTTPS webpages into your local workspace via `node app/mcp.mjs --fetch-url https://...` or `⚙ → Public site snapshot` in the live local server (`/deconstruct`) — strictly SSRF-guarded (HTTPS-only, private/loopback/metadata IP & DNS blocking, anonymous, 5s timeout, 2 MB cap).
    - Connects silos automatically via semantic keys (`email`, `asset_tag`, `cost_center`) **and value-overlap fingerprinting** — linking ugly legacy headers like `erp_allocations.emp_ref ↔ sso_directory.uid` or `endpoints.ip ↔ vpn-auth.log.ip` without manual mapping.
-   - Renders a **Proportional Architecture Treemap** + **3-Column X-Ray Flow Map** inside a single Finder/Explorer navigation bar (`←` Back, `↑` Up, `⌂` Home, clickable breadcrumbs, full-pane drill-down).
+   - Renders a clean **3-column workspace**: **Slim Vertical Nav Rail** (far left: Focus, Files, Entities, Actions, Chat, LLM, Re-scan, More) | **Collapsible Left Chat Pane** | **Right-Hand Data & Context Window** with a minimal Finder/Explorer breadcrumb bar (`←` Back, `↑` Up, `⌂` Home, `Cards | Table | Treemap` switcher, full-pane drill-down), a **Dynamic BI & Architecture Treemap** (`Group by` × `Size by` across any discovered dollar/numeric metric like equipment cost, maintenance, or spend, plus Record Count, File Size in bytes, 1-click presets, and CSV export), a **3-Column X-Ray Flow Map**, and **Plain-Code Cost Center & Numeric Totals Rollups**.
 
-2. **Ask Better Questions (Post-Import Chat & Role Lenses):**
-   - Text chat stays out of the way during import and slides open once your map is ready.
-   - Auto-detects a starting **Role Lens** (`Leadership`, `Budget`, `Helpdesk`, `Inventory`, `Infra Ops`) from the mix of files detected — framing starter questions around the contradictions and connections in your actual folder, with live `Context:` pills as you click around the map.
+2. **Ask Better Questions (Schema Extrapolation, Focus Picker & Left Chat Pane):**
+   - After import, a calm **1-Click Focus Picker** organizes findings by real-world practice (**Spend & Renewals**, **Access & Offboarding**, **Assets & CMDB Drift**, **Data Map & Links**, **Executive Brief**) alongside a **Connect LLM / Proxy** card and a **`Chat Across All Files →`** entry point.
+   - **Schema-Only AI Extrapolation:** When a local LLM/proxy is connected, Common Ground automatically sends **file & column schemas only (0 raw rows)** to infer your likely role (e.g., *Equipment Inventory & Maintenance Steward*, *Financial Systems Advisor*), suggest plain-code-validated **1-click BI Treemap slices**, and generate domain-specific starter questions — falling back cleanly to a deterministic plain-code read offline.
+   - The collapsible **Left Chat Pane** frames starter questions around the actual files and contradictions in your folder, supports live `Context:` pills as you click through the right-hand data window, and works in plain code offline or against your local Ollama / OpenAI-compatible proxy (`qwen*`, etc.).
 
 3. **Take Verifiable Action (5-Tab Action Pack + Human-Only Signing):**
    - Click any finding to inspect stitched multi-format evidence side-by-side and choose **`a / b / c`**.
@@ -93,7 +94,7 @@ CG_MCP_TOKEN=replace-with-local-secret node app/mcp.mjs --http
 Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → MCP (Streamable HTTP)** with your Bearer token.
 
 ### MCP Surface (10 Tools · 3 Resources · 2 Prompts)
-- **Multi-format deconstruction:** `cg_deconstruct_folder` (12 architectures + value-overlap joins in plain code), `cg_render_deconstruction_view` (portable interactive Treemap + Flow Map + Action Pack HTML).
+- **Multi-format deconstruction:** `cg_deconstruct_folder` (13+ architectures + value-overlap joins + numeric rollups in plain code), `cg_render_deconstruction_view` (portable interactive 3-column Treemap + Focus Picker + Action Pack HTML).
 - **Read-only sources & CSV diff:** `cg_status`, `cg_list_sources`, `cg_read_file` (`realpath`-jailed, 5 MB cap), `cg_reconcile_csv`, `cg_render_view`.
 - **Team verification & human-only signing:** `cg_list_members`, `cg_propose_decision` (secret-linted `a / b / c` staging), `cg_verify_receipts` (offline `RFC-0001` Ed25519 + hash-chain verifier catching 1-byte tampering).
 - **Terminal setup & sign-off CLI:**
@@ -113,7 +114,7 @@ Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → M
 
 All sample data is 100% synthetic (`example.invalid`, RFC 5737 `TEST-NET` IPs) — see [`app/examples/README.md`](app/examples/README.md):
 
-1. **[`app/examples/multi-format-org/`](app/examples/multi-format-org/)** *(Flagship 13-Architecture Drop)*: 11 subfolders mixing `.xlsx` (2 sheets), `.eml`, `.html` (public directory), `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, and `.md`. Plain code infers cross-format threads (including `emp_ref ↔ uid`, `ip ↔ ip`, and public services ↔ internal `services.yaml`), flags `$225.00/mo` (`$2,700.00/yr`) excess seats + 2 unreturned devices hitting VPN logs + 1 stale offboarded contact on the public webpage, and honors 1 contractor exception confirmed in email & Markdown.
+1. **[`app/examples/multi-format-org/`](app/examples/multi-format-org/)** *(Flagship 13-Architecture Drop)*: 11 subfolders mixing `.xlsx` (2 sheets), `.eml`, `.html` (public directory), `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, and `.md`. Plain code infers cross-format threads (including `emp_ref ↔ uid`, `ip ↔ ip`, and public services ↔ internal `services.yaml`), flags `$225.00/mo` (`$2,700.00/yr`) excess seats + 2 unreturned devices hitting VPN logs + 1 stale offboarded contact + 1 unowned public service (`legacy-portal`) on the public webpage, and honors 1 contractor exception confirmed in email & Markdown.
 2. **[`app/examples/renewal-seat-leak/`](app/examples/renewal-seat-leak/)**: Two-file CSV reconciliation flagging 6 excess seats = `$270.00/mo` (`$3,240.00/yr`) with row citations.
 3. **[`app/examples/itsm-inventory-drift/`](app/examples/itsm-inventory-drift/)**: Read-only drift check between offboarding tickets and assigned hardware without touching either system of record.
 

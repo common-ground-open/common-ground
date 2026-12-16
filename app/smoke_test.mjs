@@ -173,7 +173,27 @@ try {
       return;
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
+      const rawChunks = [];
+      for await (const c of req) rawChunks.push(c);
+      const bodyStr = Buffer.concat(rawChunks).toString('utf8');
       res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (bodyStr.includes('extrapolating user intent from file and column schemas ONLY')) {
+        res.end(JSON.stringify({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                inferredRole: 'Equipment Inventory & Maintenance Steward',
+                summary: 'These sheets track equipment types, replacement costs, and annual maintenance contracts.',
+                suggestedViews: [
+                  { label: 'Annual Maintenance by Equipment Type', fileId: 'file-1', groupCol: 'Equipment Type', metricCol: 'Annual Maintenance Cost', why: 'Spot top upkeep drivers.' }
+                ],
+                suggestedQuestions: ['Which equipment types cost the most to maintain annually?']
+              })
+            }
+          }]
+        }));
+        return;
+      }
       res.end(JSON.stringify({ choices: [{ message: { content: 'Proxy Qwen response grounded in deconstructed map.' } }] }));
       return;
     }
@@ -200,6 +220,13 @@ try {
     assert.equal(deconPage.status, 200);
     const deconHtml = await deconPage.text();
     assert.ok(deconHtml.includes('Deconstruction Studio') && deconHtml.includes('ROLE_LENSES'), 'live /deconstruct studio must render');
+    const railIdx = deconHtml.indexOf('id="navRail"');
+    const chatIdx = deconHtml.indexOf('id="chatPane"');
+    const ctxIdx = deconHtml.indexOf('class="ctx-col"');
+    assert.ok(railIdx > 0 && chatIdx > railIdx && ctxIdx > chatIdx, '3-column DOM order must be [navRail | left chatPane | right ctx-col]');
+    assert.ok(deconHtml.includes('Connect your LLM to ask across all files') && deconHtml.includes('btnChatAllFiles'), 'first-launch Connect LLM card and Chat Across All Files action must be present');
+    assert.ok(!deconHtml.includes('folderPicker') && !deconHtml.includes('Choose Folder'), 'startup must not include a folder picker');
+    assert.ok(deconHtml.includes('biGroupSel') && deconHtml.includes('biMetricSel') && deconHtml.includes('File Size (Bytes)'), 'BI Treemap Group by x Size by controls must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,
@@ -213,6 +240,24 @@ try {
     assert.equal(liveChat.mode, 'live');
     assert.equal(liveChat.model, 'qwen2.5-coder:32b');
     assert.ok(liveChat.reply.includes('Proxy Qwen response'));
+
+    const suggestRes = await (await fetch(`${url}/api/suggest-views`, {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({
+        selectedModel: { provider: 'proxy', model: 'qwen2.5-coder:32b' },
+        schemaProfile: [{
+          fileId: 'file-1', name: 'equipment-inventory.xlsx', format: 'XLSX', role: 'inventory', recordCount: 42,
+          headers: ['Asset Tag', 'Equipment Type', 'Department', 'Replacement Cost', 'Annual Maintenance Cost'],
+          numericCols: ['Replacement Cost', 'Annual Maintenance Cost'],
+          groupCols: ['Equipment Type', 'Department']
+        }]
+      })
+    })).json();
+    assert.equal(suggestRes.mode, 'live');
+    assert.equal(suggestRes.suggestion.inferredRole, 'Equipment Inventory & Maintenance Steward');
+    assert.equal(suggestRes.suggestion.suggestedViews.length, 1);
+    assert.equal(suggestRes.suggestion.suggestedViews[0].groupCol, 'Equipment Type');
+    assert.equal(suggestRes.suggestion.suggestedQuestions.length, 1);
   } finally {
     await new Promise(r => mockProxy.close(r));
   }

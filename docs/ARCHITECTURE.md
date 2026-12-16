@@ -4,11 +4,12 @@
 
 ## 1. Swappable Host Architecture (`app/core.mjs`)
 
-- **`app/core.mjs`** holds the zero-dependency core: split storage, `realpath`-jailed read-only sources, deterministic row-level CSV reconciliation, integer-cents cost math, `secret-lint` text guards, and `RFC-0001` Ed25519 receipt signing & verification.
-- **`app/view.mjs`** renders plain-code reconciliation results into self-contained, strict-CSP (`connect-src 'none'`, zero external URLs) interactive HTML views (**Summary / Table / Cards**).
-- **`app/mcp.mjs`** exposes `core.mjs` + `view.mjs` over standard MCP (`stdio` for OpenCode / Claude Desktop / Cherry Studio; `--http` Streamable HTTP for Open WebUI) plus terminal setup/approval commands (`--whoami`, `--grant`, `--enroll`, `--proposals`, `--approve`).
-- **`app/demo.mjs`** runs an isolated 3-second zero-config walkthrough of both synthetic demo packs, human-only signing, and 1-byte tamper detection.
-- **`app/server.mjs` + `app/ui.html`** exposes the exact same `core.mjs` as a minimal zero-Docker local web workspace.
+- **`app/core.mjs`** holds the zero-dependency core: split storage, `realpath`-jailed read-only sources, 13+-format recursive deconstructor (`.xlsx`, `.docx`, `.eml`, `.html`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, `.md`) with value-overlap fingerprinting and full-dataset numeric rollups, DNS-pinned SSRF-guarded public HTTPS snapshots, deterministic row-level CSV reconciliation, integer-cents cost math, `secret-lint` text guards, and `RFC-0001` Ed25519 receipt signing & verification.
+- **`app/deconstruct_view.mjs`** renders the self-contained 3-column Deconstruction Studio (**Slim Left Nav Rail | Left Collapsible Chat Pane | Right Context Window** with Focus Picker, dynamic `Group by` × `Size by` BI & Architecture Treemap, Cost Center & Numeric Totals Rollups, and 5-Tab Action Pack) — usable both live via `/deconstruct` and air-gapped as `app/common-ground-portable.html`, anchored strictly on `drop-files-here/` and explicit file selection (no startup folder picker).
+- **`app/view.mjs`** renders plain-code 2-file CSV reconciliation results into self-contained, strict-CSP (`connect-src 'none'`, zero external URLs) interactive HTML views (**Summary / Table / Cards**).
+- **`app/mcp.mjs`** exposes `core.mjs` + `view.mjs` + `deconstruct_view.mjs` over standard MCP (`stdio` for OpenCode / Claude Desktop / Cherry Studio; `--http` Streamable HTTP for Open WebUI) plus terminal setup/approval commands (`--whoami`, `--grant`, `--fetch-url`, `--enroll`, `--proposals`, `--approve`).
+- **`app/demo.mjs`** runs an isolated 3-second zero-config walkthrough of all three synthetic demo packs (`multi-format-org`, `renewal-seat-leak`, `itsm-inventory-drift`), human-only signing, and 1-byte tamper detection, and regenerates `app/common-ground-portable.html` via `--save-map`.
+- **`app/server.mjs` + `app/ui.html`** exposes the exact same `core.mjs` as a zero-Docker local web workspace (`127.0.0.1:4174`), auto-scanning the root `drop-files-here/` folder and serving `/deconstruct` alongside `/api/models`, `/api/suggest-views` (schema-only AI role & BI view extrapolation with 0 raw rows sent), and `/api/deconstruct-chat` for local Ollama or OpenAI-compatible proxies.
 
 ## 2. Storage Split (`CG_DATA_DIR` vs. Machine-Local Secrets)
 
@@ -25,15 +26,19 @@
 │   └── <thread-id>.json              # Shared thread (per-file atomic JSON)
 ├── proposals/
 │   └── <prop-id>.json                # Staged a/b/c MCP decision proposals (pending human sign-off)
+├── public-snapshots/
+│   └── <host>-<hash>.html            # SSRF-guarded local snapshots of public HTTPS webpages
 └── sources/
     └── connectors.json               # Registered read-only shared folder sources
 ```
+
+*(Files placed in the root `drop-files-here/` folder are git-ignored automatically and scanned read-only by `app/server.mjs` on launch.)*
 
 ### Machine-Local Private Directory (`~/.common-ground/local/` — NEVER Shared)
 ```text
 ~/.common-ground/local/
 ├── device-key.json                   # This machine's PRIVATE Ed25519 signing key (0600)
-├── compute.json                      # Ollama/LM Studio URLs + optional API keys (0600, masked to UI)
+├── compute.json                      # Proxy URL/key + Ollama/LM Studio URLs + BYOK keys (0600, masked to UI)
 └── disclosures.json                  # Withheld _sd rationales for receipts signed by this machine (0600)
 ```
 
@@ -41,9 +46,9 @@ Because `device-key.json`, `compute.json`, and `disclosures.json` never enter `C
 
 ## 3. Solo → File Share → Internal VM Growth Path
 
-1. **Solo (Day 1):** Connect `node app/mcp.mjs` to OpenCode / Claude Desktop (or run `node app/server.mjs`). Auto-enrolls this device as the founding member (`role: "founder"`).
+1. **Solo (Day 1):** Drop files into `drop-files-here/` and double-click `Start Common Ground.command` / `Start Common Ground.bat` (or connect `node app/mcp.mjs` to OpenCode / Claude Desktop). Auto-enrolls this device as the founding member (`role: "founder"`).
 2. **Small Team (File Server / SMB):** Point each member's `CG_DATA_DIR` at the same shared folder. Per-member `receipts/` folders and per-thread JSON files avoid SQLite-over-SMB lock corruption; OS/AD ACLs protect raw export folders.
+3. **Department / Enterprise (Internal VM):** Run `node app/mcp.mjs --http` (for Open WebUI) or `node app/server.mjs` behind an internal HTTPS + SSO reverse proxy pointing at the exact same `CG_DATA_DIR`, enforcing per-member read-only source access with zero data migration.
 
 ## 4. Wire Protocol Lineage
 - Signed receipt envelopes (`grove-packet.v1`) and intake schemas (`grove-intake.v1`) intentionally retain their `grove-*` wire identifiers for byte-for-byte conformance with the CC0 public-domain specifications in `docs/spec/`.
-3. **Department / Enterprise (Internal VM):** Run `node app/mcp.mjs --http` (for Open WebUI) or `node app/server.mjs` behind an internal HTTPS + SSO reverse proxy pointing at the exact same `CG_DATA_DIR`, enforcing per-member read-only source access with zero data migration.

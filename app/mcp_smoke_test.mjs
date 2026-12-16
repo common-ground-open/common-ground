@@ -358,7 +358,12 @@ try {
   assert.ok(mh.includes('table-layout:fixed'), 'table-layout:fixed required on portable map');
   assert.ok(mh.includes('Architecture Treemap'), 'proportional architecture treemap must be rendered');
   assert.ok(mh.includes('Where do you want to start?') && mh.includes('Budget vs. Actuals'), 'calm 1-click Focus Picker and Cost Center Variance Rollup must be present');
-  assert.ok(mh.includes('chatPane'), 'post-import text chat pane must be present');
+  const mRail = mh.indexOf('id="navRail"');
+  const mChat = mh.indexOf('id="chatPane"');
+  const mCtx = mh.indexOf('class="ctx-col"');
+  assert.ok(mRail > 0 && mChat > mRail && mCtx > mChat, 'portable map must preserve 3-column [navRail | left chatPane | right ctx-col] order');
+  assert.ok(!mh.includes('folderPicker') && !mh.includes('Choose Folder'), 'portable map must not include a startup folder picker');
+  assert.ok(mh.includes('biGroupSel') && mh.includes('biMetricSel') && mh.includes('discoverBiOptions'), 'portable map must include dynamic BI Treemap controls');
   assert.ok(mh.includes('Reconstructed Action Pack') && mh.includes('Vendor Email') && mh.includes('Clean CSV Patch'), 'Action Pack agency outputs must be present');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
