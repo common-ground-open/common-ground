@@ -200,6 +200,11 @@ try {
     assert.equal(deconPage.status, 200);
     const deconHtml = await deconPage.text();
     assert.ok(deconHtml.includes('Deconstruction Studio') && deconHtml.includes('ROLE_LENSES'), 'live /deconstruct studio must render');
+    const railIdx = deconHtml.indexOf('id="navRail"');
+    const chatIdx = deconHtml.indexOf('id="chatPane"');
+    const ctxIdx = deconHtml.indexOf('class="ctx-col"');
+    assert.ok(railIdx > 0 && chatIdx > railIdx && ctxIdx > chatIdx, '3-column DOM order must be [navRail | left chatPane | right ctx-col]');
+    assert.ok(deconHtml.includes('Connect your LLM to ask across all files') && deconHtml.includes('btnChatAllFiles'), 'first-launch Connect LLM card and Chat Across All Files action must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,

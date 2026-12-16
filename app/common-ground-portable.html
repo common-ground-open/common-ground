@@ -51,8 +51,25 @@ button{cursor:pointer}
 .tiny{font-size:.76rem}
 .cta{font-size:.77rem;color:var(--sage);font-weight:600}
 
-/* Single ultra-minimal Finder + Explorer toolbar */
-.chrome{flex:none;z-index:30;background:var(--rail);border-bottom:1px solid var(--border);padding:.42rem .8rem}
+/* 3-Column Shell: Slim Vertical Nav Rail (far left) | Chat Pane (left) | Context Window (right) */
+.shell{flex:1;min-height:0;display:flex;overflow:hidden}
+.vrail{width:3.9rem;flex:none;background:var(--rail);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;align-items:center;padding:.5rem .3rem;gap:.25rem;position:relative;z-index:35}
+.vrail[hidden]{display:none}
+.r-btn{width:3.25rem;padding:.38rem .15rem;border:1px solid transparent;border-radius:9px;background:transparent;
+  color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:.12rem;position:relative;transition:background .12s,color .12s,border-color .12s}
+.r-btn:hover{background:var(--card);color:var(--text)}
+.r-btn.on{background:var(--sage-soft);border-color:rgba(94,168,126,.4);color:var(--sage)}
+.r-ic{font-size:1rem;line-height:1}
+.r-lbl{font-size:.61rem;font-weight:600;letter-spacing:.01em;white-space:nowrap}
+.r-sep{width:2rem;height:1px;background:var(--border);margin:.2rem 0}
+.r-dot{position:absolute;top:.28rem;right:.42rem;width:.42rem;height:.42rem;border-radius:999px;background:var(--sage)}
+.r-dot.amber{background:var(--amber)}
+.r-pop{position:absolute;left:calc(100% + .45rem);bottom:.45rem;z-index:55;width:16.5rem;background:var(--card);
+  border:1px solid var(--border-strong);border-radius:12px;padding:.75rem .85rem;box-shadow:var(--shadow)}
+
+.ctx-col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.chrome{flex:none;z-index:25;background:var(--rail);border-bottom:1px solid var(--border);padding:.4rem .8rem}
 .chrome-in{width:100%;display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;position:relative}
 .nav-grp{display:inline-flex;align-items:center;gap:2px;background:var(--canvas);border:1px solid var(--border);border-radius:8px;padding:2px}
 .nav-ic{width:1.72rem;height:1.62rem;display:grid;place-items:center;border:0;border-radius:6px;
@@ -72,15 +89,19 @@ button{cursor:pointer}
   border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:.76rem;font-weight:550}
 .icon-btn:hover{border-color:var(--sage);color:var(--text)}
 .icon-btn.on,.icon-btn.has-n{color:var(--sage);border-color:var(--sage);background:var(--sage-soft)}
-.pop{position:absolute;right:0;top:calc(100% + .4rem);z-index:45;width:16rem;background:var(--card);
-  border:1px solid var(--border-strong);border-radius:12px;padding:.75rem .85rem;box-shadow:var(--shadow)}
 .pop-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.35rem 0}
 .pop-row+.pop-row{border-top:1px solid var(--border)}
 
-/* Split-pane shell: Deconstruction Surface (left) + Post-Import Chat (right) */
-.shell{flex:1;min-height:0;display:flex;overflow:hidden}
 .pane-main{flex:1;min-width:0;overflow-y:auto;scrollbar-gutter:stable;padding:.9rem 1rem 2.2rem}
-.pane-inner{width:min(76rem,100%);margin:0 auto}
+.pane-inner{width:min(74rem,100%);margin:0 auto}
+
+/* First-Launch Connect LLM Highlight Card */
+.llm-banner{width:min(42rem,100%);margin:0 auto 1.1rem;background:var(--surface);border:1px solid rgba(94,168,126,.36);
+  border-radius:13px;padding:.82rem 1rem;text-align:left}
+.llm-banner.ready{border-color:var(--sage);background:var(--sage-soft)}
+.llm-banner h3{margin:0 0 .18rem;font-size:.9rem;font-weight:700;color:var(--text)}
+.llm-grid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.55rem}
+.llm-grid label{display:block;font-size:.71rem;color:var(--muted);margin-bottom:.16rem}
 
 /* Landing / Portable Import Gate (shown before import; zero chat sidebar) */
 .landing{min-height:100%;display:grid;place-items:center;padding:1.5rem 1rem}
@@ -250,10 +271,11 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .thread-pill:hover{border-color:var(--sage);background:var(--raise)}
 .thread-pill.dim{opacity:.24}
 
-/* Post-Import Sliding Text Chat Pane */
-.chat-pane{width:22.5rem;flex:none;background:var(--rail);border-left:1px solid var(--border);
-  display:flex;flex-direction:column;min-height:0;animation:slideIn .24s ease-out}
-@keyframes slideIn{from{opacity:0;transform:translateX(1.2rem)}to{opacity:1;transform:none}}
+/* Left-Hand Sliding Chat / Inquiry Pane */
+.chat-pane{width:21rem;flex:none;background:var(--rail);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;min-height:0;animation:slideInLeft .22s ease-out}
+.chat-pane[hidden]{display:none}
+@keyframes slideInLeft{from{opacity:0;transform:translateX(-1rem)}to{opacity:1;transform:none}}
 .chat-head{flex:none;padding:.55rem .78rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.36rem;flex-wrap:wrap}
 .chat-head h2{margin:0;font-size:.85rem;font-weight:650}
 .lens-bar{flex:none;padding:.38rem .75rem;border-bottom:1px solid var(--border);display:flex;gap:.26rem;flex-wrap:wrap;background:var(--surface)}
@@ -345,9 +367,13 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 
 @media (max-width: 1080px){
   .shell{flex-direction:column}
-  .chat-pane{width:100%;height:19rem;border-left:0;border-top:1px solid var(--border)}
+  .vrail{width:100%;height:auto;flex-direction:row;justify-content:flex-start;overflow-x:auto;border-right:0;border-bottom:1px solid var(--border);padding:.32rem .5rem}
+  .r-sep{width:1px;height:1.6rem;margin:0 .15rem}
+  .r-pop{left:.5rem;top:calc(100% + .35rem);bottom:auto}
+  .chat-pane{width:100%;height:18.5rem;border-right:0;border-bottom:1px solid var(--border)}
 }
 @media (max-width: 820px){
+  .llm-grid{grid-template-columns:1fr}
   .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .wds-grid{grid-template-columns:1fr}
   .legend{max-height:none;flex-direction:row;flex-wrap:wrap}
@@ -356,8 +382,8 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
   .wires{display:none}
 }
 @media print{
-  html,body,.shell,.pane-main{height:auto!important;overflow:visible!important;background:#ffffff!important;color:#111111!important}
-  .chrome,.chat-pane,.toast,.btn,.icon-btn,.seg,.map-bar{display:none!important}
+  html,body,.shell,.ctx-col,.pane-main{height:auto!important;overflow:visible!important;background:#ffffff!important;color:#111111!important}
+  .vrail,.chrome,.chat-pane,.toast,.btn,.icon-btn,.seg,.map-bar,.llm-banner{display:none!important}
   .hero,.cc-panel,.panel,.f-card,.ev-card,.tbl-wrap{background:#ffffff!important;border-color:#cccccc!important;box-shadow:none!important;break-inside:avoid}
   th{background:#f3f3f3!important;color:#333333!important}
   td,th{color:#111111!important;border-color:#dddddd!important}
@@ -365,12 +391,15 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 </style>
 </head>
 <body>
-<header class="chrome" id="chromeBar" hidden></header>
 <input type="file" id="folderPicker" webkitdirectory multiple hidden>
 <input type="file" id="filesPicker" multiple hidden>
 <div class="shell" id="shell">
-  <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>
+  <nav class="vrail" id="navRail" aria-label="Workspace navigation" hidden></nav>
   <aside class="chat-pane" id="chatPane" hidden></aside>
+  <div class="ctx-col">
+    <header class="chrome" id="chromeBar" hidden></header>
+    <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>
+  </div>
 </div>
 <div class="toast" id="toast" hidden></div>
 
@@ -398,6 +427,8 @@ let localReceiptDigest = null;
 let activeCtx = null;
 let roleLens = 'budget';
 let showAiPanel = false;
+let showLaunchLlmForm = false;
+let dismissLaunchLlm = false;
 let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, busy: false };
 let messages = [];
 
@@ -468,7 +499,7 @@ async function fetchLiveModels() {
         }
       }
       liveState.loaded = true;
-      renderChatPane();
+      render();
     }
   } catch {}
 }
@@ -2075,7 +2106,62 @@ function buildTreemapHtml(vFiles) {
   `;
 }
 
-/* ==================== Navigation Bar (Finder + Explorer) ==================== */
+/* ==================== Slim Left Vertical Rail & Finder Chrome ==================== */
+function renderNavRail() {
+  const rail = document.getElementById('navRail');
+  if (stage !== 'focus' && stage !== 'ready') { rail.hidden = true; return; }
+  rail.hidden = false;
+
+  const st = cur();
+  const resN = resolvedCount();
+  const dark = document.documentElement.dataset.theme !== 'light';
+  const liveConnected = Boolean(INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
+  const onFocus = stage === 'focus' || (stage === 'ready' && st.screen === 'root' && st.tab === 'focus');
+  const onFiles = stage === 'ready' && st.screen === 'root' && st.tab === 'files';
+  const onEntities = stage === 'ready' && st.screen === 'root' && st.tab === 'entities';
+  const onExport = stage === 'ready' && st.screen === 'export';
+
+  rail.innerHTML = `
+    <button class="r-btn ${onFocus ? 'on' : ''}" id="btnSwitchFocus" title="Choose or switch practice focus">
+      <span class="r-ic">◈</span><span class="r-lbl">Focus</span>
+    </button>
+    <button class="r-btn ${onFiles ? 'on' : ''}" data-tab="files" title="Browse all parsed files &amp; tables (${D.files.length})">
+      <span class="r-ic">▤</span><span class="r-lbl">Files (${D.files.length})</span>
+    </button>
+    <button class="r-btn ${onEntities ? 'on' : ''}" data-tab="entities" title="Browse unified cross-file entities">
+      <span class="r-ic">◎</span><span class="r-lbl">Entities</span>
+    </button>
+    <button class="r-btn ${onExport ? 'on' : ''}" id="btnExport" title="Reconstruct emails, tickets, clean CSV patches, and receipts">
+      ${resN ? '<span class="r-dot" title="' + resN + ' resolved"></span>' : ''}
+      <span class="r-ic">✓</span><span class="r-lbl">Actions</span>
+    </button>
+    <div class="r-sep"></div>
+    <button class="r-btn ${stage === 'ready' && chatOpen ? 'on' : ''}" id="btnToggleChat" title="Toggle left chat pane">
+      <span class="r-ic">💬</span><span class="r-lbl">Chat</span>
+    </button>
+    <button class="r-btn ${stage === 'ready' && chatOpen && showAiPanel ? 'on' : ''}" id="btnRailLlm" title="${liveConnected ? ('Connected: ' + h(liveState.selected.model)) : 'Connect LLM / Proxy or MCP'}">
+      ${liveConnected ? '<span class="r-dot" title="LLM connected"></span>' : (INITIAL.liveToken ? '<span class="r-dot amber" title="Plain-code local (optional LLM)"></span>' : '')}
+      <span class="r-ic">⚡</span><span class="r-lbl">LLM</span>
+    </button>
+    <div class="spacer"></div>
+    ${INITIAL.liveToken ? '<button class="r-btn" id="btnRescanDrop" title="Re-scan drop-files-here/ and granted sources"><span class="r-ic">↻</span><span class="r-lbl">Re-scan</span></button>' : ''}
+    <button class="r-btn ${showDisplayPop ? 'on' : ''}" id="btnDisplay" title="Import, public URL snapshot, theme &amp; display settings" aria-expanded="${showDisplayPop}">
+      <span class="r-ic">⚙</span><span class="r-lbl">More</span>
+    </button>
+    ${showDisplayPop ? `
+      <div class="r-pop" role="dialog" aria-label="Workspace &amp; display settings">
+        <div class="pop-row"><span class="tiny muted">Import</span><div class="row"><button class="icon-btn" id="btnImportFolder">Folder…</button><button class="icon-btn" id="btnImportFiles">Files…</button></div></div>
+        ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
+        ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
+        <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
+        <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
+        <div class="pop-row"><span class="tiny muted">Run offline</span><button class="icon-btn" id="btnDlPortable">Save .html copy</button></div>
+        <div class="pop-row"><span class="tiny muted">Start over</span><button class="icon-btn" id="btnReplayLanding">Import screen</button></div>
+      </div>
+    ` : ''}
+  `;
+}
+
 function renderNavBar() {
   const bar = document.getElementById('chromeBar');
   if (stage !== 'ready') { bar.hidden = true; return; }
@@ -2110,8 +2196,6 @@ function renderNavBar() {
     crumbs.push({ label: 'Action Pack', act: null, cur: true });
   }
 
-  const resN = resolvedCount();
-  const dark = document.documentElement.dataset.theme !== 'light';
   const onFocusRoot = st.screen === 'root' && st.tab === 'focus';
 
   bar.innerHTML = `
@@ -2132,24 +2216,6 @@ function renderNavBar() {
           <button class="${focusViewMode === 'cards' ? 'on' : ''}" data-focus-mode="cards">Cards</button>
           <button class="${focusViewMode === 'table' ? 'on' : ''}" data-focus-mode="table">Table</button>
           <button class="${focusViewMode === 'treemap' ? 'on' : ''}" data-focus-mode="treemap">Treemap</button>
-        </div>
-      ` : ''}
-      <button class="icon-btn ${st.screen === 'root' && st.tab === 'files' ? 'on' : ''}" data-tab="files" title="Browse all parsed files &amp; tables">Files (${D.files.length})</button>
-      ${INITIAL.liveToken ? '<button class="icon-btn" id="btnRescanDrop" title="Re-scan drop-files-here/ and granted sources">↻ Re-scan</button>' : ''}
-      <button class="icon-btn" id="btnSwitchFocus" title="Switch practice focus">Switch Focus</button>
-      <button class="icon-btn ${resN ? 'has-n' : ''}" id="btnExport" title="Reconstruct emails, tickets, clean CSV patches, and receipts">Actions${resN ? ' (' + resN + ')' : ''}</button>
-      <button class="icon-btn ${chatOpen ? 'on' : ''}" id="btnToggleChat" title="Toggle chat">Chat</button>
-      <button class="icon-btn" id="btnDisplay" title="More views &amp; display settings" aria-expanded="${showDisplayPop}">⚙</button>
-      ${showDisplayPop ? `
-        <div class="pop" role="dialog" aria-label="Display settings">
-          <div class="pop-row"><span class="tiny muted">Browse raw</span><div class="row"><button class="icon-btn" data-tab="files">Files</button><button class="icon-btn" data-tab="entities">Entities</button></div></div>
-          <div class="pop-row"><span class="tiny muted">Import</span><div class="row"><button class="icon-btn" id="btnImportFolder">Folder…</button><button class="icon-btn" id="btnImportFiles">Files…</button></div></div>
-          ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
-          ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
-          <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
-          <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
-          <div class="pop-row"><span class="tiny muted">Run offline</span><button class="icon-btn" id="btnDlPortable">Save .html copy</button></div>
-          <div class="pop-row"><span class="tiny muted">Start over</span><button class="icon-btn" id="btnReplayLanding">Import screen</button></div>
         </div>
       ` : ''}
     </div>
@@ -2309,6 +2375,68 @@ function applyHoverStyles() {
   drawWires();
 }
 
+/* ==================== First-Launch Connect LLM Highlight Card ==================== */
+function renderConnectLlmCard() {
+  if (!INITIAL.liveToken) return '';
+  const liveConnected = Boolean(liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
+  if (!liveConnected && dismissLaunchLlm && !showLaunchLlmForm) return '';
+
+  const formHtml = showLaunchLlmForm ? `
+    <div class="llm-grid">
+      <div>
+        <label for="launchProxyUrlIn">Proxy Base URL (HTTPS auto-added if omitted)</label>
+        <input class="ai-in mono" id="launchProxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1 (or set OPENAI_BASE_URL)">
+      </div>
+      <div>
+        <label for="launchProxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
+        <input class="ai-in mono" id="launchProxyKeyIn" type="password" placeholder="Paste proxy key (stored machine-local only)">
+      </div>
+    </div>
+    <div class="row" style="margin-top:.55rem">
+      <button class="btn primary" id="btnSaveLaunchProxy">Save &amp; Load Models</button>
+      <button class="btn" id="btnRefreshModels">Refresh Local Models</button>
+      <div class="spacer"></div>
+      <span class="tiny muted">Keys stay strictly on your machine (never in shared folders)</span>
+    </div>
+  ` : '';
+
+  if (liveConnected) {
+    return `
+      <section class="llm-banner ready">
+        <div class="row">
+          <div>
+            <div class="row" style="gap:.4rem">
+              <span class="pill p-sage">✓ LLM Ready</span>
+              <span class="mono" style="font-weight:700;font-size:.82rem">${h(liveState.selected.model)}</span>
+            </div>
+            <div class="tiny muted" style="margin-top:.2rem">Ready to answer questions across all ${D.summary.filesCount} mapped items in the left chat pane.</div>
+          </div>
+          <div class="spacer"></div>
+          <button class="btn primary" id="btnChatAllFiles">Chat Across All Files →</button>
+          <button class="btn" id="btnToggleLaunchLlm">${showLaunchLlmForm ? 'Hide' : 'Change'}</button>
+        </div>
+        ${formHtml}
+      </section>
+    `;
+  }
+
+  return `
+    <section class="llm-banner">
+      <div class="row">
+        <div style="min-width:14rem;flex:1">
+          <h3>Connect your LLM to ask across all files <span class="pill p-muted" style="margin-left:.25rem">Optional</span></h3>
+          <div class="tiny muted">Plain-code mapping &amp; math already run with 0 AI calls. Add your proxy URL &amp; key once (or start local Ollama) to query everything together.</div>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="btnToggleLaunchLlm">${showLaunchLlmForm ? 'Hide Setup' : 'Connect LLM / Proxy →'}</button>
+          <button class="btn" id="btnDismissLaunchLlm">Stay in Plain Code</button>
+        </div>
+      </div>
+      ${formHtml}
+    </section>
+  `;
+}
+
 /* ==================== Render Landing, Scan, Map, Tables & Drill-Downs ==================== */
 function renderLanding() {
   const s = INITIAL.summary;
@@ -2322,6 +2450,7 @@ function renderLanding() {
         <p>${isLive
           ? 'Drop spreadsheets, emails, exports, or saved webpages into <strong>drop-files-here/</strong> (or directly onto this window) to map how they connect on your machine.'
           : 'A portable deconstruction interface for disjointed data. Explore the interactive sample below, or save a local copy to drop your own spreadsheets, emails, and exports completely offline.'}</p>
+        ${renderConnectLlmCard()}
         <div class="drop-zone">
           <div class="tiny muted">Drag &amp; drop a local folder or files anywhere on this window</div>
           <div class="fmt-cloud">
@@ -2674,6 +2803,7 @@ function renderFocusPicker() {
         <h1>Where do you want to start?</h1>
         <p>Pick one focus below to open a single calm view tailored to what we found. You can switch focuses or browse raw tables anytime.</p>
         <div class="row" style="justify-content:center;margin-top:.75rem">
+          <button class="btn primary" id="btnChatAllFiles">Chat Across All Files →</button>
           ${INITIAL.liveToken ? '<button class="btn" id="btnRescanDrop">↻ Re-scan drop-files-here/</button>' : ''}
           <button class="btn" id="btnLandingFolder">Choose Folder…</button>
           <button class="btn" id="btnLandingFiles">Choose Files…</button>
@@ -2681,6 +2811,7 @@ function renderFocusPicker() {
         </div>
         ${skipped.length ? '<div class="panel tiny muted" style="margin:.75rem auto 0;max-width:38rem;text-align:left"><strong>Skipped ' + skipped.length + ' file(s):</strong> ' + skipped.slice(0, 4).map(x => h(x.name) + ' (' + h(x.reason || x.ext || 'unsupported') + (x.ext === '.xls' ? ' — save as .xlsx/.csv' : '') + ')').join(', ') + '</div>' : ''}
       </div>
+      ${renderConnectLlmCard()}
       <div class="focus-grid">
         ${cards.map(c => {
           const fm = focusMeta(c.id);
@@ -3644,6 +3775,7 @@ function selectOptionInPlace(optKey) {
 }
 
 function render() {
+  renderNavRail();
   renderNavBar();
   renderChatPane();
   const app = document.getElementById('app');
@@ -3692,12 +3824,15 @@ function downloadOfflineCopy() {
     cleanHead,
     '</head>',
     '<body>',
-    '<header class="chrome" id="chromeBar" hidden></header>',
     '<input type="file" id="folderPicker" webkitdirectory multiple hidden>',
     '<input type="file" id="filesPicker" multiple hidden>',
     '<div class="shell" id="shell">',
-    '  <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>',
+    '  <nav class="vrail" id="navRail" aria-label="Workspace navigation" hidden></nav>',
     '  <aside class="chat-pane" id="chatPane" hidden></aside>',
+    '  <div class="ctx-col">',
+    '    <header class="chrome" id="chromeBar" hidden></header>',
+    '    <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>',
+    '  </div>',
     '</div>',
     '<div class="toast" id="toast" hidden></div>',
     '<script id="cg-deconstruct-data" type="application/json">' + safePayloadText + '<' + '/script>',
@@ -3712,7 +3847,7 @@ function downloadOfflineCopy() {
 /* ==================== Event Delegation ==================== */
 document.addEventListener('click', e => {
   const t = e.target;
-  if (showDisplayPop && !t.closest('.pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavBar(); }
+  if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavRail(); }
 
   if (t.closest('#btnDlPortable')) { showDisplayPop = false; downloadOfflineCopy(); return; }
   if (t.closest('#btnDlCcCsv')) {
@@ -3761,10 +3896,53 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#btnPickerUrlToggle')) {
-    stage = 'ready';
     showDisplayPop = true;
-    render();
+    renderNavRail();
     setTimeout(() => { const el = document.getElementById('publicUrlIn'); if (el) el.focus(); }, 60);
+    return;
+  }
+  if (t.closest('#btnToggleLaunchLlm')) {
+    showLaunchLlmForm = !showLaunchLlmForm;
+    render();
+    if (showLaunchLlmForm) setTimeout(() => { const el = document.getElementById('launchProxyUrlIn'); if (el) el.focus(); }, 50);
+    return;
+  }
+  if (t.closest('#btnDismissLaunchLlm')) {
+    dismissLaunchLlm = true;
+    showLaunchLlmForm = false;
+    render();
+    return;
+  }
+  if (t.closest('#btnSaveLaunchProxy')) {
+    if (!INITIAL.liveToken) return;
+    const uEl = document.getElementById('launchProxyUrlIn');
+    const kEl = document.getElementById('launchProxyKeyIn');
+    let pUrl = uEl ? uEl.value.trim() : '';
+    if (pUrl && !/^[a-z][a-z0-9+.-]*:/i.test(pUrl)) pUrl = 'https:' + String.fromCharCode(47, 47) + pUrl;
+    const body = { proxyUrl: pUrl };
+    if (kEl && kEl.value.trim()) body.keys = { proxy: kEl.value.trim() };
+    fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify(body)
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok) throw new Error((j && j.error) || 'Could not save proxy config');
+      return fetchLiveModels();
+    }).then(() => {
+      const pGrp = liveState.groups.find(g => g.id === 'proxy');
+      const nModels = pGrp && pGrp.models ? pGrp.models.length : 0;
+      showLaunchLlmForm = false;
+      notify(nModels ? ('LLM connected — discovered ' + nModels + ' model(s).') : 'Proxy saved (0 models discovered — verify endpoint/key or network).');
+      render();
+    }).catch(err => notify(err.message));
+    return;
+  }
+  if (t.closest('#btnChatAllFiles')) {
+    stage = 'ready';
+    if (!messages.length) seedChatWelcome(activeFocus);
+    chatOpen = true;
+    render();
+    setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
     return;
   }
   if (t.closest('#btnRunDemoImport')) { runImportSequence(INITIAL, false); return; }
@@ -3803,10 +3981,40 @@ document.addEventListener('click', e => {
   if (t.closest('#btnBack')) { goBack(); return; }
   if (t.closest('#btnUp')) { goUp(); return; }
   if (t.closest('#btnHome')) { goHome(); return; }
-  if (t.closest('#btnExport')) { go({ screen: 'export' }); return; }
-  if (t.closest('#btnToggleChat')) { chatOpen = !chatOpen; render(); requestAnimationFrame(() => drawWires()); return; }
+  if (t.closest('#btnExport')) {
+    if (stage !== 'ready') { stage = 'ready'; if (!messages.length) seedChatWelcome(activeFocus); }
+    go({ screen: 'export' });
+    return;
+  }
+  if (t.closest('#btnToggleChat')) {
+    if (stage !== 'ready') {
+      stage = 'ready';
+      if (!messages.length) seedChatWelcome(activeFocus);
+      chatOpen = true;
+      render();
+      setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
+      return;
+    }
+    chatOpen = !chatOpen; render(); requestAnimationFrame(() => drawWires()); return;
+  }
+  if (t.closest('#btnRailLlm')) {
+    if (stage !== 'ready') {
+      stage = 'ready';
+      if (!messages.length) seedChatWelcome(activeFocus);
+      chatOpen = true;
+      showAiPanel = true;
+    } else if (!chatOpen) {
+      chatOpen = true;
+      showAiPanel = true;
+    } else {
+      showAiPanel = !showAiPanel;
+    }
+    render();
+    if (showAiPanel) setTimeout(() => { const el = document.getElementById('proxyUrlIn'); if (el) el.focus(); }, 60);
+    return;
+  }
   if (t.closest('#btnCloseChat')) { chatOpen = false; render(); requestAnimationFrame(() => drawWires()); return; }
-  if (t.closest('#btnAiPanel')) { showAiPanel = !showAiPanel; renderChatPane(); return; }
+  if (t.closest('#btnAiPanel')) { showAiPanel = !showAiPanel; renderNavRail(); renderChatPane(); return; }
   const roleBtn = t.closest('[data-role-lens]');
   if (roleBtn) { enterFocus(roleBtn.dataset.roleLens); return; }
   if (t.closest('#btnRefreshModels')) { fetchLiveModels().then(() => notify('Refreshed available models.')); return; }
@@ -3835,15 +4043,15 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#btnClearCtx')) { activeCtx = null; renderChatPane(); return; }
-  if (t.closest('#btnDisplay')) { showDisplayPop = !showDisplayPop; renderNavBar(); return; }
+  if (t.closest('#btnDisplay')) { showDisplayPop = !showDisplayPop; renderNavRail(); return; }
   if (t.closest('#themeBtn')) {
     document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-    renderNavBar(); requestAnimationFrame(() => drawWires()); return;
+    renderNavRail(); requestAnimationFrame(() => drawWires()); return;
   }
   if (t.closest('#scaleDown') || t.closest('#scaleUp')) {
     scale = Math.max(85, Math.min(135, scale + (t.closest('#scaleUp') ? 5 : -5)));
     document.documentElement.style.fontSize = scale + '%';
-    renderNavBar(); requestAnimationFrame(() => drawWires()); return;
+    renderNavRail(); requestAnimationFrame(() => drawWires()); return;
   }
 
   const crumb = t.closest('[data-crumb]');
@@ -3855,7 +4063,12 @@ document.addEventListener('click', e => {
     return;
   }
   const tabBtn = t.closest('[data-tab]');
-  if (tabBtn) { showDisplayPop = false; go({ screen: 'root', tab: tabBtn.dataset.tab }); return; }
+  if (tabBtn) {
+    showDisplayPop = false;
+    if (stage !== 'ready') { stage = 'ready'; if (!messages.length) seedChatWelcome(activeFocus); }
+    go({ screen: 'root', tab: tabBtn.dataset.tab });
+    return;
+  }
   const layoutBtn = t.closest('[data-map-layout]');
   if (layoutBtn) { mapLayout = layoutBtn.dataset.mapLayout; render(); return; }
   const dimBtn = t.closest('[data-dim]');
@@ -4005,7 +4218,7 @@ document.addEventListener('keydown', e => {
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
   if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); goUp(); return; }
   if (e.key === 'Escape') {
-    if (showDisplayPop) { showDisplayPop = false; renderNavBar(); return; }
+    if (showDisplayPop) { showDisplayPop = false; renderNavRail(); return; }
     if (cur().screen !== 'root') { goBack(); return; }
   }
 });
@@ -4014,6 +4227,7 @@ document.addEventListener('change', e => {
   if (e.target && e.target.id === 'liveModelSel' && INITIAL.liveToken) {
     const parts = String(e.target.value || 'offline::offline').split('::');
     liveState.selected = { provider: parts[0] || 'offline', model: parts.slice(1).join('::') || 'offline' };
+    renderNavRail();
     fetch('/api/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
