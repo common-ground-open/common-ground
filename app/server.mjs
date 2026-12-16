@@ -26,6 +26,7 @@ import {
   approveAndSignProposal,
   verifyAllMemberReceipts,
   grantSourceFolder,
+  snapshotPublicUrl,
   allowedConnectorsForMember,
   listAllowedFiles,
   readAllowedFile,
@@ -388,6 +389,15 @@ export function createCommonGroundServer(options = {}) {
         if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         return sendJson(res, 200, { ok: true, connector: conn, connectors: mine, files: listAllowedFiles(mine) });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/sources/fetch-url') {
+        const b = await readBody(req);
+        const out = await snapshotPublicUrl(store, String(b.url || ''));
+        const cfg = store.getLocalConfig();
+        if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        return sendJson(res, 200, { ok: true, snapshot: out.snapshot, connector: out.connector, connectors: mine, files: listAllowedFiles(mine) });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/files') {

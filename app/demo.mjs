@@ -56,17 +56,18 @@ try {
   console.log('  COMMON GROUND — Plain-Code Deconstruction & Signed Receipt Demo');
   console.log('==============================================================\n');
 
-  // Act 0: Multi-Format Subfolder Deconstruction (12 Architectures · 10 Folders)
+  // Act 0: Multi-Format Subfolder Deconstruction (13 Architectures · 11 Folders)
   const multiDir = path.join(ROOT, 'examples', 'multi-format-org');
   const multiLoaded = loadFolderFiles(multiDir);
   const deconstructed = deconstructFolder(multiLoaded.files, { rootName: multiLoaded.rootName });
-  assert.equal(deconstructed.summary.filesCount, 13);
-  assert.equal(deconstructed.summary.formats.length, 12);
+  assert.equal(deconstructed.summary.filesCount, 14);
+  assert.equal(deconstructed.summary.formats.length, 13);
   assert.equal(deconstructed.summary.costImpact.annualizedCents, 270000);
   assert.equal(deconstructed.summary.exceptionsCount, 1);
   assert.ok(deconstructed.edges.some(e => e.dimension === 'value_overlap'), 'must infer value-overlap joins across legacy headers');
+  assert.ok(deconstructed.findings.some(f => f.kind === 'stale_public_contact' && f.entityKey === 'cedar@example.invalid'), 'must flag stale offboarded contact on public webpage');
 
-  console.log('[0/4] Multi-Format Folder Deconstruction (0 AI calls · 12 architectures)');
+  console.log('[0/4] Multi-Format Folder Deconstruction (0 AI calls · 13 architectures)');
   console.log(`      Scanned:              ${deconstructed.summary.filesCount} files across ${deconstructed.summary.foldersCount} folders (${deconstructed.summary.formats.join(', ')})`);
   console.log(`      Inferred schema map:  ${deconstructed.summary.linksCount} cross-format threads -> ${deconstructed.summary.entitiesCount} unified entities`);
   console.log(`      Cross-format catches: ${deconstructed.summary.findingsCount} open (${deconstructed.summary.costImpact.monthlyFormatted}/mo = ${deconstructed.summary.costImpact.annualizedFormatted}/yr) · ${deconstructed.summary.exceptionsCount} excused in MD\n`);

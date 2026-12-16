@@ -21,10 +21,12 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 
 export const VALID_ADDONS = new Set(['files', 'decisions', 'redact']);
 export const VALID_ROLES = new Set(['founder', 'member', 'auditor']);
-export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.yaml', '.yml', '.xml', '.ini', '.toml', '.sql', '.log', '.eml', '.js', '.ts', '.py', '.html', '.css']);
+export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.yaml', '.yml', '.xml', '.ini', '.toml', '.sql', '.log', '.eml', '.js', '.ts', '.py', '.html', '.htm', '.css']);
 export const OFFICE_EXTS = new Set(['.docx', '.xlsx']);
 export const IMG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build']);
@@ -1202,11 +1204,166 @@ export function parseJsonlRecords(text) {
 
 function decodeXmlEntities(s) {
   return String(s || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#39;|&#x27;|&apos;/gi, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
+function stripHtmlTags(s) {
+  return decodeXmlEntities(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+export function parseHtmlRecords(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const titleM = src.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+  const pageTitle = titleM ? stripHtmlTags(titleM[1]).slice(0, 80) : '';
+
+  // 1. Extract HTML <table> rows with 1-based line numbers
+  const tableHeaderSet = new Set();
+  const tableRecords = [];
+  const tableRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+  let tm;
+  while ((tm = tableRe.exec(src)) !== null) {
+    const tblBody = tm[1];
+    const tblStart = tm.index + tm[0].indexOf(tblBody);
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    let headers = null;
+    let rm;
+    while ((rm = trRe.exec(tblBody)) !== null) {
+      const rowHtml = rm[1];
+      const cellRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      const cells = [];
+      let hasTh = false;
+      let cm;
+      while ((cm = cellRe.exec(rowHtml)) !== null) {
+        if (cm[1].toLowerCase() === 'th') hasTh = true;
+        let val = stripHtmlTags(cm[2]);
+        if (!val.includes('@')) {
+          const mailM = cm[2].match(/href\s*=\s*["']mailto:([^"'?\s]+)/i);
+          if (mailM) val = val ? `${val} (${mailM[1]})` : mailM[1];
+        }
+        cells.push(val);
+      }
+      if (!cells.length) continue;
+      if (!headers && (hasTh || tableRecords.length === 0)) {
+        headers = cells.map((h, i) => h || `col_${i + 1}`);
+        headers.forEach(h => tableHeaderSet.add(h));
+        continue;
+      }
+      if (!headers) continue;
+      const obj = {};
+      headers.forEach((h, i) => { obj[h] = cells[i] ?? ''; });
+      const absIdx = tblStart + rm.index;
+      const lineNo = src.slice(0, absIdx).split(/\r?\n/).length;
+      tableRecords.push(Object.assign(obj, { __row: lineNo }));
+    }
+  }
+  if (tableRecords.length) {
+    return {
+      headers: [...tableHeaderSet],
+      records: tableRecords,
+      structurePath: pageTitle ? `html:table (${pageTitle.slice(0, 44)})` : 'html:table[]'
+    };
+  }
+
+  // 2. Extract embedded JSON-LD structured data (<script type="application/ld+json">)
+  const ldHeaderSet = new Set();
+  const ldRecords = [];
+  const ldRe = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let lm;
+  while ((lm = ldRe.exec(src)) !== null) {
+    const lineNo = src.slice(0, lm.index).split(/\r?\n/).length;
+    try {
+      const parsed = JSON.parse(lm[1].trim());
+      const items = [];
+      const collect = node => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) { node.forEach(collect); return; }
+        let nestedList = false;
+        for (const k of ['@graph', 'department', 'member', 'employee', 'subOrganization', 'itemListElement', 'contactPoint']) {
+          if (Array.isArray(node[k]) && node[k].some(x => x && typeof x === 'object')) {
+            nestedList = true;
+            node[k].forEach(x => { if (x && typeof x === 'object') items.push(x); });
+          }
+        }
+        if (!nestedList) items.push(node);
+      };
+      collect(parsed);
+      items.forEach(it => {
+        const flat = flattenObject(it);
+        for (const k of Object.keys(flat)) ldHeaderSet.add(k);
+        if (Object.keys(flat).length) ldRecords.push(Object.assign(flat, { __row: lineNo }));
+      });
+    } catch { /* skip malformed JSON-LD */ }
+  }
+  if (ldRecords.length) {
+    return {
+      headers: [...ldHeaderSet],
+      records: ldRecords,
+      structurePath: pageTitle ? `html:json-ld (${pageTitle.slice(0, 44)})` : 'html:json-ld[]'
+    };
+  }
+
+  // 3. Fallback: extract mailto/email contacts and section headings from page body
+  const cleaned = src
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  const records = [];
+  const seenEmail = new Set();
+  const lines = cleaned.split(/\r?\n/);
+  let currentHeading = pageTitle || 'Page Body';
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const hM = ln.match(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i);
+    if (hM) {
+      const hTxt = stripHtmlTags(hM[1]);
+      if (hTxt) currentHeading = hTxt.slice(0, 80);
+    }
+    const emails = ln.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
+    for (const rawEm of emails) {
+      const em = rawEm.toLowerCase();
+      if (seenEmail.has(em)) continue;
+      seenEmail.add(em);
+      records.push({
+        page_title: pageTitle || 'Webpage',
+        section: currentHeading,
+        email: em,
+        excerpt: stripHtmlTags(ln).slice(0, 140),
+        __row: i + 1
+      });
+    }
+  }
+  if (records.length) {
+    return {
+      headers: ['page_title', 'section', 'email', 'excerpt'],
+      records,
+      structurePath: 'html:contacts[]'
+    };
+  }
+
+  // 4. Pure structural headings fallback (pages with no tables, JSON-LD, or emails)
+  const headingRecs = [];
+  const headRe = /<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  let hm;
+  while ((hm = headRe.exec(cleaned)) !== null && headingRecs.length < 60) {
+    const txt = stripHtmlTags(hm[2]);
+    if (!txt) continue;
+    const lineNo = cleaned.slice(0, hm.index).split(/\r?\n/).length;
+    headingRecs.push({
+      page_title: pageTitle || 'Webpage',
+      level: hm[1].toUpperCase(),
+      heading: txt.slice(0, 120),
+      __row: lineNo
+    });
+  }
+  return {
+    headers: headingRecs.length ? ['page_title', 'level', 'heading'] : [],
+    records: headingRecs,
+    structurePath: pageTitle ? `html:outline (${pageTitle.slice(0, 44)})` : 'html:outline'
+  };
 }
 
 export function parseXmlRecords(text) {
@@ -1567,6 +1724,7 @@ function detectFieldDimension(header, values) {
 function classifyFileRole(rel, format, fieldDims) {
   const low = rel.toLowerCase();
   const dims = new Set(Object.values(fieldDims));
+  if (format === 'HTML' || /\.html?$/i.test(low)) return 'public_web';
   if (format === 'EML' || /\.eml$/.test(low)) return 'email';
   if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) return 'security_log';
   if (format === 'SQL') return 'database';
@@ -1689,6 +1847,9 @@ function parseFileToEntries(f) {
   } else if (ext === '.eml') {
     format = 'EML';
     parsed = parseEmlRecord(text);
+  } else if (ext === '.html' || ext === '.htm') {
+    format = 'HTML';
+    parsed = parseHtmlRecords(text);
   } else if (ext === '.log' || ext === '.txt') {
     format = ext === '.log' ? 'LOG' : 'TEXT';
     parsed = parseLogRecords(text);
@@ -2110,6 +2271,47 @@ export function deconstructFolder(fileList, options = {}) {
     }
   }
 
+  // 3. Stale Public Website Listings (HTML public pages vs JSON SSO / JSONL offboarding)
+  const publicFiles = parsedFiles.filter(f => f.role === 'public_web' && f.joinFields.person);
+  const seenPublicStale = new Set();
+  for (const pf of publicFiles) {
+    for (const rec of pf.records) {
+      const person = String(rec.fields[pf.joinFields.person] || '').trim().toLowerCase();
+      if (!person) continue;
+      const dedupKey = `${pf.id}:${person}`;
+      if (seenPublicStale.has(dedupKey)) continue;
+      const idEntry = identityByPerson.get(person);
+      const offEntry = offboardByPerson.get(person);
+      if ((idEntry && inactiveRe.test(idEntry.status)) || offEntry) {
+        seenPublicStale.add(dedupKey);
+        const srcs = personSources(person);
+        const whyParts = [];
+        if (idEntry && inactiveRe.test(idEntry.status)) whyParts.push(`${idEntry.file.format} ${idEntry.status}`);
+        if (offEntry) whyParts.push(`${offEntry.file.format} offboarding closed`);
+        const sectionVal = rec.fields['Page Section'] || rec.fields.section || rec.fields.Department || rec.fields.department || pf.name;
+        findings.push({
+          id: `find-${findings.length + 1}`,
+          kind: 'stale_public_contact',
+          severity: 'drift',
+          label: 'Stale Public Web Listing',
+          entityKey: person,
+          dimension: 'person',
+          costCents: null,
+          summary: `${person} is still listed publicly in ${pf.rel} (${sectionVal}) even though ${whyParts.join(' & ')}`,
+          fileIds: [...new Set(srcs.map(s => s.fileId))],
+          formats: [...new Set(srcs.map(s => s.format))],
+          citations: srcs.map(s => s.citation),
+          sources: srcs,
+          defaultOpts: {
+            a: `Open webmaster ticket to remove ${person} from ${pf.name} (${sectionVal})`,
+            b: `Replace ${person} with active department owner on ${pf.name}`,
+            c: `Defer — confirm public listing handoff with communications/team lead`
+          }
+        });
+      }
+    }
+  }
+
   const formats = [...new Set(parsedFiles.map(f => f.format))];
   const conflictFindings = findings.filter(f => f.severity !== 'exception');
   const exceptionFindings = findings.filter(f => f.severity === 'exception');
@@ -2155,5 +2357,235 @@ export function deconstructFolder(fileList, options = {}) {
     entities,
     findings,
     markdown: md
+  };
+}
+
+/* ===================== SSRF-Guarded Public Website Snapshot (HTTPS-only, Anonymous) ===================== */
+
+function isPrivateIpv4Octets(a, b, c) {
+  if (a === 0) return true;                          // 0.0.0.0/8 (this network)
+  if (a === 10) return true;                         // 10.0.0.0/8 (RFC 1918)
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  if (a === 127) return true;                        // 127.0.0.0/8 (loopback)
+  if (a === 169 && b === 254) return true;           // 169.254.0.0/16 (link-local & cloud metadata)
+  if (a === 172 && b >= 16 && b <= 31) return true;  // 172.16.0.0/12 (RFC 1918)
+  if (a === 192 && b === 0 && c === 0) return true;  // 192.0.0.0/24 (IETF protocol)
+  if (a === 192 && b === 0 && c === 2) return true;  // 192.0.2.0/24 (TEST-NET-1)
+  if (a === 192 && b === 168) return true;           // 192.168.0.0/16 (RFC 1918)
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (benchmark)
+  if (a >= 224) return true;                         // 224.0.0.0/4+ (multicast/reserved/broadcast)
+  return false;
+}
+
+function expandIpv6Words(ip) {
+  let clean = String(ip || '').toLowerCase().split('%')[0];
+  if (clean.includes('.')) {
+    const lastColon = clean.lastIndexOf(':');
+    const v4 = clean.slice(lastColon + 1).split('.').map(Number);
+    if (v4.length !== 4 || v4.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((v4[0] << 8) | v4[1]).toString(16);
+    const lo = ((v4[2] << 8) | v4[3]).toString(16);
+    clean = `${clean.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 0)) return null;
+  const parts = halves.length === 2 ? [...left, ...Array(missing).fill('0'), ...right] : left;
+  if (parts.length !== 8) return null;
+  const words = parts.map(p => parseInt(p, 16));
+  if (words.some(w => !Number.isInteger(w) || w < 0 || w > 0xffff)) return null;
+  return words;
+}
+
+export function isPrivateIp(rawIp) {
+  const ip = String(rawIp || '').trim().replace(/^\[|\]$/g, '').split('%')[0];
+  const ver = net.isIP(ip);
+  if (ver === 4) {
+    const octets = ip.split('.').map(Number);
+    return isPrivateIpv4Octets(octets[0], octets[1], octets[2]);
+  }
+  if (ver === 6) {
+    const w = expandIpv6Words(ip);
+    if (!w) return true;
+    const isAllZero = w.every(x => x === 0);
+    const isLoopback = w.slice(0, 7).every(x => x === 0) && w[7] === 1;
+    if (isAllZero || isLoopback) return true;
+    if ((w[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 (unique local)
+    if ((w[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 (link-local)
+    if ((w[0] & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
+    // IPv4-mapped (::ffff:a.b.c.d) or IPv4-compatible (::a.b.c.d)
+    const isV4Mapped = w.slice(0, 5).every(x => x === 0) && (w[5] === 0xffff || w[5] === 0);
+    if (isV4Mapped) {
+      const a = (w[6] >> 8) & 0xff, b = w[6] & 0xff, c = (w[7] >> 8) & 0xff;
+      return isPrivateIpv4Octets(a, b, c);
+    }
+    // NAT64 well-known prefix 64:ff9b::/96
+    if (w[0] === 0x0064 && w[1] === 0xff9b && w.slice(2, 6).every(x => x === 0)) {
+      const a = (w[6] >> 8) & 0xff, b = w[6] & 0xff, c = (w[7] >> 8) & 0xff;
+      return isPrivateIpv4Octets(a, b, c);
+    }
+    return false;
+  }
+  return true;
+}
+
+export async function assertPublicHttpsUrl(rawUrl, options = {}) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) throw Object.assign(new Error('Public HTTPS URL is required'), { status: 400 });
+  let u;
+  try { u = new URL(trimmed); }
+  catch { throw Object.assign(new Error('Invalid URL format'), { status: 400 }); }
+
+  if (u.protocol !== 'https:') {
+    throw Object.assign(new Error('Only public https:// URLs are allowed (http://, file://, and other schemes are blocked)'), { status: 400 });
+  }
+  if (u.username || u.password) {
+    throw Object.assign(new Error('URLs with embedded credentials are not allowed'), { status: 400 });
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  if (!host) throw Object.assign(new Error('URL hostname is required'), { status: 400 });
+
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa') ||
+    host.endsWith('.lan') ||
+    host === 'metadata' ||
+    host === 'metadata.google.internal'
+  ) {
+    throw Object.assign(new Error(`Private or local hostname blocked: ${host}`), { status: 403 });
+  }
+
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) {
+      throw Object.assign(new Error(`Private, loopback, or metadata IP blocked: ${host}`), { status: 403 });
+    }
+    return { url: u.toString(), host, addresses: [host] };
+  }
+
+  if (options.skipDns) return { url: u.toString(), host, addresses: [] };
+
+  let records;
+  try {
+    const lookupFn = options.lookup || dns.lookup;
+    records = await lookupFn(host, { all: true });
+  } catch (err) {
+    throw Object.assign(new Error(`Could not resolve hostname ${host}: ${err.message}`), { status: 400 });
+  }
+  if (!Array.isArray(records) || !records.length) {
+    throw Object.assign(new Error(`Hostname did not resolve to any IP address: ${host}`), { status: 400 });
+  }
+  for (const r of records) {
+    if (isPrivateIp(r.address)) {
+      throw Object.assign(new Error(`Hostname ${host} resolved to a blocked private/internal IP (${r.address})`), { status: 403 });
+    }
+  }
+  return { url: u.toString(), host, addresses: records.map(r => r.address) };
+}
+
+export async function snapshotPublicUrl(store, rawUrl, options = {}) {
+  const maxRedirects = Number.isInteger(options.maxRedirects) ? options.maxRedirects : 2;
+  const timeoutMs = Number.isInteger(options.timeoutMs) ? options.timeoutMs : 5000;
+  const maxBytes = Number.isInteger(options.maxBytes) ? options.maxBytes : 2 * 1024 * 1024;
+  const fetchFn = options.fetch || globalThis.fetch;
+
+  let currentUrl = String(rawUrl || '').trim();
+  let validated = null;
+  let res = null;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    validated = await assertPublicHttpsUrl(currentUrl, options);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      res = await fetchFn(validated.url, {
+        method: 'GET',
+        redirect: 'manual',
+        credentials: 'omit',
+        signal: controller.signal,
+        headers: {
+          'user-agent': 'CommonGround-PublicSnapshot/1.0',
+          'accept': 'text/html,application/xhtml+xml,text/plain;q=0.9'
+        }
+      });
+    } catch (err) {
+      throw Object.assign(new Error(`Public URL fetch failed: ${err.name === 'AbortError' ? 'request timed out after 5s' : err.message}`), { status: 502 });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get('location');
+      if (!loc) throw Object.assign(new Error(`Redirect (${res.status}) missing Location header`), { status: 502 });
+      if (hop === maxRedirects) throw Object.assign(new Error(`Too many redirects (max ${maxRedirects})`), { status: 502 });
+      currentUrl = new URL(loc, validated.url).toString();
+      continue;
+    }
+    break;
+  }
+
+  if (!res || !res.ok) {
+    throw Object.assign(new Error(`Public URL returned HTTP ${res ? res.status : 'error'}`), { status: 502 });
+  }
+
+  const ctype = String(res.headers.get('content-type') || '').toLowerCase();
+  if (ctype && !/(text\/html|application\/xhtml\+xml|text\/plain|application\/ld\+json|application\/json|application\/xml|text\/xml)/i.test(ctype)) {
+    throw Object.assign(new Error(`Unsupported content-type for webpage snapshot: ${ctype.split(';')[0]}`), { status: 415 });
+  }
+
+  const chunks = [];
+  let total = 0;
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        throw Object.assign(new Error(`Public webpage exceeded ${Math.round(maxBytes / (1024 * 1024))} MB size cap`), { status: 413 });
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } else {
+    const ab = await res.arrayBuffer();
+    if (ab.byteLength > maxBytes) {
+      throw Object.assign(new Error(`Public webpage exceeded ${Math.round(maxBytes / (1024 * 1024))} MB size cap`), { status: 413 });
+    }
+    chunks.push(Buffer.from(ab));
+  }
+
+  const rawBuf = Buffer.concat(chunks);
+  const hash = 'sha256:' + sha256(rawBuf).toString('hex');
+  const fetchedAt = nowISO();
+  const parsedFinal = new URL(validated.url);
+  const pathPart = parsedFinal.pathname.replace(/^\/+|\/+$/g, '').replace(/\//g, '-');
+  const slug = safeSlug(`${validated.host}${pathPart ? '-' + pathPart : ''}`);
+  const fileName = `${slug}.html`;
+  const snapDir = path.join(store.dataDir, 'public-snapshots');
+  fs.mkdirSync(snapDir, { recursive: true });
+  const filePath = path.join(snapDir, fileName);
+  const headerComment = `<!-- Common Ground Public Snapshot | host: ${validated.host}${parsedFinal.pathname} | fetched_at: ${fetchedAt} | ${hash} -->\n`;
+  fs.writeFileSync(filePath, headerComment + rawBuf.toString('utf8'), 'utf8');
+
+  const granted = grantSourceFolder(store, snapDir, 'Public Web Snapshots');
+  return {
+    snapshot: {
+      host: validated.host,
+      path: parsedFinal.pathname || '/',
+      fileName,
+      rel: fileName,
+      hash,
+      size: rawBuf.byteLength,
+      fetchedAt
+    },
+    connector: granted.connector,
+    connectors: granted.connectors,
+    files: granted.files
   };
 }

@@ -10,7 +10,7 @@ Drop a copy of the spreadsheets, emails, exports, configs, and logs you touch ev
 
 ### 1. Zero-Install Portable Edition (No Node, No Python, No Network)
 Try it immediately in your browser — **https://common-ground-open.github.io/common-ground/** — or download and open [`common-ground-portable.html`](common-ground-portable.html) offline:
-- Click **Run 12-Format Demo Import** to watch a synthetic multi-subfolder drop deconstruct live, **or** drag-and-drop a folder of your own working files (`.xlsx`, `.docx`, `.eml`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, `.md`).
+- Click **Try 13-Format Interactive Demo** to explore a synthetic multi-subfolder drop, **or** save an offline copy (`Download Offline Copy (.html)`) and drag-and-drop your own working files (`.xlsx`, `.docx`, `.eml`, `.html`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, `.md`).
 - Runs 100% locally in your browser (`connect-src 'none'`). Nothing leaves your machine.
 
 ### 2. Local Web App + Existing Proxy / Local LLM (Node 18+)
@@ -26,7 +26,7 @@ Click **`Proxy ▾`** in the Chat header (or set `OPENAI_BASE_URL` + `OPENAI_API
 ```sh
 node app/demo.mjs
 ```
-Proves 12-architecture folder deconstruction, integer-cents cost math (0 AI math), ITSM vs. inventory drift, the human-only Ed25519 signing fence, and 1-byte tamper detection in an isolated temp directory. Regenerate the portable HTML anytime via:
+Proves 13-architecture folder deconstruction (including public `.html` webpage snapshots), integer-cents cost math (0 AI math), ITSM vs. inventory drift, the human-only Ed25519 signing fence, and 1-byte tamper detection in an isolated temp directory. Regenerate the portable HTML anytime via:
 
 ```sh
 node app/demo.mjs --save-map common-ground-portable.html
@@ -36,8 +36,9 @@ node app/demo.mjs --save-map common-ground-portable.html
 
 ## How It Works: Deconstruction → Curiosity → Agency
 
-1. **Deconstruct (12+ Architectures, Zero ETL):**
-   - Recursively parses multi-sheet binary **`.xlsx`** workbooks, **`.docx`** Word tables, **`.eml`** email threads, auto-delimited **`.csv`** (`,` / `;` / `|`), **`.tsv`**, nested **`.json`**, **`.jsonl`**, **`.xml`**, **`.yaml`**, **`.sql`** dumps, **`.log`** streams, **`.ini`**, and **`.md`** tables.
+1. **Deconstruct (13+ Architectures, Zero ETL):**
+   - Recursively parses multi-sheet binary **`.xlsx`** workbooks, **`.docx`** Word tables, **`.eml`** email threads, **`.html`/`.htm`** public webpages (HTML tables, JSON-LD org schemas, and `mailto:` contacts), auto-delimited **`.csv`** (`,` / `;` / `|`), **`.tsv`**, nested **`.json`**, **`.jsonl`**, **`.xml`**, **`.yaml`**, **`.sql`** dumps, **`.log`** streams, **`.ini`**, and **`.md`** tables.
+   - Optionally snapshot live public HTTPS webpages into your local workspace via `node app/mcp.mjs --fetch-url https://...` or `⚙ → Public site snapshot` in the live local server (`/deconstruct`) — strictly SSRF-guarded (HTTPS-only, private/loopback/metadata IP & DNS blocking, anonymous, 5s timeout, 2 MB cap).
    - Connects silos automatically via semantic keys (`email`, `asset_tag`, `cost_center`) **and value-overlap fingerprinting** — linking ugly legacy headers like `erp_allocations.emp_ref ↔ sso_directory.uid` or `endpoints.ip ↔ vpn-auth.log.ip` without manual mapping.
    - Renders a **Proportional Architecture Treemap** + **3-Column X-Ray Flow Map** inside a single Finder/Explorer navigation bar (`←` Back, `↑` Up, `⌂` Home, clickable breadcrumbs, full-pane drill-down).
 
@@ -100,6 +101,7 @@ Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → M
   ```sh
   node app/mcp.mjs --whoami
   node app/mcp.mjs --grant ./examples/multi-format-org --label "Org Drop"
+  node app/mcp.mjs --fetch-url https://example.invalid/team
   node app/mcp.mjs --enroll "Alder" --role member --pubkey ed25519:...
   node app/mcp.mjs --proposals
   node app/mcp.mjs --approve <proposal-id> --choose b --rationale "Optional local-only note"
@@ -112,7 +114,7 @@ Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → M
 
 All sample data is 100% synthetic (`example.invalid`, RFC 5737 `TEST-NET` IPs) — see [`examples/README.md`](examples/README.md):
 
-1. **[`examples/multi-format-org/`](examples/multi-format-org/)** *(Flagship 12-Architecture Drop)*: 10 subfolders mixing `.xlsx` (2 sheets), `.eml`, `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, and `.md`. Plain code infers 96 cross-format threads (including `emp_ref ↔ uid` and `ip ↔ ip`), flags `$225.00/mo` (`$2,700.00/yr`) excess seats + 2 unreturned devices hitting VPN logs, and honors 1 contractor exception confirmed in email & Markdown.
+1. **[`examples/multi-format-org/`](examples/multi-format-org/)** *(Flagship 13-Architecture Drop)*: 11 subfolders mixing `.xlsx` (2 sheets), `.eml`, `.html` (public directory), `.csv`, `.tsv`, `.json`, `.jsonl`, `.xml`, `.yaml`, `.sql`, `.log`, `.ini`, and `.md`. Plain code infers cross-format threads (including `emp_ref ↔ uid`, `ip ↔ ip`, and public services ↔ internal `services.yaml`), flags `$225.00/mo` (`$2,700.00/yr`) excess seats + 2 unreturned devices hitting VPN logs + 1 stale offboarded contact on the public webpage, and honors 1 contractor exception confirmed in email & Markdown.
 2. **[`examples/renewal-seat-leak/`](examples/renewal-seat-leak/)**: Two-file CSV reconciliation flagging 6 excess seats = `$270.00/mo` (`$3,240.00/yr`) with row citations.
 3. **[`examples/itsm-inventory-drift/`](examples/itsm-inventory-drift/)**: Read-only drift check between offboarding tickets and assigned hardware without touching either system of record.
 
@@ -127,7 +129,7 @@ python3 verify.py          # Linux / macOS
 python verify.py           # Windows
 ```
 
-Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs in `app/ui.html`, `--save-view`, `--save-map`, and `common-ground-portable.html`; loopback token + `Origin` guards; OpenAI-compatible proxy model discovery & machine-local key isolation; Streamable HTTP Bearer auth; `realpath` path-traversal blocking; 12-architecture deconstruction (including `.xlsx`, `.eml`, `.sql`, `.log`, and value-overlap joins); human-only signing boundary; multi-member Ed25519 verification; and 1-byte tamper detection.
+Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs in `app/ui.html`, `--save-view`, `--save-map`, and `common-ground-portable.html`; loopback token + `Origin` guards; SSRF public-URL blocking; OpenAI-compatible proxy model discovery & machine-local key isolation; Streamable HTTP Bearer auth; `realpath` path-traversal blocking; 13-architecture deconstruction (including `.xlsx`, `.eml`, `.html`, `.sql`, `.log`, and value-overlap joins); human-only signing boundary; multi-member Ed25519 verification; and 1-byte tamper detection.
 
 ---
 

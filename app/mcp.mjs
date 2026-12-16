@@ -29,6 +29,7 @@ import {
   approveAndSignProposal,
   verifyAllMemberReceipts,
   grantSourceFolder,
+  snapshotPublicUrl,
   allowedConnectorsForMember,
   listAllowedFiles,
   readAllowedFile,
@@ -617,6 +618,7 @@ function parseCliArgs(argv) {
     whoami: false,
     proposals: false,
     grant: null,
+    fetchUrl: null,
     label: '',
     enroll: null,
     role: 'member',
@@ -636,6 +638,7 @@ function parseCliArgs(argv) {
     else if (a === '--proposals') out.proposals = true;
     else if (a === '--port' && argv[i + 1]) out.port = Number(argv[++i]);
     else if (a === '--grant' && argv[i + 1]) out.grant = argv[++i];
+    else if (a === '--fetch-url' && argv[i + 1]) out.fetchUrl = argv[++i];
     else if (a === '--label' && argv[i + 1]) out.label = argv[++i];
     else if (a === '--enroll' && argv[i + 1]) out.enroll = argv[++i];
     else if (a === '--role' && argv[i + 1]) out.role = argv[++i];
@@ -660,6 +663,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       '  node app/mcp.mjs --http [--port 4175]                  Run Streamable HTTP MCP server (Open WebUI)',
       '  node app/mcp.mjs --whoami                              Print your memberId, Ed25519 public key, and storage paths',
       '  node app/mcp.mjs --grant <dir> [--label "Exports"]     Grant a read-only source folder',
+      '  node app/mcp.mjs --fetch-url <https://...>             Save a read-only public webpage snapshot (SSRF-guarded)',
       '  node app/mcp.mjs --enroll <name> [--role member] [--pubkey ed25519:...] [--sources id1,id2]',
       '  node app/mcp.mjs --proposals                           List staged a/b/c decision proposals awaiting human sign-off',
       '  node app/mcp.mjs --approve <id> --choose a|b|c [--rationale "Local note"]'
@@ -695,6 +699,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.error(`Grant failed: ${err.message}`);
       process.exit(1);
     }
+  } else if (cli.fetchUrl) {
+    const { store } = initLocalWorkspace();
+    snapshotPublicUrl(store, cli.fetchUrl).then(({ snapshot, connector }) => {
+      console.log(`Saved public webpage snapshot "${snapshot.fileName}" (${snapshot.size} bytes)`);
+      console.log(`Source: ${connector.label} (id: ${connector.id})`);
+      console.log(`Hash:   ${snapshot.hash}`);
+      process.exit(0);
+    }).catch(err => {
+      console.error(`Public URL snapshot failed: ${err.message}`);
+      process.exit(1);
+    });
   } else if (cli.enroll) {
     const { store } = initLocalWorkspace();
     try {
