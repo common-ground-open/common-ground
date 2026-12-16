@@ -235,6 +235,7 @@ const S = {
   keysMasked: {},
   ollamaUrl: 'http://127.0.0.1:11434',
   lmStudioUrl: 'http://127.0.0.1:1234',
+  proxyUrl: '',
   busy: false,
   showCtx: false,
   ctxTab: 'files',
@@ -289,6 +290,7 @@ async function refreshState() {
   S.keysMasked = st.keysMasked || {};
   S.ollamaUrl = st.ollamaUrl || S.ollamaUrl;
   S.lmStudioUrl = st.lmStudioUrl || S.lmStudioUrl;
+  S.proxyUrl = st.proxyUrl || '';
   document.title = S.workspace.name || 'Common Ground';
   if (S.connectors.length) {
     const f = await api('/api/files');
@@ -411,6 +413,7 @@ function renderRail() {
     <div class="brand"><span class="mark" aria-hidden="true">❖</span><span class="brand-name">${esc(S.workspace.name || 'Common Ground')}</span></div>
     <div class="rail-list">
       <button class="rail-btn" data-act="new-thread"><span class="ic" aria-hidden="true">+</span><span class="lbl">New thread</span></button>
+      <a class="rail-btn muted" href="/deconstruct" style="text-decoration:none"><span class="ic" aria-hidden="true">⊞</span><span class="lbl">Deconstruct Map</span></a>
       <button class="rail-btn muted" data-act="open-addons"><span class="ic" aria-hidden="true">⊕</span><span class="lbl">Add-ons</span>${enabled.length ? `<span class="cnt">${enabled.length}</span>` : ''}</button>
       <button class="rail-btn muted" data-act="open-members"><span class="ic" aria-hidden="true">＋</span><span class="lbl">Members</span><span class="cnt">${S.members.length}</span></button>
     </div>
@@ -726,6 +729,8 @@ function openSettingsModal() {
         <div class="key-grid">
           <div class="key-row"><label for="ollamaIn">Ollama URL</label><input id="ollamaIn" class="in mono" type="text" value="${esc(S.ollamaUrl)}"></div>
           <div class="key-row"><label for="lmsIn">LM Studio</label><input id="lmsIn" class="in mono" type="text" value="${esc(S.lmStudioUrl)}"></div>
+          <div class="key-row"><label for="proxyIn">Proxy URL</label><input id="proxyIn" class="in mono" type="text" value="${esc(S.proxyUrl)}" placeholder="proxy-host/v1 (OpenAI-compatible)"></div>
+          <div class="key-row"><label for="kProxy">Proxy Key</label><input id="kProxy" class="in mono" type="password" placeholder="${esc(S.keysMasked.proxy || 'Bearer key (auto-loads models)')}"></div>
         </div>
       </div>
       <div class="set-sec">
@@ -878,11 +883,12 @@ document.addEventListener('click', async e => {
     else if (act === 'refresh-models') { await refreshModels(); render(); openSettingsModal(); toast(`Found ${S.modelGroups.reduce((n, g) => n + g.models.length, 0)} model(s).`); }
     else if (act === 'save-settings') {
       const keys = {};
+      if ($('#kProxy').value.trim()) keys.proxy = $('#kProxy').value.trim();
       if ($('#kAnt').value.trim()) keys.anthropic = $('#kAnt').value.trim();
       if ($('#kOai').value.trim()) keys.openai = $('#kOai').value.trim();
       if ($('#kGem').value.trim()) keys.gemini = $('#kGem').value.trim();
       if ($('#kOr').value.trim()) keys.openrouter = $('#kOr').value.trim();
-      await api('/api/config', { method: 'POST', body: JSON.stringify({ workspaceName: $('#wName').value.trim(), ollamaUrl: $('#ollamaIn').value.trim(), lmStudioUrl: $('#lmsIn').value.trim(), keys }) });
+      await api('/api/config', { method: 'POST', body: JSON.stringify({ workspaceName: $('#wName').value.trim(), ollamaUrl: $('#ollamaIn').value.trim(), lmStudioUrl: $('#lmsIn').value.trim(), proxyUrl: $('#proxyIn').value.trim(), keys }) });
       await refreshState(); await refreshModels(); render(); openSettingsModal(); toast('Settings saved.');
     }
     else if (act === 'toggle-theme') {

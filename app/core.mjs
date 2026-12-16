@@ -24,7 +24,7 @@ import zlib from 'node:zlib';
 
 export const VALID_ADDONS = new Set(['files', 'decisions', 'redact']);
 export const VALID_ROLES = new Set(['founder', 'member', 'auditor']);
-export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.yaml', '.yml', '.xml', '.ini', '.toml', '.sql', '.log', '.js', '.ts', '.py', '.html', '.css']);
+export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.yaml', '.yml', '.xml', '.ini', '.toml', '.sql', '.log', '.eml', '.js', '.ts', '.py', '.html', '.css']);
 export const OFFICE_EXTS = new Set(['.docx', '.xlsx']);
 export const IMG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build']);
@@ -671,20 +671,27 @@ export function createWorkspaceStore(dataDir, localDir) {
       selectedModel: { provider: 'offline', model: 'offline' },
       ollamaUrl: 'http://127.0.0.1:11434',
       lmStudioUrl: 'http://127.0.0.1:1234',
-      keys: { anthropic: '', openai: '', gemini: '', openrouter: '' }
+      proxyUrl: '',
+      keys: { anthropic: '', openai: '', gemini: '', openrouter: '', proxy: '' }
     });
-    if (!cfg.keys) cfg.keys = { anthropic: '', openai: '', gemini: '', openrouter: '' };
+    if (!cfg.keys) cfg.keys = { anthropic: '', openai: '', gemini: '', openrouter: '', proxy: '' };
+    if (cfg.proxyUrl === undefined) cfg.proxyUrl = '';
     if (!Array.isArray(cfg.enabledAddons)) cfg.enabledAddons = [];
     return cfg;
   }
   const saveLocalConfig = cfg => writeJsonAtomic(path.join(localDir, 'compute.json'), cfg, 0o600);
+
+  function effectiveProxyUrl(cfg) {
+    return String((cfg && cfg.proxyUrl) || process.env.CG_PROXY_URL || process.env.OPENAI_BASE_URL || '').trim().replace(/\/+$/, '');
+  }
 
   function effectiveKey(cfg, name) {
     const envMap = {
       anthropic: process.env.ANTHROPIC_API_KEY,
       openai: process.env.OPENAI_API_KEY,
       gemini: process.env.GEMINI_API_KEY,
-      openrouter: process.env.OPENROUTER_API_KEY
+      openrouter: process.env.OPENROUTER_API_KEY,
+      proxy: process.env.CG_PROXY_KEY || (effectiveProxyUrl(cfg) ? process.env.OPENAI_API_KEY : '')
     };
     return (cfg.keys && cfg.keys[name]) || envMap[name] || '';
   }
@@ -821,7 +828,7 @@ export function createWorkspaceStore(dataDir, localDir) {
   const saveConnectors = list => writeJsonAtomic(path.join(dataDir, 'sources', 'connectors.json'), list, 0o644);
 
   return {
-    dataDir, localDir, ensureDeviceKey, getLocalConfig, saveLocalConfig, effectiveKey, maskKey,
+    dataDir, localDir, ensureDeviceKey, getLocalConfig, saveLocalConfig, effectiveProxyUrl, effectiveKey, maskKey,
     ensureWorkspace, getWorkspace, saveWorkspace, listMembers, enrollMember, listMemberReceipts, writeMemberReceipt,
     listProposals, getProposal, saveProposal,
     listThreads, getThread, saveThread, getConnectors, saveConnectors
@@ -1487,6 +1494,49 @@ export function parseLogRecords(text) {
   return { headers: [...headerSet], records, structurePath: 'log-events[]' };
 }
 
+export function parseEmlRecord(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const parts = src.split(/\r?\n\r?\n/);
+  const headText = parts[0] || '';
+  const bodyText = parts.slice(1).join('\n\n').trim();
+  const hdrs = {};
+  let lastKey = '';
+  for (const ln of headText.split(/\r?\n/)) {
+    if (/^\s+/.test(ln) && lastKey) {
+      hdrs[lastKey] = (hdrs[lastKey] + ' ' + ln.trim()).trim();
+      continue;
+    }
+    const idx = ln.indexOf(':');
+    if (idx > 0) {
+      lastKey = ln.slice(0, idx).trim().toLowerCase();
+      hdrs[lastKey] = ln.slice(idx + 1).trim();
+    }
+  }
+  const emailMatches = [...new Set((src.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(x => x.toLowerCase()))];
+  const ccMatches = [...new Set((src.match(/\bCC-\d+\b/gi) || []).map(x => x.toUpperCase()))];
+  const assetMatches = [...new Set((src.match(/\b(?!CC-|OFF-)[A-Z]{2,5}-\d{3,6}\b/g) || []))];
+  const fromAddr = ((hdrs.from || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [hdrs.from || ''])[0].toLowerCase();
+  const base = {
+    from: fromAddr,
+    to: hdrs.to || '',
+    date: hdrs.date || '',
+    subject: hdrs.subject || '(no subject)',
+    cost_center: ccMatches[0] || '',
+    asset_tag: assetMatches[0] || '',
+    mentioned_emails: emailMatches.join(', '),
+    excerpt: bodyText.replace(/\s+/g, ' ').slice(0, 220)
+  };
+  const records = [Object.assign({ ...base, person: fromAddr || emailMatches[0] || '' }, { __row: 1 })];
+  for (const em of emailMatches.filter(e => e !== fromAddr).slice(0, 8)) {
+    records.push(Object.assign({ ...base, person: em }, { __row: 1 }));
+  }
+  return {
+    headers: ['person', 'from', 'to', 'date', 'subject', 'cost_center', 'asset_tag', 'excerpt'],
+    records,
+    structurePath: 'rfc822:email'
+  };
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const COST_CENTER_RE = /^CC-\d+/i;
 const ASSET_TAG_RE = /^[A-Z]{2,5}-\d{3,6}$/;
@@ -1517,6 +1567,7 @@ function detectFieldDimension(header, values) {
 function classifyFileRole(rel, format, fieldDims) {
   const low = rel.toLowerCase();
   const dims = new Set(Object.values(fieldDims));
+  if (format === 'EML' || /\.eml$/.test(low)) return 'email';
   if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) return 'security_log';
   if (format === 'SQL') return 'database';
   if (/exception|waiver|contractor/.test(low)) return 'exception';
@@ -1635,6 +1686,9 @@ function parseFileToEntries(f) {
   } else if (ext === '.sql') {
     format = 'SQL';
     parsed = parseSqlRecords(text);
+  } else if (ext === '.eml') {
+    format = 'EML';
+    parsed = parseEmlRecord(text);
   } else if (ext === '.log' || ext === '.txt') {
     format = ext === '.log' ? 'LOG' : 'TEXT';
     parsed = parseLogRecords(text);

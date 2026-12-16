@@ -33,12 +33,15 @@ export function renderDeconstructionViewHtml(model, options = {}) {
   const validViews = new Set(['map', 'findings', 'files', 'entities']);
   const defaultView = validViews.has(options.defaultView) ? options.defaultView : 'map';
   const skipLanding = Boolean(options.skipLanding);
+  const liveToken = options.liveToken ? String(options.liveToken) : null;
   const title = String(options.title || `Common Ground — Deconstruction Interface (${model.rootName || 'workspace'})`).slice(0, 120);
+  const cspConnect = liveToken ? "'self'" : "'none'";
 
   const payload = {
     title,
     defaultView,
     skipLanding,
+    liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
     summary: model.summary,
@@ -54,7 +57,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src ${cspConnect}; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <title>${esc(title)}</title>
 <style>
 html[data-theme="dark"]{
@@ -165,6 +168,7 @@ button{cursor:pointer}
 .fmt-SQL{background:rgba(178,152,220,.24);color:var(--violet)}
 .fmt-LOG{background:rgba(216,162,74,.22);color:var(--amber)}
 .fmt-DOCX{background:var(--sky-soft);color:var(--sky)}
+.fmt-EML{background:var(--amber-soft);color:var(--amber)}
 .fmt-INI,.fmt-TOML{background:var(--slate-soft);color:var(--slate)}
 .fmt-MD,.fmt-TEXT{background:var(--danger-soft);color:var(--danger)}
 
@@ -222,6 +226,7 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .bk-SQL{background-color:rgba(154,126,204,.38)}
 .bk-LOG{background-color:rgba(206,136,68,.38)}
 .bk-DOCX{background-color:rgba(98,154,202,.36)}
+.bk-EML{background-color:rgba(216,162,74,.42)}
 .bk-INI,.bk-TOML{background-color:rgba(141,153,160,.30)}
 .bk-MD,.bk-TEXT{background-color:rgba(238,138,122,.34)}
 
@@ -275,8 +280,16 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .chat-pane{width:22.5rem;flex:none;background:var(--rail);border-left:1px solid var(--border);
   display:flex;flex-direction:column;min-height:0;animation:slideIn .24s ease-out}
 @keyframes slideIn{from{opacity:0;transform:translateX(1.2rem)}to{opacity:1;transform:none}}
-.chat-head{flex:none;padding:.6rem .8rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.4rem}
-.chat-head h2{margin:0;font-size:.86rem;font-weight:650}
+.chat-head{flex:none;padding:.55rem .78rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.36rem;flex-wrap:wrap}
+.chat-head h2{margin:0;font-size:.85rem;font-weight:650}
+.lens-bar{flex:none;padding:.38rem .75rem;border-bottom:1px solid var(--border);display:flex;gap:.26rem;flex-wrap:wrap;background:var(--surface)}
+.lens-pill{border:1px solid var(--border);background:var(--card);color:var(--muted);border-radius:999px;padding:.14rem .48rem;font-size:.7rem;font-weight:600}
+.lens-pill:hover{border-color:var(--border-strong);color:var(--text)}
+.lens-pill.on{background:var(--sage-soft);border-color:var(--sage);color:var(--sage)}
+.ai-drawer{flex:none;padding:.62rem .78rem;border-bottom:1px solid var(--border);background:var(--surface);font-size:.77rem}
+.ai-drawer label{display:block;font-size:.71rem;color:var(--muted);margin:.38rem 0 .14rem}
+.ai-in,.ai-sel{width:100%;border:1px solid var(--border-strong);background:var(--card);color:var(--text);border-radius:7px;padding:.34rem .5rem;font-size:.77rem}
+.ai-sel{width:auto;max-width:11.5rem;padding:.18rem .38rem;font-size:.73rem}
 .chat-log{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.75rem .8rem;display:flex;flex-direction:column;gap:.65rem}
 .msg{max-width:95%;padding:.58rem .74rem;border-radius:11px;font-size:.82rem;line-height:1.45;word-wrap:break-word}
 .msg.ai{align-self:flex-start;background:var(--card);border:1px solid var(--border)}
@@ -406,7 +419,69 @@ let fileTabMode = 'table';
 let actionTab = 'email';
 let localReceiptDigest = null;
 let activeCtx = null;
+let roleLens = 'leadership';
+let showAiPanel = false;
+let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, busy: false };
 let messages = [];
+
+const ROLE_LENSES = [
+  { id: 'leadership', label: 'Leadership' },
+  { id: 'budget', label: 'Budget' },
+  { id: 'helpdesk', label: 'Helpdesk' },
+  { id: 'inventory', label: 'Inventory' },
+  { id: 'infra', label: 'Infra Ops' }
+];
+
+function detectRoleLens(model) {
+  const roles = new Set((model.files || []).map(f => f.role));
+  const fmts = new Set((model.summary && model.summary.formats) || []);
+  if (roles.has('email') && (roles.has('billing') || fmts.has('XLSX'))) return 'leadership';
+  if (roles.has('billing') && !roles.has('inventory')) return 'budget';
+  if (roles.has('offboarding') && !roles.has('billing')) return 'helpdesk';
+  if (roles.has('inventory') && !roles.has('billing')) return 'inventory';
+  if (roles.has('database') || roles.has('policy')) return 'infra';
+  return 'leadership';
+}
+roleLens = detectRoleLens(D);
+
+function startersForLens(lens) {
+  if (lens === 'budget') return ['What is costing us money?', 'Why is hazel excused?', 'Draft vendor credit email', 'Build Clean CSV Patch'];
+  if (lens === 'helpdesk') return ['Which offboardings left access behind?', 'Trace cedar@example.invalid', 'Open ITSM tickets', 'Build Action Pack'];
+  if (lens === 'inventory') return ['Unreturned hardware', 'Trace LT-4410', 'Open ITSM tickets', 'Show value-match links'];
+  if (lens === 'infra') return ['Show value-match links', 'Trace CC-410', 'What formats are linked?', 'Build Action Pack'];
+  return ['What questions does this folder raise?', 'What is costing us money?', 'Trace cedar@example.invalid', 'Build Action Pack'];
+}
+
+async function fetchLiveModels() {
+  if (!INITIAL.liveToken) return;
+  try {
+    const hdrs = { 'x-cg-token': INITIAL.liveToken };
+    const [sr, mr] = await Promise.all([
+      fetch('/api/state', { headers: hdrs }),
+      fetch('/api/models', { headers: hdrs })
+    ]);
+    if (sr.ok) {
+      const sj = await sr.json();
+      liveState.proxyUrl = sj.proxyUrl || '';
+      liveState.proxyKeyMasked = (sj.keysMasked && sj.keysMasked.proxy) || '';
+    }
+    if (mr.ok) {
+      const mj = await mr.json();
+      liveState.groups = mj.groups || [];
+      liveState.selected = mj.selected || { provider: 'offline', model: 'offline' };
+      if (liveState.selected.provider === 'offline') {
+        const proxyGrp = liveState.groups.find(g => g.id === 'proxy' && g.models && g.models.length);
+        if (proxyGrp) {
+          const pref = proxyGrp.models.find(m => /qwen/i.test(m.model)) || proxyGrp.models[0];
+          liveState.selected = { provider: pref.provider, model: pref.model };
+        }
+      }
+      liveState.loaded = true;
+      renderChatPane();
+    }
+  } catch {}
+}
+if (INITIAL.liveToken) fetchLiveModels();
 
 let R = {};
 function initResolutions(model) {
@@ -440,12 +515,22 @@ function notify(msg) {
 }
 
 function seedChatWelcome() {
+  roleLens = detectRoleLens(D);
   const s = D.summary;
-  const spend = s.costImpact ? (' · ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) recoverable') : '';
+  const spend = s.costImpact ? (' (' + s.costImpact.monthlyFormatted + '/mo = ' + s.costImpact.annualizedFormatted + '/yr)') : '';
+  const hasValOverlap = (D.edges || []).some(e => e.dimension === 'value_overlap');
+  const qs = [];
+  if (s.costImpact) qs.push('Why is ' + s.costImpact.monthlyFormatted + '/mo still billed across inactive or missing accounts?');
+  if ((D.findings || []).some(f => f.kind === 'hardware_drift')) qs.push('Why are offboarded endpoints still marked Deployed and hitting VPN logs?');
+  if (hasValOverlap) qs.push('What else connects to those legacy SQL/JSON identifiers we matched automatically?');
+  if (s.exceptionsCount) qs.push('Which spreadsheet exceptions were already approved in email or Markdown?');
   messages = [{
     role: 'ai',
-    text: 'Import complete. Deconstructed ' + s.filesCount + ' files across ' + s.foldersCount + ' folders (' + s.formats.join(', ') + ') into ' + s.linksCount + ' cross-format threads and ' + s.findingsCount + ' open findings' + spend + (s.exceptionsCount ? (' (' + s.exceptionsCount + ' excused in Markdown)') : '') + '. Ask anything about this map or click any block to focus it.',
-    links: D.findings.slice(0, 2).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }))
+    text: 'Import complete — mapped ' + s.filesCount + ' items across ' + s.foldersCount + ' folders (' + s.formats.join(', ') + ') into ' + s.linksCount + ' cross-format threads' + spend + '. Here are a few threads worth pulling: ' + (qs.slice(0, 2).join(' ') || 'Click any block on the treemap or ask what connects across your files.'),
+    links: [
+      ...D.findings.slice(0, 2).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey })),
+      { kind: 'export', id: 'email', label: 'Explore Action Pack →' }
+    ]
   }];
 }
 if (INITIAL.skipLanding) seedChatWelcome();
@@ -923,6 +1008,23 @@ function deconstructClientFiles(fileObjs, rootName) {
         });
       }
       parsed = { headers: [...hs], records, structurePath: tblName ? ('sql:' + tblName + '[]') : 'sql' };
+    } else if (ext === '.eml') {
+      format = 'EML';
+      const parts = text.replace(/^\uFEFF/, '').split(/\r?\n\r?\n/);
+      const hdrs = {}; let lk = '';
+      (parts[0] || '').split(/\r?\n/).forEach(ln => {
+        if (/^\s+/.test(ln) && lk) { hdrs[lk] = (hdrs[lk] + ' ' + ln.trim()).trim(); return; }
+        const ix = ln.indexOf(':');
+        if (ix > 0) { lk = ln.slice(0, ix).trim().toLowerCase(); hdrs[lk] = ln.slice(ix + 1).trim(); }
+      });
+      const ems = [...new Set((text.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(x => x.toLowerCase()))];
+      const ccs = [...new Set((text.match(/\bCC-\d+\b/gi) || []).map(x => x.toUpperCase()))];
+      const ass = [...new Set((text.match(/\b(?!CC-|OFF-)[A-Z]{2,5}-\d{3,6}\b/g) || []))];
+      const fromAddr = ((hdrs.from || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [hdrs.from || ''])[0].toLowerCase();
+      const base = { from: fromAddr, to: hdrs.to || '', date: hdrs.date || '', subject: hdrs.subject || '(no subject)', cost_center: ccs[0] || '', asset_tag: ass[0] || '', excerpt: parts.slice(1).join(' ').replace(/\s+/g, ' ').trim().slice(0, 220) };
+      const records = [{ line: 1, fields: { ...base, person: fromAddr || ems[0] || '' } }];
+      ems.filter(e => e !== fromAddr).slice(0, 8).forEach(e => records.push({ line: 1, fields: { ...base, person: e } }));
+      parsed = { headers: ['person', 'from', 'to', 'date', 'subject', 'cost_center', 'asset_tag', 'excerpt'], records, structurePath: 'rfc822:email' };
     } else if (ext === '.log' || ext === '.txt') {
       format = ext === '.log' ? 'LOG' : 'TEXT';
       const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -968,7 +1070,8 @@ function deconstructClientFiles(fileObjs, rootName) {
     const low = rel.toLowerCase();
     const dset = new Set(Object.values(fieldDims));
     let role = 'reference';
-    if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) role = 'security_log';
+    if (format === 'EML' || /\.eml$/.test(low)) role = 'email';
+    else if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) role = 'security_log';
     else if (format === 'SQL') role = 'database';
     else if (/exception|waiver|contractor/.test(low)) role = 'exception';
     else if (format === 'INI' || /policy|config|rule/.test(low)) role = 'policy';
@@ -1148,7 +1251,7 @@ function deconstructClientFiles(fileObjs, rootName) {
 }
 
 async function handleImportedFiles(fileList) {
-  const allowed = new Set(['.csv', '.tsv', '.xlsx', '.docx', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.sql', '.log', '.ini', '.toml', '.md', '.txt']);
+  const allowed = new Set(['.csv', '.tsv', '.xlsx', '.docx', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.sql', '.log', '.eml', '.ini', '.toml', '.md', '.txt']);
   const picked = [...fileList].filter(f => {
     const nm = f.name || '';
     const dot = nm.lastIndexOf('.');
@@ -1201,6 +1304,39 @@ function answerChatQuestion(rawQ) {
   const q = String(rawQ || '').trim();
   const low = q.toLowerCase();
   const scopedText = activeCtx ? (low + ' ' + activeCtx.label.toLowerCase()) : low;
+
+  // 0. Curiosity / Role-framed "what questions does this folder raise?" & value-match links
+  if (/question|raise|wonder|dream|curious|start|where.*go/.test(low)) {
+    const valEdges = D.edges.filter(e => e.dimension === 'value_overlap');
+    const qs = [
+      D.summary.costImpact ? ('1) Why is ' + D.summary.costImpact.monthlyFormatted + '/mo still billed for inactive/missing seats while approved budgets sit in Excel?') : null,
+      D.findings.some(f => f.kind === 'hardware_drift') ? '2) Why are offboarded laptops still marked Deployed in XML and showing denied VPN hits in security logs?' : null,
+      valEdges.length ? ('3) What else connects across legacy columns we auto-linked (' + valEdges.map(e => e.fromField + ' ↔ ' + e.toField).join(', ') + ')?') : null,
+      '4) If these ' + D.summary.formats.length + ' silos stayed linked continuously, what handoffs could your team stop doing by hand?'
+    ].filter(Boolean);
+    return {
+      text: 'Questions this map raises (' + roleLens + ' lens): ' + qs.join(' '),
+      links: [
+        { kind: 'export', id: 'brief', label: 'Exec Brief →' },
+        ...(valEdges[0] ? [{ kind: 'edge', id: valEdges[0].id, label: 'Inspect ' + valEdges[0].fromField + ' ↔ ' + valEdges[0].toField }] : [])
+      ]
+    };
+  }
+  if (/value[- ]?match|legacy|overlap|emp_ref|uid/.test(low)) {
+    const valEdges = D.edges.filter(e => e.dimension === 'value_overlap');
+    if (!valEdges.length) return { text: 'No cross-header value-overlap links were detected in this drop.', links: [] };
+    return {
+      text: 'Value-overlap fingerprinting inferred ' + valEdges.length + ' cross-format link(s) without matching column names: ' + valEdges.map(e => e.fromRel + ' [' + e.fromField + '] ↔ ' + e.toRel + ' [' + e.toField + '] (' + e.sharedCount + ' shared)').join('; ') + '.',
+      links: valEdges.slice(0, 3).map(e => ({ kind: 'edge', id: e.id, label: e.fromField + ' ↔ ' + e.toField }))
+    };
+  }
+  if (/offboard|access behind|left behind|handoff/.test(low)) {
+    const hits = D.findings.filter(f => f.kind === 'offboarded_billed' || f.kind === 'hardware_drift');
+    return {
+      text: 'Found ' + hits.length + ' offboarding handoff gaps where closed tickets left billed seats or deployed devices active: ' + hits.map(f => f.entityKey + ' (' + f.label + ')').join('; ') + '.',
+      links: hits.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+    };
+  }
 
   // 1. Direct entity match (email, asset tag, cost center, or short name like cedar / hazel / elm)
   const matchedEnt = D.entities.find(e => {
@@ -1303,12 +1439,64 @@ function answerChatQuestion(rawQ) {
   };
 }
 
-function submitChat(text) {
+function buildWorkspaceChatContext() {
+  const s = D.summary;
+  const lines = [
+    'Workspace: ' + D.rootName + ' (' + s.filesCount + ' items, ' + s.foldersCount + ' folders, formats: ' + s.formats.join(', ') + ', ' + s.linksCount + ' links)',
+    s.costImpact ? ('Recoverable Spend: ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr)') : '',
+    activeCtx ? ('Currently Focused Item: ' + activeCtx.label + ' (' + activeCtx.kind + ')') : '',
+    'Findings:',
+    ...D.findings.slice(0, 12).map(f => '- ' + f.label + ' (' + f.entityKey + '): ' + f.summary + ' ' + f.citations.slice(0, 2).join(' ')),
+    'Inferred Value-Overlap Joins:',
+    ...D.edges.filter(e => e.dimension === 'value_overlap').slice(0, 8).map(e => '- ' + e.fromRel + '[' + e.fromField + '] <-> ' + e.toRel + '[' + e.toField + '] (' + e.sharedCount + ' shared)')
+  ];
+  return lines.filter(Boolean).join('\n');
+}
+
+async function submitChat(text) {
   const clean = String(text || '').trim();
   if (!clean) return;
   messages.push({ role: 'user', text: clean });
-  const ans = answerChatQuestion(clean);
-  messages.push({ role: 'ai', text: ans.text, links: ans.links || [] });
+  const localAns = answerChatQuestion(clean);
+
+  if (INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline') {
+    liveState.busy = true;
+    messages.push({ role: 'ai', text: 'Thinking with ' + liveState.selected.model + '…', links: [] });
+    renderChatPane();
+    const log0 = document.getElementById('chatLog');
+    if (log0) log0.scrollTop = log0.scrollHeight;
+    try {
+      const r = await fetch('/api/deconstruct-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+        body: JSON.stringify({
+          text: clean,
+          selectedModel: liveState.selected,
+          roleLens,
+          history: messages.slice(0, -1).slice(-10),
+          workspaceContext: buildWorkspaceChatContext()
+        })
+      });
+      const j = await r.json();
+      messages.pop();
+      if (r.ok && j.reply) {
+        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model });
+      } else {
+        messages.push({ role: 'ai', text: (j.error ? ('Proxy/LLM note: ' + j.error + ' — ') : '') + localAns.text, links: localAns.links || [] });
+      }
+    } catch (err) {
+      messages.pop();
+      messages.push({ role: 'ai', text: 'Fallback to plain code (' + err.message + '): ' + localAns.text, links: localAns.links || [] });
+    } finally {
+      liveState.busy = false;
+      renderChatPane();
+      const log1 = document.getElementById('chatLog');
+      if (log1) log1.scrollTop = log1.scrollHeight;
+    }
+    return;
+  }
+
+  messages.push({ role: 'ai', text: localAns.text, links: localAns.links || [] });
   renderChatPane();
   const log = document.getElementById('chatLog');
   if (log) log.scrollTop = log.scrollHeight;
@@ -1681,7 +1869,7 @@ function renderLanding() {
         <div class="drop-zone">
           <div class="tiny muted">Drag &amp; drop a folder or mixed files anywhere on this window</div>
           <div class="fmt-cloud">
-            ${['CSV', 'TSV', 'XLSX', 'DOCX', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
+            ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
             <button class="btn primary" id="btnRunDemoImport">Run ${s.formats.length}-Format Demo Import (${s.filesCount} items · ${s.foldersCount} folders)</button>
@@ -2424,17 +2612,73 @@ function renderChatPane() {
   if (stage !== 'ready' || !chatOpen) { pane.hidden = true; return; }
   pane.hidden = false;
 
-  const starters = ['What is costing us money?', 'Trace cedar@example.invalid', 'Why is hazel excused?', 'Build Action Pack'];
+  const isLive = Boolean(INITIAL.liveToken);
+  const starters = startersForLens(roleLens);
+  const selVal = liveState.selected ? (liveState.selected.provider + '::' + liveState.selected.model) : 'offline::offline';
+
+  let modelControl = '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Connect OpenCode, Open WebUI MCP, or a live proxy LLM">Connect AI / MCP ▾</button>';
+  if (isLive) {
+    const optsHtml = ['<option value="offline::offline"' + (selVal === 'offline::offline' ? ' selected' : '') + '>Plain-Code Local</option>'];
+    for (const g of liveState.groups) {
+      optsHtml.push('<optgroup label="' + h(g.name) + '">');
+      for (const m of g.models || []) {
+        const v = m.provider + '::' + m.model;
+        optsHtml.push('<option value="' + h(v) + '"' + (selVal === v ? ' selected' : '') + '>' + h(m.label || m.model) + '</option>');
+      }
+      optsHtml.push('</optgroup>');
+    }
+    modelControl = '<select class="ai-sel" id="liveModelSel" aria-label="Select AI model">' + optsHtml.join('') + '</select>' +
+      '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Configure OpenAI-compatible proxy URL & key">Proxy ▾</button>';
+  }
+
+  let aiDrawerHtml = '';
+  if (showAiPanel) {
+    if (isLive) {
+      aiDrawerHtml = `
+        <div class="ai-drawer">
+          <div style="font-weight:650">OpenAI-Compatible Proxy (LiteLLM / Open WebUI / vLLM)</div>
+          <div class="tiny muted">Import your existing proxy endpoint &amp; key once to populate available models (e.g. qwen) directly in the dropdown. Stored machine-local only.</div>
+          <label for="proxyUrlIn">Proxy Base URL</label>
+          <input class="ai-in mono" id="proxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host/v1 (or set OPENAI_BASE_URL)">
+          <label for="proxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
+          <input class="ai-in mono" id="proxyKeyIn" type="password" placeholder="Paste proxy key (leave blank to keep saved)">
+          <div class="row" style="margin-top:.5rem">
+            <button class="btn primary" id="btnSaveProxy">Save &amp; Load Models</button>
+            <button class="btn" id="btnRefreshModels">Refresh</button>
+          </div>
+        </div>
+      `;
+    } else {
+      aiDrawerHtml = `
+        <div class="ai-drawer">
+          <div style="font-weight:650;margin-bottom:.25rem">Keep your existing AI &amp; Proxy Keys</div>
+          <div class="tiny muted" style="margin-bottom:.45rem">This portable HTML stays 100% air-gapped (0 network). To put your live models (e.g. Qwen via proxy or Ollama) behind this chat:</div>
+          <div class="tiny" style="font-weight:650">1. Slot into OpenCode / Open WebUI (MCP — zero key setup):</div>
+          <pre class="code mono" style="margin:.25rem 0 .45rem;padding:.4rem .5rem">node app/mcp.mjs
+node app/mcp.mjs --http</pre>
+          <div class="tiny" style="font-weight:650">2. Or launch the local web app with your proxy key:</div>
+          <pre class="code mono" style="margin:.25rem 0 0;padding:.4rem .5rem">node app/server.mjs
+# Open 127.0.0.1:4174/deconstruct</pre>
+        </div>
+      `;
+    }
+  }
+
   pane.innerHTML = `
     <div class="chat-head">
-      <h2>Workspace Chat</h2>
-      <span class="pill p-sage">Grounded</span>
+      <h2>Chat</h2>
+      ${modelControl}
       <div class="spacer"></div>
       <button class="nav-ic" id="btnCloseChat" title="Hide chat">×</button>
+    </div>
+    ${aiDrawerHtml}
+    <div class="lens-bar" role="group" aria-label="Role perspective">
+      ${ROLE_LENSES.map(l => '<button class="lens-pill ' + (roleLens === l.id ? 'on' : '') + '" data-role-lens="' + l.id + '">' + h(l.label) + '</button>').join('')}
     </div>
     <div class="chat-log" id="chatLog">
       ${messages.map(m => `
         <div class="msg ${m.role}">
+          ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.2rem">' + h(m.modelTag) + '</div>' : ''}
           <div>${h(m.text)}</div>
           ${m.links && m.links.length ? '<div class="msg-links">' + m.links.map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') + '</div>' : ''}
         </div>
@@ -2446,8 +2690,8 @@ function renderChatPane() {
     <div class="chat-foot">
       ${activeCtx ? '<div class="ctx-pill"><span>Context: ' + h(activeCtx.label) + '</span><button class="ctx-x" id="btnClearCtx" title="Clear context">×</button></div>' : ''}
       <form class="chat-form" id="chatForm">
-        <input class="chat-in" id="chatInput" placeholder="Ask about files, costs, or entities..." autocomplete="off">
-        <button class="btn primary" type="submit">Ask</button>
+        <input class="chat-in" id="chatInput" placeholder="Ask a question about this map..." autocomplete="off" ${liveState.busy ? 'disabled' : ''}>
+        <button class="btn primary" type="submit" ${liveState.busy ? 'disabled' : ''}>Ask</button>
       </form>
     </div>
   `;
@@ -2503,6 +2747,30 @@ document.addEventListener('click', e => {
   if (t.closest('#btnExport')) { go({ screen: 'export' }); return; }
   if (t.closest('#btnToggleChat')) { chatOpen = !chatOpen; render(); requestAnimationFrame(() => drawWires()); return; }
   if (t.closest('#btnCloseChat')) { chatOpen = false; render(); requestAnimationFrame(() => drawWires()); return; }
+  if (t.closest('#btnAiPanel')) { showAiPanel = !showAiPanel; renderChatPane(); return; }
+  const roleBtn = t.closest('[data-role-lens]');
+  if (roleBtn) { roleLens = roleBtn.dataset.roleLens; renderChatPane(); return; }
+  if (t.closest('#btnRefreshModels')) { fetchLiveModels().then(() => notify('Refreshed available models.')); return; }
+  if (t.closest('#btnSaveProxy')) {
+    if (!INITIAL.liveToken) return;
+    const uEl = document.getElementById('proxyUrlIn');
+    const kEl = document.getElementById('proxyKeyIn');
+    const body = { proxyUrl: uEl ? uEl.value.trim() : '' };
+    if (kEl && kEl.value.trim()) body.keys = { proxy: kEl.value.trim() };
+    fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify(body)
+    }).then(r => {
+      if (!r.ok) throw new Error('Could not save proxy config');
+      return fetchLiveModels();
+    }).then(() => {
+      showAiPanel = false;
+      notify('Proxy saved & model list refreshed.');
+      renderChatPane();
+    }).catch(err => notify(err.message));
+    return;
+  }
   if (t.closest('#btnClearCtx')) { activeCtx = null; renderChatPane(); return; }
   if (t.closest('#btnDisplay')) { showDisplayPop = !showDisplayPop; renderNavBar(); return; }
   if (t.closest('#themeBtn')) {
@@ -2678,6 +2946,18 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (showDisplayPop) { showDisplayPop = false; renderNavBar(); return; }
     if (cur().screen !== 'root') { goBack(); return; }
+  }
+});
+
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'liveModelSel' && INITIAL.liveToken) {
+    const parts = String(e.target.value || 'offline::offline').split('::');
+    liveState.selected = { provider: parts[0] || 'offline', model: parts.slice(1).join('::') || 'offline' };
+    fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ selectedModel: liveState.selected })
+    }).then(() => notify('Active model: ' + liveState.selected.model)).catch(() => {});
   }
 });
 
