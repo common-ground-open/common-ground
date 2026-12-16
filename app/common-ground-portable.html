@@ -133,20 +133,27 @@ button{cursor:pointer}
 .scan-line{display:flex;align-items:center;gap:.45rem;font-size:.79rem;color:var(--muted)}
 .scan-line.done{color:var(--text)}
 
-/* Calm 1-Click Focus Picker & Roomy Focus Cards */
-.focus-wrap{width:min(54rem,100%);margin:0 auto;padding:1.2rem .5rem 2rem}
-.focus-head{text-align:center;margin-bottom:1.35rem}
-.focus-head h1{margin:.45rem 0 .25rem;font-size:1.5rem;letter-spacing:-.02em}
-.focus-head p{margin:0 auto;max-width:34rem;color:var(--muted);font-size:.9rem}
-.focus-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(16.5rem,1fr));gap:.75rem}
-.focus-card{width:100%;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:14px;
-  padding:1.05rem 1.1rem;display:flex;flex-direction:column;gap:.45rem;transition:border-color .15s,background .15s,transform .12s}
-.focus-card:hover{border-color:var(--sage);background:var(--raise);transform:translateY(-1px)}
-.focus-card .f-top{display:flex;align-items:center;justify-content:space-between;gap:.4rem;flex-wrap:wrap}
-.focus-card .f-title{font-size:.98rem;font-weight:700;color:var(--text)}
-.focus-card .f-tag{font-size:.69rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
-.focus-card .f-desc{font-size:.82rem;color:var(--muted);line-height:1.45}
-.focus-card .f-foot{margin-top:auto;padding-top:.45rem;display:flex;align-items:center;justify-content:space-between;gap:.4rem}
+/* Ultra-Calm Read-Only Breakdown + 1 / 2 / 3 Start Sheet */
+.calm-wrap{width:min(44rem,100%);margin:0 auto;padding:1.4rem .5rem 2.2rem}
+.calm-sheet{background:var(--card);border:1px solid var(--border-strong);border-radius:16px;padding:1.35rem 1.45rem;box-shadow:var(--shadow)}
+.calm-sheet h1{margin:.55rem 0 .28rem;font-size:1.38rem;letter-spacing:-.02em}
+.calm-summary{margin:0 0 .8rem;color:var(--muted);font-size:.88rem;line-height:1.5}
+.calm-stats{display:flex;flex-wrap:wrap;gap:.4rem;padding:.6rem .72rem;background:var(--surface);border:1px solid var(--border);border-radius:11px;margin-bottom:1.05rem}
+.calm-llm-box{background:var(--surface);border:1px solid rgba(94,168,126,.36);border-radius:11px;padding:.72rem .85rem;margin-bottom:1rem}
+.path-list{display:flex;flex-direction:column;gap:.55rem}
+.path-item{width:100%;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:.82rem .95rem;display:flex;align-items:flex-start;gap:.75rem;transition:border-color .14s,background .14s}
+button.path-item:hover{border-color:var(--sage);background:var(--raise)}
+.path-num{width:1.55rem;height:1.55rem;flex:none;border-radius:999px;display:grid;place-items:center;font-size:.76rem;font-weight:750;
+  background:var(--sage-soft);color:var(--sage);border:1px solid rgba(94,168,126,.4);margin-top:.05rem}
+.path-body{flex:1;min-width:0}
+.path-title{font-size:.92rem;font-weight:700;color:var(--text)}
+.path-desc{font-size:.8rem;color:var(--muted);line-height:1.42;margin-top:.14rem}
+.path-form{display:flex;gap:.42rem;margin-top:.55rem}
+.path-in{flex:1;min-width:0;padding:.44rem .62rem;border-radius:8px;border:1px solid var(--border-strong);background:var(--canvas);color:var(--text);font-size:.84rem}
+.calm-foot{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.35rem .65rem;margin-top:.95rem;font-size:.76rem;color:var(--muted)}
+.calm-link{border:0;background:transparent;color:var(--muted);padding:.12rem .22rem;border-radius:5px;font-size:.76rem;text-decoration:underline;text-underline-offset:2px}
+.calm-link:hover{color:var(--sage)}
 
 .cards-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(20rem,1fr));gap:.7rem}
 .f-card{width:100%;text-align:left;background:var(--card);border:1px solid var(--border);border-radius:12px;
@@ -450,6 +457,7 @@ let showLaunchLlmForm = false;
 let dismissLaunchLlm = false;
 let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, busy: false };
 let aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
+let savedOutputs = [];
 let messages = [];
 
 const ROLE_LENSES = [
@@ -501,10 +509,15 @@ async function fetchLiveModels() {
   if (!INITIAL.liveToken) return;
   try {
     const hdrs = { 'x-cg-token': INITIAL.liveToken };
-    const [sr, mr] = await Promise.all([
+    const [sr, mr, or] = await Promise.all([
       fetch('/api/state', { headers: hdrs }),
-      fetch('/api/models', { headers: hdrs })
+      fetch('/api/models', { headers: hdrs }),
+      fetch('/api/outputs', { headers: hdrs }).catch(() => null)
     ]);
+    if (or && or.ok) {
+      const oj = await or.json();
+      savedOutputs = Array.isArray(oj.outputs) ? oj.outputs : [];
+    }
     if (sr.ok) {
       const sj = await sr.json();
       liveState.proxyUrl = sj.proxyUrl || '';
@@ -528,6 +541,28 @@ async function fetchLiveModels() {
   } catch {}
 }
 if (INITIAL.liveToken) fetchLiveModels();
+
+async function saveOutputToDisk(filename, content) {
+  if (!INITIAL.liveToken) {
+    triggerBlobDownload(filename, 'text/plain;charset=utf-8', content);
+    notify('Downloaded ' + filename + ' (run locally to save directly into outputs/).');
+    return;
+  }
+  try {
+    const r = await fetch('/api/outputs/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ filename, content })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error((j && j.error) || 'Could not save output');
+    if (Array.isArray(j.outputs)) savedOutputs = j.outputs;
+    renderNavRail();
+    notify('Saved to ' + (j.saved && j.saved.rel ? j.saved.rel : ('outputs/' + filename)) + ' (originals untouched).');
+  } catch (err) {
+    notify(err.message || 'Could not save to outputs/');
+  }
+}
 
 function buildSchemaProfile() {
   const bi = discoverBiOptions();
@@ -2470,7 +2505,8 @@ function buildTreemapHtml(vFiles) {
         '<span class="pill p-muted">' + rowCountUsed + ' rows · ' + h(fl.rel) + '</span>' +
         (fl.truncated ? '<span class="pill p-sky">First 200 of ' + fl.recordCount + ' rows</span>' : '') +
         (biGroupFilter ? '<button class="chip on" id="clearBiGrpChip">' + h(gCol) + ': ' + h(biGroupFilter) + ' ×</button>' : '') +
-        '<button class="icon-btn" id="btnDlBiCsv" title="Download this BI breakdown as CSV">Download CSV</button>';
+        '<button class="icon-btn" id="btnDlBiCsv" title="Download this BI breakdown as CSV">Download CSV</button>' +
+        (INITIAL.liveToken ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this BI breakdown into outputs/ without touching source files">Save to outputs/</button>' : '');
     }
   } else {
     // Architectural Mode: Folder -> File OR File Format -> File, sized by Record Count or File Size (Bytes)
@@ -2643,6 +2679,7 @@ function renderNavRail() {
     ${showDisplayPop ? `
       <div class="r-pop" role="dialog" aria-label="Workspace &amp; display settings">
         <div class="pop-row"><span class="tiny muted">Add files</span><button class="icon-btn" id="btnImportFiles">Choose Files…</button></div>
+        ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">Saved drafts</span><span class="pill p-sage mono">outputs/ (' + savedOutputs.length + ')</span></div>' : ''}
         ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
         ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
@@ -3136,6 +3173,7 @@ function renderCostCenterTable() {
         </div>
         <div class="spacer"></div>
         <button class="btn" id="btnDlCcCsv">Download CSV</button>
+        ${INITIAL.liveToken ? '<button class="btn" id="btnSaveCcOut">Save to outputs/</button>' : ''}
         ${hasSeats ? '<button class="btn primary" data-jump-kind="export" data-jump-id="email">Draft Vendor Email →</button>' : ''}
       </div>
       <div class="tbl-wrap">
@@ -3229,6 +3267,7 @@ function renderUniversalRollupPanel() {
         </div>
         <div class="spacer"></div>
         <button class="btn" id="btnDlNumericCsv">Download Totals CSV</button>
+        ${INITIAL.liveToken ? '<button class="btn" id="btnSaveNumOut">Save to outputs/</button>' : ''}
       </div>
       <div class="tbl-wrap">
         <table>
@@ -3252,72 +3291,130 @@ function renderUniversalRollupPanel() {
 
 function renderFocusPicker() {
   const s = D.summary;
-  const spendList = findingsForFocus('spend');
-  const accessList = findingsForFocus('access');
-  const assetList = findingsForFocus('assets');
-  const ccRows = buildCostCenterRollup();
-  const numRolls = buildUniversalNumericRollup();
   const skipped = D.skippedFiles || INITIAL.skippedFiles || [];
+  const isLive = Boolean(INITIAL.liveToken);
+  const liveConnected = Boolean(isLive && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
+  const isAi = liveConnected && aiSuggest.status === 'ready' && aiSuggest.data;
+  const heur = buildHeuristicRead();
+  const extrap = isAi ? aiSuggest.data : heur;
+  const views = (extrap.suggestedViews && extrap.suggestedViews.length) ? extrap.suggestedViews : heur.suggestedViews;
+  const qs = (extrap.suggestedQuestions && extrap.suggestedQuestions.length) ? extrap.suggestedQuestions : heur.suggestedQuestions;
 
-  const cards = [
-    {
-      id: 'spend', show: spendList.length > 0 || ccRows.length > 0 || numRolls.length > 0,
-      badge: s.costImpact ? (s.costImpact.monthlyFormatted + '/mo · ' + spendList.length + ' items') : (ccRows.length ? (ccRows.length + ' cost centers') : (numRolls.length + ' tabular rollups')),
-      badgeCls: s.costImpact ? 'p-amber' : 'p-sage'
-    },
-    {
-      id: 'access', show: accessList.length > 0,
-      badge: accessList.length + ' handoff item' + (accessList.length === 1 ? '' : 's'),
-      badgeCls: 'p-amber'
-    },
-    {
-      id: 'assets', show: assetList.length > 0,
-      badge: assetList.length + ' unreturned device' + (assetList.length === 1 ? '' : 's'),
-      badgeCls: 'p-danger'
-    },
-    {
-      id: 'architecture', show: true,
-      badge: s.formats.length + ' formats · ' + s.linksCount + ' links',
-      badgeCls: 'p-sky'
-    },
-    {
-      id: 'executive', show: true,
-      badge: '1-page rollup',
-      badgeCls: 'p-sage'
-    }
-  ].filter(c => c.show);
+  const baseId = detectRoleLens(D);
+  const baseFm = focusMeta(baseId);
+  const baseHits = findingsForFocus(baseId);
+  const baseTitle = baseId === 'spend'
+    ? ('Review ' + baseFm.label + (s.costImpact ? (' (' + s.costImpact.monthlyFormatted + '/mo)') : ''))
+    : (baseId === 'architecture' && views[0] ? ('Open ' + views[0].label) : ('Review ' + baseFm.label));
+  const baseDesc = baseHits.length
+    ? (baseHits.length + ' cross-file item' + (baseHits.length === 1 ? '' : 's') + ' surfaced in plain code — inspect raw records side-by-side and decide with a / b / c.')
+    : baseFm.desc;
+
+  const deepView = views[0] || { label: 'BI Treemap & Cross-Format Links', group: 'folder_file', metric: 'records', why: '' };
+  const deepTitle = 'Go Deeper: ' + deepView.label + ' + All ' + s.linksCount + ' Links';
+  const deepDesc = deepView.why
+    ? (deepView.why + ' Re-slice by any column, dollar metric, or file size and save breakdowns to outputs/.')
+    : ('Open the interactive BI Treemap (slice by cost, category, or file size) alongside full numeric totals and cross-file links.');
+
+  const llmPill = isLive
+    ? (liveConnected
+      ? '<button class="icon-btn on" id="btnToggleLaunchLlm" title="Change connected proxy or model">✓ ' + h(liveState.selected.model) + '</button>'
+      : '<button class="icon-btn" id="btnToggleLaunchLlm" title="Connect your LLM or proxy (optional)">⚡ Connect LLM</button>')
+    : '';
+
+  const inlineLlmForm = isLive && showLaunchLlmForm ? `
+    <div class="calm-llm-box">
+      <div class="row" style="margin-bottom:.3rem">
+        <strong style="font-size:.82rem">Connect your LLM / Proxy (Optional)</strong>
+        <div class="spacer"></div>
+        <button class="calm-link" id="btnToggleLaunchLlm">Close</button>
+      </div>
+      <div class="tiny muted">Plain-code mapping runs with 0 AI calls. Add your proxy endpoint &amp; key once (or local Ollama) to extrapolate schemas and chat across all files.</div>
+      <div class="llm-grid">
+        <div>
+          <label for="launchProxyUrlIn">Proxy Base URL (HTTPS auto-added if omitted)</label>
+          <input class="ai-in mono" id="launchProxyUrlIn" value="${h(liveState.proxyUrl)}" placeholder="proxy-host.internal/v1 (or set OPENAI_BASE_URL)">
+        </div>
+        <div>
+          <label for="launchProxyKeyIn">Proxy Key ${liveState.proxyKeyMasked ? '<span class="pill p-sage">Saved ' + h(liveState.proxyKeyMasked) + '</span>' : ''}</label>
+          <input class="ai-in mono" id="launchProxyKeyIn" type="password" placeholder="Paste proxy key (stored machine-local only)">
+        </div>
+      </div>
+      <div class="row" style="margin-top:.5rem">
+        <button class="btn primary" id="btnSaveLaunchProxy">Save &amp; Load Models</button>
+        <button class="btn" id="btnRefreshModels">Refresh Local Models</button>
+      </div>
+    </div>
+  ` : '';
+
+  const aiTag = liveConnected && aiSuggest.status === 'loading'
+    ? '<span class="pill p-sky">✨ Reading schemas…</span>'
+    : (isAi
+      ? '<span class="pill p-sage">✨ ' + h(extrap.inferredRole) + '</span><button class="calm-link" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻</button>'
+      : '<span class="pill p-muted">' + h(extrap.inferredRole) + '</span>');
 
   return `
-    <section class="focus-wrap">
-      <div class="focus-head">
-        <span class="pill p-sage">✓ Mapped ${s.filesCount} items from ${h(D.rootName)} · ${s.formats.length} formats · ${s.linksCount} cross-file links</span>
-        <h1>Where do you want to start?</h1>
-        <p>Pick one focus below to open a single calm view tailored to what we found. You can switch focuses or browse raw tables anytime.</p>
-        <div class="row" style="justify-content:center;margin-top:.75rem">
-          <button class="btn primary" id="btnChatAllFiles">Chat Across All Files →</button>
-          ${INITIAL.liveToken ? '<button class="btn" id="btnRescanDrop">↻ Re-scan drop-files-here/</button>' : ''}
-          <button class="btn" id="btnLandingFiles">Choose Files…</button>
-          ${INITIAL.liveToken ? '<button class="btn" id="btnPickerUrlToggle">+ Snapshot Public URL</button>' : ''}
+    <section class="calm-wrap">
+      <div class="calm-sheet">
+        <div class="row">
+          <span class="pill p-sage">Read-Only Breakdown · ${h(D.rootName)}</span>
+          ${aiTag}
+          <div class="spacer"></div>
+          ${llmPill}
         </div>
-        ${skipped.length ? '<div class="panel tiny muted" style="margin:.75rem auto 0;max-width:38rem;text-align:left"><strong>Skipped ' + skipped.length + ' file(s):</strong> ' + skipped.slice(0, 4).map(x => h(x.name) + ' (' + h(x.reason || x.ext || 'unsupported') + (x.ext === '.xls' ? ' — save as .xlsx/.csv' : '') + ')').join(', ') + '</div>' : ''}
-      </div>
-      ${renderConnectLlmCard()}
-      ${renderExtrapolationCard()}
-      <div class="focus-grid">
-        ${cards.map(c => {
-          const fm = focusMeta(c.id);
-          return `
-            <button class="focus-card" data-pick-focus="${fm.id}">
-              <div class="f-top">
-                <span class="f-tag">${h(fm.practice)}</span>
-                <span class="pill ${c.badgeCls}">${h(c.badge)}</span>
-              </div>
-              <div class="f-title">${h(fm.label)}</div>
-              <div class="f-desc">${h(fm.desc)}</div>
-              <div class="f-foot"><span class="cta">Open view →</span></div>
-            </button>
-          `;
-        }).join('')}
+        <h1>Where do you want to start?</h1>
+        <p class="calm-summary">${h(extrap.summary)}${isLive ? ' Source files stay strictly read-only; anything you export or draft can be saved into <span class="mono">outputs/</span>.' : ''}</p>
+        <div class="calm-stats" aria-label="Detected dataset summary">
+          <span class="pill p-muted">${s.filesCount} items · ${s.formats.length} formats</span>
+          <span class="pill p-sky">${s.linksCount} cross-file links</span>
+          ${s.findingsCount ? '<span class="pill p-amber">' + s.findingsCount + ' item' + (s.findingsCount === 1 ? '' : 's') + ' to review</span>' : '<span class="pill p-sage">0 conflicts flagged</span>'}
+          ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo recoverable</span>' : ''}
+        </div>
+        ${skipped.length ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem">Skipped ' + skipped.length + ' unsupported file(s): ' + skipped.slice(0, 3).map(x => h(x.name)).join(', ') + '</div>' : ''}
+        ${inlineLlmForm}
+        <div class="path-list">
+          <button class="path-item" ${baseId === 'architecture' && views[0] ? ('data-jump-bi-g="' + h(views[0].group) + '" data-jump-bi-m="' + h(views[0].metric) + '"') : ('data-pick-focus="' + h(baseId) + '"')}>
+            <span class="path-num">1</span>
+            <div class="path-body">
+              <div class="path-title">${h(baseTitle)}</div>
+              <div class="path-desc">${h(baseDesc)}</div>
+            </div>
+            <span class="cta" style="align-self:center">Open →</span>
+          </button>
+
+          <button class="path-item" data-jump-bi-g="${h(deepView.group)}" data-jump-bi-m="${h(deepView.metric)}">
+            <span class="path-num">2</span>
+            <div class="path-body">
+              <div class="path-title">${h(deepTitle)}</div>
+              <div class="path-desc">${h(deepDesc)}</div>
+            </div>
+            <span class="cta" style="align-self:center">Explore →</span>
+          </button>
+
+          <div class="path-item">
+            <span class="path-num">3</span>
+            <div class="path-body">
+              <div class="path-title">Type your own question or goal</div>
+              <div class="path-desc">Jump straight into the workspace with the left chat pane grounded in all ${s.filesCount} items.</div>
+              <form class="path-form" id="startAskForm">
+                <input class="path-in" id="startAskInput" placeholder="e.g. ${h(qs[0] || 'Show cost by department or what connects these files?')}" autocomplete="off">
+                <button class="btn primary" type="submit" id="btnChatAllFiles">Go →</button>
+              </form>
+              ${qs.length ? '<div class="row" style="margin-top:.45rem">' + qs.slice(0, 2).map(q => '<button type="button" class="starter" data-ask-jump="' + h(q) + '">' + h(q) + '</button>').join('') + '</div>' : ''}
+            </div>
+          </div>
+        </div>
+        <div class="calm-foot">
+          <span>Direct views:</span>
+          <button class="calm-link" data-pick-focus="spend">Spend</button>
+          <button class="calm-link" data-pick-focus="access">Access</button>
+          <button class="calm-link" data-pick-focus="assets">Assets</button>
+          <button class="calm-link" data-pick-focus="architecture">BI Treemap</button>
+          <button class="calm-link" data-pick-focus="executive">Exec Brief</button>
+          <span>·</span>
+          <button class="calm-link" id="btnLandingFiles">Choose Files…</button>
+          ${isLive ? '<button class="calm-link" id="btnRescanDrop">↻ Re-scan</button><button class="calm-link" id="btnPickerUrlToggle">+ Public URL</button>' : ''}
+        </div>
       </div>
     </section>
   `;
@@ -3716,7 +3813,7 @@ function renderFileDetail(id) {
         ${fl.truncated || fl.recordCount > fl.records.length ? '<span class="pill p-amber">Showing first ' + fl.records.length + ' of ' + fl.recordCount + ' rows (totals cover all ' + fl.recordCount + ')</span>' : ''}
         <span class="mono tiny muted">${h(fl.structurePath)}</span>
         <div class="spacer"></div>
-        ${fl.headers.length ? '<button class="btn" data-dl-file-csv="' + h(fl.id) + '">Download CSV</button>' : ''}
+        ${fl.headers.length ? '<button class="btn" data-dl-file-csv="' + h(fl.id) + '">Download CSV</button>' + (INITIAL.liveToken ? '<button class="btn" data-save-file-out="' + h(fl.id) + '">Save to outputs/</button>' : '') : ''}
         <div class="seg">
           <button class="${fileTabMode === 'table' ? 'on' : ''}" data-file-mode="table">Parsed Table</button>
           <button class="${fileTabMode === 'raw' ? 'on' : ''}" data-file-mode="raw">Raw Source</button>
@@ -4065,6 +4162,7 @@ function renderExportView() {
           <div class="spacer"></div>
           <button class="btn primary" data-copy-text="vendorEmail">Copy Email</button>
           <button class="btn" data-dl-text="vendorEmail" data-dl-name="vendor-reclaim-email.txt">Download .txt</button>
+          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="vendorEmail" data-save-out-name="vendor-reclaim-email.txt">Save to outputs/</button>' : ''}
         </div>
         <pre class="code mono" id="out-vendorEmail">${h(pk.vendorEmail)}</pre>
       </div>
@@ -4097,6 +4195,7 @@ function renderExportView() {
           <div class="spacer"></div>
           <button class="btn primary" data-copy-text="itsmJson">Copy JSON</button>
           <button class="btn" data-dl-text="itsmJson" data-dl-name="itsm-retrieval-tickets.json">Download .json</button>
+          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="itsmJson" data-save-out-name="itsm-retrieval-tickets.json">Save to outputs/</button>' : ''}
         </div>
         <pre class="code mono" id="out-itsmJson">${h(tktJson)}</pre>
       </div>
@@ -4108,7 +4207,7 @@ function renderExportView() {
         <div class="row" style="margin-bottom:.55rem">
           <span class="sec-lbl" style="margin:0">Reconciled CSV Patch Preview (${removedN} line(s) removed · ${pk.keptExceptions.length} exception(s) preserved)</span>
           <div class="spacer"></div>
-          ${pk.cleanCsvText ? '<button class="btn primary" data-copy-text="cleanCsv">Copy Clean CSV</button><button class="btn" data-dl-text="cleanCsv" data-dl-name="vendor-seats-reconciled.csv">Download Clean CSV</button>' : ''}
+          ${pk.cleanCsvText ? '<button class="btn primary" data-copy-text="cleanCsv">Copy Clean CSV</button><button class="btn" data-dl-text="cleanCsv" data-dl-name="vendor-seats-reconciled.csv">Download Clean CSV</button>' + (INITIAL.liveToken ? '<button class="btn" data-save-out-text="cleanCsv" data-save-out-name="vendor-seats-reconciled.csv">Save to outputs/</button>' : '') : ''}
         </div>
         ${pk.diffLines.length
           ? '<div class="diff-box mono">' + pk.diffLines.map(ln => '<div class="diff-ln ' + ln.kind + '"><span class="diff-sig">' + h(ln.sig) + '</span><span>' + h(ln.text) + '</span>' + (ln.why ? '<span class="diff-why">' + h(ln.why) + '</span>' : '') + '</div>').join('') + '</div>'
@@ -4124,6 +4223,7 @@ function renderExportView() {
           <div class="spacer"></div>
           <button class="btn primary" data-copy-text="execBrief">Copy Brief</button>
           <button class="btn" data-dl-text="execBrief" data-dl-name="common-ground-exec-brief.md">Download .md</button>
+          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="execBrief" data-save-out-name="common-ground-exec-brief.md">Save to outputs/</button>' : ''}
         </div>
         <pre class="code mono" id="out-execBrief">${h(pk.execBrief)}</pre>
       </div>
@@ -4137,6 +4237,7 @@ function renderExportView() {
           <button class="btn primary" id="btnHashBundle">Compute SHA-256 Digest</button>
           <button class="btn" data-copy-text="bundleJson">Copy JSON</button>
           <button class="btn" data-dl-text="bundleJson" data-dl-name="common-ground-decisions.json">Download .json</button>
+          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="bundleJson" data-save-out-name="common-ground-decisions.json">Save to outputs/</button>' : ''}
         </div>
         ${localReceiptDigest ? '<div class="pill p-sage mono" style="margin-bottom:.55rem">Content ID: gp1:sha256:' + h(localReceiptDigest) + '</div>' : '<p class="tiny muted" style="margin:.1rem 0 .55rem">Private rationales stay strictly local. Sign formally with your machine-local Ed25519 key via <span class="mono">node app/mcp.mjs --approve</span> or compute an offline SHA-256 content ID here.</p>'}
         <pre class="code mono" id="out-bundleJson">${h(pk.bundleJson)}</pre>
@@ -4235,11 +4336,14 @@ node app/mcp.mjs --http</pre>
     </div>
     ${aiDrawerHtml}
     <div class="chat-log" id="chatLog">
-      ${messages.map(m => `
+      ${messages.map((m, idx) => `
         <div class="msg ${m.role}">
           ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.2rem">' + h(m.modelTag) + '</div>' : ''}
           <div>${h(m.text)}</div>
-          ${m.links && m.links.length ? '<div class="msg-links">' + m.links.map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') + '</div>' : ''}
+          ${(m.links && m.links.length) || (isLive && m.role === 'ai' && idx > 0) ? '<div class="msg-links">' +
+            (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
+            (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this response as a draft in outputs/">Save to outputs/</button>' : '') +
+            '</div>' : ''}
         </div>
       `).join('')}
     </div>
@@ -4340,18 +4444,19 @@ document.addEventListener('click', e => {
   if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavRail(); }
 
   if (t.closest('#btnDlPortable')) { showDisplayPop = false; downloadOfflineCopy(); return; }
-  if (t.closest('#btnDlCcCsv')) {
+  if (t.closest('#btnDlCcCsv') || t.closest('#btnSaveCcOut')) {
     const rows = buildCostCenterRollup();
     const hdr = ['Cost Center', 'Department', 'Owner', 'Service', 'Billed Seats', 'Approved Seats', 'Actual / Billed USD', 'Budget / Cap USD', 'Post-Reclaim / Remaining USD', 'Reclaimable Monthly USD', 'Sign-Off Required'];
     const lines = [hdr.join(','), ...rows.map(r => [
       r.costCenter, r.department, r.owner, r.service, r.billedSeats, r.approvedSeats ?? '',
       fmtUsd(r.spendCents), r.budgetCents !== null ? fmtUsd(r.budgetCents) : '', fmtUsd(r.postCents), fmtUsd(r.reclaimCents), r.needsSign ? 'Yes' : 'No'
     ].map(csvEscapeCell).join(','))];
-    triggerBlobDownload('cost-center-variance.csv', 'text/csv;charset=utf-8', lines.join('\n') + '\n');
-    notify('Downloaded cost-center-variance.csv.');
+    const csvText = lines.join('\n') + '\n';
+    if (t.closest('#btnSaveCcOut')) saveOutputToDisk('cost-center-variance.csv', csvText);
+    else { triggerBlobDownload('cost-center-variance.csv', 'text/csv;charset=utf-8', csvText); notify('Downloaded cost-center-variance.csv.'); }
     return;
   }
-  if (t.closest('#btnDlNumericCsv')) {
+  if (t.closest('#btnDlNumericCsv') || t.closest('#btnSaveNumOut')) {
     const rolls = buildUniversalNumericRollup();
     const hdr = ['Format', 'File / Sheet', 'Rows', 'Column', 'Total', 'Duplicates', 'Summary Rows Excluded'];
     const lines = [hdr.join(',')];
@@ -4364,17 +4469,22 @@ document.addEventListener('click', e => {
         lines.push([r.format, r.rel, r.recordCount, '', '', r.dupCount ? (r.dupCount + ' (' + r.dupCol + ')') : '0', r.excludedSummaryRows || 0].map(csvEscapeCell).join(','));
       }
     }
-    triggerBlobDownload('numeric-totals-rollup.csv', 'text/csv;charset=utf-8', lines.join('\n') + '\n');
-    notify('Downloaded numeric-totals-rollup.csv.');
+    const csvText = lines.join('\n') + '\n';
+    if (t.closest('#btnSaveNumOut')) saveOutputToDisk('numeric-totals-rollup.csv', csvText);
+    else { triggerBlobDownload('numeric-totals-rollup.csv', 'text/csv;charset=utf-8', csvText); notify('Downloaded numeric-totals-rollup.csv.'); }
     return;
   }
-  const dlFileBtn = t.closest('[data-dl-file-csv]');
+  const dlFileBtn = t.closest('[data-dl-file-csv]') || t.closest('[data-save-file-out]');
   if (dlFileBtn) {
-    const fl = D.files.find(x => x.id === dlFileBtn.dataset.dlFileCsv);
+    const isSaveOut = Boolean(dlFileBtn.dataset.saveFileOut);
+    const fid = dlFileBtn.dataset.saveFileOut || dlFileBtn.dataset.dlFileCsv;
+    const fl = D.files.find(x => x.id === fid);
     if (fl && fl.headers.length) {
       const lines = [fl.headers.map(csvEscapeCell).join(','), ...fl.records.map(r => fl.headers.map(hd => csvEscapeCell(r.fields[hd])).join(','))];
-      triggerBlobDownload((fl.name || 'table').replace(/[^a-z0-9._-]+/gi, '-') + '.csv', 'text/csv;charset=utf-8', lines.join('\n') + '\n');
-      notify('Downloaded ' + fl.name + '.csv.');
+      const fn = (fl.name || 'table').replace(/[^a-z0-9._-]+/gi, '-') + '.csv';
+      const csvText = lines.join('\n') + '\n';
+      if (isSaveOut) saveOutputToDisk(fn, csvText);
+      else { triggerBlobDownload(fn, 'text/csv;charset=utf-8', csvText); notify('Downloaded ' + fn + '.'); }
     }
     return;
   }
@@ -4458,11 +4568,17 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#btnChatAllFiles')) {
+    e.preventDefault();
+    const sInp = document.getElementById('startAskInput');
+    const typed = sInp ? sInp.value.trim() : '';
     stage = 'ready';
+    hist = [{ screen: 'root', tab: 'focus' }];
+    hIdx = 0;
     if (!messages.length) seedChatWelcome(activeFocus);
     chatOpen = true;
     render();
-    setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
+    if (typed) submitChat(typed);
+    else setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
     return;
   }
   if (t.closest('#btnRunDemoImport')) { runImportSequence(INITIAL, false); return; }
@@ -4484,13 +4600,14 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#clearBiGrpChip')) { biGroupFilter = null; render(); return; }
-  if (t.closest('#btnDlBiCsv') && lastBiExport) {
+  if ((t.closest('#btnDlBiCsv') || t.closest('#btnSaveBiOut')) && lastBiExport) {
     const lines = [
       lastBiExport.headers.map(csvEscapeCell).join(','),
       ...lastBiExport.rows.map(r => r.map(csvEscapeCell).join(','))
     ];
-    triggerBlobDownload(lastBiExport.filename, 'text/csv;charset=utf-8', lines.join('\n') + '\n');
-    notify('Downloaded ' + lastBiExport.filename + '.');
+    const csvText = lines.join('\n') + '\n';
+    if (t.closest('#btnSaveBiOut')) saveOutputToDisk(lastBiExport.filename, csvText);
+    else { triggerBlobDownload(lastBiExport.filename, 'text/csv;charset=utf-8', csvText); notify('Downloaded ' + lastBiExport.filename + '.'); }
     return;
   }
   if (t.closest('#btnFetchPublicUrl')) {
@@ -4701,6 +4818,27 @@ document.addEventListener('click', e => {
     }
     return;
   }
+  const saveOutBtn = t.closest('[data-save-out-text]');
+  if (saveOutBtn) {
+    const el = document.getElementById('out-' + saveOutBtn.dataset.saveOutText);
+    if (el) saveOutputToDisk(saveOutBtn.dataset.saveOutName || 'common-ground-output.txt', el.textContent);
+    return;
+  }
+  const saveMsgBtn = t.closest('[data-save-msg-idx]');
+  if (saveMsgBtn) {
+    const idx = Number(saveMsgBtn.dataset.saveMsgIdx);
+    const m = messages[idx];
+    if (m && m.text) {
+      const csvBlock = m.text.match(/```csv\s*\r?\n([\s\S]*?)```/i);
+      if (csvBlock && csvBlock[1].trim()) {
+        saveOutputToDisk('chat-table-draft.csv', csvBlock[1].trim() + '\n');
+      } else {
+        const md = '# Common Ground Draft' + (m.modelTag ? (' (' + m.modelTag + ')') : '') + '\n\n' + m.text + '\n';
+        saveOutputToDisk('chat-draft.md', md);
+      }
+    }
+    return;
+  }
 
   const pickOpt = t.closest('[data-pick-opt]');
   if (pickOpt) { selectOptionInPlace(pickOpt.dataset.pickOpt); return; }
@@ -4717,6 +4855,20 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('submit', e => {
+  if (e.target && e.target.id === 'startAskForm') {
+    e.preventDefault();
+    const inp = document.getElementById('startAskInput');
+    const q = inp ? inp.value.trim() : '';
+    stage = 'ready';
+    hist = [{ screen: 'root', tab: 'focus' }];
+    hIdx = 0;
+    if (!messages.length) seedChatWelcome(activeFocus);
+    chatOpen = true;
+    render();
+    if (q) submitChat(q);
+    else setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
+    return;
+  }
   if (e.target && e.target.id === 'chatForm') {
     e.preventDefault();
     const inp = document.getElementById('chatInput');

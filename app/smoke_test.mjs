@@ -24,7 +24,8 @@ fs.writeFileSync(path.join(srcDir, 'inventory.csv'), 'Tool,Active Seats\nSuiteA,
 fs.writeFileSync(path.join(srcDir, 'procurement.csv'), 'Tool,Billed Seats\nSuiteA,45\n', 'utf8');
 fs.writeFileSync(outsideFile, 'must-never-be-read', 'utf8');
 
-const app = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, dropDir: path.join(tmpBase, 'drop-empty'), skipModelProbes: true });
+const testOutputDir = path.join(tmpBase, 'outputs-test');
+const app = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, dropDir: path.join(tmpBase, 'drop-empty'), outputDir: testOutputDir, skipModelProbes: true });
 const { url, token } = await app.start();
 
 try {
@@ -227,6 +228,7 @@ try {
     assert.ok(deconHtml.includes('Connect your LLM to ask across all files') && deconHtml.includes('btnChatAllFiles'), 'first-launch Connect LLM card and Chat Across All Files action must be present');
     assert.ok(!deconHtml.includes('folderPicker') && !deconHtml.includes('Choose Folder'), 'startup must not include a folder picker');
     assert.ok(deconHtml.includes('biGroupSel') && deconHtml.includes('biMetricSel') && deconHtml.includes('File Size (Bytes)'), 'BI Treemap Group by x Size by controls must be present');
+    assert.ok(deconHtml.includes('Read-Only Breakdown') && deconHtml.includes('startAskForm') && deconHtml.includes('Save to outputs/'), 'calm 1/2/3 breakdown and Save to outputs/ actions must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,
@@ -308,7 +310,7 @@ try {
   fs.writeFileSync(path.join(testDropDir, 'README.txt'), 'Drop files here', 'utf8');
   fs.writeFileSync(path.join(testDropDir, '~$open-lock.xlsx'), 'locked-temp', 'utf8');
   fs.writeFileSync(path.join(testDropDir, 'seats.csv'), 'Account,Monthly USD\nalder@example.invalid,45.00\n', 'utf8');
-  const dropApp = createCommonGroundServer({ port: 0, dataDir: path.join(tmpBase, 'drop-data'), localDir: path.join(tmpBase, 'drop-local'), dropDir: testDropDir, skipModelProbes: true });
+  const dropApp = createCommonGroundServer({ port: 0, dataDir: path.join(tmpBase, 'drop-data'), localDir: path.join(tmpBase, 'drop-local'), dropDir: testDropDir, outputDir: path.join(tmpBase, 'drop-outputs'), skipModelProbes: true });
   const dropInfo = await dropApp.start();
   try {
     const dJson = await (await fetch(`${dropInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': dropInfo.token } })).json();
@@ -342,7 +344,38 @@ try {
   assert.equal(actSum.sumCents, -250000, 'must parse accounting negatives ($10.00) -> -$2,500.00 across all 250 rows');
   assert.equal(finFile.numericSummary.excludedSummaryRows, 1);
 
-  console.log('OK: app/smoke_test.mjs passed (14/14 security, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 15. Write-safe outputs/ folder (never overwrites, blocks executable extensions, strips path traversal)
+  const out1 = await (await fetch(`${url}/api/outputs/save`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ filename: 'vendor-reclaim.csv', content: 'Account,Monthly USD\nalder@example.invalid,45.00\n' })
+  })).json();
+  assert.equal(out1.ok, true);
+  assert.ok(out1.saved.rel.startsWith('outputs/') && out1.saved.fileName.endsWith('-vendor-reclaim.csv'));
+
+  const out2 = await (await fetch(`${url}/api/outputs/save`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ filename: 'vendor-reclaim.csv', content: 'Account,Monthly USD\nbirch@example.invalid,45.00\n' })
+  })).json();
+  assert.equal(out2.ok, true);
+  assert.ok(out2.saved.fileName.endsWith('-vendor-reclaim-2.csv'), 'repeated saves must never overwrite existing files');
+
+  const outBadExt = await fetch(`${url}/api/outputs/save`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ filename: 'evil.sh', content: '#!/bin/sh\necho hi\n' })
+  });
+  assert.equal(outBadExt.status, 400, 'disallowed executable extensions must be rejected');
+
+  const outTrav = await (await fetch(`${url}/api/outputs/save`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({ filename: '../../escape-check.md', content: '# Safe draft\n' })
+  })).json();
+  assert.equal(outTrav.ok, true);
+  assert.equal(fs.existsSync(path.join(testOutputDir, outTrav.saved.fileName)), true, 'traversal filename must stay jailed inside outputDir');
+
+  const outList = await (await fetch(`${url}/api/outputs`, { headers: { 'X-CG-Token': token } })).json();
+  assert.equal(outList.outputs.length, 3);
+
+  console.log('OK: app/smoke_test.mjs passed (15/15 security, outputs/ sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
