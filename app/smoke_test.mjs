@@ -72,13 +72,14 @@ try {
   });
   assert.equal(readEsc.status, 403);
 
-  // 7. Plain-code CSV reconciliation detects +5 seat discrepancy with 0 AI calls
+  // 7. Plain-code CSV reconciliation detects +5 seat discrepancy and row-level pair data with 0 AI calls
   const recon = await (await fetch(`${url}/api/reconcile`, {
     method: 'POST', headers: auth, body: '{}'
   })).json();
   assert.equal(recon.tables.length, 2);
   assert.equal(recon.findings.length, 1);
   assert.equal(Math.abs(recon.findings[0].variance), 5);
+  assert.ok(recon.pair && recon.pair.left && recon.pair.right);
 
   // 8. API key stays strictly machine-local & masked in browser responses
   await fetch(`${url}/api/config`, {

@@ -158,6 +158,29 @@ pre.code{margin:.45rem 0 0;background:var(--surface);border:1px solid var(--bord
 .toast{position:fixed;right:1rem;bottom:1rem;z-index:50;background:var(--raise);border:1px solid var(--border-strong);
   border-left:3px solid var(--sage);border-radius:10px;padding:.55rem .85rem;font-size:.84rem;box-shadow:var(--shadow);max-width:24rem}
 
+.ctx-pill{width:min(40rem,100%);margin:0 auto .45rem;display:flex;align-items:center;justify-content:space-between;gap:.5rem;
+  background:var(--sage-soft);border:1px solid var(--sage);border-radius:9px;padding:.28rem .6rem;font-size:.78rem;color:var(--text)}
+.ctx-pill button{border:0;background:transparent;color:var(--muted);cursor:pointer;padding:0 .25rem}
+.ctx-pill button:hover{color:var(--text)}
+.pnav{display:flex;align-items:center;gap:.32rem;flex-wrap:wrap;background:var(--rail);border:1px solid var(--border);
+  border-radius:10px;padding:.35rem .45rem;margin-bottom:.75rem}
+.pnav-ic{width:1.85rem;height:1.7rem;display:grid;place-items:center;border-radius:7px;border:1px solid var(--border);
+  background:var(--card);color:var(--text);cursor:pointer;font-size:.86rem;padding:0}
+.pnav-ic:hover:not(:disabled){border-color:var(--sage);color:var(--sage)}
+.pnav-ic:disabled{opacity:.35;cursor:not-allowed}
+.pcrumb{border:0;background:transparent;color:var(--muted);padding:.12rem .3rem;border-radius:6px;font-size:.78rem;cursor:pointer}
+.pcrumb:hover{background:var(--card);color:var(--text)}
+.pcrumb.cur{color:var(--text);font-weight:600;cursor:default}
+.pcrumb.cur:hover{background:transparent}
+.link-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;width:100%;text-align:left;
+  background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:.46rem .65rem;margin-top:.4rem;cursor:pointer}
+.link-row:hover{border-color:var(--sage)}
+.cta{font-size:.76rem;color:var(--sage);font-weight:600;white-space:nowrap}
+table.cmp{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.8rem;border:1px solid var(--border);margin:.45rem 0 .7rem}
+table.cmp th,table.cmp td{text-align:left;padding:.4rem .48rem;border-bottom:1px solid var(--border);word-break:break-word}
+table.cmp th{background:var(--surface);color:var(--muted);font-size:.73rem}
+table.cmp tr.diff td{background:var(--amber-soft)}
+
 @media (max-width:960px){
   body{overflow:auto}
   .app,.app.no-ctx{display:block;height:auto}
@@ -218,6 +241,10 @@ const S = {
   filesList: [],
   openFile: null,
   recon: null,
+  reconItems: [],
+  pane: { screen: 'home', filter: 'all', itemId: null, listMode: 'table' },
+  paneHist: [],
+  ctxDismissed: false,
   imgData: null,
   boxes: [],
   burned: false,
@@ -292,8 +319,82 @@ function modelSelectHtml() {
   return `<select class="model-sel" data-act="pick-model" aria-label="Choose model">${opts.join('')}</select>`;
 }
 
+function focusedReconItem() {
+  if (!S.showCtx || S.ctxTab !== 'files' || S.pane.screen !== 'item' || !S.pane.itemId || S.ctxDismissed) return null;
+  return S.reconItems.find(x => x.id === S.pane.itemId) || null;
+}
+
+function buildReconItems(recon) {
+  S.reconItems = [];
+  S.pane = { screen: 'home', filter: 'all', itemId: null, listMode: 'table' };
+  S.paneHist = [];
+  S.ctxDismissed = false;
+  if (!recon || !recon.pair) return;
+  const p = recon.pair;
+  const ln = p.left.name, rn = p.right.name;
+  let idx = 1;
+  const mkOpts = (kind, key) => kind === 'mismatch'
+    ? { a: `Update ${rn} to match ${ln} for ${key}`, b: `Keep ${rn} value (document exception)`, c: `Defer — confirm with owner` }
+    : kind === 'missing_left'
+      ? { a: `Reclaim / remove ${key} from ${rn} and request credit`, b: `Add ${key} to ${ln} (authorized exception)`, c: `Defer — verify active usage` }
+      : kind === 'missing_right'
+        ? { a: `Sync ${key} into ${rn}`, b: `Close / archive ${key} in ${ln}`, c: `Defer — investigate absence` }
+        : { a: `Remove duplicate entry for ${key} and credit charge`, b: `Keep both lines (multi-seat allocation)`, c: `Defer — confirm with owner` };
+  for (const m of p.fieldMismatches || []) {
+    S.reconItems.push({ id: `ri-${idx++}`, kind: 'mismatch', label: 'Mismatch', key: m.key,
+      details: m.diffs.map(d => `${d.column}: "${d.leftValue}" vs "${d.rightValue}"`).join('; '),
+      diffCols: m.diffs.map(d => d.column), citation: (m.citations || []).join(' '),
+      leftRecord: m.leftRecord || null, rightRecord: m.rightRecord || null, costCents: m.costCents ?? null,
+      chosen: 'a', opts: mkOpts('mismatch', m.key), rationale: '', signedId: null });
+  }
+  for (const x of p.onlyInRight || []) {
+    S.reconItems.push({ id: `ri-${idx++}`, kind: 'missing_left', label: `Only in ${rn}`, key: x.key,
+      details: `Present in ${rn}, missing from ${ln}`, diffCols: [], citation: x.citation || '',
+      leftRecord: null, rightRecord: x.rightRecord || null, costCents: x.costCents ?? null,
+      chosen: 'a', opts: mkOpts('missing_left', x.key), rationale: '', signedId: null });
+  }
+  for (const x of p.onlyInLeft || []) {
+    S.reconItems.push({ id: `ri-${idx++}`, kind: 'missing_right', label: `Only in ${ln}`, key: x.key,
+      details: `Present in ${ln}, missing from ${rn}`, diffCols: [], citation: x.citation || '',
+      leftRecord: x.leftRecord || null, rightRecord: null, costCents: x.costCents ?? null,
+      chosen: 'a', opts: mkOpts('missing_right', x.key), rationale: '', signedId: null });
+  }
+  for (const d of (p.duplicateKeys && p.duplicateKeys.right) || []) {
+    S.reconItems.push({ id: `ri-${idx++}`, kind: 'duplicate', label: 'Duplicate Key', key: d.key,
+      details: `Duplicate in ${rn} at rows ${(d.rows || []).join(', ')}`, diffCols: [],
+      citation: `[rows ${(d.rows || []).join(', ')} · ${rn}]`, leftRecord: null, rightRecord: d.rightRecord || null,
+      costCents: d.costCents ?? null, chosen: 'a', opts: mkOpts('duplicate', d.key), rationale: '', signedId: null });
+  }
+}
+
+function paneGo(next) {
+  const merged = { ...S.pane, ...next };
+  if (merged.screen === 'list') merged.itemId = null;
+  if (merged.screen === S.pane.screen && merged.filter === S.pane.filter && merged.itemId === S.pane.itemId) return;
+  S.paneHist.push({ ...S.pane });
+  if (S.paneHist.length > 40) S.paneHist.shift();
+  S.pane = merged;
+  S.ctxDismissed = false;
+  renderMain(); renderCtx();
+}
+function paneBack() {
+  if (!S.paneHist.length) return;
+  S.pane = S.paneHist.pop();
+  S.ctxDismissed = false;
+  renderMain(); renderCtx();
+}
+function paneUp() {
+  if (S.pane.screen === 'item') paneGo({ screen: 'list', itemId: null });
+  else if (S.pane.screen !== 'home') paneGo({ screen: 'home', filter: 'all', itemId: null });
+}
+function paneHome() {
+  paneGo({ screen: 'home', filter: 'all', itemId: null });
+}
+
 function chatBarHtml(id, ph) {
-  return `<div class="chat-bar">
+  const foc = focusedReconItem();
+  const pill = foc ? `<div class="ctx-pill"><span><strong>Context:</strong> <span class="mono">${esc(foc.key)}</span> <span class="muted">${esc(foc.citation)}</span></span><button type="button" data-act="dismiss-ctx-pill" aria-label="Remove item context">✕</button></div>` : '';
+  return `${pill}<div class="chat-bar">
     <button type="button" class="chat-ic" data-act="attach-img" title="Attach screenshot to redact" aria-label="Attach screenshot">+</button>
     <label class="sr" for="${id}">Message</label>
     <input id="${id}" type="text" placeholder="${esc(ph)}" ${S.busy ? 'disabled' : ''}>
@@ -351,7 +452,71 @@ function renderCtx() {
   let body = '';
 
   if (S.ctxTab === 'files') {
-    body = `<div class="card">
+    const pair = S.recon && S.recon.pair ? S.recon.pair : null;
+    const doneN = S.reconItems.filter(x => x.signedId).length;
+    const pNavBar = pair ? (() => {
+      const it = S.pane.screen === 'item' ? S.reconItems.find(x => x.id === S.pane.itemId) : null;
+      const canUp = S.pane.screen !== 'home';
+      return `<div class="pnav">
+        <button type="button" class="pnav-ic" data-act="p-back" title="Back (Alt+Left)" aria-label="Back" ${S.paneHist.length ? '' : 'disabled'}>←</button>
+        <button type="button" class="pnav-ic" data-act="p-up" title="Up one level (Alt+Up)" aria-label="Up one level" ${canUp ? '' : 'disabled'}>↑</button>
+        <button type="button" class="pnav-ic" data-act="p-home" title="Home" aria-label="Home" ${S.pane.screen === 'home' ? 'disabled' : ''}>⌂</button>
+        <button type="button" class="pcrumb ${S.pane.screen === 'home' ? 'cur' : ''}" data-act="p-home">Sources</button>
+        ${S.pane.screen !== 'home' ? `<span class="tiny muted">/</span><button type="button" class="pcrumb ${S.pane.screen === 'list' ? 'cur' : ''}" data-act="p-up">Flagged</button>` : ''}
+        ${it ? `<span class="tiny muted">/</span><span class="pcrumb cur mono">${esc(it.key)}</span>` : ''}
+        <span class="spacer"></span>
+        <span class="badge ${doneN === S.reconItems.length && S.reconItems.length ? 'ok' : ''}">${doneN}/${S.reconItems.length} signed</span>
+      </div>`;
+    })() : '';
+
+    if (pair && S.pane.screen === 'item') {
+      const it = S.reconItems.find(x => x.id === S.pane.itemId);
+      if (it) {
+        const allCols = Array.from(new Set([...Object.keys(it.leftRecord || {}), ...Object.keys(it.rightRecord || {})]));
+        const diffSet = new Set(it.diffCols || []);
+        const curIdx = S.reconItems.findIndex(x => x.id === it.id);
+        const nextUn = S.reconItems.slice(curIdx + 1).concat(S.reconItems.slice(0, curIdx)).find(x => !x.signedId);
+        body = `${pNavBar}<div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:.3rem">
+            <strong class="mono">${esc(it.key)}</strong>
+            ${it.signedId ? `<span class="badge ok">Signed (${esc(it.chosen)}) ✓</span>` : `<span class="badge ${it.kind === 'duplicate' ? 'bad' : 'warn'}">${esc(it.label)}</span>`}
+          </div>
+          <div class="tiny mono muted">${esc(it.citation)}</div>
+          ${allCols.length ? `<table class="cmp"><colgroup><col style="width:26%"><col style="width:37%"><col style="width:37%"></colgroup>
+            <thead><tr><th>Field</th><th>${esc(pair.left.name)}</th><th>${esc(pair.right.name)}</th></tr></thead>
+            <tbody>${allCols.map(c => `<tr class="${diffSet.has(c) ? 'diff' : ''}"><td class="muted">${esc(c)}</td><td class="mono">${esc(it.leftRecord && it.leftRecord[c] !== undefined ? it.leftRecord[c] : '—')}</td><td class="mono">${esc(it.rightRecord && it.rightRecord[c] !== undefined ? it.rightRecord[c] : '—')}</td></tr>`).join('')}</tbody>
+          </table>` : `<p class="tiny muted">${esc(it.details)}</p>`}
+          ${['a', 'b', 'c'].map(k => `<div class="opt ${it.chosen === k ? 'on' : ''}">
+            <button type="button" data-act="ri-choose" data-k="${k}">${k}</button>
+            <input type="text" data-ri-opt="${k}" value="${esc(it.opts[k])}" aria-label="Option ${k}">
+          </div>`).join('')}
+          <textarea id="riRat" class="in" rows="2" placeholder="Private local-only rationale (_sd withheld when signed)…">${esc(it.rationale)}</textarea>
+          ${it.signedId ? `<div class="callout ok" style="margin-top:.55rem"><strong>RFC-0001 Receipt Signed:</strong> <span class="mono">${esc(it.signedId.slice(0, 32))}…</span></div>` : ''}
+          <div class="row" style="margin-top:.65rem;justify-content:space-between">
+            <button class="btn primary sm" data-act="ri-sign">${it.signedId ? `Sign Updated (${esc(it.chosen)})` : `Approve &amp; Sign (${esc(it.chosen)})`}</button>
+            <div class="row">
+              <button class="btn sm" data-act="p-up">↑ Up</button>
+              ${nextUn ? `<button class="btn sm" data-act="p-open-item" data-id="${esc(nextUn.id)}">Next →</button>` : ''}
+            </div>
+          </div>
+        </div>`;
+      }
+    } else if (pair && S.pane.screen === 'list') {
+      const list = S.pane.filter === 'all' ? S.reconItems
+        : S.pane.filter === 'unresolved' ? S.reconItems.filter(x => !x.signedId)
+        : S.reconItems.filter(x => x.kind === S.pane.filter);
+      body = `${pNavBar}<div class="row" style="margin-bottom:.6rem">
+        ${[['all', `All (${S.reconItems.length})`], ['unresolved', `Unsigned (${S.reconItems.length - doneN})`], ['mismatch', 'Mismatches'], ['missing_left', 'Unmatched'], ['duplicate', 'Duplicates']]
+          .map(([k, lbl]) => `<button type="button" class="btn sm ${S.pane.filter === k ? 'primary' : ''}" data-act="p-filter" data-f="${k}">${esc(lbl)}</button>`).join('')}
+      </div>
+      <div class="card" style="padding:.5rem">
+        ${list.length ? `<table class="ft"><colgroup><col style="width:36%"><col style="width:30%"><col style="width:20%"><col style="width:14%"></colgroup>
+          <thead><tr><th>Key</th><th>Details</th><th>Status</th><th></th></tr></thead>
+          <tbody>${list.map(r => `<tr class="click" data-act="p-open-item" data-id="${esc(r.id)}"><td class="mono" title="${esc(r.key)}">${esc(r.key)}</td><td title="${esc(r.details)}">${esc(r.details)}</td><td>${r.signedId ? `<span class="badge ok">Signed (${esc(r.chosen)})</span>` : `<span class="badge ${r.kind === 'duplicate' ? 'bad' : 'warn'}">${esc(r.label)}</span>`}</td><td class="cta">Resolve →</td></tr>`).join('')}</tbody>
+        </table>` : `<p class="tiny muted" style="padding:.4rem">No items match this filter.</p>`}
+      </div>`;
+    } else {
+    body = `${pNavBar}<div class="card">
       <h3>Shared Read-Only Sources</h3>
       <p class="tiny muted">IT or the workspace founder grants read-only folders. You decide how data is presented below.</p>
       <div class="row" style="margin-top:.55rem">
@@ -370,10 +535,24 @@ function renderCtx() {
     </div>`;
 
     if (S.recon) {
-      if (S.recon.findings.length) {
+      const ci = pair && pair.costImpact;
+      if (S.reconItems.length) {
+        body += `<div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:.35rem">
+            <h3 style="margin:0">Plain-Code Findings (${S.reconItems.length})</h3>
+            ${ci ? `<span class="badge warn">${esc(ci.totalPeriodFormatted)}${ci.period === 'monthly' ? '/mo' : ''} ${ci.annualizedFormatted ? `(${esc(ci.annualizedFormatted)}/yr)` : ''}</span>` : ''}
+          </div>
+          <p class="tiny muted" style="margin:0 0 .4rem">Click any item to inspect side-by-side evidence and sign a decision.</p>
+          ${S.reconItems.slice(0, 6).map(it => `<button type="button" class="link-row" data-act="p-open-item" data-id="${esc(it.id)}">
+            <span><strong class="mono">${esc(it.key)}</strong> · <span class="tiny muted">${esc(it.label)}</span></span>
+            <span class="cta">${it.signedId ? `Signed (${esc(it.chosen)}) ✓` : 'Inspect →'}</span>
+          </button>`).join('')}
+          <div class="row" style="margin-top:.55rem"><button class="btn sm" data-act="p-open-list">View all ${S.reconItems.length} flagged →</button></div>
+        </div>`;
+      } else if (S.recon.findings.length) {
         body += `<div class="callout"><strong>Plain-code discrepancy (${esc(S.recon.computedBy)}):</strong><br>${S.recon.findings.map(f => esc(f.summary)).join('<br>')}</div>`;
       } else {
-        body += `<div class="callout ok"><strong>Plain-code check (${esc(S.recon.computedBy)}):</strong> Parsed ${S.recon.tables.length} CSV file(s), 0 numeric variances detected.</div>`;
+        body += `<div class="callout ok"><strong>Plain-code check (${esc(S.recon.computedBy)}):</strong> Parsed ${S.recon.tables.length} CSV file(s), 0 discrepancies detected.</div>`;
       }
     }
 
@@ -402,6 +581,7 @@ function renderCtx() {
           <div class="tiny muted">${esc(f.rel)} · ${Math.max(1, Math.round(f.size / 1024))} KB</div>
         </div>`).join('');
       }
+    }
     }
   } else if (S.ctxTab === 'decisions') {
     const d = S.dec;
@@ -583,12 +763,13 @@ async function sendMessage(raw) {
   if (!text || S.busy) return;
   S.busy = true; render();
   try {
-    const res = await api('/api/chat', { method: 'POST', body: JSON.stringify({ threadId: S.activeThreadId, text, selectedModel: S.selectedModel }) });
+    const foc = focusedReconItem();
+    const res = await api('/api/chat', { method: 'POST', body: JSON.stringify({ threadId: S.activeThreadId, text, selectedModel: S.selectedModel, focusedItem: foc ? { key: foc.key, label: foc.label, citation: foc.citation, details: foc.details, leftRecord: foc.leftRecord, rightRecord: foc.rightRecord } : null }) });
     const idx = S.threads.findIndex(x => x.id === res.thread.id);
     if (idx >= 0) S.threads[idx] = res.thread; else S.threads.unshift(res.thread);
     S.activeThreadId = res.thread.id;
     if (!S.dec.question) S.dec.question = res.thread.title;
-    if (res.context && res.context.reconcile) { S.recon = res.context.reconcile; S.filesList = res.context.files || S.filesList; S.showCtx = true; S.ctxTab = 'files'; }
+    if (res.context && res.context.reconcile) { S.recon = res.context.reconcile; buildReconItems(S.recon); S.filesList = res.context.files || S.filesList; S.showCtx = true; S.ctxTab = 'files'; }
     else if (res.context && res.context.files) { S.filesList = res.context.files; S.showCtx = true; S.ctxTab = 'files'; }
   } catch (e) { toast(e.message); }
   finally {
@@ -651,7 +832,21 @@ document.addEventListener('click', async e => {
       renderCtx();
     }
     else if (act === 'close-file') { S.openFile = null; renderCtx(); }
-    else if (act === 'run-reconcile') { S.recon = await api('/api/reconcile', { method: 'POST', body: '{}' }); renderCtx(); toast('Plain-code CSV check complete.'); }
+    else if (act === 'run-reconcile') { S.recon = await api('/api/reconcile', { method: 'POST', body: '{}' }); buildReconItems(S.recon); render(); toast('Plain-code CSV check complete.'); }
+    else if (act === 'p-back') { paneBack(); }
+    else if (act === 'p-up') { paneUp(); }
+    else if (act === 'p-home') { paneHome(); }
+    else if (act === 'p-open-list') { paneGo({ screen: 'list', filter: 'all', itemId: null }); }
+    else if (act === 'p-filter') { paneGo({ screen: 'list', filter: el.dataset.f || 'all', itemId: null }); }
+    else if (act === 'p-open-item') { paneGo({ screen: 'item', itemId: el.dataset.id }); }
+    else if (act === 'dismiss-ctx-pill') { S.ctxDismissed = true; renderMain(); }
+    else if (act === 'ri-choose') { const it = S.reconItems.find(x => x.id === S.pane.itemId); if (it) { it.chosen = el.dataset.k; renderCtx(); } }
+    else if (act === 'ri-sign') {
+      const it = S.reconItems.find(x => x.id === S.pane.itemId);
+      if (!it) return;
+      const r = await api('/api/sign-decision', { method: 'POST', body: JSON.stringify({ question: `Resolve ${it.label.toLowerCase()} for ${it.key} (${it.citation})`, options: it.opts, chosen: it.chosen, rationale: it.rationale, withholdRationale: true }) });
+      it.signedId = r.record.packet.id; S.verification = r.verification; renderCtx(); toast(`Signed RFC-0001 receipt (${it.chosen}).`);
+    }
     else if (act === 'choose') { S.dec.chosen = el.dataset.k; renderCtx(); }
     else if (act === 'approve-prop') {
       const r = await api('/api/proposals/approve', { method: 'POST', body: JSON.stringify({ proposalId: el.dataset.id, chosen: el.dataset.k, withholdRationale: true }) });
@@ -701,9 +896,13 @@ document.addEventListener('input', e => {
   if (e.target.id === 'decQ') S.dec.question = e.target.value;
   else if (e.target.id === 'decR') S.dec.rationale = e.target.value;
   else if (e.target.dataset && e.target.dataset.opt) S.dec[e.target.dataset.opt] = e.target.value;
+  else if (e.target.id === 'riRat') { const it = S.reconItems.find(x => x.id === S.pane.itemId); if (it) it.rationale = e.target.value; }
+  else if (e.target.dataset && e.target.dataset.riOpt) { const it = S.reconItems.find(x => x.id === S.pane.itemId); if (it) it.opts[e.target.dataset.riOpt] = e.target.value; }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('#modalRoot').innerHTML) { $('#modalRoot').innerHTML = ''; return; }
+  if (e.altKey && e.key === 'ArrowLeft' && S.showCtx && S.ctxTab === 'files') { e.preventDefault(); paneBack(); return; }
+  if (e.altKey && e.key === 'ArrowUp' && S.showCtx && S.ctxTab === 'files') { e.preventDefault(); paneUp(); return; }
   if (e.key === 'Enter' && (e.target.id === 'blankIn' || e.target.id === 'dockIn')) {
     e.preventDefault(); const v = e.target.value; e.target.value = ''; sendMessage(v);
   }

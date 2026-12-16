@@ -3,18 +3,18 @@
  * Common Ground — Deterministic User-Shaped View Generator (Zero External Dependencies)
  *
  * Renders any plain-code reconciliation result into a self-contained, strict-CSP interactive HTML
- * view with:
- * - Clickable Summary KPIs & Cost Breakdown rows that drill straight into filtered issues
- * - Clickable Table rows and Action Cards that open a side-by-side Inspect & Resolve Drawer
- * - Full Left vs. Right field comparison highlighting exact differing cells + citations
- * - Context-aware a / b / c resolution picker, progress tracker, Next Unresolved workflow,
- *   and zero-network Export Action Plan (copy MCP prompt, download JSON / CSV)
- * - Obsidian Charcoal + Paper Light themes and 85%–150% text scaling
+ * view designed specifically to live cleanly inside a side pane (Open WebUI Artifacts, MCP Apps,
+ * or local browser):
+ * - Full-pane in-place drill-down (zero nested drawers or cramped overlays)
+ * - Windows-Explorer-style navigation bar: Back (history), Up (parent level), Home (summary),
+ *   plus clickable breadcrumbs and Alt+Left / Alt+Up / Escape shortcuts
+ * - Full-pane Item Resolution View with side-by-side source evidence, editable a / b / c choices,
+ *   private local-only rationale, live progress counter, and Next Unresolved workflow
+ * - Full-pane Export Action Plan view (copy MCP prompt, download JSON / CSV, connect-src 'none')
  *
  * Security invariants:
  * - Zero external URLs (connect-src 'none', font-src 'none', script-src 'unsafe-inline').
- * - Strict HTML escaping on all dynamic strings and JSON payload (< -> \u003c) so hostile CSV
- *   cells can never execute script or break out of tags.
+ * - Strict HTML escaping on all dynamic strings and embedded JSON (< -> \u003c).
  */
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
@@ -169,7 +169,7 @@ html[data-theme="dark"]{
   --sage:#5ea87e;--sage-soft:rgba(94,168,126,.14);
   --amber:#d8a24a;--amber-soft:rgba(216,162,74,.14);
   --danger:#ee8a7a;--danger-soft:rgba(238,138,122,.12);
-  --on-accent:#0b0d0e;--focus:#9ad9b4;--scrim:rgba(0,0,0,.62);--shadow:0 18px 50px rgba(0,0,0,.55);
+  --on-accent:#0b0d0e;--focus:#9ad9b4;--shadow:0 16px 40px rgba(0,0,0,.5);
 }
 html[data-theme="light"]{
   color-scheme:light;
@@ -179,46 +179,66 @@ html[data-theme="light"]{
   --sage:#286845;--sage-soft:rgba(40,104,69,.10);
   --amber:#8a5812;--amber-soft:rgba(138,88,18,.10);
   --danger:#a3352a;--danger-soft:rgba(163,53,42,.08);
-  --on-accent:#ffffff;--focus:#1f5d3c;--scrim:rgba(24,22,18,.42);--shadow:0 16px 40px rgba(30,25,18,.18);
+  --on-accent:#ffffff;--focus:#1f5d3c;--shadow:0 14px 32px rgba(30,25,18,.16);
 }
 *,*::before,*::after{box-sizing:border-box}
 html{scrollbar-gutter:stable;min-height:100%;background:var(--canvas);color:var(--text);
   font:400 .9375rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-body{margin:0;padding:1.25rem;background:var(--canvas);color:var(--text)}
-.wrap{width:min(66rem,100%);margin:0 auto}
+body{margin:0;padding:1.1rem 1.25rem 2rem;background:var(--canvas);color:var(--text)}
+.wrap{width:min(64rem,100%);margin:0 auto}
 .mono{font-family:ui-monospace,"Cascadia Mono","SF Mono",Menlo,Consolas,monospace;font-size:.82rem}
 button,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:1rem;padding-bottom:.8rem;border-bottom:1px solid var(--border)}
-.top h1{margin:0;font-size:1.2rem;font-weight:650;letter-spacing:-.01em}
-.sub{font-size:.8rem;color:var(--muted);margin-top:.15rem}
 .row{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
 .spacer{flex:1}
+.muted{color:var(--muted)}
+.tiny{font-size:.78rem}
+.cta{font-size:.78rem;color:var(--sage);font-weight:600}
+
+/* Top header + Explorer-style Back / Up / Home bar */
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.65rem;margin-bottom:.65rem}
+.top h1{margin:0;font-size:1.15rem;font-weight:650;letter-spacing:-.01em}
+.sub{font-size:.78rem;color:var(--muted);margin-top:.1rem}
+.navbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;
+  background:var(--rail);border:1px solid var(--border);border-radius:11px;padding:.42rem .55rem;margin-bottom:1rem}
+.nav-ic{width:2rem;height:1.85rem;display:grid;place-items:center;border-radius:7px;
+  border:1px solid var(--border);background:var(--card);color:var(--text);font-size:.9rem;padding:0}
+.nav-ic:hover:not(:disabled){border-color:var(--sage);color:var(--sage)}
+.nav-ic:disabled{opacity:.35;cursor:not-allowed}
+.crumbs{display:flex;align-items:center;gap:.28rem;flex-wrap:wrap;font-size:.81rem;min-width:0}
+.crumb{border:0;background:transparent;color:var(--muted);padding:.16rem .35rem;border-radius:6px}
+.crumb:hover{background:var(--card);color:var(--text)}
+.crumb.cur{color:var(--text);font-weight:600;cursor:default}
+.crumb.cur:hover{background:transparent}
+.sep{color:var(--muted);opacity:.55;font-size:.75rem}
+
 .seg{display:inline-flex;background:var(--rail);border:1px solid var(--border);border-radius:9px;padding:2px}
-.seg button{border:0;background:transparent;color:var(--muted);padding:.3rem .7rem;border-radius:7px;font-size:.82rem;font-weight:600}
+.seg button{border:0;background:transparent;color:var(--muted);padding:.28rem .66rem;border-radius:7px;font-size:.8rem;font-weight:600}
 .seg button.on{background:var(--card);color:var(--text)}
 .btn{display:inline-flex;align-items:center;gap:.35rem;border:1px solid var(--border-strong);background:var(--card);color:var(--text);border-radius:8px;padding:.32rem .66rem;font-size:.8rem;white-space:nowrap}
-.btn:hover{border-color:var(--sage)}
+.btn:hover:not(:disabled){border-color:var(--sage)}
 .btn.primary{background:var(--sage);color:var(--on-accent);border-color:transparent;font-weight:650}
 .btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
 .btn.ghost:hover{background:var(--surface);color:var(--text)}
-.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn:disabled{opacity:.42;cursor:not-allowed}
 .chip{border:1px solid var(--border-strong);background:var(--surface);color:var(--muted);border-radius:999px;padding:.22rem .68rem;font-size:.78rem;font-weight:600}
 .chip.on{background:var(--sage-soft);color:var(--sage);border-color:var(--sage)}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem;margin-bottom:1rem}
-.kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.85rem .95rem;text-align:left;width:100%}
+
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(11.5rem,1fr));gap:.7rem;margin-bottom:1rem}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.8rem .95rem;text-align:left;width:100%}
 .kpi.click{cursor:pointer;transition:border-color .12s,transform .12s}
 .kpi.click:hover{border-color:var(--sage);transform:translateY(-1px)}
-.kpi .lbl{font-size:.76rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.kpi .val{font-size:1.45rem;font-weight:700;margin-top:.2rem}
+.kpi .lbl{font-size:.74rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.kpi .val{font-size:1.4rem;font-weight:700;margin-top:.18rem}
 .kpi.amber{border-color:var(--amber);background:var(--amber-soft)}
 .kpi.sage{border-color:var(--sage);background:var(--sage-soft)}
+
 .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.9rem 1rem;margin-bottom:.75rem}
-.card h2{margin:0 0 .45rem;font-size:.96rem}
+.card h2{margin:0 0 .45rem;font-size:.95rem}
 .card.act{cursor:pointer;transition:border-color .12s}
 .card.act:hover{border-color:var(--sage)}
-.card.resolved{border-color:var(--sage);opacity:.88}
+.card.resolved{border-color:var(--sage);opacity:.9}
 .link-row{display:flex;align-items:center;justify-content:space-between;gap:.6rem;width:100%;text-align:left;
   background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:.52rem .75rem;margin-top:.45rem}
 .link-row:hover{border-color:var(--sage)}
@@ -226,41 +246,34 @@ button{cursor:pointer}
 .badge.warn{color:var(--amber);border-color:var(--amber)}
 .badge.bad{color:var(--danger);border-color:var(--danger)}
 .badge.ok{color:var(--sage);border-color:var(--sage)}
+
 .tbl-wrap{overflow-x:auto;scrollbar-gutter:stable}
 table.dt{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.84rem}
 table.dt th,table.dt td{text-align:left;padding:.55rem .55rem;border-bottom:1px solid var(--border);vertical-align:top;word-break:break-word}
 table.dt th{color:var(--muted);font-size:.76rem;font-weight:600}
 table.dt tbody tr.click{cursor:pointer}
 table.dt tbody tr.click:hover td{background:var(--surface)}
-table.dt tbody tr.done td{opacity:.78}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(19.5rem,1fr));gap:.75rem}
-.muted{color:var(--muted)}
-.tiny{font-size:.78rem}
-.cta{font-size:.78rem;color:var(--sage);font-weight:600}
+table.dt tbody tr.done td{opacity:.8}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(19rem,1fr));gap:.75rem}
 
-/* Inspect & Resolve Drawer */
-.scrim{position:fixed;inset:0;background:var(--scrim);z-index:40;display:flex;justify-content:flex-end}
-.drawer{width:min(36rem,96vw);height:100vh;background:var(--card);border-left:1px solid var(--border-strong);
-  box-shadow:var(--shadow);display:grid;grid-template-rows:auto minmax(0,1fr) auto}
-.dr-h{padding:.95rem 1.15rem;border-bottom:1px solid var(--border);display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem}
-.dr-b{padding:1rem 1.15rem;overflow-y:auto;scrollbar-gutter:stable}
-.dr-f{padding:.8rem 1.15rem;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
-.sec-h{font-size:.76rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:.9rem 0 .45rem}
+.sec-h{font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:1rem 0 .45rem}
 .sec-h:first-child{margin-top:0}
-table.cmp{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.82rem;border:1px solid var(--border);border-radius:8px;overflow:hidden}
-table.cmp th,table.cmp td{text-align:left;padding:.45rem .55rem;border-bottom:1px solid var(--border);word-break:break-word}
-table.cmp th{background:var(--surface);color:var(--muted);font-size:.75rem}
+table.cmp{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.84rem;border:1px solid var(--border);border-radius:9px;overflow:hidden}
+table.cmp th,table.cmp td{text-align:left;padding:.52rem .6rem;border-bottom:1px solid var(--border);word-break:break-word}
+table.cmp th{background:var(--surface);color:var(--muted);font-size:.76rem}
 table.cmp tr.diff td{background:var(--amber-soft)}
-.opt{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.5rem;align-items:center;padding:.45rem .55rem;
+.opt{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.5rem;align-items:center;padding:.48rem .58rem;
   border:1px solid var(--border);border-radius:10px;background:var(--surface);margin-bottom:.45rem}
 .opt.on{border-color:var(--sage);background:var(--sage-soft)}
 .opt button{width:2rem;height:2rem;border-radius:7px;border:1px solid var(--border-strong);background:var(--card);
   font-family:ui-monospace,Consolas,monospace;font-weight:700}
 .opt.on button{background:var(--sage);color:var(--on-accent);border-color:transparent}
-.opt input{border:0;background:transparent;width:100%;font-size:.84rem;outline:none}
-textarea.in{width:100%;background:var(--surface);border:1px solid var(--border-strong);border-radius:9px;padding:.48rem .62rem;font-size:.84rem;resize:vertical}
-pre.code{margin:.4rem 0 0;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:.6rem;
-  font-size:.77rem;overflow:auto;scrollbar-gutter:stable;max-height:11rem;white-space:pre-wrap;word-break:break-word}
+.opt input{border:0;background:transparent;width:100%;font-size:.85rem;outline:none}
+textarea.in{width:100%;background:var(--surface);border:1px solid var(--border-strong);border-radius:9px;padding:.5rem .65rem;font-size:.85rem;resize:vertical}
+pre.code{margin:.4rem 0 0;background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:.65rem;
+  font-size:.78rem;overflow:auto;scrollbar-gutter:stable;max-height:13rem;white-space:pre-wrap;word-break:break-word}
+.act-foot{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;
+  margin-top:1rem;padding-top:.85rem;border-top:1px solid var(--border)}
 .toast{position:fixed;right:1rem;bottom:1rem;z-index:60;background:var(--raise);border:1px solid var(--border-strong);
   border-left:3px solid var(--sage);border-radius:10px;padding:.55rem .85rem;font-size:.84rem;box-shadow:var(--shadow)}
 </style>
@@ -274,9 +287,9 @@ pre.code{margin:.4rem 0 0;background:var(--surface);border:1px solid var(--borde
     </div>
     <div class="row">
       <div class="seg" role="tablist" aria-label="View mode" id="viewSeg">
-        <button type="button" data-view="summary">Summary</button>
-        <button type="button" data-view="table">Table</button>
-        <button type="button" data-view="cards">Cards</button>
+        <button type="button" data-top-view="summary">Summary</button>
+        <button type="button" data-top-view="table">Table</button>
+        <button type="button" data-top-view="cards">Cards</button>
       </div>
       <button type="button" class="btn" id="exportBtn">Export Plan</button>
       <button type="button" class="btn" id="scaleDown" aria-label="Decrease text size">A−</button>
@@ -284,9 +297,9 @@ pre.code{margin:.4rem 0 0;background:var(--surface);border:1px solid var(--borde
       <button type="button" class="btn" id="themeBtn">Paper Light</button>
     </div>
   </header>
+  <nav class="navbar" id="navBar" aria-label="Pane navigation"></nav>
   <main id="root"></main>
 </div>
-<div id="drawerRoot"></div>
 <div id="toastRoot" aria-live="polite"></div>
 <script id="cgData" type="application/json">${safeJsonForScript(payload)}</script>
 <script>
@@ -296,15 +309,52 @@ const D = JSON.parse(document.getElementById('cgData').textContent);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtUsd = c => (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-let view = D.defaultView || 'summary';
-let filter = 'all';
+// Full-pane navigation state + history stack (Back = history, Up = parent level, Home = Summary)
+let cur = { screen: D.defaultView || 'summary', filter: 'all', itemId: null, listMode: 'table' };
+const historyStack = [];
 let scale = 100;
-let activeId = null;
-let showExport = false;
-// Per-item resolution state: { [id]: { chosen: 'a'|'b'|'c'|null, opts: {a,b,c}, rationale: '', resolved: false } }
+
 const R = {};
 for (const it of D.items) {
   R[it.id] = { chosen: 'a', opts: { ...it.defaultOpts }, rationale: '', resolved: false };
+}
+
+function sameState(a, b) {
+  return a.screen === b.screen && a.filter === b.filter && a.itemId === b.itemId && a.listMode === b.listMode;
+}
+
+function go(next) {
+  const merged = { ...cur, ...next };
+  if (merged.screen === 'table' || merged.screen === 'cards') merged.listMode = merged.screen;
+  if (sameState(cur, merged)) return;
+  historyStack.push({ ...cur });
+  if (historyStack.length > 50) historyStack.shift();
+  cur = merged;
+  render();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function goBack() {
+  if (!historyStack.length) return;
+  cur = historyStack.pop();
+  render();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function canGoUp() { return cur.screen !== 'summary'; }
+
+function goUp() {
+  if (!canGoUp()) return;
+  if (cur.screen === 'item' || cur.screen === 'export') {
+    go({ screen: cur.listMode || 'table', itemId: null });
+  } else {
+    go({ screen: 'summary', filter: 'all', itemId: null });
+  }
+}
+
+function goHome() {
+  if (cur.screen === 'summary' && cur.filter === 'all' && !cur.itemId) return;
+  go({ screen: 'summary', filter: 'all', itemId: null });
 }
 
 function toast(msg) {
@@ -317,9 +367,18 @@ function toast(msg) {
 function resolvedCount() { return D.items.filter(it => R[it.id] && R[it.id].resolved).length; }
 
 function filtered() {
-  if (filter === 'all') return D.items;
-  if (filter === 'unresolved') return D.items.filter(x => !R[x.id].resolved);
-  return D.items.filter(x => x.kind === filter);
+  if (cur.filter === 'all') return D.items;
+  if (cur.filter === 'unresolved') return D.items.filter(x => !R[x.id].resolved);
+  return D.items.filter(x => x.kind === cur.filter);
+}
+
+function filterLabel(f) {
+  if (f === 'unresolved') return 'Unresolved';
+  if (f === 'mismatch') return 'Mismatches';
+  if (f === 'missing_left') return 'Only in ' + D.right.name;
+  if (f === 'missing_right') return 'Only in ' + D.left.name;
+  if (f === 'duplicate') return 'Duplicates';
+  return 'All Flagged';
 }
 
 function badgeCls(k) { return k === 'duplicate' ? 'bad' : 'warn'; }
@@ -334,6 +393,34 @@ function buildMcpPrompt(it, st) {
     'Recommended: ' + (st.chosen || 'a') + (optText ? ' (' + optText + ')' : '');
 }
 
+function renderNavBar() {
+  const doneN = resolvedCount();
+  const crumbs = [];
+  crumbs.push({ lbl: 'Summary', act: 'home', current: cur.screen === 'summary' });
+  if (cur.screen === 'table' || cur.screen === 'cards') {
+    crumbs.push({ lbl: filterLabel(cur.filter), act: null, current: true });
+  } else if (cur.screen === 'item') {
+    const it = D.items.find(x => x.id === cur.itemId);
+    crumbs.push({ lbl: filterLabel(cur.filter), act: 'up', current: false });
+    crumbs.push({ lbl: it ? it.key : 'Item', act: null, current: true });
+  } else if (cur.screen === 'export') {
+    crumbs.push({ lbl: 'Export Plan', act: null, current: true });
+  }
+
+  document.getElementById('navBar').innerHTML =
+    '<button type="button" class="nav-ic" id="navBack" title="Back (Alt+Left)" aria-label="Back"' + (historyStack.length ? '' : ' disabled') + '>←</button>' +
+    '<button type="button" class="nav-ic" id="navUp" title="Up one level (Alt+Up)" aria-label="Up one level"' + (canGoUp() ? '' : ' disabled') + '>↑</button>' +
+    '<button type="button" class="nav-ic" id="navHome" title="Home (Summary)" aria-label="Home"' + (cur.screen === 'summary' ? ' disabled' : '') + '>⌂</button>' +
+    '<div class="crumbs">' + crumbs.map((c, idx) =>
+      (idx > 0 ? '<span class="sep">/</span>' : '') +
+      (c.current
+        ? '<span class="crumb cur">' + esc(c.lbl) + '</span>'
+        : '<button type="button" class="crumb" data-crumb="' + c.act + '">' + esc(c.lbl) + '</button>')
+    ).join('') + '</div>' +
+    '<span class="spacer"></span>' +
+    '<span class="badge ' + (doneN === D.items.length && D.items.length ? 'ok' : '') + '">' + doneN + ' / ' + D.items.length + ' resolved</span>';
+}
+
 function filterBarHtml() {
   const counts = { all: D.items.length, unresolved: D.items.length - resolvedCount(), mismatch: 0, missing_left: 0, missing_right: 0, duplicate: 0 };
   for (const it of D.items) if (counts[it.kind] !== undefined) counts[it.kind]++;
@@ -346,17 +433,121 @@ function filterBarHtml() {
     ['duplicate', 'Duplicates (' + counts.duplicate + ')']
   ].filter(([k]) => k === 'all' || k === 'unresolved' || counts[k] > 0);
   return '<div class="row" style="margin-bottom:.75rem">' + chips.map(([k, lbl]) =>
-    '<button type="button" class="chip ' + (filter === k ? 'on' : '') + '" data-filter="' + k + '">' + esc(lbl) + '</button>'
+    '<button type="button" class="chip ' + (cur.filter === k ? 'on' : '') + '" data-filter="' + k + '">' + esc(lbl) + '</button>'
   ).join('') + '</div>';
 }
 
-function renderMain() {
-  document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
-  const ci = D.costImpact;
+function renderItemScreen(it) {
+  const st = R[it.id];
+  const allCols = Array.from(new Set([
+    ...Object.keys(it.leftRecord || {}),
+    ...Object.keys(it.rightRecord || {})
+  ]));
+  const diffSet = new Set(it.diffCols || []);
+  const curIdx = D.items.findIndex(x => x.id === it.id);
+  const nextUnresolved = D.items.slice(curIdx + 1).concat(D.items.slice(0, curIdx)).find(x => !R[x.id].resolved);
+  const mcpPrompt = buildMcpPrompt(it, st);
+
+  return '<section class="card">' +
+    '<div class="row" style="justify-content:space-between;margin-bottom:.35rem">' +
+      '<div class="row"><strong class="mono" style="font-size:1rem">' + esc(it.key) + '</strong>' +
+      (st.resolved ? '<span class="badge ok">Decided (' + esc(st.chosen) + ')</span>' : '<span class="badge ' + badgeCls(it.kind) + '">' + esc(it.label) + '</span>') +
+      (it.costCents !== null ? '<span class="badge warn">' + esc(fmtUsd(it.costCents)) + '</span>' : '') + '</div>' +
+      '<span class="tiny mono muted">' + esc(it.citation) + '</span>' +
+    '</div>' +
+
+    '<div class="sec-h">Side-by-Side Source Evidence</div>' +
+    (allCols.length ? '<div class="tbl-wrap"><table class="cmp"><colgroup><col style="width:24%"><col style="width:38%"><col style="width:38%"></colgroup>' +
+      '<thead><tr><th>Field</th><th>' + esc(D.left.name) + '</th><th>' + esc(D.right.name) + '</th></tr></thead><tbody>' +
+      allCols.map(col => {
+        const lv = it.leftRecord && it.leftRecord[col] !== undefined ? it.leftRecord[col] : '— (missing)';
+        const rv = it.rightRecord && it.rightRecord[col] !== undefined ? it.rightRecord[col] : '— (missing)';
+        return '<tr class="' + (diffSet.has(col) ? 'diff' : '') + '"><td class="muted">' + esc(col) + '</td><td class="mono">' + esc(lv) + '</td><td class="mono">' + esc(rv) + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<p class="tiny muted">' + esc(it.details) + '</p>') +
+
+    '<div class="sec-h">Resolve This Item (a / b / c)</div>' +
+    ['a', 'b', 'c'].map(k =>
+      '<div class="opt ' + (st.chosen === k ? 'on' : '') + '">' +
+        '<button type="button" data-pick-opt="' + k + '">' + k + '</button>' +
+        '<input type="text" data-edit-opt="' + k + '" value="' + esc(st.opts[k]) + '" aria-label="Option ' + k + '">' +
+      '</div>'
+    ).join('') +
+
+    '<div class="sec-h">Private Rationale (Local-Only Note)</div>' +
+    '<textarea class="in" id="ratBox" rows="2" placeholder="Optional context — stays local (_sd withheld when signed)…">' + esc(st.rationale) + '</textarea>' +
+
+    '<div class="sec-h">Handoff to OpenCode / MCP (Human-Only Signing)</div>' +
+    '<pre class="code" id="itemPromptBox">' + esc(mcpPrompt) + '</pre>' +
+    '<div class="row" style="margin-top:.45rem"><button type="button" class="btn" data-copy-el="itemPromptBox">Copy MCP Prompt</button></div>' +
+
+    '<div class="act-foot">' +
+      '<div class="row">' +
+        '<button type="button" class="btn primary" id="saveDecisionBtn">' + (st.resolved ? 'Update Decision (' + esc(st.chosen) + ')' : 'Record Decision (' + esc(st.chosen) + ')') + '</button>' +
+        (st.resolved ? '<button type="button" class="btn" id="reopenDecisionBtn">Re-open</button>' : '') +
+      '</div>' +
+      '<div class="row">' +
+        '<button type="button" class="btn" id="upFromItemBtn">↑ Up to List</button>' +
+        (nextUnresolved ? '<button type="button" class="btn" data-open="' + esc(nextUnresolved.id) + '">Next Unresolved →</button>' : '<button type="button" class="btn primary" id="goExportBtn">Export Plan →</button>') +
+      '</div>' +
+    '</div>' +
+  '</section>';
+}
+
+function renderExportScreen() {
+  const decided = D.items.filter(it => R[it.id].resolved);
+  const planObj = {
+    title: D.title,
+    computedBy: D.computedBy,
+    sources: { left: D.left, right: D.right },
+    resolvedCount: decided.length,
+    totalFlagged: D.items.length,
+    decisions: decided.map(it => ({
+      key: it.key,
+      issue: it.label,
+      citation: it.citation,
+      chosen: R[it.id].chosen,
+      action: R[it.id].opts[R[it.id].chosen],
+      rationaleLocalOnly: R[it.id].rationale || undefined
+    }))
+  };
+  const batchPrompt = decided.length
+    ? 'Stage these ' + decided.length + ' reviewed decisions via cg_propose_decision (do not sign — hand back --approve commands):\\n' +
+      decided.map((it, i) => (i + 1) + '. ' + it.key + ' [' + it.citation + '] -> (' + R[it.id].chosen + ') ' + R[it.id].opts[R[it.id].chosen]).join('\\n')
+    : 'Resolve at least one flagged item first to generate a batch MCP handoff prompt.';
+
+  return '<section class="card">' +
+    '<h2>Export Action Plan (' + decided.length + ' / ' + D.items.length + ' decided)</h2>' +
+    '<p class="tiny muted" style="margin:0 0 .75rem">Zero-network offline export · paste the prompt into OpenCode / Open WebUI to stage RFC-0001 receipts for human sign-off.</p>' +
+    '<div class="sec-h">OpenCode / MCP Handoff Prompt</div>' +
+    '<pre class="code" id="batchPromptBox">' + esc(batchPrompt) + '</pre>' +
+    '<div class="row" style="margin-top:.55rem">' +
+      '<button type="button" class="btn primary" data-copy-el="batchPromptBox" ' + (decided.length ? '' : 'disabled') + '>Copy MCP Prompt</button>' +
+      '<button type="button" class="btn" id="dlJsonBtn">Download Decisions JSON</button>' +
+      '<button type="button" class="btn" id="dlCsvBtn">Download Flagged CSV</button>' +
+    '</div>' +
+    '<div class="sec-h">Structured Action Plan Preview</div>' +
+    '<pre class="code">' + esc(JSON.stringify(planObj, null, 2)) + '</pre>' +
+  '</section>';
+}
+
+function render() {
+  document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.topView === cur.screen));
   const doneN = resolvedCount();
   const expBtn = document.getElementById('exportBtn');
   if (expBtn) expBtn.textContent = doneN ? ('Export Plan (' + doneN + '/' + D.items.length + ')') : 'Export Plan';
+  renderNavBar();
 
+  if (cur.screen === 'item') {
+    const it = D.items.find(x => x.id === cur.itemId);
+    document.getElementById('root').innerHTML = it ? renderItemScreen(it) : '<div class="card muted">Item not found.</div>';
+    return;
+  }
+  if (cur.screen === 'export') {
+    document.getElementById('root').innerHTML = renderExportScreen();
+    return;
+  }
+
+  const ci = D.costImpact;
   const kpiHtml = '<section class="kpis">' +
     '<div class="kpi sage"><div class="lbl">Exact Matches</div><div class="val">' + D.exactMatches + '</div><div class="tiny muted">Join key: ' + esc(D.keyColumn || 'none') + '</div></div>' +
     '<button type="button" class="kpi click ' + (D.items.length ? 'amber' : 'sage') + '" data-jump-view="table" data-jump-filter="unresolved"><div class="lbl">Flagged Issues</div><div class="val">' + D.items.length + '</div><div class="tiny cta">Click to inspect &amp; resolve →</div></button>' +
@@ -365,10 +556,10 @@ function renderMain() {
     '</section>';
 
   let body = kpiHtml;
-  if (view === 'summary') {
+  if (cur.screen === 'summary') {
     if (ci) {
       const per = ci.period === 'monthly' ? '/mo' : ci.period === 'annual' ? '/yr' : '';
-      body += '<div class="card"><h2>Cost Variance Breakdown (Click any category to resolve)</h2>' +
+      body += '<div class="card"><h2>Cost Variance Breakdown (Click any category)</h2>' +
         '<p style="margin:.2rem 0"><strong>' + ci.flaggedItems + ' flagged item(s)</strong> totaling <strong>' + esc(ci.totalPeriodFormatted + per) + '</strong>' +
         (ci.annualizedFormatted ? ' (<strong>' + esc(ci.annualizedFormatted) + '/yr annualized</strong>)' : '') + '.</p>' +
         (ci.onlyInSideCents ? '<button type="button" class="link-row" data-jump-view="table" data-jump-filter="missing_left"><span><strong>Unmatched rows</strong> · ' + esc(fmtUsd(ci.onlyInSideCents) + per) + '</span><span class="cta">Review →</span></button>' : '') +
@@ -377,7 +568,7 @@ function renderMain() {
         '</div>';
     }
     if (D.items.length) {
-      body += '<div class="card"><h2>Actionable Queue (Click any item to inspect &amp; decide)</h2>' +
+      body += '<div class="card"><h2>Actionable Queue (Click any item to drill in)</h2>' +
         D.items.slice(0, 8).map(it => {
           const st = R[it.id];
           return '<button type="button" class="link-row" data-open="' + esc(it.id) + '">' +
@@ -392,7 +583,7 @@ function renderMain() {
     if (D.numericFindings.length) {
       body += '<div class="card"><h2>Numeric Totals Variance</h2>' + D.numericFindings.map(f => '<div class="tiny">' + esc(f.summary) + '</div>').join('') + '</div>';
     }
-  } else if (view === 'table') {
+  } else if (cur.screen === 'table') {
     const rows = filtered();
     body += filterBarHtml() + '<div class="card tbl-wrap" style="padding:.5rem">' +
       (rows.length ? '<table class="dt"><colgroup><col style="width:22%"><col style="width:16%"><col style="width:30%"><col style="width:20%"><col style="width:12%"></colgroup>' +
@@ -425,101 +616,6 @@ function renderMain() {
   document.getElementById('root').innerHTML = body;
 }
 
-function renderDrawer() {
-  const root = document.getElementById('drawerRoot');
-  if (showExport) {
-    const decided = D.items.filter(it => R[it.id].resolved);
-    const planObj = {
-      title: D.title,
-      computedBy: D.computedBy,
-      sources: { left: D.left, right: D.right },
-      resolvedCount: decided.length,
-      totalFlagged: D.items.length,
-      decisions: decided.map(it => ({
-        key: it.key,
-        issue: it.label,
-        citation: it.citation,
-        chosen: R[it.id].chosen,
-        action: R[it.id].opts[R[it.id].chosen],
-        rationaleLocalOnly: R[it.id].rationale || undefined
-      }))
-    };
-    const batchPrompt = decided.length
-      ? 'Stage these ' + decided.length + ' reviewed decisions via cg_propose_decision (do not sign — hand back --approve commands):\\n' +
-        decided.map((it, i) => (i + 1) + '. ' + it.key + ' [' + it.citation + '] -> (' + R[it.id].chosen + ') ' + R[it.id].opts[R[it.id].chosen]).join('\\n')
-      : 'Resolve at least one flagged item first to generate a batch MCP handoff prompt.';
-    root.innerHTML = '<div class="scrim" data-close-drawer="1"><aside class="drawer" role="dialog" aria-modal="true">' +
-      '<div class="dr-h"><div><strong>Export Action Plan (' + decided.length + ' / ' + D.items.length + ' decided)</strong><div class="tiny muted">Zero-network offline export · hand back to OpenCode / MCP to stage RFC-0001 receipts</div></div>' +
-      '<button type="button" class="btn ghost" data-close-drawer="1" aria-label="Close">✕</button></div>' +
-      '<div class="dr-b">' +
-        '<div class="sec-h">OpenCode / MCP Handoff Prompt</div>' +
-        '<pre class="code" id="batchPromptBox">' + esc(batchPrompt) + '</pre>' +
-        '<div class="row" style="margin-top:.55rem">' +
-          '<button type="button" class="btn primary" data-copy-el="batchPromptBox" ' + (decided.length ? '' : 'disabled') + '>Copy MCP Prompt</button>' +
-          '<button type="button" class="btn" id="dlJsonBtn">Download Decisions JSON</button>' +
-          '<button type="button" class="btn" id="dlCsvBtn">Download Flagged CSV</button>' +
-        '</div>' +
-        '<div class="sec-h">Structured Action Plan Preview</div>' +
-        '<pre class="code">' + esc(JSON.stringify(planObj, null, 2)) + '</pre>' +
-      '</div>' +
-      '<div class="dr-f"><span class="tiny muted">Plain code verified · connect-src none</span><button type="button" class="btn" data-close-drawer="1">Done</button></div>' +
-    '</aside></div>';
-    return;
-  }
-  if (!activeId) { root.innerHTML = ''; return; }
-  const it = D.items.find(x => x.id === activeId);
-  if (!it) { root.innerHTML = ''; return; }
-  const st = R[it.id];
-  const allCols = Array.from(new Set([
-    ...Object.keys(it.leftRecord || {}),
-    ...Object.keys(it.rightRecord || {})
-  ]));
-  const diffSet = new Set(it.diffCols || []);
-  const nextUnresolved = D.items.find(x => x.id !== it.id && !R[x.id].resolved);
-  const mcpPrompt = buildMcpPrompt(it, st);
-
-  root.innerHTML = '<div class="scrim" data-close-drawer="1"><aside class="drawer" role="dialog" aria-modal="true">' +
-    '<div class="dr-h"><div>' +
-      '<div class="row"><strong class="mono">' + esc(it.key) + '</strong>' +
-      (st.resolved ? '<span class="badge ok">Decided (' + esc(st.chosen) + ')</span>' : '<span class="badge ' + badgeCls(it.kind) + '">' + esc(it.label) + '</span>') +
-      (it.costCents !== null ? '<span class="badge warn">' + esc(fmtUsd(it.costCents)) + '</span>' : '') + '</div>' +
-      '<div class="tiny mono muted" style="margin-top:.25rem">' + esc(it.citation) + '</div>' +
-    '</div><button type="button" class="btn ghost" data-close-drawer="1" aria-label="Close">✕</button></div>' +
-    '<div class="dr-b">' +
-      '<div class="sec-h">Side-by-Side Source Evidence</div>' +
-      (allCols.length ? '<table class="cmp"><colgroup><col style="width:26%"><col style="width:37%"><col style="width:37%"></colgroup>' +
-        '<thead><tr><th>Field</th><th>' + esc(D.left.name) + '</th><th>' + esc(D.right.name) + '</th></tr></thead><tbody>' +
-        allCols.map(col => {
-          const lv = it.leftRecord && it.leftRecord[col] !== undefined ? it.leftRecord[col] : '— (missing)';
-          const rv = it.rightRecord && it.rightRecord[col] !== undefined ? it.rightRecord[col] : '— (missing)';
-          return '<tr class="' + (diffSet.has(col) ? 'diff' : '') + '"><td class="muted">' + esc(col) + '</td><td class="mono">' + esc(lv) + '</td><td class="mono">' + esc(rv) + '</td></tr>';
-        }).join('') + '</tbody></table>' : '<p class="tiny muted">' + esc(it.details) + '</p>') +
-
-      '<div class="sec-h">Resolve This Item (a / b / c)</div>' +
-      ['a', 'b', 'c'].map(k =>
-        '<div class="opt ' + (st.chosen === k ? 'on' : '') + '">' +
-          '<button type="button" data-pick-opt="' + k + '">' + k + '</button>' +
-          '<input type="text" data-edit-opt="' + k + '" value="' + esc(st.opts[k]) + '" aria-label="Option ' + k + '">' +
-        '</div>'
-      ).join('') +
-
-      '<div class="sec-h">Private Rationale (Local-Only Note)</div>' +
-      '<textarea class="in" id="ratBox" rows="2" placeholder="Optional context — stays local (_sd withheld when signed)…">' + esc(st.rationale) + '</textarea>' +
-
-      '<div class="sec-h">Handoff to OpenCode / MCP (Human-Only Signing)</div>' +
-      '<pre class="code" id="itemPromptBox">' + esc(mcpPrompt) + '</pre>' +
-      '<div class="row" style="margin-top:.45rem"><button type="button" class="btn" data-copy-el="itemPromptBox">Copy MCP Prompt</button></div>' +
-    '</div>' +
-    '<div class="dr-f">' +
-      '<div class="row">' +
-        '<button type="button" class="btn primary" id="saveDecisionBtn">' + (st.resolved ? 'Update Decision (' + esc(st.chosen) + ')' : 'Record Decision (' + esc(st.chosen) + ')') + '</button>' +
-        (st.resolved ? '<button type="button" class="btn" id="reopenDecisionBtn">Re-open</button>' : '') +
-      '</div>' +
-      (nextUnresolved ? '<button type="button" class="btn" data-open="' + esc(nextUnresolved.id) + '">Next Unresolved →</button>' : '<button type="button" class="btn" id="openExportFromDrawer">Export Plan →</button>') +
-    '</div>' +
-  '</aside></div>';
-}
-
 function downloadBlob(filename, mime, content) {
   const blob = new Blob([content], { type: mime });
   const a = document.createElement('a');
@@ -529,23 +625,22 @@ function downloadBlob(filename, mime, content) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function renderAll() { renderMain(); renderDrawer(); }
-
 document.addEventListener('click', async e => {
-  const closeEl = e.target.closest('[data-close-drawer]');
-  if (closeEl && (!closeEl.classList.contains('scrim') || e.target === closeEl)) {
-    activeId = null; showExport = false; renderDrawer(); return;
-  }
+  if (e.target.id === 'navBack') { goBack(); return; }
+  if (e.target.id === 'navUp' || e.target.id === 'upFromItemBtn') { goUp(); return; }
+  if (e.target.id === 'navHome') { goHome(); return; }
+  const cr = e.target.closest('[data-crumb]');
+  if (cr) { if (cr.dataset.crumb === 'home') goHome(); else if (cr.dataset.crumb === 'up') goUp(); return; }
+  const tv = e.target.closest('[data-top-view]');
+  if (tv) { go({ screen: tv.dataset.topView, itemId: null }); return; }
   const jump = e.target.closest('[data-jump-view]');
-  if (jump) { view = jump.dataset.jumpView; filter = jump.dataset.jumpFilter || 'all'; renderMain(); return; }
-  const vb = e.target.closest('[data-view]');
-  if (vb) { view = vb.dataset.view; renderMain(); return; }
+  if (jump) { go({ screen: jump.dataset.jumpView, filter: jump.dataset.jumpFilter || 'all', itemId: null }); return; }
   const fb = e.target.closest('[data-filter]');
-  if (fb) { filter = fb.dataset.filter; renderMain(); return; }
+  if (fb) { go({ filter: fb.dataset.filter }); return; }
   const op = e.target.closest('[data-open]');
-  if (op) { showExport = false; activeId = op.dataset.open; renderDrawer(); return; }
+  if (op) { go({ screen: 'item', itemId: op.dataset.open }); return; }
   const pk = e.target.closest('[data-pick-opt]');
-  if (pk && activeId) { R[activeId].chosen = pk.dataset.pickOpt; renderDrawer(); return; }
+  if (pk && cur.screen === 'item' && cur.itemId) { R[cur.itemId].chosen = pk.dataset.pickOpt; render(); return; }
   const cp = e.target.closest('[data-copy-el]');
   if (cp) {
     const src = document.getElementById(cp.dataset.copyEl);
@@ -555,20 +650,20 @@ document.addEventListener('click', async e => {
     } else { toast('Select and copy from the box above.'); }
     return;
   }
-  if (e.target.id === 'saveDecisionBtn' && activeId) {
-    R[activeId].resolved = true;
-    toast('Decision (' + R[activeId].chosen + ') recorded.');
-    renderAll();
+  if (e.target.id === 'saveDecisionBtn' && cur.screen === 'item' && cur.itemId) {
+    R[cur.itemId].resolved = true;
+    toast('Decision (' + R[cur.itemId].chosen + ') recorded.');
+    render();
     return;
   }
-  if (e.target.id === 'reopenDecisionBtn' && activeId) {
-    R[activeId].resolved = false;
+  if (e.target.id === 'reopenDecisionBtn' && cur.screen === 'item' && cur.itemId) {
+    R[cur.itemId].resolved = false;
     toast('Item re-opened.');
-    renderAll();
+    render();
     return;
   }
-  if (e.target.id === 'exportBtn' || e.target.id === 'openExportFromDrawer') {
-    activeId = null; showExport = true; renderDrawer(); return;
+  if (e.target.id === 'exportBtn' || e.target.id === 'goExportBtn') {
+    go({ screen: 'export', itemId: null }); return;
   }
   if (e.target.id === 'dlJsonBtn') {
     const decided = D.items.filter(it => R[it.id].resolved).map(it => ({
@@ -601,23 +696,25 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('input', e => {
-  if (!activeId) return;
-  if (e.target.id === 'ratBox') { R[activeId].rationale = e.target.value; }
+  if (cur.screen !== 'item' || !cur.itemId) return;
+  if (e.target.id === 'ratBox') { R[cur.itemId].rationale = e.target.value; }
   else if (e.target.dataset && e.target.dataset.editOpt) {
-    R[activeId].opts[e.target.dataset.editOpt] = e.target.value;
+    R[cur.itemId].opts[e.target.dataset.editOpt] = e.target.value;
     const pb = document.getElementById('itemPromptBox');
-    if (pb) pb.textContent = buildMcpPrompt(D.items.find(x => x.id === activeId), R[activeId]);
+    if (pb) pb.textContent = buildMcpPrompt(D.items.find(x => x.id === cur.itemId), R[cur.itemId]);
   }
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && (activeId || showExport)) { activeId = null; showExport = false; renderDrawer(); return; }
+  if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
+  if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); goUp(); return; }
+  if (e.key === 'Escape' && (cur.screen === 'item' || cur.screen === 'export')) { goBack(); return; }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset && e.target.dataset.open) {
-    e.preventDefault(); showExport = false; activeId = e.target.dataset.open; renderDrawer();
+    e.preventDefault(); go({ screen: 'item', itemId: e.target.dataset.open });
   }
 });
 
-renderAll();
+render();
 })();
 </script>
 </body>

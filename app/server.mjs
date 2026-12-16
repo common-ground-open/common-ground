@@ -20,6 +20,7 @@ import {
   safeSlug,
   resolveDefaultDirs,
   summarizeCsvFiles,
+  reconcileCsvPair,
   createWorkspaceStore,
   signDecisionReceipt,
   approveAndSignProposal,
@@ -309,7 +310,9 @@ export function createCommonGroundServer(options = {}) {
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const csvFiles = listAllowedFiles(mine).filter(f => f.ext === '.csv').slice(0, 12);
         const loaded = csvFiles.map(f => readAllowedFile(mine, f.sourceId, f.rel));
-        return sendJson(res, 200, summarizeCsvFiles(loaded));
+        const summary = summarizeCsvFiles(loaded);
+        const pair = loaded.length >= 2 ? reconcileCsvPair(loaded[0], loaded[1]) : null;
+        return sendJson(res, 200, { ...summary, pair });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/receipts/verify') {
@@ -355,15 +358,28 @@ export function createCommonGroundServer(options = {}) {
 
         const ctx = {};
         const contextBits = [];
+        if (b.focusedItem && typeof b.focusedItem === 'object' && b.focusedItem.key) {
+          contextBits.push('Focused item currently open in Context Pane: ' + JSON.stringify({
+            key: String(b.focusedItem.key).slice(0, 120),
+            label: String(b.focusedItem.label || '').slice(0, 80),
+            citation: String(b.focusedItem.citation || '').slice(0, 160),
+            details: String(b.focusedItem.details || '').slice(0, 300),
+            leftRecord: b.focusedItem.leftRecord || null,
+            rightRecord: b.focusedItem.rightRecord || null
+          }));
+        }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         if (cfg.enabledAddons.includes('files') && mine.length) {
           const allFiles = listAllowedFiles(mine);
           const csvFiles = allFiles.filter(f => f.ext === '.csv').slice(0, 8);
           if (csvFiles.length && /\b(csv|seat|reconcil|mismatch|variance|count|billing|inventory|compare|total)\b/i.test(text)) {
-            const recon = summarizeCsvFiles(csvFiles.map(f => readAllowedFile(mine, f.sourceId, f.rel)));
+            const loaded = csvFiles.map(f => readAllowedFile(mine, f.sourceId, f.rel));
+            const summary = summarizeCsvFiles(loaded);
+            const pair = loaded.length >= 2 ? reconcileCsvPair(loaded[0], loaded[1]) : null;
+            const recon = { ...summary, pair };
             ctx.reconcile = recon;
             ctx.files = allFiles.slice(0, 12);
-            contextBits.push('Plain-code CSV check: ' + JSON.stringify({ tables: recon.tables.map(t => ({ name: t.name, rows: t.rowCount, totals: t.totals })), findings: recon.findings.map(f => f.summary) }));
+            contextBits.push('Plain-code CSV check: ' + JSON.stringify({ tables: recon.tables.map(t => ({ name: t.name, rows: t.rowCount, totals: t.totals })), findings: recon.findings.map(f => f.summary), costImpact: pair ? pair.costImpact : null }));
           } else if (allFiles.length) {
             ctx.files = allFiles.slice(0, 12);
             contextBits.push('Granted read-only shared files: ' + allFiles.slice(0, 10).map(f => f.rel).join(', '));
