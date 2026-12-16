@@ -1,6 +1,6 @@
 # Common Ground
 
-**A portable deconstruction interface for messy data.**
+**A portable deconstruction interface for disjointed data.**
 
 Drop a copy of the spreadsheets, emails, exports, configs, and logs you touch every week into one folder. Common Ground maps how they connect across formats, opens a role-aware chat once import finishes to surface the questions worth asking, and turns human `a / b / c` decisions into ready-to-execute outputs — with **zero external dependencies** and **zero cloud upload**.
 
