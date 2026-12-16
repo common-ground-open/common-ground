@@ -558,7 +558,12 @@ export function createCommonGroundServer(options = {}) {
         });
       });
     },
-    stop() { return new Promise(resolve => server.close(() => resolve())); }
+    stop() {
+      return new Promise(resolve => {
+        server.close(() => resolve());
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+      });
+    }
   };
 }
 
