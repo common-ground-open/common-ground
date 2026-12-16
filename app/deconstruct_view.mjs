@@ -157,10 +157,14 @@ button{cursor:pointer}
   letter-spacing:.03em;font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace}
 .fmt-CSV{background:var(--sage-soft);color:var(--sage)}
 .fmt-TSV{background:var(--teal-soft);color:var(--teal)}
+.fmt-XLSX{background:rgba(94,168,126,.24);color:var(--sage)}
 .fmt-JSON{background:var(--sky-soft);color:var(--sky)}
 .fmt-JSONL{background:var(--violet-soft);color:var(--violet)}
 .fmt-XML{background:var(--amber-soft);color:var(--amber)}
 .fmt-YAML{background:rgba(122,182,217,.22);color:var(--sky)}
+.fmt-SQL{background:rgba(178,152,220,.24);color:var(--violet)}
+.fmt-LOG{background:rgba(216,162,74,.22);color:var(--amber)}
+.fmt-DOCX{background:var(--sky-soft);color:var(--sky)}
 .fmt-INI,.fmt-TOML{background:var(--slate-soft);color:var(--slate)}
 .fmt-MD,.fmt-TEXT{background:var(--danger-soft);color:var(--danger)}
 
@@ -210,10 +214,14 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 
 .bk-CSV{background-color:rgba(94,168,126,.36)}
 .bk-TSV{background-color:rgba(90,183,178,.34)}
+.bk-XLSX{background-color:rgba(70,152,108,.42)}
 .bk-JSON{background-color:rgba(122,182,217,.36)}
 .bk-JSONL{background-color:rgba(178,152,220,.36)}
 .bk-XML{background-color:rgba(216,162,74,.36)}
 .bk-YAML{background-color:rgba(82,152,196,.34)}
+.bk-SQL{background-color:rgba(154,126,204,.38)}
+.bk-LOG{background-color:rgba(206,136,68,.38)}
+.bk-DOCX{background-color:rgba(98,154,202,.36)}
 .bk-INI,.bk-TOML{background-color:rgba(141,153,160,.30)}
 .bk-MD,.bk-TEXT{background-color:rgba(238,138,122,.34)}
 
@@ -533,6 +541,14 @@ function runImportSequence(model, customFlag) {
 function parseCsvClient(text) {
   const rows = []; let row = [], curCell = '', inQ = false;
   const src = String(text || '').replace(/^\uFEFF/, '');
+  const firstLn = src.split(/\r?\n/)[0] || '';
+  let q0 = false, cComma = 0, cSemi = 0, cPipe = 0;
+  for (let i = 0; i < firstLn.length; i++) {
+    const ch = firstLn[i];
+    if (ch === '"') q0 = !q0;
+    else if (!q0) { if (ch === ',') cComma++; else if (ch === ';') cSemi++; else if (ch === '|') cPipe++; }
+  }
+  const delim = cComma > 0 ? ',' : cSemi > 0 ? ';' : cPipe > 0 ? '|' : ',';
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
     if (inQ) {
@@ -540,7 +556,7 @@ function parseCsvClient(text) {
       else if (ch === '"') inQ = false;
       else curCell += ch;
     } else if (ch === '"') inQ = true;
-    else if (ch === ',') { row.push(curCell.trim()); curCell = ''; }
+    else if (ch === delim) { row.push(curCell.trim()); curCell = ''; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && src[i + 1] === '\n') i++;
       row.push(curCell.trim()); curCell = '';
@@ -557,6 +573,146 @@ function parseCsvClient(text) {
     return { line: i + 2, fields: obj };
   });
   return { headers, records, structurePath: 'rows[]' };
+}
+
+async function extractZipBrowser(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  const dv = new DataView(arrayBuffer);
+  const entries = new Map();
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) return entries;
+  const cdOff = dv.getUint32(eocd + 16, true);
+  const cdCnt = dv.getUint16(eocd + 10, true);
+  const dec = new TextDecoder('utf-8');
+  let pos = cdOff;
+  for (let n = 0; n < cdCnt && pos + 46 <= bytes.length; n++) {
+    if (dv.getUint32(pos, true) !== 0x02014b50) break;
+    const method = dv.getUint16(pos + 10, true);
+    const compSize = dv.getUint32(pos + 20, true);
+    const nameLen = dv.getUint16(pos + 28, true);
+    const extraLen = dv.getUint16(pos + 30, true);
+    const cmtLen = dv.getUint16(pos + 32, true);
+    const locOff = dv.getUint32(pos + 42, true);
+    const name = dec.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
+    pos += 46 + nameLen + extraLen + cmtLen;
+    if (name.endsWith('/') || locOff + 30 > bytes.length) continue;
+    const lName = dv.getUint16(locOff + 26, true);
+    const lExtra = dv.getUint16(locOff + 28, true);
+    const start = locOff + 30 + lName + lExtra;
+    if (start + compSize > bytes.length) continue;
+    const slice = bytes.subarray(start, start + compSize);
+    try {
+      if (method === 0) entries.set(name, dec.decode(slice));
+      else if (method === 8 && typeof DecompressionStream === 'function') {
+        const ds = new DecompressionStream('deflate-raw');
+        const w = ds.writable.getWriter();
+        w.write(slice); w.close();
+        const outBuf = await new Response(ds.readable).arrayBuffer();
+        entries.set(name, dec.decode(outBuf));
+      }
+    } catch {}
+  }
+  return entries;
+}
+
+function parseXlsxBrowserEntries(entries) {
+  const unesc = s => String(s || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  const colIdx = ref => {
+    const ls = String(ref || '').replace(/[^A-Z]/gi, '').toUpperCase();
+    let n = 0; for (let i = 0; i < ls.length; i++) n = n * 26 + (ls.charCodeAt(i) - 64);
+    return Math.max(0, n - 1);
+  };
+  const ss = [];
+  const ssXml = entries.get('xl/sharedStrings.xml') || '';
+  if (ssXml) {
+    let m; const re = /<si[\s\S]*?<\/si>/g;
+    while ((m = re.exec(ssXml)) !== null) {
+      const ps = []; let tm; const tre = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
+      while ((tm = tre.exec(m[0])) !== null) ps.push(unesc(tm[1]));
+      ss.push(ps.join(''));
+    }
+  }
+  const relMap = new Map();
+  const relXml = entries.get('xl/_rels/workbook.xml.rels') || '';
+  let rm; const rre = /<Relationship\b[^>]*>/g;
+  while ((rm = rre.exec(relXml)) !== null) {
+    const id = (rm[0].match(/\bId="([^"]+)"/) || [])[1];
+    const tgt = (rm[0].match(/\bTarget="([^"]+)"/) || [])[1];
+    if (id && tgt) { const cl = tgt.replace(/^\/+/, ''); relMap.set(id, cl.startsWith('xl/') ? cl : 'xl/' + cl); }
+  }
+  const specs = [];
+  const wbXml = entries.get('xl/workbook.xml') || '';
+  let sm, fi = 1; const sre = /<sheet\b[^>]*>/g;
+  while ((sm = sre.exec(wbXml)) !== null) {
+    const nm = unesc((sm[0].match(/\bname="([^"]+)"/) || [])[1] || ('Sheet' + fi));
+    const rid = (sm[0].match(/\br:id="([^"]+)"/) || [])[1];
+    const tgt = (rid && relMap.get(rid)) || ('xl/worksheets/sheet' + fi + '.xml');
+    if (entries.has(tgt)) specs.push({ name: nm, target: tgt });
+    fi++;
+  }
+  const sheets = [];
+  for (const sp of specs) {
+    const xml = entries.get(sp.target) || '';
+    const rows = []; let rowM; const rowRe = /<row\b([^>]*)>([\s\S]*?)<\/row>/g;
+    while ((rowM = rowRe.exec(xml)) !== null) {
+      const rNum = Number((rowM[1].match(/\br="(\d+)"/) || [])[1] || (rows.length + 1));
+      const cells = []; let cm; const cRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+      while ((cm = cRe.exec(rowM[2])) !== null) {
+        const ref = (cm[1].match(/\br="([A-Z]+\d+)"/i) || [])[1];
+        const tp = (cm[1].match(/\bt="([^"]+)"/) || [])[1] || '';
+        const ci = ref ? colIdx(ref) : cells.length;
+        let v = '';
+        if (tp === 'inlineStr') {
+          const ps = []; let tm; const tre = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
+          while ((tm = tre.exec(cm[2])) !== null) ps.push(unesc(tm[1]));
+          v = ps.join('');
+        } else {
+          const vm = cm[2].match(/<v>([\s\S]*?)<\/v>/);
+          const rv = vm ? unesc(vm[1]) : '';
+          v = tp === 's' ? (ss[Number(rv)] ?? '') : rv;
+        }
+        cells[ci] = String(v).trim();
+      }
+      if (cells.some(c => c !== undefined && c !== '')) rows.push({ rNum, cells });
+    }
+    if (!rows.length) continue;
+    const headers = rows[0].cells.map((hd, idx) => (hd && hd.trim()) || ('Col_' + (idx + 1)));
+    const records = rows.slice(1).map(r => {
+      const obj = {}; headers.forEach((hd, idx) => { obj[hd] = r.cells[idx] ?? ''; });
+      return { line: r.rNum, fields: obj };
+    });
+    const preview = [headers.join('\t'), ...records.slice(0, 14).map(r => headers.map(hd => r.fields[hd]).join('\t'))].join('\n');
+    sheets.push({ name: sp.name, headers, records, structurePath: 'sheet:' + sp.name, rawPreview: preview });
+  }
+  return sheets;
+}
+
+function parseDocxBrowserEntries(entries) {
+  const xml = entries.get('word/document.xml') || '';
+  if (!xml) return { headers: [], records: [], structurePath: 'word.document', rawPreview: '' };
+  const unesc = s => String(s || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  const tbls = xml.match(/<w:tbl[\s\S]*?<\/w:tbl>/g) || [];
+  const hs = new Set(), records = []; let rn = 1;
+  for (const tb of tbls) {
+    const trs = tb.match(/<w:tr[\s\S]*?<\/w:tr>/g) || [];
+    const mat = trs.map(tr => (tr.match(/<w:tc[\s\S]*?<\/w:tc>/g) || []).map(tc => {
+      const ps = []; let m; const re = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
+      while ((m = re.exec(tc)) !== null) ps.push(unesc(m[1]));
+      return ps.join('').trim();
+    })).filter(r => r.some(Boolean));
+    if (mat.length < 2) continue;
+    const headers = mat[0].map((hd, i) => hd || ('col_' + (i + 1)));
+    headers.forEach(hd => hs.add(hd));
+    mat.slice(1).forEach(r => {
+      const obj = {}; headers.forEach((hd, i) => { obj[hd] = r[i] ?? ''; });
+      records.push({ line: ++rn, fields: obj });
+    });
+  }
+  const plain = xml.replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '').trim();
+  return { headers: [...hs], records, structurePath: tbls.length ? 'word.table[]' : 'word.text', rawPreview: plain.split(/\r?\n/).slice(0, 18).join('\n') };
 }
 
 function flattenClient(obj, pre = '', out = {}) {
@@ -722,6 +878,77 @@ function deconstructClientFiles(fileObjs, rootName) {
         }
       }
       parsed = { headers: [...hs], records, structurePath: 'md-table' };
+    } else if (ext === '.sql') {
+      format = 'SQL';
+      const schemas = new Map();
+      let cm; const cre = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"[]?([A-Za-z_][\w.-]*)[`"\]]?\s*\(([\s\S]*?)\)\s*;/gi;
+      while ((cm = cre.exec(text)) !== null) {
+        const cols = [];
+        cm[2].split(/\r?\n/).forEach(ln => {
+          const tr = ln.trim().replace(/,$/, '');
+          if (!tr || /^(PRIMARY|FOREIGN|UNIQUE|KEY|INDEX|CONSTRAINT|CHECK|--)/i.test(tr)) return;
+          const mm = tr.match(/^[`"[]?([A-Za-z_][\w]*)[`"\]]?\s+/);
+          if (mm) cols.push(mm[1]);
+        });
+        if (cols.length) schemas.set(cm[1].toLowerCase(), cols);
+      }
+      const hs = new Set(), records = []; let tblName = '';
+      let im; const ire = /INSERT\s+INTO\s+[`"[]?([A-Za-z_][\w.-]*)[`"\]]?\s*(?:\(([^)]*)\))?\s*VALUES\s*([\s\S]*?);/gi;
+      while ((im = ire.exec(text)) !== null) {
+        if (!tblName) tblName = im[1];
+        const cols = im[2] ? im[2].split(',').map(c => c.trim().replace(/^[`"[]|[`"\]]$/g, '')) : (schemas.get(im[1].toLowerCase()) || []);
+        const baseLn = text.slice(0, im.index).split(/\r?\n/).length;
+        const tups = []; let inQ = false, dp = 0, curT = '';
+        for (let ci = 0; ci < im[3].length; ci++) {
+          const ch = im[3][ci];
+          if (inQ) { curT += ch; if (ch === "'" && im[3][ci + 1] === "'") { curT += "'"; ci++; } else if (ch === "'") inQ = false; }
+          else if (ch === "'") { inQ = true; curT += ch; }
+          else if (ch === '(') { if (dp === 0) curT = ''; else curT += ch; dp++; }
+          else if (ch === ')') { dp--; if (dp === 0) tups.push(curT); else curT += ch; }
+          else if (dp > 0) curT += ch;
+        }
+        tups.forEach((tp, ti) => {
+          const vals = []; let iq = false, cv = '';
+          for (let ci = 0; ci < tp.length; ci++) {
+            const ch = tp[ci];
+            if (iq) { if (ch === "'" && tp[ci + 1] === "'") { cv += "'"; ci++; } else if (ch === "'") iq = false; else cv += ch; }
+            else if (ch === "'") iq = true;
+            else if (ch === ',') { const v = cv.trim(); vals.push(/^null$/i.test(v) ? '' : v); cv = ''; }
+            else cv += ch;
+          }
+          const lv = cv.trim(); vals.push(/^null$/i.test(lv) ? '' : lv);
+          const rh = cols.length ? cols : vals.map((_, k) => 'col_' + (k + 1));
+          const obj = {}; rh.forEach((hd, k) => { hs.add(hd); obj[hd] = vals[k] ?? ''; });
+          records.push({ line: baseLn + ti, fields: obj });
+        });
+      }
+      parsed = { headers: [...hs], records, structurePath: tblName ? ('sql:' + tblName + '[]') : 'sql' };
+    } else if (ext === '.log' || ext === '.txt') {
+      format = ext === '.log' ? 'LOG' : 'TEXT';
+      const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+      const hs = new Set(), records = [];
+      ls.forEach((ln, idx) => {
+        const tr = ln.trim(); if (!tr || tr.startsWith('#')) return;
+        const obj = {};
+        const tm = tr.match(/^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)\s+/);
+        if (tm) { obj.timestamp = tm[1]; hs.add('timestamp'); }
+        let km, gotKv = false; const kre = /\b([A-Za-z_][\w.-]*)=("([^"]*)"|'([^']*)'|([^\s]+))/g;
+        while ((km = kre.exec(tr)) !== null) { gotKv = true; obj[km[1]] = km[3] ?? km[4] ?? km[5] ?? ''; hs.add(km[1]); }
+        if (!gotKv) {
+          const em = tr.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+          const ip = tr.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+          const as = tr.match(/\b[A-Z]{2,5}-\d{3,6}\b/);
+          if (em) { obj.email = em[0]; hs.add('email'); }
+          if (ip) { obj.ip = ip[0]; hs.add('ip'); }
+          if (as) { obj.asset = as[0]; hs.add('asset'); }
+          obj.message = tr.slice(0, 160); hs.add('message');
+        }
+        if (Object.keys(obj).length) records.push({ line: idx + 1, fields: obj });
+      });
+      parsed = { headers: [...hs], records, structurePath: 'log-events[]' };
+    } else if (f.preParsed) {
+      format = f.format || 'XLSX';
+      parsed = f.preParsed;
     }
 
     const fieldDims = {}, joinFields = {};
@@ -741,9 +968,12 @@ function deconstructClientFiles(fileObjs, rootName) {
     const low = rel.toLowerCase();
     const dset = new Set(Object.values(fieldDims));
     let role = 'reference';
-    if (/exception|waiver|contractor/.test(low)) role = 'exception';
+    if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) role = 'security_log';
+    else if (format === 'SQL') role = 'database';
+    else if (/exception|waiver|contractor/.test(low)) role = 'exception';
     else if (format === 'INI' || /policy|config|rule/.test(low)) role = 'policy';
     else if (/offboard|ticket|itsm/.test(low)) role = 'offboarding';
+    else if (/budget|approver|ledger|catalog|service|department/.test(low)) role = 'catalog';
     else if (/billing|seat|invoice|vendor/.test(low) && dset.has('person') && dset.has('money')) role = 'billing';
     else if (/sso|identity|directory|hr/.test(low) && dset.has('person')) role = 'identity';
     else if (/inventory|endpoint|device|hardware|asset/.test(low) && dset.has('asset')) role = 'inventory';
@@ -753,10 +983,10 @@ function deconstructClientFiles(fileObjs, rootName) {
     const moneyField = parsed.headers.find(hd => fieldDims[hd] === 'money') || null;
     const statusField = parsed.headers.find(hd => fieldDims[hd] === 'status') || null;
     files.push({
-      id, rel, folder, name, ext, format, role, structurePath: parsed.structurePath,
-      size: text.length, recordCount: parsed.records.length, headers: parsed.headers,
+      id, rel, folder, name: f.displayName || name, ext, format, role, structurePath: parsed.structurePath,
+      size: text.length || (f.rawPreview ? f.rawPreview.length : 0), recordCount: parsed.records.length, headers: parsed.headers,
       fieldDims, joinFields, moneyField, statusField,
-      records: parsed.records.slice(0, 200), rawPreview: text.split(/\r?\n/).slice(0, 18).join('\n')
+      records: parsed.records.slice(0, 200), rawPreview: f.rawPreview || text.split(/\r?\n/).slice(0, 18).join('\n')
     });
     if (!folderMap.has(folder)) folderMap.set(folder, { path: folder, fileIds: [], formats: new Set(), recordCount: 0 });
     const fm = folderMap.get(folder);
@@ -785,6 +1015,25 @@ function deconstructClientFiles(fileObjs, rootName) {
   }
 
   const edges = [];
+  const genericW = new Set(['active', 'inactive', 'suspended', 'deployed', 'returned', 'true', 'false', 'yes', 'no', 'pro', 'info', 'warn', 'error', 'engineering', 'operations', 'field systems', 'internal', 'production', 'edge', 'former', 'maintainer', 'lead', 'engineer', 'specialist', 'offboard_complete']);
+  const colVals = new Map();
+  for (const pf of files) {
+    const cm = new Map();
+    for (const hd of pf.headers) {
+      const dm = pf.fieldDims[hd];
+      if (dm === 'money' || dm === 'status' || dm === 'person' || dm === 'asset' || dm === 'cost_center') continue;
+      const vs = new Set();
+      for (const r of pf.records) {
+        const rv = String(r.fields[hd] ?? '').trim();
+        if (!rv || rv.length < 3 || /^\$?\d+(\.\d+)?$/.test(rv)) continue;
+        const lw = rv.toLowerCase();
+        if (!genericW.has(lw)) vs.add(lw);
+      }
+      if (vs.size >= 2) cm.set(hd, vs);
+    }
+    colVals.set(pf.id, cm);
+  }
+
   for (let i = 0; i < files.length; i++) {
     for (let j = i + 1; j < files.length; j++) {
       const a = files[i], b = files[j];
@@ -793,6 +1042,17 @@ function deconstructClientFiles(fileObjs, rootName) {
         if (!as[dim] || !bs[dim]) continue;
         const shared = [...as[dim]].filter(v => bs[dim].has(v)).sort();
         if (shared.length) edges.push({ id: 'edge-' + (edges.length + 1), fromId: a.id, toId: b.id, fromRel: a.rel, toRel: b.rel, fromFormat: a.format, toFormat: b.format, dimension: dim, fromField: a.joinFields[dim], toField: b.joinFields[dim], sharedCount: shared.length, sharedKeys: shared.slice(0, 25) });
+      }
+      const ac = colVals.get(a.id) || new Map(), bc = colVals.get(b.id) || new Map();
+      for (const [af, av] of ac.entries()) {
+        for (const [bf, bv] of bc.entries()) {
+          const shared = [...av].filter(v => bv.has(v)).sort();
+          if (shared.length >= 2 && shared.length / Math.max(1, Math.min(av.size, bv.size)) >= 0.35) {
+            edges.push({ id: 'edge-' + (edges.length + 1), fromId: a.id, toId: b.id, fromRel: a.rel, toRel: b.rel, fromFormat: a.format, toFormat: b.format, dimension: 'value_overlap', fromField: af, toField: bf, sharedCount: shared.length, sharedKeys: shared.slice(0, 25) });
+            if (!a.joinFields.value_overlap) a.joinFields.value_overlap = af;
+            if (!b.joinFields.value_overlap) b.joinFields.value_overlap = bf;
+          }
+        }
       }
     }
   }
@@ -888,30 +1148,51 @@ function deconstructClientFiles(fileObjs, rootName) {
 }
 
 async function handleImportedFiles(fileList) {
-  const allowed = new Set(['.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.ini', '.toml', '.md', '.txt']);
+  const allowed = new Set(['.csv', '.tsv', '.xlsx', '.docx', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.sql', '.log', '.ini', '.toml', '.md', '.txt']);
   const picked = [...fileList].filter(f => {
     const nm = f.name || '';
     const dot = nm.lastIndexOf('.');
     return dot >= 0 && allowed.has(nm.slice(dot).toLowerCase()) && f.size <= 5 * 1024 * 1024;
   }).slice(0, 60);
-  if (!picked.length) { notify('No supported data files found (CSV, TSV, JSON, JSONL, XML, YAML, INI, MD).'); return; }
+  if (!picked.length) { notify('No supported data files found (CSV, TSV, XLSX, DOCX, JSON, JSONL, XML, YAML, SQL, LOG, INI, MD).'); return; }
 
-  const texts = await Promise.all(picked.map(f => new Promise(res => {
-    const fr = new FileReader();
-    fr.onload = () => res({ name: f.name, rel: f.webkitRelativePath || f.name, text: String(fr.result || '') });
-    fr.onerror = () => res(null);
-    fr.readAsText(f);
-  })));
-  const clean = texts.filter(Boolean);
-  let rootName = 'imported-drop';
-  if (clean[0] && clean[0].rel.includes('/')) {
-    const firstSeg = clean[0].rel.split('/')[0];
-    if (clean.every(x => x.rel.startsWith(firstSeg + '/'))) {
-      rootName = firstSeg;
-      clean.forEach(x => { x.rel = x.rel.slice(firstSeg.length + 1); });
+  const expanded = [];
+  for (const f of picked) {
+    const rel = f.webkitRelativePath || f.name;
+    const ext = f.name.slice(f.name.lastIndexOf('.')).toLowerCase();
+    if (ext === '.xlsx' || ext === '.docx') {
+      try {
+        const ab = await f.arrayBuffer();
+        const zEntries = await extractZipBrowser(ab);
+        if (ext === '.xlsx') {
+          const sheets = parseXlsxBrowserEntries(zEntries);
+          for (const sh of sheets) {
+            expanded.push({ name: f.name, displayName: f.name + ' · ' + sh.name, rel: rel + '#' + sh.name, format: 'XLSX', preParsed: { headers: sh.headers, records: sh.records, structurePath: sh.structurePath }, rawPreview: sh.rawPreview, text: '' });
+          }
+        } else {
+          const dp = parseDocxBrowserEntries(zEntries);
+          expanded.push({ name: f.name, rel, format: 'DOCX', preParsed: { headers: dp.headers, records: dp.records, structurePath: dp.structurePath }, rawPreview: dp.rawPreview, text: '' });
+        }
+      } catch {}
+    } else {
+      const txt = await new Promise(res => {
+        const fr = new FileReader();
+        fr.onload = () => res(String(fr.result || ''));
+        fr.onerror = () => res(null);
+        fr.readAsText(f);
+      });
+      if (txt !== null) expanded.push({ name: f.name, rel, text: txt });
     }
   }
-  const built = deconstructClientFiles(clean, rootName);
+  let rootName = 'imported-drop';
+  if (expanded[0] && expanded[0].rel.includes('/')) {
+    const firstSeg = expanded[0].rel.split('/')[0];
+    if (expanded.every(x => x.rel.startsWith(firstSeg + '/'))) {
+      rootName = firstSeg;
+      expanded.forEach(x => { x.rel = x.rel.slice(firstSeg.length + 1); });
+    }
+  }
+  const built = deconstructClientFiles(expanded, rootName);
   runImportSequence(built, true);
 }
 
@@ -1240,7 +1521,7 @@ function visibleFiles() {
   let list = D.files;
   if (folderFilter) list = list.filter(f => f.folder === folderFilter);
   if (formatFilter) list = list.filter(f => f.format === formatFilter);
-  if (dimFilter === 'person' || dimFilter === 'asset' || dimFilter === 'cost_center') {
+  if (dimFilter === 'person' || dimFilter === 'asset' || dimFilter === 'cost_center' || dimFilter === 'value_overlap') {
     list = list.filter(f => Boolean(f.joinFields && f.joinFields[dimFilter]));
   } else if (dimFilter === 'conflicts') {
     const ids = new Set(D.findings.filter(x => x.severity !== 'exception').flatMap(x => x.fileIds));
@@ -1261,7 +1542,7 @@ function visibleFindings() {
 function visibleEdges() {
   const vf = new Set(visibleFiles().map(f => f.id));
   let list = D.edges.filter(e => vf.has(e.fromId) && vf.has(e.toId));
-  if (dimFilter === 'person' || dimFilter === 'asset' || dimFilter === 'cost_center') {
+  if (dimFilter === 'person' || dimFilter === 'asset' || dimFilter === 'cost_center' || dimFilter === 'value_overlap') {
     list = list.filter(e => e.dimension === dimFilter);
   }
   return list;
@@ -1400,10 +1681,10 @@ function renderLanding() {
         <div class="drop-zone">
           <div class="tiny muted">Drag &amp; drop a folder or mixed files anywhere on this window</div>
           <div class="fmt-cloud">
-            ${['CSV', 'TSV', 'JSON', 'JSONL', 'XML', 'YAML', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
+            ${['CSV', 'TSV', 'XLSX', 'DOCX', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
-            <button class="btn primary" id="btnRunDemoImport">Run 8-Format Demo Import (${s.filesCount} files · ${s.foldersCount} folders)</button>
+            <button class="btn primary" id="btnRunDemoImport">Run ${s.formats.length}-Format Demo Import (${s.filesCount} items · ${s.foldersCount} folders)</button>
             <button class="btn" id="btnLandingFolder">Choose Local Folder…</button>
             <button class="btn" id="btnLandingFiles">Choose Files…</button>
           </div>
@@ -1473,6 +1754,7 @@ function renderMapView() {
     ['person', 'Person / Email'],
     ['asset', 'Asset Tag'],
     ['cost_center', 'Cost Center'],
+    ['value_overlap', 'Value Match'],
     ['conflicts', 'Conflicts Only']
   ];
 

@@ -327,11 +327,13 @@ try {
     arguments: { sourceId: 'multi-format-demo' }
   });
   const deData = deRes.result.structuredContent;
-  assert.equal(deData.summary.filesCount, 8);
-  assert.equal(deData.summary.formats.length, 8);
+  assert.equal(deData.summary.filesCount, 12);
+  assert.equal(deData.summary.formats.length, 11);
   assert.equal(deData.summary.costImpact.annualizedCents, 270000);
   assert.equal(deData.summary.exceptionsCount, 1);
-  assert.ok(deData.edges.length >= 10, 'must infer cross-format schema join threads');
+  assert.ok(deData.edges.length >= 20, 'must infer cross-format schema join threads');
+  assert.ok(deData.edges.some(e => e.dimension === 'value_overlap' && e.fromField === 'emp_ref' && e.toField === 'uid'), 'must infer legacy SQL emp_ref <-> JSON uid via value-overlap');
+  assert.ok(deData.files.some(f => f.format === 'XLSX' && f.rel.includes('#Budget')) && deData.files.some(f => f.format === 'XLSX' && f.rel.includes('#Approvers')), 'must unpack multi-sheet .xlsx workbooks');
 
   const mapRes = await client.request('tools/call', {
     name: 'cg_render_deconstruction_view',
