@@ -283,6 +283,17 @@ tbody tr.click-row:hover td{background:var(--raise)}
 .btn.primary:hover{filter:brightness(1.06)}
 pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px solid var(--border);border-radius:9px;
   overflow:auto;scrollbar-gutter:stable;font-size:.78rem;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.diff-box{border:1px solid var(--border);border-radius:10px;background:var(--surface);overflow:auto;scrollbar-gutter:stable;font-size:.78rem}
+.diff-ln{display:flex;align-items:baseline;gap:.55rem;padding:.26rem .7rem;border-bottom:1px solid var(--border)}
+.diff-ln:last-child{border-bottom:0}
+.diff-ln.rem{background:var(--danger-soft);color:var(--danger)}
+.diff-ln.keep{color:var(--text)}
+.diff-ln.exc{background:var(--sage-soft);color:var(--sage)}
+.diff-ln.hdr{background:var(--card);color:var(--muted);font-weight:700}
+.diff-sig{width:1rem;flex:none;font-weight:700;text-align:center}
+.diff-why{margin-left:auto;font-size:.7rem;opacity:.9;white-space:nowrap}
+.tkt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr));gap:.65rem;margin-bottom:.75rem}
+.tkt-card{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.78rem .88rem}
 .toast{position:fixed;bottom:1rem;left:1rem;z-index:85;background:var(--card);border:1px solid var(--sage);
   color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem}
 
@@ -326,6 +337,8 @@ let folderFilter = null;
 let mapLayout = 'both';
 let hoverTarget = null;
 let fileTabMode = 'table';
+let actionTab = 'email';
+let localReceiptDigest = null;
 let activeCtx = null;
 let messages = [];
 
@@ -902,7 +915,37 @@ function answerChatQuestion(rawQ) {
     };
   }
 
-  // 5. Files / formats / folders / treemap / architecture
+  // 5. Agency / Action Pack intents (email, tickets, clean csv patch, exec brief, receipts)
+  if (/email|vendor|credit|reclaim|draft/.test(low)) {
+    return {
+      text: 'Ready to synthesize the Vendor Seat Reclaim & Credit Email from your a / b / c decisions (auto-citing billing rows, integer-cents savings, cost-center owners from YAML/TSV, and preserved Markdown exceptions).',
+      links: [{ kind: 'export', id: 'email', label: 'Open Vendor Email →' }, { kind: 'export', id: 'csv', label: 'Open Clean CSV Patch →' }]
+    };
+  }
+  if (/ticket|itsm|servicenow|jira|retriev/.test(low)) {
+    return {
+      text: 'ITSM Retrieval Ticket payloads are ready — auto-enriched with XML device IPs, JSONL offboarding ticket IDs, and cost-center owners from YAML/TSV.',
+      links: [{ kind: 'export', id: 'tickets', label: 'Open ITSM Tickets →' }]
+    };
+  }
+  if (/patch|clean csv|reconciled csv|diff/.test(low)) {
+    return {
+      text: 'Clean CSV Patch reconstructs the reconciled billing table with your chosen removals applied and documented Markdown exceptions preserved.',
+      links: [{ kind: 'export', id: 'csv', label: 'Open Clean CSV Patch →' }]
+    };
+  }
+  if (/brief|cto|exec|summary|action|agency|receipt|sign|export/.test(low)) {
+    return {
+      text: 'Open the Reconstructed Action Pack to turn your a / b / c decisions into a Vendor Credit Email, ITSM Tickets, a Clean CSV Patch, a CTO Exec Brief, and RFC-0001 Decision Receipts.',
+      links: [
+        { kind: 'export', id: 'email', label: 'Action Pack: Vendor Email →' },
+        { kind: 'export', id: 'brief', label: 'Action Pack: Exec Brief →' },
+        { kind: 'export', id: 'receipts', label: 'Decision Receipts →' }
+      ]
+    };
+  }
+
+  // 6. Files / formats / folders / treemap / architecture
   if (/format|file|folder|arch|schema|link|thread|map/.test(scopedText)) {
     return {
       text: 'Scanned ' + D.summary.filesCount + ' files across ' + D.summary.foldersCount + ' subfolders (' + D.summary.formats.join(', ') + '), inferring ' + D.summary.linksCount + ' cross-format schema threads across ' + D.summary.entitiesCount + ' entities.',
@@ -910,11 +953,14 @@ function answerChatQuestion(rawQ) {
     };
   }
 
-  // 6. Status / open / resolved
+  // 7. Status / open / resolved
   const open = D.findings.filter(f => f.severity !== 'exception' && R[f.id] && R[f.id].status !== 'resolved');
   return {
-    text: 'Workspace "' + D.rootName + '" has ' + open.length + ' open findings (' + resolvedCount() + ' resolved) across ' + D.summary.formats.length + ' formats. Try asking about a specific email, asset tag, cost impact, hardware drift, or Markdown exceptions.',
-    links: open.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey }))
+    text: 'Workspace "' + D.rootName + '" has ' + open.length + ' open findings (' + resolvedCount() + ' resolved) across ' + D.summary.formats.length + ' formats. Ask about an entity, costs, hardware, or type "action pack" to generate emails, tickets, and CSV patches.',
+    links: [
+      ...open.slice(0, 2).map(f => ({ kind: 'finding', id: f.id, label: f.label + ': ' + f.entityKey })),
+      { kind: 'export', id: 'email', label: 'Open Action Pack →' }
+    ]
   };
 }
 
@@ -1087,7 +1133,7 @@ function renderNavBar() {
     const eg = D.edges.find(x => x.id === st.id);
     crumbs.push({ label: eg ? (eg.fromField + ' ↔ ' + eg.toField) : 'Thread', act: null, cur: true });
   } else if (st.screen === 'export') {
-    crumbs.push({ label: 'Export', act: null, cur: true });
+    crumbs.push({ label: 'Action Pack', act: null, cur: true });
   }
 
   const resN = resolvedCount();
@@ -1115,7 +1161,7 @@ function renderNavBar() {
       </div>
       <button class="icon-btn" id="btnImportFolder" title="Import a local folder offline">+ Folder</button>
       ${isCustomImport ? '<button class="icon-btn" id="btnResetDemo">Demo</button>' : ''}
-      <button class="icon-btn ${resN ? 'has-n' : ''}" id="btnExport">Export${resN ? ' (' + resN + ')' : ''}</button>
+      <button class="icon-btn ${resN ? 'has-n' : ''}" id="btnExport" title="Reconstruct emails, tickets, clean CSV patches, and signed receipts">Actions${resN ? ' (' + resN + ')' : ''}</button>
       <button class="icon-btn ${chatOpen ? 'on' : ''}" id="btnToggleChat" title="Toggle text chat">Chat</button>
       <button class="icon-btn" id="btnDisplay" title="Display settings" aria-expanded="${showDisplayPop}">⚙</button>
       ${showDisplayPop ? `
@@ -1704,23 +1750,332 @@ function renderEdgeDetail(id) {
   `;
 }
 
+/* ==================== Agency Studio: Reconstructed Action Pack ==================== */
+function buildOwnerIndex() {
+  const owners = new Map();
+  for (const fl of D.files) {
+    if (fl.role !== 'catalog' && !fl.joinFields.cost_center) continue;
+    const ccField = fl.joinFields.cost_center;
+    const ownerField = fl.headers.find(hd => /owner|contact|lead/i.test(hd)) || fl.joinFields.person;
+    const svcField = fl.headers.find(hd => /service|department/i.test(hd));
+    if (!ccField) continue;
+    for (const r of fl.records) {
+      const cc = String(r.fields[ccField] || '').trim().toUpperCase();
+      if (!cc) continue;
+      const prev = owners.get(cc) || { costCenter: cc, owner: '', service: '', sources: [] };
+      if (ownerField && r.fields[ownerField] && !prev.owner) prev.owner = String(r.fields[ownerField]).trim();
+      if (svcField && r.fields[svcField] && !prev.service) prev.service = String(r.fields[svcField]).trim();
+      prev.sources.push(fl.format + ':' + fl.rel);
+      owners.set(cc, prev);
+    }
+  }
+  return owners;
+}
+
+function csvEscapeCell(v) {
+  const s = String(v == null ? '' : v);
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function buildActionPack() {
+  const owners = buildOwnerIndex();
+  const activeFinds = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved');
+  const previewMode = activeFinds.length === 0;
+  const working = previewMode
+    ? D.findings.map(f => ({ finding: f, chosen: 'a', chosenText: f.defaultOpts.a, isPreview: true }))
+    : activeFinds.map(f => ({ finding: f, chosen: R[f.id].chosen, chosenText: R[f.id].opts[R[f.id].chosen], isPreview: false }));
+
+  const seatReclaims = working.filter(w =>
+    (w.finding.kind === 'offboarded_billed' || w.finding.kind === 'ghost_seat' || w.finding.kind === 'duplicate_seat') && w.chosen === 'a'
+  );
+  const keptExceptions = D.findings.filter(f => f.kind === 'verified_exception' && (!R[f.id] || R[f.id].chosen !== 'b'));
+  const hwActions = working.filter(w => w.finding.kind === 'hardware_drift' && w.chosen !== 'c');
+
+  const monthlySavedCents = seatReclaims.reduce((a, w) => a + (w.finding.costCents || 0), 0);
+  const annualSavedCents = monthlySavedCents * 12;
+
+  // Gather CC owners involved in reclaimed seats
+  const ccSet = new Set();
+  for (const w of seatReclaims) {
+    for (const s of w.finding.sources) {
+      const cc = s.fields['Cost Center'] || s.fields.cost_center;
+      if (cc) {
+        const info = owners.get(String(cc).toUpperCase());
+        if (info && info.owner) ccSet.add(info.owner);
+      }
+    }
+  }
+
+  // 1. Vendor Reclaim & Credit Email
+  const emailLines = [
+    'To: vendor-billing@example.invalid',
+    ccSet.size ? ('Cc: ' + [...ccSet].join(', ')) : 'Cc: finance-ops@example.invalid',
+    'Subject: Renewal Seat Adjustment & Credit Request (' + seatReclaims.length + ' seats · ' + fmtUsd(monthlySavedCents) + '/mo)',
+    '',
+    'Hello Billing Team,',
+    '',
+    'Ahead of our upcoming renewal, we reconciled our vendor seat roster against SSO, offboarding records, and approved exception notes.',
+    seatReclaims.length
+      ? ('Please remove the following ' + seatReclaims.length + ' seat line(s) totaling ' + fmtUsd(monthlySavedCents) + '/mo (' + fmtUsd(annualSavedCents) + '/yr annualized) and apply the corresponding credit:')
+      : 'No seat removals are currently selected under your active a / b / c decisions.',
+    ''
+  ];
+  for (const w of seatReclaims) {
+    const f = w.finding;
+    const cit = f.citations[0] || '';
+    emailLines.push('- ' + f.entityKey + ' — ' + f.label + (f.costCents ? ' (' + fmtUsd(f.costCents) + '/mo)' : '') + ' · ' + cit);
+  }
+  if (keptExceptions.length) {
+    emailLines.push('', 'Approved Exceptions to KEEP Active:');
+    for (const ex of keptExceptions) {
+      const mdSrc = ex.sources.find(s => s.format === 'MD');
+      const until = mdSrc && mdSrc.fields['Approved Until'] ? (' through ' + mdSrc.fields['Approved Until']) : '';
+      emailLines.push('- ' + ex.entityKey + ' — Keep active (documented exception' + until + ' · ' + (mdSrc ? mdSrc.citation : ex.citations[0]) + ')');
+    }
+  }
+  emailLines.push('', 'Please confirm once updated so we can complete renewal sign-off.', '', 'Best regards,', 'Workspace Operations');
+  const vendorEmail = emailLines.join('\n');
+
+  // 2. ITSM / Endpoint Retrieval Tickets (enriched across XML + JSONL + JSON + YAML/TSV!)
+  const tickets = hwActions.map((w, idx) => {
+    const f = w.finding;
+    const xmlSrc = f.sources.find(s => s.format === 'XML');
+    const jsonlSrc = f.sources.find(s => s.format === 'JSONL');
+    const jsonSrc = f.sources.find(s => s.format === 'JSON');
+    const cc = (xmlSrc && xmlSrc.fields.cost_center) || (jsonSrc && jsonSrc.fields.cost_center) || '';
+    const ownerInfo = cc ? owners.get(String(cc).toUpperCase()) : null;
+    const asset = (xmlSrc && (xmlSrc.fields.asset_tag || xmlSrc.fields.id)) || f.entityKey.split(' · ')[0];
+    const person = (xmlSrc && xmlSrc.fields.assigned_to) || (jsonlSrc && jsonlSrc.fields.subject) || f.entityKey;
+    return {
+      ticketRef: 'CG-ACT-' + String(idx + 1).padStart(3, '0'),
+      actionType: w.chosen === 'a' ? 'endpoint_retrieval_and_lock' : 'inventory_status_update',
+      priority: w.chosen === 'a' ? 'P2 - Offboarded Hardware' : 'P3 - CMDB Hygiene',
+      summary: (w.chosen === 'a' ? 'Retrieve & lock unreturned ' : 'Mark Returned: ') + asset + ' (' + person + ')',
+      assetTag: asset,
+      model: (xmlSrc && xmlSrc.fields.model) || 'Endpoint',
+      lastKnownIp: (xmlSrc && xmlSrc.fields.ip) || 'unknown',
+      assignedPerson: person,
+      ssoState: (jsonSrc && (jsonSrc.fields['access.state'] || jsonSrc.fields.state)) || 'Suspended',
+      offboardingRef: (jsonlSrc && jsonlSrc.fields.ticket_id) || 'N/A',
+      offboardedAt: (jsonlSrc && jsonlSrc.fields.closed_at) || 'N/A',
+      costCenter: cc || 'N/A',
+      routedOwner: (ownerInfo && ownerInfo.owner) || 'it-ops@example.invalid',
+      service: (ownerInfo && ownerInfo.service) || 'endpoint-ops',
+      decisionText: w.chosenText,
+      citations: f.citations
+    };
+  });
+
+  // 3. Clean Reconciled CSV Patch (from primary billing CSV)
+  const billingFile = D.files.find(f => f.role === 'billing') || D.files.find(f => f.format === 'CSV') || null;
+  const diffLines = [];
+  const cleanCsvRows = [];
+  if (billingFile && billingFile.headers.length) {
+    const pField = billingFile.joinFields.person;
+    const removeOnce = new Map();
+    const removeAll = new Set();
+    for (const w of seatReclaims) {
+      if (w.finding.kind === 'duplicate_seat') {
+        removeOnce.set(w.finding.entityKey.toLowerCase(), (removeOnce.get(w.finding.entityKey.toLowerCase()) || 0) + 1);
+      } else {
+        removeAll.add(w.finding.entityKey.toLowerCase());
+      }
+    }
+    const excSet = new Set(keptExceptions.map(e => e.entityKey.toLowerCase()));
+    const headerLine = billingFile.headers.map(csvEscapeCell).join(',');
+    cleanCsvRows.push(headerLine);
+    diffLines.push({ kind: 'hdr', sig: ' ', text: headerLine, why: billingFile.rel });
+
+    const seenInCsv = new Map();
+    for (const r of billingFile.records) {
+      const lineStr = billingFile.headers.map(hd => csvEscapeCell(r.fields[hd])).join(',');
+      const pKey = pField ? String(r.fields[pField] || '').trim().toLowerCase() : '';
+      const hitN = (seenInCsv.get(pKey) || 0) + 1;
+      seenInCsv.set(pKey, hitN);
+
+      if (pKey && removeAll.has(pKey)) {
+        const mf = seatReclaims.find(w => w.finding.entityKey.toLowerCase() === pKey);
+        diffLines.push({ kind: 'rem', sig: '-', text: lineStr, why: mf ? mf.finding.label : 'Removed' });
+      } else if (pKey && hitN >= 2 && (removeOnce.get(pKey) || 0) > 0) {
+        removeOnce.set(pKey, removeOnce.get(pKey) - 1);
+        diffLines.push({ kind: 'rem', sig: '-', text: lineStr, why: 'Duplicate Billing Line' });
+      } else if (pKey && excSet.has(pKey)) {
+        cleanCsvRows.push(lineStr);
+        diffLines.push({ kind: 'exc', sig: '✓', text: lineStr, why: 'Kept · MD Exception' });
+      } else {
+        cleanCsvRows.push(lineStr);
+        diffLines.push({ kind: 'keep', sig: ' ', text: lineStr, why: '' });
+      }
+    }
+  }
+  const cleanCsvText = cleanCsvRows.join('\n') + (cleanCsvRows.length ? '\n' : '');
+
+  // 4. Executive Brief (Markdown)
+  const execBrief = [
+    '# Common Ground — Executive Action Brief (' + D.rootName + ')',
+    '',
+    '- **Scope Deconstructed:** ' + D.summary.filesCount + ' files across ' + D.summary.foldersCount + ' folders (' + D.summary.formats.join(', ') + ') · ' + D.summary.linksCount + ' inferred cross-format links',
+    '- **Mode:** ' + (previewMode ? 'Preview (recommended a options staged — confirm decisions to lock)' : ('Human-reviewed (' + activeFinds.length + ' decision(s) confirmed)')),
+    '- **Recoverable Spend:** **' + fmtUsd(monthlySavedCents) + '/mo** (**' + fmtUsd(annualSavedCents) + '/yr** annualized · plain-code integer cents) across ' + seatReclaims.length + ' seat line(s)',
+    '- **Endpoint Risks Actioned:** ' + tickets.length + ' unreturned device ticket(s) routed to cost-center owners',
+    '- **Exceptions Honored:** ' + keptExceptions.length + ' documented Markdown exception(s) kept active with zero disruption',
+    '',
+    '## Decision Audit Trail',
+    ...working.map(w => '- **' + w.finding.label + '** (`' + w.finding.entityKey + '`) → Option **' + w.chosen + '**: ' + w.chosenText + ' — ' + w.finding.citations.slice(0, 2).join(' '))
+  ].join('\n');
+
+  // 5. Canonical Decision Bundle & CLI Handoff
+  const bundle = {
+    schema: 'common-ground.deconstruction-decisions.v1',
+    rootName: D.rootName,
+    previewMode,
+    formats: D.summary.formats,
+    recoverableMonthlyCents: monthlySavedCents,
+    recoverableAnnualizedCents: annualSavedCents,
+    decisionsCount: working.length,
+    decisions: working.map(w => ({
+      findingId: w.finding.id,
+      label: w.finding.label,
+      entityKey: w.finding.entityKey,
+      chosen: w.chosen,
+      chosenText: w.chosenText,
+      citations: w.finding.citations
+    }))
+  };
+  const bundleJson = JSON.stringify(bundle, null, 2);
+  const cliCmds = working.slice(0, 4).map((w, idx) =>
+    '# ' + (idx + 1) + '. ' + w.finding.entityKey + ' (' + w.finding.label + ')\nnode app/mcp.mjs --approve <proposal-id> --choose ' + w.chosen
+  ).join('\n');
+
+  return {
+    previewMode, activeCount: activeFinds.length, totalCount: D.findings.length,
+    monthlySavedCents, annualSavedCents, seatReclaims, tickets, keptExceptions,
+    vendorEmail, billingFile, diffLines, cleanCsvText, execBrief, bundleJson, cliCmds
+  };
+}
+
 function renderExportView() {
-  const resolved = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved').map(f => ({
-    findingId: f.id, label: f.label, entityKey: f.entityKey,
-    chosen: R[f.id].chosen, chosenText: R[f.id].opts[R[f.id].chosen],
-    options: R[f.id].opts, citations: f.citations
-  }));
-  const bundle = { schema: 'common-ground.deconstruction-decisions.v1', rootName: D.rootName, formats: D.summary.formats, resolvedCount: resolved.length, decisions: resolved };
+  const pk = buildActionPack();
+  const tabs = [
+    ['email', 'Vendor Email'],
+    ['tickets', 'ITSM Tickets (' + pk.tickets.length + ')'],
+    ['csv', 'Clean CSV Patch'],
+    ['brief', 'Exec Brief'],
+    ['receipts', 'Receipts & CLI']
+  ];
+
+  let bodyHtml = '';
+  if (actionTab === 'email') {
+    bodyHtml = `
+      <div class="panel">
+        <div class="row" style="margin-bottom:.55rem">
+          <span class="sec-lbl" style="margin:0">Vendor Seat Reclaim &amp; Credit Email</span>
+          <span class="pill p-amber">${h(fmtUsd(pk.monthlySavedCents))}/mo · ${h(fmtUsd(pk.annualSavedCents))}/yr</span>
+          <div class="spacer"></div>
+          <button class="btn primary" data-copy-text="vendorEmail">Copy Email</button>
+          <button class="btn" data-dl-text="vendorEmail" data-dl-name="vendor-reclaim-email.txt">Download .txt</button>
+        </div>
+        <pre class="code mono" id="out-vendorEmail">${h(pk.vendorEmail)}</pre>
+      </div>
+    `;
+  } else if (actionTab === 'tickets') {
+    const tktJson = JSON.stringify(pk.tickets, null, 2);
+    bodyHtml = `
+      ${pk.tickets.length ? `
+        <div class="tkt-grid">
+          ${pk.tickets.map(tk => `
+            <div class="tkt-card">
+              <div class="row" style="margin-bottom:.4rem">
+                <span class="pill p-danger">${h(tk.ticketRef)}</span>
+                <span class="pill p-muted">${h(tk.priority)}</span>
+              </div>
+              <div style="font-weight:650;font-size:.86rem;margin-bottom:.45rem">${h(tk.summary)}</div>
+              <div class="kv">
+                <div class="k">Asset / Model</div><div class="v mono">${h(tk.assetTag)} · ${h(tk.model)}</div>
+                <div class="k">Last IP (XML)</div><div class="v mono">${h(tk.lastKnownIp)}</div>
+                <div class="k">Offboard (JSONL)</div><div class="v mono hl-danger">${h(tk.offboardingRef)} (${h(tk.offboardedAt)})</div>
+                <div class="k">Owner (YAML/TSV)</div><div class="v mono hl-sage">${h(tk.routedOwner)} (${h(tk.costCenter)} · ${h(tk.service)})</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : '<div class="panel tiny muted" style="margin-bottom:.7rem">No hardware retrieval tickets active under current choices.</div>'}
+      <div class="panel">
+        <div class="row" style="margin-bottom:.55rem">
+          <span class="sec-lbl" style="margin:0">Structured ITSM Ticket Payloads (JSON)</span>
+          <div class="spacer"></div>
+          <button class="btn primary" data-copy-text="itsmJson">Copy JSON</button>
+          <button class="btn" data-dl-text="itsmJson" data-dl-name="itsm-retrieval-tickets.json">Download .json</button>
+        </div>
+        <pre class="code mono" id="out-itsmJson">${h(tktJson)}</pre>
+      </div>
+    `;
+  } else if (actionTab === 'csv') {
+    const removedN = pk.diffLines.filter(l => l.kind === 'rem').length;
+    bodyHtml = `
+      <div class="panel" style="margin-bottom:.75rem">
+        <div class="row" style="margin-bottom:.55rem">
+          <span class="sec-lbl" style="margin:0">Reconciled CSV Patch Preview (${removedN} line(s) removed · ${pk.keptExceptions.length} exception(s) preserved)</span>
+          <div class="spacer"></div>
+          <button class="btn primary" data-copy-text="cleanCsv">Copy Clean CSV</button>
+          <button class="btn" data-dl-text="cleanCsv" data-dl-name="vendor-seats-reconciled.csv">Download Clean CSV</button>
+        </div>
+        <div class="diff-box mono">
+          ${pk.diffLines.map(ln => '<div class="diff-ln ' + ln.kind + '"><span class="diff-sig">' + h(ln.sig) + '</span><span>' + h(ln.text) + '</span>' + (ln.why ? '<span class="diff-why">' + h(ln.why) + '</span>' : '') + '</div>').join('')}
+        </div>
+        <pre id="out-cleanCsv" hidden>${h(pk.cleanCsvText)}</pre>
+      </div>
+    `;
+  } else if (actionTab === 'brief') {
+    bodyHtml = `
+      <div class="panel">
+        <div class="row" style="margin-bottom:.55rem">
+          <span class="sec-lbl" style="margin:0">Executive Action Brief (Markdown · Slack / Teams / Slide Ready)</span>
+          <div class="spacer"></div>
+          <button class="btn primary" data-copy-text="execBrief">Copy Brief</button>
+          <button class="btn" data-dl-text="execBrief" data-dl-name="common-ground-exec-brief.md">Download .md</button>
+        </div>
+        <pre class="code mono" id="out-execBrief">${h(pk.execBrief)}</pre>
+      </div>
+    `;
+  } else {
+    bodyHtml = `
+      <div class="panel" style="margin-bottom:.75rem">
+        <div class="row" style="margin-bottom:.5rem">
+          <span class="sec-lbl" style="margin:0">Verifiable Decision Receipt Bundle (RFC-0001 / Local Handoff)</span>
+          <div class="spacer"></div>
+          <button class="btn primary" id="btnHashBundle">Compute SHA-256 Digest</button>
+          <button class="btn" data-copy-text="bundleJson">Copy JSON</button>
+          <button class="btn" data-dl-text="bundleJson" data-dl-name="common-ground-decisions.json">Download .json</button>
+        </div>
+        ${localReceiptDigest ? '<div class="pill p-sage mono" style="margin-bottom:.55rem">Content ID: gp1:sha256:' + h(localReceiptDigest) + '</div>' : '<p class="tiny muted" style="margin:.1rem 0 .55rem">Private rationales stay strictly local. Sign formally with your machine-local Ed25519 key via <span class="mono">node app/mcp.mjs --approve</span> or compute an offline SHA-256 content ID here.</p>'}
+        <pre class="code mono" id="out-bundleJson">${h(pk.bundleJson)}</pre>
+      </div>
+      <div class="panel">
+        <div class="sec-lbl">Local Ed25519 CLI Sign-Off Commands</div>
+        <pre class="code mono">${h(pk.cliCmds || '# Resolve one or more findings to generate approval commands.')}</pre>
+      </div>
+    `;
+  }
+
   return `
     <section class="hero">
-      <h2>Export Resolved Decisions (${resolved.length})</h2>
-      <p class="muted tiny" style="margin:.15rem 0 .6rem">Private rationales stay local. Sign locally with <span class="mono">node app/mcp.mjs --approve</span> or <span class="mono">node app/server.mjs</span>.</p>
       <div class="row">
-        <button class="btn primary" id="btnCopyExport">Copy JSON Bundle</button>
-        <button class="btn" id="btnDlExport">Download JSON</button>
+        <span class="pill p-sage">Deconstruction → Agency</span>
+        ${pk.previewMode
+          ? '<span class="pill p-amber">Live Preview (Recommended a) · Confirm items to lock</span>'
+          : '<span class="pill p-sage">' + pk.activeCount + ' / ' + pk.totalCount + ' Decisions Confirmed</span>'}
+        <div class="spacer"></div>
+        <button class="btn primary" id="btnApplyAllRec">Confirm All Recommended (a)</button>
+        ${pk.activeCount ? '<button class="btn" id="btnClearResolved">Reset Decisions</button>' : ''}
+      </div>
+      <h2>Reconstructed Action Pack</h2>
+      <p class="muted tiny" style="margin:.15rem 0 .7rem">Every artifact below is synthesized live in plain code directly from your <span class="mono">a / b / c</span> choices — pulling owners from YAML/TSV, IPs from XML, tickets from JSONL, billing rows from CSV, and exceptions from Markdown.</p>
+      <div class="seg" role="tablist" aria-label="Action pack outputs">
+        ${tabs.map(([id, lbl]) => '<button class="' + (actionTab === id ? 'on' : '') + '" data-action-tab="' + id + '">' + lbl + '</button>').join('')}
       </div>
     </section>
-    <pre class="code mono" id="exportPre">${h(JSON.stringify(bundle, null, 2))}</pre>
+    ${bodyHtml}
   `;
 }
 
@@ -1729,7 +2084,7 @@ function renderChatPane() {
   if (stage !== 'ready' || !chatOpen) { pane.hidden = true; return; }
   pane.hidden = false;
 
-  const starters = ['What is costing us money?', 'Trace cedar@example.invalid', 'Why is hazel excused?', 'Unreturned hardware'];
+  const starters = ['What is costing us money?', 'Trace cedar@example.invalid', 'Why is hazel excused?', 'Build Action Pack'];
   pane.innerHTML = `
     <div class="chat-head">
       <h2>Workspace Chat</h2>
@@ -1862,7 +2217,62 @@ document.addEventListener('click', e => {
   const askBtn = t.closest('[data-ask]');
   if (askBtn) { submitChat(askBtn.dataset.ask); return; }
   const jumpBtn = t.closest('[data-jump-kind]');
-  if (jumpBtn) { go({ screen: jumpBtn.dataset.jumpKind, id: jumpBtn.dataset.jumpId }); return; }
+  if (jumpBtn) {
+    if (jumpBtn.dataset.jumpKind === 'export') {
+      actionTab = jumpBtn.dataset.jumpId || 'email';
+      go({ screen: 'export' });
+    } else {
+      go({ screen: jumpBtn.dataset.jumpKind, id: jumpBtn.dataset.jumpId });
+    }
+    return;
+  }
+
+  const actTab = t.closest('[data-action-tab]');
+  if (actTab) { actionTab = actTab.dataset.actionTab; render(); return; }
+  if (t.closest('#btnApplyAllRec')) {
+    for (const f of D.findings) {
+      if (R[f.id] && R[f.id].status !== 'resolved') { R[f.id].chosen = 'a'; R[f.id].status = 'resolved'; }
+    }
+    localReceiptDigest = null;
+    notify('Confirmed recommended option (a) across all findings.');
+    render(); return;
+  }
+  if (t.closest('#btnClearResolved')) {
+    initResolutions(D);
+    localReceiptDigest = null;
+    notify('Reset all decisions back to open.');
+    render(); return;
+  }
+  if (t.closest('#btnHashBundle')) {
+    const pre = document.getElementById('out-bundleJson');
+    if (pre && window.crypto && window.crypto.subtle) {
+      window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(pre.textContent)).then(buf => {
+        localReceiptDigest = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+        notify('Computed offline SHA-256 content ID.');
+        render();
+      }).catch(() => notify('WebCrypto unavailable on this origin; use node app/mcp.mjs --approve.'));
+    } else {
+      notify('Use node app/mcp.mjs --approve for Ed25519 signing.');
+    }
+    return;
+  }
+  const copyBtn = t.closest('[data-copy-text]');
+  if (copyBtn) {
+    const el = document.getElementById('out-' + copyBtn.dataset.copyText);
+    if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent).then(() => notify('Copied to clipboard.'));
+    return;
+  }
+  const dlBtn = t.closest('[data-dl-text]');
+  if (dlBtn) {
+    const el = document.getElementById('out-' + dlBtn.dataset.dlText);
+    if (el) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([el.textContent], { type: 'text/plain;charset=utf-8' }));
+      a.download = dlBtn.dataset.dlName || 'common-ground-output.txt';
+      a.click();
+    }
+    return;
+  }
 
   const pickOpt = t.closest('[data-pick-opt]');
   if (pickOpt) { selectOptionInPlace(pickOpt.dataset.pickOpt); return; }
@@ -1870,23 +2280,9 @@ document.addEventListener('click', e => {
     const st = cur();
     if (st.screen === 'finding' && R[st.id]) {
       R[st.id].status = 'resolved';
+      localReceiptDigest = null;
       notify('Marked resolved as option ' + R[st.id].chosen + '.');
       render();
-    }
-    return;
-  }
-  if (t.closest('#btnCopyExport')) {
-    const pre = document.getElementById('exportPre');
-    if (pre && navigator.clipboard) navigator.clipboard.writeText(pre.textContent).then(() => notify('Copied decision JSON bundle.'));
-    return;
-  }
-  if (t.closest('#btnDlExport')) {
-    const pre = document.getElementById('exportPre');
-    if (pre) {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([pre.textContent], { type: 'application/json' }));
-      a.download = 'common-ground-deconstruction-decisions.json';
-      a.click();
     }
     return;
   }
