@@ -375,6 +375,7 @@ try {
   assert.ok(mh.includes('renderVisualsView') && mh.includes('data-apply-home-tpl="finops"') && mh.includes('data-chat-mode="draft"') && mh.includes('autoSizeChatInput') && mh.includes('dynamicFollowUps'), 'portable map must include Visuals room, Home templates, Explore/Draft chat mode, auto-expanding chat box, and dynamic follow-ups');
   assert.ok(mh.includes('btnCompactChat') && mh.includes('btnClearChat') && mh.includes('btnExportSession') && mh.includes('estimateChatTokens') && mh.includes('buildFullSessionExportMd'), 'portable map must include Context Meter, Compact, Clear, and full-session Export controls');
   assert.ok(mh.includes('detectRoleLensWithReason') && mh.includes('cg_lens_override_v1::') && mh.includes('ccTableVisible') && mh.includes('CLIENT_FREE_TEXT_COL_RE'), 'portable map must include F1-F4 trust & accuracy guards');
+  assert.ok(mh.includes('renderPublicUrlIntakeRow') && mh.includes('extractWebSnapshotMeta') && mh.includes('Public HTTPS webpage snapshots require the local launcher'), 'portable map must include public URL intake helper, Web badge, and offline connect-src notice');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');

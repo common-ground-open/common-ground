@@ -1354,6 +1354,9 @@ function seedChatWelcome(focusId) {
     line = s.filesCount + ' files · ' + (s.costImpact ? (s.costImpact.monthlyFormatted + '/mo · ') : '') + s.findingsCount + ' open item(s).';
     links = [{ kind: 'export', id: 'brief', label: 'Exec Brief →' }];
   }
+  if (INITIAL.liveToken && !line.includes('public HTTPS')) {
+    line += ' Need a public webpage too? Paste a public HTTPS URL in Files or Landing to snapshot it read-only.';
+  }
   messages = [{ role: 'ai', text: line, links }];
 }
 if (INITIAL.skipLanding) seedChatWelcome(activeFocus);
@@ -4159,6 +4162,17 @@ function renderConnectLlmCard() {
 }
 
 /* ==================== Render Landing, Scan, Map, Tables & Drill-Downs ==================== */
+function renderPublicUrlIntakeRow(inputId, compact) {
+  const tip = 'Fetches one public static HTTPS page on port 443 (SSRF & DNS-pinning guarded, 2 MB / 5s cap, anonymous) and saves a read-only local snapshot in public-snapshots/. Works best on static docs, wikis, and vendor pages (JS-heavy SPAs may capture as near-empty shells).';
+  if (!INITIAL.liveToken) {
+    return '<div class="tiny muted" style="margin-top:' + (compact ? '0;margin-bottom:.65rem' : '.55rem') + '">Public HTTPS webpage snapshots require the local launcher (<strong>Start Common Ground</strong>) — this portable HTML stays 100% network-disabled (<span class="mono">connect-src \'none\'</span>).</div>';
+  }
+  if (compact) {
+    return '<div class="panel" style="padding:.55rem .75rem;margin-bottom:.75rem"><div class="row" style="gap:.45rem"><span class="tiny muted" style="white-space:nowrap">🌐 Public HTTPS snapshot</span><span class="tip-i" tabindex="0" title="' + h(tip) + '">?</span><input class="ai-in mono" id="' + h(inputId) + '" data-url-input="1" style="flex:1;min-width:12rem" placeholder="company.com/docs-or-team-page"><button class="btn" data-url-fetch="' + h(inputId) + '">Fetch Snapshot</button></div></div>';
+  }
+  return '<div style="margin-top:.7rem;padding-top:.7rem;border-top:1px solid var(--border)"><div class="row" style="gap:.4rem;justify-content:center;margin-bottom:.38rem"><span class="tiny muted">Or paste a public HTTPS webpage to snapshot as a read-only source</span><span class="tip-i" tabindex="0" title="' + h(tip) + '">?</span></div><div class="row" style="gap:.4rem;max-width:34rem;margin:0 auto"><input class="ai-in mono" id="' + h(inputId) + '" data-url-input="1" style="flex:1;min-width:0" placeholder="company.com/docs-or-team-page"><button class="btn" data-url-fetch="' + h(inputId) + '">Fetch Snapshot</button></div></div>';
+}
+
 function renderLanding() {
   const s = INITIAL.summary;
   const isDemoInitial = INITIAL.isDemo !== false;
@@ -4169,13 +4183,13 @@ function renderLanding() {
         <span class="pill p-sage" title="${isLive ? 'Runs strictly on 127.0.0.1. Source files stay read-only; zero cloud uploads.' : "Runs 100% offline in your browser (CSP: connect-src 'none'). Zero data leaves your device."}">${isLive ? 'Local · Read-Only' : 'Offline · Zero Uploads'}</span>
         <h1>Common Ground</h1>
         <p>${isLive
-          ? 'Copy your files or folders into <strong>drop-files-here/</strong> — read strictly read-only on your machine.'
+          ? 'Copy your files or folders into <strong>drop-files-here/</strong> — or paste a public HTTPS webpage below. Everything stays read-only on your machine.'
           : 'Drop a folder or files locally — or try the sample below.'}</p>
         ${renderConnectLlmCard()}
         <div class="drop-zone">
           <div class="tiny muted" title="${isLive ? 'Common Ground reads only files placed inside drop-files-here/ — never touches other folders.' : 'Drop any local folder or files — 100% in-browser, zero uploads.'}">${isLive ? '1. Copy files/folders into drop-files-here/   ·   2. Scan' : 'Drop files or a folder here'}</div>
           <div class="fmt-cloud">
-            ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'HTML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
+            ${['CSV', 'TSV', 'XLSX', 'DOCX', 'PPTX', 'PDF', 'RTF', 'RDP', 'EML', 'HTML', 'JSON', 'JSONC', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
             ${isLive
@@ -4184,6 +4198,7 @@ function renderLanding() {
                 : '<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button><button class="btn" id="btnOpenDropDir">Open drop-files-here/</button><button class="btn" id="btnRescanDrop">↻ Re-scan</button>')
               : '<button class="btn primary" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button><button class="btn" id="btnDlPortable">Save Offline Copy</button><button class="btn" id="btnLandingFiles">Choose Files…</button>'}
           </div>
+          ${renderPublicUrlIntakeRow('landingUrlIn', false)}
         </div>
         <div class="tiny muted" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
       </div>
@@ -5215,23 +5230,37 @@ function renderFindingsView() {
   `;
 }
 
+function extractWebSnapshotMeta(fl) {
+  const isSnap = String(fl.rel || '').includes('public-snapshots') || fl.role === 'public_web';
+  if (!isSnap) return null;
+  const raw = String(fl.rawPreview || '');
+  const mHost = raw.match(/source_host:\s*([^\s\r\n>]+)/i) || raw.match(/host:\s*([^\s\r\n>]+)/i);
+  const mAt = raw.match(/fetched_at:\s*([^\s\r\n>]+)/i);
+  const tipParts = ['Public webpage snapshot (read-only local capture)'];
+  if (mHost) tipParts.push('Host: ' + mHost[1]);
+  if (mAt) tipParts.push('Fetched: ' + mAt[1]);
+  return { tip: tipParts.join(' · ') };
+}
+
 function renderFilesView() {
-  return renderKpis() + `
+  return renderKpis() + renderPublicUrlIntakeRow('filesUrlIn', true) + `
     <div class="tbl-wrap">
       <table>
         <colgroup><col style="width:5.4rem"><col style="width:28%"><col style="width:16%"><col style="width:5.2rem"><col style="width:26%"><col style="width:6.2rem"></colgroup>
         <thead><tr><th>Format</th><th>Relative Path</th><th>Structure</th><th>Records</th><th>Detected Join Keys</th><th>Action</th></tr></thead>
         <tbody>
-          ${D.files.map(fl => `
+          ${D.files.map(fl => {
+            const webMeta = extractWebSnapshotMeta(fl);
+            return `
             <tr class="click-row" data-open-file="${h(fl.id)}">
               <td><span class="fmt fmt-${h(fl.format)}">${h(fl.format)}</span></td>
-              <td class="mono">${h(fl.rel)}</td>
+              <td class="mono">${h(fl.rel)}${webMeta ? ' <span class="pill p-sky" title="' + h(webMeta.tip) + '">🌐 Web</span>' : ''}</td>
               <td class="mono tiny muted">${h(fl.structurePath)}</td>
               <td>${fl.recordCount}</td>
               <td><div class="row">${Object.entries(fl.joinFields || {}).map(([dim, field]) => '<span class="pill p-sky">' + h(dim) + ': ' + h(field) + '</span>').join('') || '<span class="tiny muted">' + h(fl.role) + '</span>'}</div></td>
               <td><span class="cta">Inspect →</span></td>
             </tr>
-          `).join('')}
+          `; }).join('')}
         </tbody>
       </table>
     </div>
@@ -6469,9 +6498,11 @@ document.addEventListener('click', e => {
     else { triggerBlobDownload(lastBiExport.filename, 'text/csv;charset=utf-8', csvText); notify('Downloaded ' + lastBiExport.filename + '.'); }
     return;
   }
-  if (t.closest('#btnFetchPublicUrl')) {
+  const urlFetchBtn = t.closest('[data-url-fetch]') || t.closest('#btnFetchPublicUrl');
+  if (urlFetchBtn) {
     if (!INITIAL.liveToken) return;
-    const inp = document.getElementById('publicUrlIn');
+    const targetId = urlFetchBtn.dataset.urlFetch || 'publicUrlIn';
+    const inp = document.getElementById(targetId);
     let raw = inp ? inp.value.trim() : '';
     if (!raw) { notify('Enter a public HTTPS webpage address first.'); return; }
     if (!/^[a-z][a-z0-9+.-]*:/i.test(raw)) raw = 'https:' + String.fromCharCode(47, 47) + raw;
@@ -6816,6 +6847,12 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('keydown', e => {
+  if (e.target && e.target.dataset && e.target.dataset.urlInput && e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    const btn = document.querySelector('[data-url-fetch="' + CSS.escape(e.target.id) + '"]');
+    if (btn) btn.click();
+    return;
+  }
   if (stage !== 'ready') return;
   if (e.target && e.target.id === 'chatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
