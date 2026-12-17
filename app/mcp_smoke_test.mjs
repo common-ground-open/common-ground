@@ -370,6 +370,7 @@ try {
   assert.ok(!mh.includes('Confirm All Recommended') && mh.includes('btnApplyAllOptA') && mh.includes('describeDecisionImpact'), 'portable map decisions must stay SME-neutral without Recommended bias');
   assert.ok(mh.includes('getBiSourceRows') && mh.includes('btnCopyBiBrief') && mh.includes('btnToggleSafetyReceipt'), 'portable map must include full-sheet BI math, Copy Brief, and Safety & Scope Receipt');
   assert.ok(mh.includes('id="paneResizer"') && mh.includes('renderChatMarkdown') && mh.includes('btnStartOverview') && mh.includes('Give me an overview'), 'portable map must include 50/50 draggable split resizer, Markdown chat formatter, and Path 1 Give me an overview');
+  assert.ok(mh.includes('renderHomeView') && mh.includes('btnCustomizeHome') && mh.includes('btnPinBiHome') && mh.includes('Show on Home'), 'portable map must include Customizable Home dashboard and Show on Home pinning');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
