@@ -392,8 +392,8 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
 .ctx-pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ctx-x{border:0;background:transparent;color:inherit;padding:0 .15rem;font-weight:700}
 .chat-form{display:flex;gap:.38rem;align-items:flex-end}
-.chat-in{flex:1;min-width:0;border:1px solid var(--border-strong);background:var(--surface);border-radius:9px;
-  padding:.46rem .62rem;font-size:.83rem;color:var(--text)}
+.chat-in{flex:1;min-width:0;min-height:2.35rem;max-height:11.5rem;border:1px solid var(--border-strong);background:var(--surface);border-radius:9px;
+  padding:.48rem .62rem;font-size:.83rem;line-height:1.45;color:var(--text);resize:none;overflow-y:auto;scrollbar-gutter:stable;font-family:inherit}
 .chat-in:focus{border-color:var(--sage);outline:none}
 
 /* Tables, Full-Pane Drill-Down, Resolution Box */
@@ -581,6 +581,13 @@ let showLaunchLlmForm = false;
 let showSafetyReceipt = false;
 let showCustomizeHome = false;
 let chatMode = 'explore';
+let chatDraftText = '';
+function autoSizeChatInput(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  const maxPx = Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize || '16') * 11.5);
+  el.style.height = Math.min(el.scrollHeight, maxPx) + 'px';
+}
 const DEFAULT_HOME_WIDGETS = { bi: false, actions: false, totals: false, files: false, flow: false, notes: false };
 let homeWidgets = { ...DEFAULT_HOME_WIDGETS };
 let homePins = [];
@@ -5662,11 +5669,13 @@ node app/mcp.mjs --http</pre>
       ${isDraftMode ? '<div class="tiny" style="color:var(--amber);margin-bottom:.34rem">🛠 Draft mode · outputs save only to <span class="mono">outputs/</span> (source files strictly read-only)</div>' : ''}
       ${activeCtx ? '<div class="ctx-pill"><span>Context: ' + h(activeCtx.label) + '</span><button class="ctx-x" id="btnClearCtx" title="Clear context">×</button></div>' : ''}
       <form class="chat-form" id="chatForm">
-        <input class="chat-in" id="chatInput" placeholder="${isDraftMode ? 'Describe the CSV, memo, or checklist to draft...' : 'Ask about this data (read-only)...'}" autocomplete="off" ${liveState.busy ? 'disabled' : ''}>
+        <textarea class="chat-in" id="chatInput" rows="1" placeholder="${isDraftMode ? 'Describe the CSV, memo, or checklist to draft... (Shift+Enter for new line)' : 'Ask about this data... (Shift+Enter for new line)'}" autocomplete="off" ${liveState.busy ? 'disabled' : ''}>${h(chatDraftText)}</textarea>
         <button class="btn primary" type="submit" ${liveState.busy ? 'disabled' : ''}>${isDraftMode ? 'Draft' : 'Ask'}</button>
       </form>
     </div>
   `;
+  const ci = document.getElementById('chatInput');
+  if (ci && chatDraftText) autoSizeChatInput(ci);
 }
 
 function selectOptionInPlace(optKey) {
@@ -6418,7 +6427,9 @@ document.addEventListener('submit', e => {
     const inp = document.getElementById('chatInput');
     if (inp && inp.value.trim()) {
       const q = inp.value;
+      chatDraftText = '';
       inp.value = '';
+      autoSizeChatInput(inp);
       submitChat(q);
     }
   }
@@ -6451,6 +6462,11 @@ document.addEventListener('focusin', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target && e.target.id === 'chatInput') {
+    chatDraftText = e.target.value;
+    autoSizeChatInput(e.target);
+    return;
+  }
   if (e.target && e.target.id === 'homeNotesPad') {
     saveHomeNotes(e.target.value);
     return;
@@ -6469,6 +6485,12 @@ document.addEventListener('input', e => {
 
 document.addEventListener('keydown', e => {
   if (stage !== 'ready') return;
+  if (e.target && e.target.id === 'chatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    const form = document.getElementById('chatForm');
+    if (form && e.target.value.trim()) form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    return;
+  }
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
   if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); goUp(); return; }
   if (e.key === 'Escape') {
