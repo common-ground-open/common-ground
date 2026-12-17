@@ -907,14 +907,18 @@ function pickKeyColumn(leftHeaders, rightHeaders, requestedKey) {
 function parseMoneyCents(val) {
   let s = String(val ?? '').trim();
   if (!s) return null;
+  if (/\d\s+\d/.test(s)) return null; // Never concatenate space-separated numbers from free text
   let neg = false;
   if (s.startsWith('(') && s.endsWith(')')) { neg = true; s = s.slice(1, -1).trim(); }
   if (s.endsWith('-')) { neg = true; s = s.slice(0, -1).trim(); }
-  s = s.replace(/^[-+]/, m => { if (m === '-') neg = !neg; return ''; });
-  s = s.replace(/[$€£,\s]/g, '');
-  if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) return null;
+  s = s.replace(/^[-+]/, m => { if (m === '-') neg = !neg; return ''; }).trim();
+  const hasCurrencySym = /^[$€£]|[$€£]$/.test(s);
+  s = s.replace(/^[$€£]\s*/, '').replace(/\s*[$€£]$/, '').replace(/,/g, '');
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(s)) return null;
+  const intPart = s.split('.')[0] || '';
+  if (!hasCurrencySym && intPart.length > 12) return null; // Reject IDs, timestamps, serials without currency symbol
   const n = Number(s);
-  if (!Number.isFinite(n)) return null;
+  if (!Number.isFinite(n) || Math.abs(n) > 1e12) return null;
   const cents = Math.round(n * 100);
   return neg ? -cents : cents;
 }
@@ -2265,6 +2269,22 @@ const INLINE_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 const COST_CENTER_RE = /^CC-\d+/i;
 const ASSET_TAG_RE = /^[A-Z]{2,5}-\d{3,6}$/;
 const SUMMARY_ROW_RE = /^(?:grand\s+)?(?:sub-?\s*)?totals?$/i;
+const CURRENCY_CELL_RE = /^(?:\(\s*[-+]?\s*|[-+]?\s*)?[$€£]\s*\d|^\(?[-+]?\d[\d,]*(?:\.\d+)?\s*[$€£]\)?$/;
+const FREE_TEXT_OR_ID_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key)($|_)/i;
+const MONEY_HEADER_RE = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
+const NON_MONEY_HINT_RE = /(^|_)(date|year|id|code|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
+
+function splitHeaderWords(h) {
+  return String(h || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function isDocPseudoTableFormat(format, structurePath = '') {
+  return format === 'PDF' || format === 'RTF' || format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(structurePath || ''));
+}
 
 function extractEmailKey(raw) {
   const s = String(raw ?? '').trim();
@@ -2283,7 +2303,7 @@ function isSummaryRow(fields, headers) {
   return false;
 }
 
-function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRecords) {
+function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRecords, structurePath = '') {
   const cols = [];
   let excludedSummaryRows = 0;
   const dataRows = [];
@@ -2291,21 +2311,35 @@ function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRe
     if (isSummaryRow(r.fields, headers)) { excludedSummaryRows++; continue; }
     dataRows.push(r);
   }
+  const isDocPseudo = isDocPseudoTableFormat(format, structurePath);
   for (const hd of headers || []) {
     const dm = fieldDims && fieldDims[hd];
     if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
-    let sumCents = 0, cnt = 0, hasDollar = false;
+    const w = splitHeaderWords(hd);
+    if (FREE_TEXT_OR_ID_COL_RE.test(w)) continue;
+    if (isDocPseudo && w !== 'amount') continue;
+    let sumCents = 0, cnt = 0, nonEmpty = 0, dollarCount = 0;
     for (const r of dataRows) {
       const raw = String(r.fields[hd] ?? '').trim();
       if (!raw) continue;
-      if (/[$€£]/.test(raw)) hasDollar = true;
+      nonEmpty++;
       const c = parseMoneyCents(raw);
-      if (c !== null) { sumCents += c; cnt++; }
+      if (c !== null) {
+        sumCents += c;
+        cnt++;
+        if (CURRENCY_CELL_RE.test(raw)) dollarCount++;
+      }
     }
-    const isMoneyHint = dm === 'money' || hasDollar || /(usd|cost|price|budget|actual|variance|amount|cap|target|spend|forecast|balance)/i.test(hd);
-    const isCountHint = /(seat|qty|count|hours|units)/i.test(hd);
-    if ((isMoneyHint && cnt >= 1) || (isCountHint && cnt >= 2 && cnt >= Math.ceil(dataRows.length * 0.6))) {
-      cols.push({ header: hd, sumCents, isMoney: isMoneyHint, count: cnt });
+    if (!cnt || !nonEmpty) continue;
+    const parseRatio = cnt / nonEmpty;
+    const dollarRatio = dollarCount / cnt;
+    const hasMoneyHeader = MONEY_HEADER_RE.test(w) && !NON_MONEY_HINT_RE.test(w);
+    const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
+    const isCountHint = !isMoney && /(^|_)(seats?|qty|quantity|count|hours?|units?|headcount|cap|capacity)($|_)/i.test(w);
+    if (isMoney) {
+      cols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt });
+    } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(dataRows.length * 0.5)) {
+      cols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt });
     }
   }
   let dupCount = 0, dupCol = '';
@@ -2354,33 +2388,40 @@ function buildCompactBiData(headers, fieldDims, numericSummary, allRecs) {
   };
 }
 
-function detectFieldDimension(header, values) {
+function detectFieldDimension(header, values, opts = {}) {
   const nh = normHeader(header);
+  const w = splitHeaderWords(header);
+  const isDocPseudo = Boolean(opts.isDocPseudoTable);
   const nonEmpty = values.filter(v => v !== '');
   const emailHits = nonEmpty.filter(v => INLINE_EMAIL_RE.test(v)).length;
-  if (emailHits > 0 && emailHits >= Math.ceil(nonEmpty.length * 0.5)) return 'person';
-  if (/^(email|person|assigned_to|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead|published_contact)$/.test(nh)) return 'person';
+  if (emailHits > 0 && (isDocPseudo ? w === 'email' : emailHits >= Math.ceil(nonEmpty.length * 0.5))) return 'person';
+  if (!isDocPseudo && /^(email|person|assigned_to|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead|published_contact)$/.test(nh)) return 'person';
 
-  const ccHits = nonEmpty.filter(v => COST_CENTER_RE.test(v)).length;
-  if (ccHits > 0 && ccHits >= Math.ceil(nonEmpty.length * 0.5)) return 'cost_center';
-  if (/(cost_center|gl_code|gl_account|account_code|fund_code|^fund$|^dept$|^department$|dept_code|org_unit|budget_code|division|program)/.test(nh)) return 'cost_center';
+  if (!isDocPseudo) {
+    const ccHits = nonEmpty.filter(v => COST_CENTER_RE.test(v)).length;
+    if (ccHits > 0 && ccHits >= Math.ceil(nonEmpty.length * 0.5)) return 'cost_center';
+    if (/(cost_center|gl_code|gl_account|account_code|fund_code|^fund$|^dept$|^department$|dept_code|org_unit|budget_code|division|program)/.test(nh)) return 'cost_center';
 
-  const assetHits = nonEmpty.filter(v => ASSET_TAG_RE.test(v) && !COST_CENTER_RE.test(v) && !/^OFF-/i.test(v)).length;
-  if (assetHits > 0 && assetHits >= Math.ceil(nonEmpty.length * 0.5)) return 'asset';
-  if (/^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) return 'asset';
-
-  if (
-    !/(date|year|_id$|_code$|pct|percent|rate|month_num|day|phone|zip)/.test(nh) &&
-    /(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd|budget|actual|variance|amount|total_usd|spend|target_usd|threshold_usd|forecast|balance)/.test(nh)
-  ) {
-    const moneyHits = nonEmpty.filter(v => parseMoneyCents(v) !== null).length;
-    if (moneyHits > 0) return 'money';
+    const assetHits = nonEmpty.filter(v => ASSET_TAG_RE.test(v) && !COST_CENTER_RE.test(v) && !/^OFF-/i.test(v)).length;
+    if (assetHits > 0 && assetHits >= Math.ceil(nonEmpty.length * 0.5)) return 'asset';
+    if (/^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) return 'asset';
   }
-  if (/(^|_)(status|state|action)$/.test(nh)) return 'status';
+
+  if (!FREE_TEXT_OR_ID_COL_RE.test(w) && !NON_MONEY_HINT_RE.test(w) && nonEmpty.length > 0) {
+    const moneyHits = nonEmpty.filter(v => parseMoneyCents(v) !== null).length;
+    const dollarHits = nonEmpty.filter(v => CURRENCY_CELL_RE.test(v)).length;
+    const ratioOk = moneyHits >= Math.ceil(nonEmpty.length * 0.6);
+    if (isDocPseudo) {
+      if (w === 'amount' && dollarHits > 0 && ratioOk) return 'money';
+    } else if (ratioOk && (MONEY_HEADER_RE.test(w) || dollarHits >= Math.ceil(nonEmpty.length * 0.6))) {
+      return 'money';
+    }
+  }
+  if (!isDocPseudo && /(^|_)(status|state|action)$/.test(nh)) return 'status';
   return 'attribute';
 }
 
-function classifyFileRole(rel, format, fieldDims) {
+function classifyFileRole(rel, format, fieldDims, structurePath = '', moneyRowCount = 0) {
   const low = rel.toLowerCase();
   const dims = new Set(Object.values(fieldDims));
   if (format === 'HTML' || /\.html?$/i.test(low)) return 'public_web';
@@ -2389,13 +2430,14 @@ function classifyFileRole(rel, format, fieldDims) {
   if (format === 'SQL') return 'database';
   if (/exception|waiver|contractor/.test(low)) return 'exception';
   if (format === 'RDP') return 'inventory';
+  if (isDocPseudoTableFormat(format, structurePath)) return 'document';
   if (format === 'INI' || /policy|threshold|config|rule/.test(low)) return 'policy';
   if (/offboard|ticket|incident|itsm/.test(low)) return 'offboarding';
   if (/billing|seat|invoice|vendor/.test(low) && dims.has('person') && dims.has('money')) return 'billing';
   if (/budget|approver|ledger|catalog|service|department|actuals|forecast/.test(low)) return 'catalog';
   if (/sso|identity|directory|hr/.test(low) && dims.has('person')) return 'identity';
   if (/inventory|endpoint|device|hardware|asset/.test(low) && dims.has('asset')) return 'inventory';
-  if (dims.has('person') && dims.has('money')) return 'billing';
+  if (dims.has('person') && dims.has('money') && moneyRowCount >= 2) return 'billing';
   if (dims.has('asset')) return 'inventory';
   if (dims.has('cost_center')) return 'catalog';
   return 'reference';
@@ -2637,23 +2679,29 @@ export function deconstructFolder(fileList, options = {}) {
       const { rel, folder, name, ext, format, parsed, rawPreview } = item;
       const hash = item.hash || ('sha256:' + sha256(Buffer.from(String(f.text || rawPreview || ''), 'utf8')).toString('hex'));
 
+      const isDocPseudo = isDocPseudoTableFormat(format, parsed.structurePath);
       const fieldDims = {};
       const joinFields = {};
+      let moneyRowCount = 0;
       for (const h of parsed.headers) {
         const vals = parsed.records.map(r => String(r[h] ?? '').trim());
-        const dim = detectFieldDimension(h, vals);
+        const dim = detectFieldDimension(h, vals, { isDocPseudoTable: isDocPseudo });
         fieldDims[h] = dim;
+        if (dim === 'money') {
+          const hits = vals.filter(v => v !== '' && parseMoneyCents(v) !== null).length;
+          if (hits > moneyRowCount) moneyRowCount = hits;
+        }
         if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) {
           joinFields[dim] = h;
         }
       }
-      const role = classifyFileRole(rel, format, fieldDims);
+      const role = classifyFileRole(rel, format, fieldDims, parsed.structurePath, moneyRowCount);
       const id = `file-${fileSeq++}`;
       const moneyField = parsed.headers.find(h => fieldDims[h] === 'money') || null;
       const statusField = parsed.headers.find(h => fieldDims[h] === 'status') || null;
 
       const allRecs = parsed.records.map(r => ({ line: r.__row, fields: stripRowMeta(r) }));
-      const numericSummary = computeFileNumericSummary(parsed.headers, fieldDims, joinFields, format, allRecs);
+      const numericSummary = computeFileNumericSummary(parsed.headers, fieldDims, joinFields, format, allRecs, parsed.structurePath);
       const biData = buildCompactBiData(parsed.headers, fieldDims, numericSummary, allRecs);
 
       const entry = {
@@ -3140,6 +3188,99 @@ export function deconstructFolder(fileList, options = {}) {
     }
   }
 
+  // Compute full-sheet cost-center/department rollup across ALL rows before truncating preview records
+  const ccMap = new Map();
+  let globalSignCents = null;
+  for (const pf of parsedFiles) {
+    if (pf.format === 'INI') {
+      for (const r of pf._allRecords || []) {
+        if (/signed_decision_over_usd/i.test(String((r.fields && r.fields.key) || ''))) {
+          const c = parseMoneyCents(r.fields.value);
+          if (c !== null) globalSignCents = c;
+        }
+      }
+    }
+  }
+  const ensureCc = cc => {
+    const k = String(cc || '').trim().toUpperCase();
+    if (!k || SUMMARY_ROW_RE.test(k)) return null;
+    if (!ccMap.has(k)) {
+      ccMap.set(k, {
+        costCenter: k, department: '', service: '', owner: '',
+        approvedSeats: null, targetCents: null, capCents: null, signThresholdCents: null,
+        billedSeats: 0, billedCents: 0, actualCents: 0, hasActual: false,
+        matchedCcPattern: COST_CENTER_RE.test(k),
+        sources: new Set()
+      });
+    }
+    return ccMap.get(k);
+  };
+  for (const pf of parsedFiles) {
+    const ccField = pf.joinFields && pf.joinFields.cost_center;
+    if (!ccField) continue;
+    const normMap = new Map((pf.headers || []).map(hd => [splitHeaderWords(hd), hd]));
+    const findH = re => { for (const [nh, orig] of normMap.entries()) if (re.test(nh)) return orig; return null; };
+    const deptH = findH(/^(department|dept|division|org_unit)$/);
+    const svcH = findH(/^(service|program|system|category)$/);
+    const ownH = findH(/(owner_email|finance_lead|approver_email|billing_contact|^owner$)/);
+    const apprH = findH(/approved_seats/);
+    const targetH = findH(/(q\d_target|target_usd|forecast)/);
+    const capH = findH(/(monthly_cap|monthly_budget|^budget$|budget_usd|annual_budget|allocated)/);
+    const actualH = findH(/(^actual$|^actuals$|actual_usd|actual_spend|^spend$|^amount$|ytd_actual|total_spend)/);
+    const signH = findH(/sign_threshold/);
+    for (const r of pf._allRecords || []) {
+      if (isSummaryRow(r.fields, pf.headers)) continue;
+      const row = ensureCc(r.fields[ccField]);
+      if (!row) continue;
+      row.sources.add(pf.format);
+      if (deptH && r.fields[deptH] && !row.department) row.department = r.fields[deptH];
+      if (svcH && r.fields[svcH] && !row.service) row.service = r.fields[svcH];
+      if (ownH && r.fields[ownH] && !row.owner) row.owner = r.fields[ownH];
+      if (apprH && r.fields[apprH] != null && r.fields[apprH] !== '') {
+        const n = Number(r.fields[apprH]);
+        if (Number.isFinite(n)) row.approvedSeats = n;
+      }
+      if (targetH && r.fields[targetH]) {
+        const c = parseMoneyCents(r.fields[targetH]);
+        if (c !== null) row.targetCents = (row.targetCents || 0) + c;
+      }
+      if (capH && r.fields[capH]) {
+        const c = parseMoneyCents(r.fields[capH]);
+        if (c !== null) row.capCents = (row.capCents || 0) + c;
+      }
+      if (signH && r.fields[signH]) {
+        const c = parseMoneyCents(r.fields[signH]);
+        if (c !== null) row.signThresholdCents = c;
+      }
+      if (pf.role === 'billing') {
+        row.billedSeats++;
+        const mc = pf.moneyField ? parseMoneyCents(r.fields[pf.moneyField]) : null;
+        if (mc !== null) row.billedCents += mc;
+      } else if (actualH && r.fields[actualH]) {
+        const ac = parseMoneyCents(r.fields[actualH]);
+        if (ac !== null) { row.actualCents += ac; row.hasActual = true; }
+      }
+    }
+  }
+  const costCenterRollup = [...ccMap.values()]
+    .sort((a, b) => a.costCenter.localeCompare(b.costCenter))
+    .map(r => ({
+      costCenter: r.costCenter,
+      department: r.department,
+      service: r.service,
+      owner: r.owner,
+      approvedSeats: r.approvedSeats,
+      targetCents: r.targetCents,
+      capCents: r.capCents,
+      signThresholdCents: r.signThresholdCents ?? globalSignCents,
+      billedSeats: r.billedSeats,
+      billedCents: r.billedCents,
+      actualCents: r.actualCents,
+      hasActual: r.hasActual,
+      matchedCcPattern: r.matchedCcPattern,
+      formats: [...r.sources]
+    }));
+
   // Strip internal _allRecords before returning model
   for (const pf of parsedFiles) delete pf._allRecords;
 
@@ -3187,6 +3328,7 @@ export function deconstructFolder(fileList, options = {}) {
     edges,
     entities,
     findings,
+    costCenterRollup,
     markdown: md
   };
 }

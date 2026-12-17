@@ -267,6 +267,7 @@ try {
     assert.ok(deconHtml.includes('renderSearchableModelPicker') && deconHtml.includes('data-model-filter') && deconHtml.includes('data-model-sel'), 'searchable sticky model picker must be present');
     assert.ok(deconHtml.includes('btnOpenDropDir') && deconHtml.includes('btnOpenOutputsDir') && deconHtml.includes('collectDroppedFiles'), 'Open drop-files-here/, Open outputs/, and offline recursive folder drop must be present');
     assert.ok(deconHtml.includes('btnCompactChat') && deconHtml.includes('btnClearChat') && deconHtml.includes('btnExportSession') && deconHtml.includes('estimateChatTokens') && deconHtml.includes('buildFullSessionExportMd'), 'Context Meter, Compact, Clear, and full-session Export controls must be present');
+    assert.ok(deconHtml.includes('detectRoleLensWithReason') && deconHtml.includes('cg_lens_override_v1::') && deconHtml.includes('ccTableVisible') && deconHtml.includes('up to 12 matched files'), 'lens persistence/why-hint, gated cost-center greeting, and chat row-excerpt disclosure must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,
@@ -590,7 +591,100 @@ try {
     await new Promise(r => mockRetProxy.close(r));
   }
 
-  console.log('OK: app/smoke_test.mjs passed (18/18 security, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 19. Field-test trust & accuracy regressions (F1 PDF/RTF role guard, F3 non-money Cap/Capability/serverPort/PDF Text guard, F4 full-sheet costCenterRollup >200 rows, F5/F6 coverage & 0-AI-math prompt guardrail)
+  const ftDir = path.join(tmpBase, 'field-test-regressions');
+  fs.mkdirSync(ftDir, { recursive: true });
+  const woPdfStream = zlib.deflateSync(Buffer.from('BT /F1 12 Tf (Work Order 2026 1000 999 42 Contact: alder@example.invalid) Tj T* (Parts estimate $120.00 ref 3000 099 023 158) Tj ET', 'latin1'));
+  const woPdfBuf = Buffer.concat([
+    Buffer.from('%PDF-1.4\n1 0 obj\n<< /Length ' + woPdfStream.length + ' /Filter /FlateDecode >>\nstream\n', 'latin1'),
+    woPdfStream,
+    Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1')
+  ]);
+  fs.writeFileSync(path.join(ftDir, 'work-order.pdf'), woPdfBuf);
+  fs.writeFileSync(path.join(ftDir, 'notes-form.rtf'), '{\\rtf1\\ansi Contact birch@example.invalid\\par Budget test 2026 500 100 and $45.00\\par}');
+  fs.writeFileSync(path.join(ftDir, 'non-money-traps.csv'), [
+    'Dept,Cap,Capability,serverPort,Cost',
+    'LAB-1,30,12,8080,$125.00',
+    'LAB-2,25,14,8443,$200.00',
+    'LAB-3,40,16,9000,$175.00'
+  ].join('\n') + '\n', 'utf8');
+  const rows260Cc = ['Dept,Budget'];
+  for (let i = 1; i <= 260; i++) rows260Cc.push(`CC-100,$100.00`);
+  fs.writeFileSync(path.join(ftDir, 'full-cc-260.csv'), rows260Cc.join('\n') + '\n', 'utf8');
+
+  const ftLoaded = loadFolderFiles(ftDir);
+  const ftModel = deconstructFolder(ftLoaded.files, { rootName: 'field-test' });
+
+  // F1: PDF & RTF must be 'document', NEVER 'billing'
+  const woPdf = ftModel.files.find(f => f.name === 'work-order.pdf');
+  const notesRtf = ftModel.files.find(f => f.name === 'notes-form.rtf');
+  assert.equal(woPdf.role, 'document', 'F1: PDF with email + $ must classify as document, not billing');
+  assert.equal(notesRtf.role, 'document', 'F1: RTF with email + $ must classify as document, not billing');
+  assert.ok(!woPdf.numericSummary.cols.some(c => c.header === 'Text'), 'F3: PDF Text column must never be summed');
+
+  // F3: Cap, Capability, serverPort must NEVER be marked isMoney: true; genuine Cost MUST be $500.00
+  const trapsFile = ftModel.files.find(f => f.name === 'non-money-traps.csv');
+  const capCol = trapsFile.numericSummary.cols.find(c => c.header === 'Cap');
+  assert.ok(!capCol || capCol.isMoney === false, 'F3: headcount Cap must never be labeled as currency ($)');
+  assert.ok(!trapsFile.numericSummary.cols.some(c => c.header === 'Capability'), 'F3: Capability bitmask must never be summed');
+  assert.ok(!trapsFile.numericSummary.cols.some(c => c.header === 'serverPort'), 'F3: serverPort must never be summed');
+  const realCostCol = trapsFile.numericSummary.cols.find(c => c.header === 'Cost');
+  assert.ok(realCostCol && realCostCol.isMoney === true && realCostCol.sumCents === 50000, 'F3: genuine Cost column must still sum to $500.00');
+
+  // F4: Full-sheet costCenterRollup must cover all 260 rows ($26,000.00), not truncate at 200
+  const cc100 = (ftModel.costCenterRollup || []).find(r => r.costCenter === 'CC-100');
+  assert.ok(cc100 && cc100.capCents === 2600000, 'F4: full-sheet costCenterRollup must sum all 260 rows ($26,000.00)');
+
+  // F5 & F6: Stratified overview coverage + 0-AI-math guardrail in chat system prompt
+  const stratDir = path.join(tmpBase, 'stratified-drop');
+  for (let d = 1; d <= 6; d++) {
+    const sub = path.join(stratDir, `folder-${d}`);
+    fs.mkdirSync(sub, { recursive: true });
+    for (let k = 1; k <= 3; k++) {
+      fs.writeFileSync(path.join(sub, `f-${d}-${k}.csv`), `Asset,Cost\nAST-${d}${k},$10.00\n`, 'utf8');
+    }
+  }
+  let ovPrompt = '';
+  const mockOvProxy = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      if (req.url.endsWith('/chat/completions')) {
+        ovPrompt = body;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ choices: [{ message: { content: 'Overview across sampled folders.\nFOLLOW_UPS: ["Inspect folder-1?"]' } }] }));
+      }
+      res.writeHead(404); res.end();
+    });
+  });
+  await new Promise(r => mockOvProxy.listen(0, '127.0.0.1', r));
+  const ovPort = mockOvProxy.address().port;
+  const ovApp = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'ov-shared'), localDir: path.join(tmpBase, 'ov-local'),
+    dropDir: stratDir, outputDir: path.join(tmpBase, 'ov-out'), skipModelProbes: true, skipOpenFolder: true
+  });
+  const ovInfo = await ovApp.start();
+  const ovAuth = { 'X-CG-Token': ovInfo.token, 'Content-Type': 'application/json' };
+  try {
+    await fetch(`${ovInfo.url}/api/config`, {
+      method: 'POST', headers: ovAuth,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${ovPort}`, keys: { proxy: 'sk-ov-synthetic' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    const ovChat = await (await fetch(`${ovInfo.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: ovAuth,
+      body: JSON.stringify({ text: 'Give me an overview', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    })).json();
+    assert.ok(ovChat.coverage && ovChat.coverage.totalFiles === 18 && ovChat.coverage.totalFolders === 6 && ovChat.coverage.stratifiedOverview === true, 'F5: overview chat must return stratified coverage metadata');
+    const sampledFolders = new Set((ovChat.retrievedFiles || []).map(rel => rel.split('/')[0]));
+    assert.equal(sampledFolders.size, 6, 'F5: stratified overview must sample across all 6 folders instead of clustering in one');
+    assert.ok(ovPrompt.includes('Coverage: sampled 12 of 18 parsed files'), 'F5: evidence block must include explicit Coverage header');
+    assert.ok(ovPrompt.includes('Strict 0-AI-Math & Counting Guardrail'), 'F6: chat prompt must include 0-AI-math guardrail');
+  } finally {
+    await ovApp.stop();
+    await new Promise(r => mockOvProxy.close(r));
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (19/19 security, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

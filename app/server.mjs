@@ -173,24 +173,44 @@ function tokenizeChatQuery(q) {
 
 function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContextLabel = '', maxChars = 22000) {
   const files = (model && Array.isArray(model.files)) ? model.files : [];
-  if (!files.length) return { text: '', retrievedFiles: [] };
+  const folders = (model && Array.isArray(model.folders)) ? model.folders : [];
+  if (!files.length) return { text: '', retrievedFiles: [], coverage: null };
 
   const tokens = tokenizeChatQuery(`${queryText} ${activeContextLabel}`);
   const isOverview = /overview|what did i share|what.*in (here|this)|summarize|all files|folder|inventory/i.test(String(queryText || ''));
 
-  // 1. Complete compact index of EVERY loaded file so the LLM is never blind to file #19..#2000
-  const invLines = [`Complete Read-Only File Directory (${files.length} parsed sheets/files across ${(model.folders || []).length} folders):`];
+  const fmtSummaryCol = c => {
+    const val = c.isMoney
+      ? ('$' + (c.sumCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (c.fromDocument ? ' [doc mention]' : ''))
+      : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]');
+    return `${c.header}=${val}`;
+  };
+
+  // Optional compact folder distribution map for large multi-folder drops
+  let folderMapLine = '';
+  if (folders.length > 5) {
+    const topFolders = [...folders]
+      .sort((a, b) => (b.fileCount || 0) - (a.fileCount || 0))
+      .slice(0, 18)
+      .map(f => `${f.path} (${f.fileCount})`);
+    folderMapLine = `Top Folders (${folders.length} total): ${topFolders.join(', ')}${folders.length > 18 ? `, … (+${folders.length - 18} more)` : ''}`;
+  }
+
+  // 1. Compact directory index of loaded files
+  const invLines = [`Complete Read-Only File Directory (${files.length} parsed sheets/files across ${folders.length} folders):`];
   let invChars = 0;
+  let directoryListedCount = 0;
   for (const fl of files) {
     const numCols = (fl.numericSummary && Array.isArray(fl.numericSummary.cols))
-      ? fl.numericSummary.cols.slice(0, 2).map(c => `${c.header}=${c.isMoney ? ('$' + (c.sumCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : Math.round(c.sumCents / 100)}`).join(', ')
+      ? fl.numericSummary.cols.slice(0, 2).map(fmtSummaryCol).join(', ')
       : '';
     const ln = `- ${fl.rel} [${fl.format}, ${fl.recordCount}r${numCols ? ', ' + numCols : ''}]`;
-    if (invChars + ln.length > 7500) {
-      invLines.push(`- ... (${files.length - invLines.length + 1} additional files indexed and searchable by keyword)`);
+    if (invChars + ln.length > 7200) {
+      invLines.push(`- ... (${files.length - directoryListedCount} additional files indexed and searchable by keyword)`);
       break;
     }
     invLines.push(ln);
+    directoryListedCount++;
     invChars += ln.length + 1;
   }
 
@@ -264,17 +284,42 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
   }
   scored.sort((a, b) => b.score - a.score);
 
+  // For overview queries across multi-folder drops, stratify across distinct folders first
+  let selectedCandidates = scored.slice(0, 12);
+  if (isOverview && folders.length > 2 && scored.length > 12) {
+    const picked = [];
+    const seenFolders = new Set();
+    for (const item of scored) {
+      const fKey = item.fl.folder || '(root)';
+      if (!seenFolders.has(fKey)) {
+        seenFolders.add(fKey);
+        picked.push(item);
+        if (picked.length >= 12) break;
+      }
+    }
+    if (picked.length < 12) {
+      const pickedIds = new Set(picked.map(x => x.fl.id));
+      for (const item of scored) {
+        if (!pickedIds.has(item.fl.id)) {
+          picked.push(item);
+          if (picked.length >= 12) break;
+        }
+      }
+    }
+    selectedCandidates = picked;
+  }
+
   const detailBlocks = [];
   const retrievedFiles = [];
-  let budget = Math.max(4000, maxChars - invChars - 400);
+  let budget = Math.max(4000, maxChars - invChars - folderMapLine.length - 600);
 
-  for (const item of scored.slice(0, 12)) {
+  for (const item of selectedCandidates) {
     const fl = item.fl;
     const parts = [`### File: ${fl.rel} (${fl.format}, role: ${fl.role}, ${fl.recordCount} rows)`];
     if (fl.headers && fl.headers.length) parts.push(`Headers: ${fl.headers.slice(0, 20).join(', ')}`);
     if (fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols.length) {
       parts.push('Full-Sheet Totals: ' + fl.numericSummary.cols.slice(0, 8).map(c =>
-        `${c.header}=${c.isMoney ? ('$' + (c.sumCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : Math.round(c.sumCents / 100)} (${c.count} rows)`
+        `${fmtSummaryCol(c)} (${c.count} rows)`
       ).join(', '));
     }
     if (item.matchedRows.length) {
@@ -296,9 +341,20 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     budget -= blk.length + 2;
   }
 
-  const sections = [invLines.join('\n')];
+  const coverage = {
+    totalFiles: files.length,
+    totalFolders: folders.length,
+    directoryListedCount,
+    sampledFilesCount: retrievedFiles.length,
+    stratifiedOverview: Boolean(isOverview && folders.length > 2)
+  };
+  const coverageHeader = `Coverage: sampled ${coverage.sampledFilesCount} of ${coverage.totalFiles} parsed files for row-level detail (directory index lists ${coverage.directoryListedCount} of ${coverage.totalFiles} files across ${coverage.totalFolders} folders${coverage.stratifiedOverview ? ', folder-stratified overview sample' : ''}; all ${coverage.totalFiles} files remain searchable by keyword on follow-up questions).`;
+
+  const sections = [coverageHeader];
+  if (folderMapLine) sections.push(folderMapLine);
+  sections.push(invLines.join('\n'));
   if (detailBlocks.length) sections.push('Grounded Evidence Retrieved From Workspace:\n' + detailBlocks.join('\n\n'));
-  return { text: sections.join('\n\n'), retrievedFiles };
+  return { text: sections.join('\n\n'), retrievedFiles, coverage };
 }
 
 function getSessionFilePath(store) {
@@ -940,11 +996,13 @@ export function createCommonGroundServer(options = {}) {
         const combined = [...dropRes.files, ...grantedRes.files];
         let retrievalText = '';
         let retrievedFiles = [];
+        let coverage = null;
         if (combined.length) {
           const liveModel = deconstructFolder(combined, { rootName: dropRes.files.length && !grantedRes.files.length ? 'drop-files-here' : 'workspace-sources' });
           const ret = buildFullFolderChatEvidence(combined, liveModel, text, activeCtxLabel, 22000);
           retrievalText = ret.text;
           retrievedFiles = ret.retrievedFiles;
+          coverage = ret.coverage;
         }
         const wsSummary = retrievalText || String(b.workspaceContext || '').slice(0, 12000);
         const modeGuidance = chatMode === 'draft'
@@ -953,6 +1011,8 @@ export function createCommonGroundServer(options = {}) {
         const contextSummary = [
           `Active Role Lens: ${lens}.`,
           modeGuidance,
+          'Strict 0-AI-Math & Counting Guardrail: NEVER sum or combine row counts across multiple files (files may be overlapping snapshots, filtered subsets, or include decommissioned entries). Report row counts per file only, quote precomputed plain-code Full-Sheet Totals verbatim without re-summing across files, and direct cross-file "how many total X" questions to the deterministic plain-code Visuals/BI or Links view.',
+          'Coverage Honesty: When the Coverage header shows only a subset of files was sampled or listed in the directory index, state that scope clearly and do not claim a topic or file is absent from unindexed files — invite the user to ask with a specific keyword to search all files.',
           'Formatting & tone rules: Respond in clear, plain English using clean Markdown for fast scanning — short section headings (###), concise bullet lists, **bold** key figures/file names, and a compact Markdown table when comparing items. Cite exact filenames/rows when present and avoid giant walls of prose.',
           'When asked for an overview, confirm in plain English what files/sheets the user shared, what they appear to track together, the key plain-code totals or cross-file links detected, and 2-3 natural follow-up questions.',
           'At the very end of your response, put a single final line in this exact format for UI suggestion buttons: FOLLOW_UPS: ["concise next question 1?", "concise next question 2?", "concise next question 3?"] (2-3 concrete follow-ups directly grounded in what you just wrote, each under 72 characters).',
@@ -984,7 +1044,7 @@ export function createCommonGroundServer(options = {}) {
           }
           followUps = qHits.slice(-3);
         }
-        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply, followUps, retrievedFiles });
+        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply, followUps, retrievedFiles, coverage });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/suggest-views') {
