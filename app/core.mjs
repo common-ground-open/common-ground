@@ -27,8 +27,9 @@ import https from 'node:https';
 
 export const VALID_ADDONS = new Set(['files', 'decisions', 'redact']);
 export const VALID_ROLES = new Set(['founder', 'member', 'auditor']);
-export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.yaml', '.yml', '.xml', '.ini', '.toml', '.sql', '.log', '.eml', '.js', '.ts', '.py', '.html', '.htm', '.css']);
-export const OFFICE_EXTS = new Set(['.docx', '.xlsx']);
+export const TEXT_EXTS = new Set(['.md', '.txt', '.csv', '.tsv', '.json', '.jsonc', '.jsonl', '.ndjson', '.yaml', '.yml', '.xml', '.ini', '.toml', '.sql', '.log', '.eml', '.js', '.ts', '.py', '.html', '.htm', '.css', '.rtf', '.rdp']);
+export const OFFICE_EXTS = new Set(['.docx', '.xlsx', '.pptx', '.pdf']);
+export const SENSITIVE_KEY_EXTS = new Set(['.p12', '.pfx', '.pem', '.key', '.jks', '.keystore', '.kdbx', '.ppk']);
 export const IMG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 export const SKIP_DIRS = new Set(['.git', 'node_modules', '__pycache__', '.venv', 'venv', 'dist', 'build']);
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
@@ -94,7 +95,8 @@ function isNeededOfficeZipEntry(name) {
     || name === 'xl/sharedStrings.xml'
     || name === 'xl/styles.xml'
     || name === 'xl/_rels/workbook.xml.rels'
-    || /^xl\/worksheets\/[^/]+\.xml$/i.test(name);
+    || /^xl\/worksheets\/[^/]+\.xml$/i.test(name)
+    || /^ppt\/slides\/slide\d+\.xml$/i.test(name);
 }
 
 export function extractZipEntries(buf) {
@@ -184,6 +186,391 @@ export function parseDocxTables(buf) {
     }
   }
   return { headers: [...headerSet], records, structurePath: tables.length ? 'word.table[]' : 'word.text' };
+}
+
+export function parsePptxSlides(buf) {
+  const entries = extractZipEntries(buf);
+  const slideKeys = [...entries.keys()]
+    .filter(k => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
+    .sort((a, b) => Number(a.match(/(\d+)/)[1]) - Number(b.match(/(\d+)/)[1]));
+  if (!slideKeys.length) return { headers: [], records: [], text: '', structurePath: 'pptx.slides' };
+
+  const records = [];
+  const textParts = [];
+  for (let idx = 0; idx < slideKeys.length; idx++) {
+    const xml = entries.get(slideKeys[idx]).toString('utf8');
+    const paras = [];
+    const pRe = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g;
+    let pm;
+    while ((pm = pRe.exec(xml)) !== null) {
+      const runs = [];
+      const tRe = /<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g;
+      let tm;
+      while ((tm = tRe.exec(pm[1])) !== null) runs.push(unescapeOfficeXml(tm[1]));
+      const line = runs.join('').replace(/\s+/g, ' ').trim();
+      if (line) paras.push(line);
+    }
+    const title = paras[0] || `Slide ${idx + 1}`;
+    const body = paras.slice(1).join(' · ');
+    const full = paras.join(' ');
+    const emailHit = (full.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0];
+    const amtHit = (full.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0];
+    records.push({
+      Slide: `Slide ${idx + 1}`,
+      Title: title.slice(0, 140),
+      Content: body.slice(0, 320),
+      Email: emailHit,
+      Amount: amtHit,
+      __row: idx + 1
+    });
+    textParts.push(`### Slide ${idx + 1}: ${title}\n${paras.slice(1).join('\n')}`);
+  }
+  return {
+    headers: ['Slide', 'Title', 'Content', 'Email', 'Amount'],
+    records,
+    text: textParts.join('\n\n').slice(0, 24000),
+    structurePath: 'pptx.slides[]'
+  };
+}
+
+export function extractPptxText(buf) {
+  return parsePptxSlides(buf).text;
+}
+
+function unescapePdfLiteral(s) {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch !== '\\') { out += ch; continue; }
+    i++;
+    if (i >= s.length) break;
+    const nxt = s[i];
+    if (nxt === 'n') out += '\n';
+    else if (nxt === 'r') out += '\r';
+    else if (nxt === 't') out += '\t';
+    else if (nxt === 'b') out += '\b';
+    else if (nxt === 'f') out += '\f';
+    else if (nxt === '(' || nxt === ')' || nxt === '\\') out += nxt;
+    else if (nxt === '\r' || nxt === '\n') { if (nxt === '\r' && s[i + 1] === '\n') i++; }
+    else if (/[0-7]/.test(nxt)) {
+      let oct = nxt;
+      if (i + 1 < s.length && /[0-7]/.test(s[i + 1])) { oct += s[++i]; }
+      if (i + 1 < s.length && /[0-7]/.test(s[i + 1])) { oct += s[++i]; }
+      const code = parseInt(oct, 8);
+      if (code >= 32 && code <= 126) out += String.fromCharCode(code);
+      else if (code === 10 || code === 13 || code === 9) out += ' ';
+    } else out += nxt;
+  }
+  return out;
+}
+
+function decodePdfHex(hex) {
+  const clean = String(hex || '').replace(/\s+/g, '');
+  if (!clean) return '';
+  const padded = clean.length % 2 ? clean + '0' : clean;
+  if (/^feff/i.test(padded)) {
+    let out = '';
+    for (let i = 4; i + 3 < padded.length; i += 4) {
+      const code = parseInt(padded.slice(i, i + 4), 16);
+      if (code >= 32 && code !== 127) out += String.fromCharCode(code);
+    }
+    return out;
+  }
+  let out = '';
+  for (let i = 0; i + 1 < padded.length; i += 2) {
+    const code = parseInt(padded.slice(i, i + 2), 16);
+    if (code >= 32 && code <= 126) out += String.fromCharCode(code);
+    else if (code === 10 || code === 13 || code === 9) out += ' ';
+  }
+  return out;
+}
+
+function extractTextFromPdfStream(streamStr) {
+  const lines = [];
+  const btRe = /BT\b([\s\S]*?)ET\b/g;
+  let bm;
+  while ((bm = btRe.exec(streamStr)) !== null) {
+    const blk = bm[1];
+    let cur = '';
+    const flush = () => {
+      const t = cur.replace(/\s+/g, ' ').trim();
+      if (t) lines.push(t);
+      cur = '';
+    };
+    let i = 0;
+    while (i < blk.length) {
+      const ch = blk[i];
+      if (ch === '(') {
+        let depth = 1;
+        let lit = '';
+        i++;
+        while (i < blk.length && depth > 0) {
+          if (blk[i] === '\\' && i + 1 < blk.length) { lit += blk[i] + blk[i + 1]; i += 2; continue; }
+          if (blk[i] === '(') depth++;
+          else if (blk[i] === ')') { depth--; if (depth === 0) { i++; break; } }
+          lit += blk[i++];
+        }
+        cur += unescapePdfLiteral(lit);
+        continue;
+      }
+      if (ch === '<' && blk[i + 1] !== '<') {
+        const end = blk.indexOf('>', i + 1);
+        if (end > i) {
+          cur += decodePdfHex(blk.slice(i + 1, end));
+          i = end + 1;
+          continue;
+        }
+      }
+      if (ch === '[') {
+        i++;
+        while (i < blk.length && blk[i] !== ']') {
+          if (blk[i] === '(') {
+            let depth = 1, lit = '';
+            i++;
+            while (i < blk.length && depth > 0) {
+              if (blk[i] === '\\' && i + 1 < blk.length) { lit += blk[i] + blk[i + 1]; i += 2; continue; }
+              if (blk[i] === '(') depth++;
+              else if (blk[i] === ')') { depth--; if (depth === 0) { i++; break; } }
+              lit += blk[i++];
+            }
+            cur += unescapePdfLiteral(lit);
+          } else if (blk[i] === '<' && blk[i + 1] !== '<') {
+            const end = blk.indexOf('>', i + 1);
+            if (end > i) { cur += decodePdfHex(blk.slice(i + 1, end)); i = end + 1; }
+            else i++;
+          } else if (blk[i] === '-' || /\d/.test(blk[i])) {
+            let num = '';
+            while (i < blk.length && /[-\d.]/.test(blk[i])) num += blk[i++];
+            if (Number(num) <= -120 && cur && !cur.endsWith(' ')) cur += ' ';
+          } else {
+            i++;
+          }
+        }
+        if (blk[i] === ']') i++;
+        continue;
+      }
+      if ((blk[i] === 'T' && (blk[i + 1] === '*' || blk[i + 1] === 'd' || blk[i + 1] === 'D' || blk[i + 1] === 'm')) && (i === 0 || /\s/.test(blk[i - 1]))) {
+        flush();
+        i += 2;
+        continue;
+      }
+      i++;
+    }
+    flush();
+  }
+  return lines;
+}
+
+export function extractPdfText(buf) {
+  if (!Buffer.isBuffer(buf) || !buf.length) return '';
+  const latin = buf.toString('latin1');
+  if (!latin.includes('%PDF-')) return '';
+  const outLines = [];
+  let pos = 0;
+  let streamCount = 0;
+  while (pos < latin.length && streamCount < 400 && outLines.length < 3000) {
+    const sIdx = latin.indexOf('stream', pos);
+    if (sIdx < 0) break;
+    const prevCh = sIdx > 0 ? latin[sIdx - 1] : '\n';
+    const afterStart = sIdx + 6;
+    if (!/[\s>\]\)]/.test(prevCh) || (latin[afterStart] !== '\n' && !(latin[afterStart] === '\r' && latin[afterStart + 1] === '\n'))) {
+      pos = afterStart;
+      continue;
+    }
+    const dataStart = latin[afterStart] === '\r' ? afterStart + 2 : afterStart + 1;
+    const eIdx = latin.indexOf('endstream', dataStart);
+    if (eIdx < 0) break;
+    streamCount++;
+    const dictWindow = latin.slice(Math.max(0, sIdx - 420), sIdx);
+    const isImage = /\/Subtype\s*\/Image\b/i.test(dictWindow);
+    const isFlate = /\/FlateDecode\b/i.test(dictWindow);
+    if (!isImage) {
+      let dataEnd = eIdx;
+      while (dataEnd > dataStart && (buf[dataEnd - 1] === 10 || buf[dataEnd - 1] === 13)) dataEnd--;
+      const rawSlice = buf.subarray(dataStart, dataEnd);
+      if (rawSlice.length > 0 && rawSlice.length <= 4 * 1024 * 1024) {
+        let decoded = '';
+        if (isFlate) {
+          try {
+            decoded = zlib.inflateSync(rawSlice, { maxOutputLength: 4 * 1024 * 1024 }).toString('latin1');
+          } catch {
+            try { decoded = zlib.inflateRawSync(rawSlice, { maxOutputLength: 4 * 1024 * 1024 }).toString('latin1'); } catch {}
+          }
+        } else {
+          decoded = rawSlice.toString('latin1');
+        }
+        if (decoded && decoded.includes('BT')) {
+          const found = extractTextFromPdfStream(decoded);
+          for (const ln of found) {
+            if (outLines.length >= 3000) break;
+            outLines.push(ln);
+          }
+        }
+      }
+    }
+    pos = eIdx + 9;
+  }
+  return outLines.join('\n').trim();
+}
+
+export function parsePdfRecords(buf) {
+  const text = extractPdfText(buf);
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const printableLen = text.replace(/[^a-z0-9]/gi, '').length;
+  if (printableLen < 12) {
+    return {
+      headers: ['Section', 'Text'],
+      records: [{ Section: 'Notice', Text: 'Scanned or image-only PDF (no embedded text layer detected)', __row: 1 }],
+      text: 'Scanned or image-only PDF (no embedded text layer detected)',
+      structurePath: 'pdf.scanned'
+    };
+  }
+  const records = [];
+  let rowNo = 0;
+  for (const ln of lines.slice(0, 400)) {
+    const kv = ln.match(/^([A-Za-z][A-Za-z0-9 #/._-]{1,36}):\s+(.+)$/);
+    const emailHit = (ln.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0];
+    const amtHit = (ln.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0];
+    records.push({
+      Section: kv ? kv[1].trim() : `Line ${rowNo + 1}`,
+      Text: (kv ? kv[2].trim() : ln).slice(0, 320),
+      Email: emailHit,
+      Amount: amtHit,
+      __row: ++rowNo
+    });
+  }
+  return {
+    headers: ['Section', 'Text', 'Email', 'Amount'],
+    records,
+    text: text.slice(0, 24000),
+    structurePath: 'pdf.text[]'
+  };
+}
+
+export function stripJsonComments(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  let out = '', inStr = false, esc = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i], nxt = src[i + 1];
+    if (inStr) {
+      out += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; out += ch; continue; }
+    if (ch === '/' && nxt === '/') { while (i < src.length && src[i] !== '\n') i++; out += '\n'; continue; }
+    if (ch === '/' && nxt === '*') { i += 2; while (i + 1 < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++; i++; continue; }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
+
+export function parseRtfRecords(text) {
+  const src = String(text || '');
+  const skipDest = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'footer', 'headerl', 'headerr', 'footerl', 'footerr', 'listtable', 'listoverridetable', 'revtbl', 'rsidtbl', 'themedata', 'colorschememapping', 'datastore', 'xmlnstbl']);
+  let out = '';
+  const stack = [];
+  let skipDepth = 0;
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === '{') {
+      stack.push(skipDepth > 0);
+      if (skipDepth > 0) skipDepth++;
+      i++;
+      if (src[i] === '\\' && src[i + 1] === '*') {
+        if (skipDepth === 0) skipDepth = 1;
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === '}') {
+      if (skipDepth > 0) skipDepth--;
+      stack.pop();
+      i++;
+      continue;
+    }
+    if (ch === '\r' || ch === '\n') { i++; continue; }
+    if (ch === '\\') {
+      i++;
+      if (i >= src.length) break;
+      const c = src[i];
+      if (c === '\\' || c === '{' || c === '}') { if (!skipDepth) out += c; i++; continue; }
+      if (c === "'") {
+        const hex = src.slice(i + 1, i + 3);
+        if (/^[0-9a-f]{2}$/i.test(hex)) {
+          const code = parseInt(hex, 16);
+          if (!skipDepth && code >= 32) out += String.fromCharCode(code);
+          i += 3;
+        } else i++;
+        continue;
+      }
+      if (c === '~') { if (!skipDepth) out += ' '; i++; continue; }
+      if (c === '-' || c === '_') { if (!skipDepth) out += '-'; i++; continue; }
+      let word = '';
+      while (i < src.length && /[a-z]/i.test(src[i])) word += src[i++];
+      let param = '';
+      if (src[i] === '-' || /\d/.test(src[i])) {
+        if (src[i] === '-') param += src[i++];
+        while (i < src.length && /\d/.test(src[i])) param += src[i++];
+      }
+      if (src[i] === ' ') i++;
+      if (skipDest.has(word.toLowerCase()) && skipDepth === 0) { skipDepth = 1; continue; }
+      if (!skipDepth) {
+        if (word === 'par' || word === 'line') out += '\n';
+        else if (word === 'tab') out += '\t';
+        else if (word === 'u' && param) {
+          let cp = Number(param);
+          if (cp < 0) cp += 65536;
+          if (cp >= 32 && cp <= 0xffff) out += String.fromCharCode(cp);
+          if (src[i] === '?') i++;
+        }
+      }
+      continue;
+    }
+    if (!skipDepth) out += ch;
+    i++;
+  }
+  const lines = out.split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const records = lines.slice(0, 300).map((ln, idx) => ({
+    Line: String(idx + 1),
+    Text: ln.slice(0, 320),
+    Email: (ln.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0],
+    Amount: (ln.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0],
+    __row: idx + 1
+  }));
+  return { headers: ['Line', 'Text', 'Email', 'Amount'], records, plainText: lines.join('\n'), structurePath: 'rtf.paragraphs[]' };
+}
+
+export function parseRdpRecords(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const kv = {};
+  for (const raw of lines) {
+    const ln = raw.trim();
+    if (!ln || ln.startsWith('#') || ln.startsWith(';')) continue;
+    const m = ln.match(/^([^:]+):[a-z]:(.*)$/i);
+    if (m) kv[m[1].trim().toLowerCase()] = m[2].trim();
+  }
+  const host = kv['full address'] || kv['alternate full address'] || '';
+  const gateway = kv['gatewayhostname'] || '';
+  const username = kv['username'] || '';
+  const domain = kv['domain'] || '';
+  const shell = kv['alternate shell'] || '';
+  const rec = {
+    Host: host,
+    Gateway: gateway,
+    Username: domain && username && !username.includes('\\') ? `${domain}\\${username}` : username,
+    'Alternate Shell': shell,
+    'Keys Count': String(Object.keys(kv).length),
+    __row: 1
+  };
+  return {
+    headers: ['Host', 'Gateway', 'Username', 'Alternate Shell', 'Keys Count'],
+    records: Object.keys(kv).length ? [rec] : [],
+    structurePath: 'rdp.connection'
+  };
 }
 
 function xlsxColIndex(cellRef) {
@@ -1236,6 +1623,9 @@ export function readAllowedFile(connectors, sourceId, relPath) {
   if (!st.isFile()) throw Object.assign(new Error('Not a regular file'), { status: 400 });
   if (st.size > 5 * 1024 * 1024) throw Object.assign(new Error('File exceeds 5 MB read cap'), { status: 413 });
   const ext = path.extname(realTarget).toLowerCase();
+  if (SENSITIVE_KEY_EXTS.has(ext)) {
+    throw Object.assign(new Error('Refusing to read private key or certificate bundle'), { status: 403 });
+  }
   const raw = fs.readFileSync(realTarget);
   const hash = 'sha256:' + sha256(raw).toString('hex');
 
@@ -1251,6 +1641,14 @@ export function readAllowedFile(connectors, sourceId, relPath) {
     const sheets = parseXlsxSheets(raw);
     const text = sheets.map(s => `### Sheet: ${s.name}\n${s.rawPreview}`).join('\n\n').slice(0, 24000);
     return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'xlsx', hash, size: st.size, text, sheets, rawBuf: raw };
+  }
+  if (ext === '.pptx') {
+    const slides = parsePptxSlides(raw);
+    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'pptx', hash, size: st.size, text: slides.text, slides, rawBuf: raw };
+  }
+  if (ext === '.pdf') {
+    const pdf = parsePdfRecords(raw);
+    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'pdf', hash, size: st.size, text: pdf.text, pdf, rawBuf: raw };
   }
   if (TEXT_EXTS.has(ext)) {
     return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8') };
@@ -1990,6 +2388,7 @@ function classifyFileRole(rel, format, fieldDims) {
   if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) return 'security_log';
   if (format === 'SQL') return 'database';
   if (/exception|waiver|contractor/.test(low)) return 'exception';
+  if (format === 'RDP') return 'inventory';
   if (format === 'INI' || /policy|threshold|config|rule/.test(low)) return 'policy';
   if (/offboard|ticket|incident|itsm/.test(low)) return 'offboarding';
   if (/billing|seat|invoice|vendor/.test(low) && dims.has('person') && dims.has('money')) return 'billing';
@@ -2029,6 +2428,10 @@ export function loadFolderFiles(rootDir, maxFiles = 60) {
       if (st.isDirectory()) { walk(realFull, depth + 1); continue; }
       if (!st.isFile()) continue;
       const ext = path.extname(ent.name).toLowerCase();
+      if (SENSITIVE_KEY_EXTS.has(ext)) {
+        skipped.push({ name: ent.name, ext, reason: 'sensitive-key' });
+        continue;
+      }
       if (!TEXT_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) {
         skipped.push({ name: ent.name, ext, reason: 'unsupported' });
         continue;
@@ -2047,6 +2450,12 @@ export function loadFolderFiles(rootDir, maxFiles = 60) {
           files.push({ name: ent.name, rel, ext, size: st.size, hash, sheets, rawBuf: raw });
         } else if (ext === '.docx') {
           files.push({ name: ent.name, rel, ext, size: st.size, hash, text: extractDocxText(raw), tables: parseDocxTables(raw), rawBuf: raw });
+        } else if (ext === '.pptx') {
+          const slides = parsePptxSlides(raw);
+          files.push({ name: ent.name, rel, ext, size: st.size, hash, text: slides.text, slides, rawBuf: raw });
+        } else if (ext === '.pdf') {
+          const pdf = parsePdfRecords(raw);
+          files.push({ name: ent.name, rel, ext, size: st.size, hash, text: pdf.text, pdf, rawBuf: raw });
         } else {
           files.push({ name: ent.name, rel, ext, size: st.size, hash, text: raw.toString('utf8') });
         }
@@ -2095,6 +2504,36 @@ function parseFileToEntries(f) {
     }];
   }
 
+  if (ext === '.pptx') {
+    const slides = f.slides || (Buffer.isBuffer(f.rawBuf) ? parsePptxSlides(f.rawBuf) : { headers: [], records: [], text: '', structurePath: 'pptx.slides' });
+    return [{
+      rel,
+      folder: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.',
+      name: path.basename(rel),
+      ext,
+      format: 'PPTX',
+      parsed: { headers: slides.headers, records: slides.records, structurePath: slides.structurePath },
+      rawPreview: String(slides.text || f.text || '').split(/\r?\n/).slice(0, 18).join('\n'),
+      hash: f.hash,
+      size: f.size
+    }];
+  }
+
+  if (ext === '.pdf') {
+    const pdf = f.pdf || (Buffer.isBuffer(f.rawBuf) ? parsePdfRecords(f.rawBuf) : { headers: [], records: [], text: '', structurePath: 'pdf.text' });
+    return [{
+      rel,
+      folder: rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '.',
+      name: path.basename(rel),
+      ext,
+      format: 'PDF',
+      parsed: { headers: pdf.headers, records: pdf.records, structurePath: pdf.structurePath },
+      rawPreview: String(pdf.text || f.text || '').split(/\r?\n/).slice(0, 18).join('\n'),
+      hash: f.hash,
+      size: f.size
+    }];
+  }
+
   const text = String(f.text || '');
   let format = 'TEXT';
   let parsed = { headers: [], records: [], structurePath: 'text' };
@@ -2105,9 +2544,9 @@ function parseFileToEntries(f) {
   } else if (ext === '.tsv') {
     format = 'TSV';
     parsed = { ...parseTsv(text), structurePath: 'tab-rows[]' };
-  } else if (ext === '.json') {
-    format = 'JSON';
-    parsed = parseJsonRecords(text);
+  } else if (ext === '.json' || ext === '.jsonc') {
+    format = ext === '.jsonc' ? 'JSONC' : 'JSON';
+    parsed = parseJsonRecords(ext === '.jsonc' ? stripJsonComments(text) : text);
   } else if (ext === '.jsonl' || ext === '.ndjson') {
     format = 'JSONL';
     parsed = parseJsonlRecords(text);
@@ -2120,6 +2559,12 @@ function parseFileToEntries(f) {
   } else if (ext === '.ini' || ext === '.toml') {
     format = ext === '.toml' ? 'TOML' : 'INI';
     parsed = parseIniRecords(text);
+  } else if (ext === '.rdp') {
+    format = 'RDP';
+    parsed = parseRdpRecords(text);
+  } else if (ext === '.rtf') {
+    format = 'RTF';
+    parsed = parseRtfRecords(text);
   } else if (ext === '.md') {
     format = 'MD';
     parsed = parseMarkdownTables(text);

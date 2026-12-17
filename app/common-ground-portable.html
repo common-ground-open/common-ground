@@ -186,6 +186,11 @@ button.path-item:hover{border-color:var(--sage);background:var(--raise)}
 .fmt-SQL{background:rgba(178,152,220,.24);color:var(--violet)}
 .fmt-LOG{background:rgba(216,162,74,.22);color:var(--amber)}
 .fmt-DOCX{background:var(--sky-soft);color:var(--sky)}
+.fmt-PPTX{background:var(--amber-soft);color:var(--amber)}
+.fmt-PDF{background:var(--danger-soft);color:var(--danger)}
+.fmt-RTF{background:var(--violet-soft);color:var(--violet)}
+.fmt-RDP{background:var(--teal-soft);color:var(--teal)}
+.fmt-JSONC{background:var(--sky-soft);color:var(--sky)}
 .fmt-EML{background:var(--amber-soft);color:var(--amber)}
 .fmt-HTML{background:var(--teal-soft);color:var(--teal)}
 .fmt-INI,.fmt-TOML{background:var(--slate-soft);color:var(--slate)}
@@ -254,6 +259,11 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .bk-SQL{background-color:rgba(154,126,204,.38)}
 .bk-LOG{background-color:rgba(206,136,68,.38)}
 .bk-DOCX{background-color:rgba(98,154,202,.36)}
+.bk-PPTX{background-color:rgba(216,162,74,.38)}
+.bk-PDF{background-color:rgba(238,138,122,.36)}
+.bk-RTF{background-color:rgba(178,152,220,.34)}
+.bk-RDP{background-color:rgba(90,183,178,.36)}
+.bk-JSONC{background-color:rgba(122,182,217,.36)}
 .bk-EML{background-color:rgba(216,162,74,.42)}
 .bk-HTML{background-color:rgba(90,183,178,.42)}
 .bk-INI,.bk-TOML{background-color:rgba(141,153,160,.30)}
@@ -1342,7 +1352,7 @@ function parseCsvClient(text) {
 
 async function extractZipBrowser(arrayBuffer) {
   const MAX_ENTRIES = 256, MAX_ENTRY_BYTES = 10 * 1024 * 1024, MAX_TOTAL_BYTES = 25 * 1024 * 1024;
-  const isNeeded = nm => nm === 'word/document.xml' || nm === 'xl/workbook.xml' || nm === 'xl/sharedStrings.xml' || nm === 'xl/styles.xml' || nm === 'xl/_rels/workbook.xml.rels' || /^xl\/worksheets\/[^/]+\.xml$/i.test(nm);
+  const isNeeded = nm => nm === 'word/document.xml' || nm === 'xl/workbook.xml' || nm === 'xl/sharedStrings.xml' || nm === 'xl/styles.xml' || nm === 'xl/_rels/workbook.xml.rels' || /^xl\/worksheets\/[^/]+\.xml$/i.test(nm) || /^ppt\/slides\/slide\d+\.xml$/i.test(nm);
   const bytes = new Uint8Array(arrayBuffer);
   const dv = new DataView(arrayBuffer);
   const entries = new Map();
@@ -1753,10 +1763,23 @@ function deconstructClientFiles(fileObjs, rootName) {
         });
         parsed = { headers, records, structurePath: 'tab-rows[]' };
       }
-    } else if (ext === '.json') {
-      format = 'JSON';
+    } else if (ext === '.json' || ext === '.jsonc') {
+      format = ext === '.jsonc' ? 'JSONC' : 'JSON';
       try {
-        const j = JSON.parse(text.replace(/^\uFEFF/, ''));
+        let jSrc = text.replace(/^\uFEFF/, '');
+        if (ext === '.jsonc') {
+          let out = '', inS = false, esc = false;
+          for (let ci = 0; ci < jSrc.length; ci++) {
+            const ch = jSrc[ci], nx = jSrc[ci + 1];
+            if (inS) { out += ch; if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inS = false; continue; }
+            if (ch === '"') { inS = true; out += ch; continue; }
+            if (ch === '/' && nx === '/') { while (ci < jSrc.length && jSrc[ci] !== '\n') ci++; out += '\n'; continue; }
+            if (ch === '/' && nx === '*') { ci += 2; while (ci + 1 < jSrc.length && !(jSrc[ci] === '*' && jSrc[ci + 1] === '/')) ci++; ci++; continue; }
+            out += ch;
+          }
+          jSrc = out.replace(/,\s*([}\]])/g, '$1');
+        }
+        const j = JSON.parse(jSrc);
         let best = null, bp = '$';
         const walk = (n, p) => {
           if (Array.isArray(n)) {
@@ -1775,6 +1798,52 @@ function deconstructClientFiles(fileObjs, rootName) {
         });
         parsed = { headers: [...hs], records, structurePath: best ? bp : 'root' };
       } catch {}
+    } else if (ext === '.rdp') {
+      format = 'RDP';
+      const kv = {};
+      for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+        const m = raw.trim().match(/^([^:]+):[a-z]:(.*)$/i);
+        if (m) kv[m[1].trim().toLowerCase()] = m[2].trim();
+      }
+      const host = kv['full address'] || kv['alternate full address'] || '';
+      const user = kv['username'] || '';
+      const dom = kv['domain'] || '';
+      parsed = {
+        headers: ['Host', 'Gateway', 'Username', 'Alternate Shell', 'Keys Count'],
+        records: Object.keys(kv).length ? [{ line: 1, fields: { Host: host, Gateway: kv['gatewayhostname'] || '', Username: dom && user && !user.includes('\\') ? (dom + '\\' + user) : user, 'Alternate Shell': kv['alternate shell'] || '', 'Keys Count': String(Object.keys(kv).length) } }] : [],
+        structurePath: 'rdp.connection'
+      };
+    } else if (ext === '.rtf') {
+      format = 'RTF';
+      const skipD = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'footer', 'listtable', 'listoverridetable', 'revtbl', 'rsidtbl']);
+      let out = '', skD = 0, ri = 0;
+      while (ri < text.length) {
+        const ch = text[ri];
+        if (ch === '{') { if (skD > 0) skD++; ri++; if (text[ri] === '\\' && text[ri + 1] === '*') { if (skD === 0) skD = 1; ri += 2; } continue; }
+        if (ch === '}') { if (skD > 0) skD--; ri++; continue; }
+        if (ch === '\r' || ch === '\n') { ri++; continue; }
+        if (ch === '\\') {
+          ri++; if (ri >= text.length) break;
+          const c = text[ri];
+          if (c === '\\' || c === '{' || c === '}') { if (!skD) out += c; ri++; continue; }
+          if (c === "'") { const hx = text.slice(ri + 1, ri + 3); if (/^[0-9a-f]{2}$/i.test(hx)) { const cd = parseInt(hx, 16); if (!skD && cd >= 32) out += String.fromCharCode(cd); ri += 3; } else ri++; continue; }
+          if (c === '~') { if (!skD) out += ' '; ri++; continue; }
+          let w = ''; while (ri < text.length && /[a-z]/i.test(text[ri])) w += text[ri++];
+          let pr = ''; if (text[ri] === '-' || /\d/.test(text[ri])) { if (text[ri] === '-') pr += text[ri++]; while (ri < text.length && /\d/.test(text[ri])) pr += text[ri++]; }
+          if (text[ri] === ' ') ri++;
+          if (skipD.has(w.toLowerCase()) && skD === 0) { skD = 1; continue; }
+          if (!skD) { if (w === 'par' || w === 'line') out += '\n'; else if (w === 'tab') out += '\t'; else if (w === 'u' && pr) { let cp = Number(pr); if (cp < 0) cp += 65536; if (cp >= 32 && cp <= 0xffff) out += String.fromCharCode(cp); if (text[ri] === '?') ri++; } }
+          continue;
+        }
+        if (!skD) out += ch;
+        ri++;
+      }
+      const rLines = out.split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      parsed = {
+        headers: ['Line', 'Text', 'Email', 'Amount'],
+        records: rLines.slice(0, 300).map((ln, idx) => ({ line: idx + 1, fields: { Line: String(idx + 1), Text: ln.slice(0, 320), Email: (ln.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0], Amount: (ln.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0] } })),
+        structurePath: 'rtf.paragraphs[]'
+      };
     } else if (ext === '.jsonl' || ext === '.ndjson') {
       format = 'JSONL';
       const ls = text.replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -2290,8 +2359,125 @@ function deconstructClientFiles(fileObjs, rootName) {
   };
 }
 
+function parsePptxBrowserEntries(entries) {
+  const unesc = s => String(s || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  const slideKeys = [...entries.keys()]
+    .filter(k => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
+    .sort((a, b) => Number(a.match(/(\d+)/)[1]) - Number(b.match(/(\d+)/)[1]));
+  const records = [];
+  const preview = [];
+  for (let i = 0; i < slideKeys.length; i++) {
+    const xml = String(entries.get(slideKeys[i]) || '');
+    const paras = [];
+    const pRe = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g;
+    let pm;
+    while ((pm = pRe.exec(xml)) !== null) {
+      const runs = [];
+      const tRe = /<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g;
+      let tm;
+      while ((tm = tRe.exec(pm[1])) !== null) runs.push(unesc(tm[1]));
+      const ln = runs.join('').replace(/\s+/g, ' ').trim();
+      if (ln) paras.push(ln);
+    }
+    const title = paras[0] || ('Slide ' + (i + 1));
+    const full = paras.join(' ');
+    records.push({
+      line: i + 1,
+      fields: {
+        Slide: 'Slide ' + (i + 1),
+        Title: title.slice(0, 140),
+        Content: paras.slice(1).join(' · ').slice(0, 320),
+        Email: (full.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0],
+        Amount: (full.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0]
+      }
+    });
+    preview.push('Slide ' + (i + 1) + ': ' + title);
+  }
+  return { headers: ['Slide', 'Title', 'Content', 'Email', 'Amount'], records, structurePath: 'pptx.slides[]', rawPreview: preview.slice(0, 18).join('\n') };
+}
+
+async function parsePdfBrowserBuffer(ab) {
+  const bytes = new Uint8Array(ab);
+  let latin = '';
+  for (let i = 0; i < bytes.length; i += 32768) latin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + 32768)));
+  const outLines = [];
+  const decodeLit = s => s.replace(/\\([nrtbf()\\]|[0-7]{1,3})/g, (_, k) => {
+    if (k === 'n') return '\n'; if (k === 'r') return '\r'; if (k === 't') return '\t';
+    if (k === '(' || k === ')' || k === '\\') return k;
+    const c = parseInt(k, 8); return (c >= 32 && c <= 126) ? String.fromCharCode(c) : ' ';
+  });
+  const extractOps = str => {
+    const btRe = /BT\b([\s\S]*?)ET\b/g;
+    let bm;
+    while ((bm = btRe.exec(str)) !== null) {
+      const lits = [];
+      const litRe = /\(([^()\\]*(?:\\.[^()\\]*)*)\)/g;
+      let lm;
+      while ((lm = litRe.exec(bm[1])) !== null) lits.push(decodeLit(lm[1]));
+      const joined = lits.join(' ').replace(/\s+/g, ' ').trim();
+      if (joined) outLines.push(joined);
+    }
+  };
+  let pos = 0, sc = 0;
+  while (pos < latin.length && sc < 200 && outLines.length < 400) {
+    const sIdx = latin.indexOf('stream', pos);
+    if (sIdx < 0) break;
+    const after = sIdx + 6;
+    if (latin[after] !== '\n' && !(latin[after] === '\r' && latin[after + 1] === '\n')) { pos = after; continue; }
+    const dStart = latin[after] === '\r' ? after + 2 : after + 1;
+    const eIdx = latin.indexOf('endstream', dStart);
+    if (eIdx < 0) break;
+    sc++;
+    const dictW = latin.slice(Math.max(0, sIdx - 380), sIdx);
+    if (!/\/Subtype\s*\/Image\b/i.test(dictW)) {
+      let dEnd = eIdx;
+      while (dEnd > dStart && (bytes[dEnd - 1] === 10 || bytes[dEnd - 1] === 13)) dEnd--;
+      const slice = bytes.subarray(dStart, dEnd);
+      if (/\/FlateDecode\b/i.test(dictW) && typeof DecompressionStream === 'function') {
+        try {
+          const ds = new DecompressionStream('deflate');
+          const w = ds.writable.getWriter();
+          w.write(slice); w.close();
+          const buf = await new Response(ds.readable).arrayBuffer();
+          const u = new Uint8Array(buf);
+          let dec = '';
+          for (let j = 0; j < u.length; j += 32768) dec += String.fromCharCode.apply(null, u.subarray(j, Math.min(u.length, j + 32768)));
+          if (dec.includes('BT')) extractOps(dec);
+        } catch {}
+      } else {
+        const rawStr = latin.slice(dStart, dEnd);
+        if (rawStr.includes('BT')) extractOps(rawStr);
+      }
+    }
+    pos = eIdx + 9;
+  }
+  const text = outLines.join('\n').trim();
+  if (text.replace(/[^a-z0-9]/gi, '').length < 12) {
+    return {
+      headers: ['Section', 'Text'],
+      records: [{ line: 1, fields: { Section: 'Notice', Text: 'Scanned or image-only PDF (no embedded text layer detected)' } }],
+      structurePath: 'pdf.scanned',
+      rawPreview: 'Scanned or image-only PDF (no embedded text layer detected)'
+    };
+  }
+  const records = outLines.slice(0, 300).map((ln, idx) => {
+    const kv = ln.match(/^([A-Za-z][A-Za-z0-9 #/._-]{1,36}):\s+(.+)$/);
+    return {
+      line: idx + 1,
+      fields: {
+        Section: kv ? kv[1].trim() : ('Line ' + (idx + 1)),
+        Text: (kv ? kv[2].trim() : ln).slice(0, 320),
+        Email: (ln.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0],
+        Amount: (ln.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0]
+      }
+    };
+  });
+  return { headers: ['Section', 'Text', 'Email', 'Amount'], records, structurePath: 'pdf.text[]', rawPreview: outLines.slice(0, 18).join('\n') };
+}
+
 async function handleImportedFiles(fileList) {
-  const allowed = new Set(['.csv', '.tsv', '.xlsx', '.docx', '.html', '.htm', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.sql', '.log', '.eml', '.ini', '.toml', '.md', '.txt']);
+  const allowed = new Set(['.csv', '.tsv', '.xlsx', '.docx', '.pptx', '.pdf', '.rtf', '.rdp', '.html', '.htm', '.json', '.jsonc', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.sql', '.log', '.eml', '.ini', '.toml', '.md', '.txt']);
+  const sensitiveExts = new Set(['.p12', '.pfx', '.pem', '.key', '.jks', '.keystore', '.kdbx', '.ppk']);
   const allArr = [...fileList];
   const skipped = [];
   const picked = allArr.filter(f => {
@@ -2299,28 +2485,39 @@ async function handleImportedFiles(fileList) {
     if (nm.startsWith('.') || nm.startsWith('~$')) return false;
     const dot = nm.lastIndexOf('.');
     const ext = dot >= 0 ? nm.slice(dot).toLowerCase() : '';
-    const ok = dot >= 0 && allowed.has(ext) && f.size <= 5 * 1024 * 1024;
-    if (!ok && nm) skipped.push({ name: nm, ext });
-    return ok;
+    if (sensitiveExts.has(ext)) {
+      skipped.push({ name: nm, ext, reason: 'sensitive-key' });
+      return false;
+    }
+    if (!allowed.has(ext)) {
+      if (nm) skipped.push({ name: nm, ext, reason: 'unsupported' });
+      return false;
+    }
+    if (f.size > 5 * 1024 * 1024) {
+      skipped.push({ name: nm, ext, reason: 'over-5mb' });
+      return false;
+    }
+    return true;
   }).slice(0, 60);
   if (!picked.length) {
     const hasOldXls = skipped.some(x => x.ext === '.xls');
     const hasMsg = skipped.some(x => x.ext === '.msg');
     const hint = hasOldXls ? ' Tip: save .xls as .xlsx or .csv.' : hasMsg ? ' Tip: save Outlook .msg as .eml.' : '';
-    notify('No supported files found (CSV, TSV, XLSX, DOCX, EML, HTML, JSON, XML, YAML, SQL, LOG, INI, MD).' + hint);
+    notify('No supported files found (CSV, TSV, XLSX, DOCX, PPTX, PDF, RTF, RDP, EML, HTML, JSON/JSONC, XML, YAML, SQL, LOG, INI, MD).' + hint);
     return;
   }
   if (skipped.length) {
+    const sensN = skipped.filter(x => x.reason === 'sensitive-key').length;
     const sample = skipped[0];
-    const hint = sample.ext === '.xls' ? ' (save .xls as .xlsx/.csv)' : sample.ext === '.msg' ? ' (save .msg as .eml)' : '';
-    setTimeout(() => notify('Skipped ' + skipped.length + ' unsupported file(s), e.g. ' + sample.name + hint), 700);
+    const hint = sensN ? (' (' + sensN + ' sensitive key/cert intentionally never read)') : (sample.ext === '.xls' ? ' (save .xls as .xlsx/.csv)' : sample.ext === '.msg' ? ' (save .msg as .eml)' : '');
+    setTimeout(() => notify('Skipped ' + skipped.length + ' file(s)' + hint), 700);
   }
 
   const expanded = [];
   for (const f of picked) {
     const rel = f._cgRel || f.webkitRelativePath || f.name;
     const ext = f.name.slice(f.name.lastIndexOf('.')).toLowerCase();
-    if (ext === '.xlsx' || ext === '.docx') {
+    if (ext === '.xlsx' || ext === '.docx' || ext === '.pptx') {
       try {
         const ab = await f.arrayBuffer();
         const zEntries = await extractZipBrowser(ab);
@@ -2329,10 +2526,19 @@ async function handleImportedFiles(fileList) {
           for (const sh of sheets) {
             expanded.push({ name: f.name, displayName: f.name + ' · ' + sh.name, rel: rel + '#' + sh.name, ext: '.xlsx', format: 'XLSX', preParsed: { headers: sh.headers, records: sh.records, structurePath: sh.structurePath }, rawPreview: sh.rawPreview, text: '' });
           }
+        } else if (ext === '.pptx') {
+          const pp = parsePptxBrowserEntries(zEntries);
+          expanded.push({ name: f.name, rel, ext: '.pptx', format: 'PPTX', preParsed: { headers: pp.headers, records: pp.records, structurePath: pp.structurePath }, rawPreview: pp.rawPreview, text: '' });
         } else {
           const dp = parseDocxBrowserEntries(zEntries);
           expanded.push({ name: f.name, rel, ext: '.docx', format: 'DOCX', preParsed: { headers: dp.headers, records: dp.records, structurePath: dp.structurePath }, rawPreview: dp.rawPreview, text: '' });
         }
+      } catch {}
+    } else if (ext === '.pdf') {
+      try {
+        const ab = await f.arrayBuffer();
+        const pf = await parsePdfBrowserBuffer(ab);
+        expanded.push({ name: f.name, rel, ext: '.pdf', format: 'PDF', preParsed: { headers: pf.headers, records: pf.records, structurePath: pf.structurePath }, rawPreview: pf.rawPreview, text: '' });
       } catch {}
     } else {
       const txt = await new Promise(res => {
@@ -2353,6 +2559,7 @@ async function handleImportedFiles(fileList) {
     }
   }
   const built = deconstructClientFiles(expanded, rootName);
+  built.skippedFiles = skipped.slice(0, 100);
   runImportSequence(built, true);
 }
 
@@ -4041,9 +4248,10 @@ function renderFocusPicker() {
     ? ('data-pick-focus="' + h(baseId) + '" title="' + h(baseFm.desc) + '"')
     : ('data-jump-bi-g="' + h(deepView.group) + '" data-jump-bi-m="' + h(deepView.metric) + '" title="' + h(deepView.why || 'Interactive BI Treemap, Ranked Bars, Totals, and Flow Map.') + '"');
 
+  const sensitiveSkipped = skipped.filter(sk => sk.reason === 'sensitive-key');
   const skipCounts = new Map();
   for (const sk of skipped) {
-    const k = sk.reason === 'over-5mb' ? 'over 5 MB' : (sk.ext || sk.reason || 'other');
+    const k = sk.reason === 'sensitive-key' ? ('sensitive ' + (sk.ext || 'key')) : sk.reason === 'over-5mb' ? 'over 5 MB' : (sk.ext || sk.reason || 'other');
     skipCounts.set(k, (skipCounts.get(k) || 0) + 1);
   }
   const skipBreakdown = [...skipCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => n + ' ' + k).join(', ');
@@ -4115,6 +4323,9 @@ function renderFocusPicker() {
           '</div>';
         }).join('')}
       </div>
+      ${sensitiveSkipped.length
+        ? '<div class="row" style="margin-top:.45rem"><span class="pill p-sage">🔒 Protected: ' + sensitiveSkipped.length + ' sensitive key/cert file' + (sensitiveSkipped.length === 1 ? '' : 's') + ' intentionally never read (' + h([...new Set(sensitiveSkipped.map(x => x.ext || x.name))].join(', ')) + ')</span></div>'
+        : ''}
       ${skipped.length
         ? '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped (' + skipped.length + '):</strong> ' + h(skipped.map(x => x.name + (x.reason ? (' (' + x.reason + ')') : '')).join(', ')) + '</div>'
         : '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped:</strong> 0 files</div>'}

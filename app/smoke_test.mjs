@@ -10,8 +10,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { createCommonGroundServer, jcs } from './server.mjs';
-import { snapshotPublicUrl, deconstructFolder } from './core.mjs';
+import { snapshotPublicUrl, deconstructFolder, loadFolderFiles } from './core.mjs';
 
 const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-app-test-'));
 const sharedDir = path.join(tmpBase, 'shared-data');
@@ -426,7 +427,75 @@ try {
   });
   assert.equal(openBad.status, 400, 'open-folder must reject non-allowlisted folder names');
 
-  console.log('OK: app/smoke_test.mjs passed (16/16 security, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 17. High-value zero-dep format pack (PDF FlateDecode + scanned PDF, PPTX, RTF, RDP, JSONC) & sensitive-key guard (.p12/.pem)
+  function makeTestZip(entries) {
+    const locals = [], centrals = [];
+    let offset = 0;
+    for (const [name, content] of entries) {
+      const nb = Buffer.from(name, 'utf8');
+      const db = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0, 8);
+      lh.writeUInt32LE(db.length, 18); lh.writeUInt32LE(db.length, 22); lh.writeUInt16LE(nb.length, 26);
+      locals.push(lh, nb, db);
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6);
+      ch.writeUInt32LE(db.length, 20); ch.writeUInt32LE(db.length, 24); ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(offset, 42);
+      centrals.push(ch, nb);
+      offset += 30 + nb.length + db.length;
+    }
+    const cBuf = Buffer.concat(centrals);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cBuf.length, 12); eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cBuf, eocd]);
+  }
+  const fmtDir = path.join(tmpBase, 'fmt-pack');
+  fs.mkdirSync(fmtDir, { recursive: true });
+  const pdfStream = zlib.deflateSync(Buffer.from('BT /F1 12 Tf (Vendor: Cedar Cloud Renewal) Tj T* (Contact: alder@example.invalid) Tj T* (Total: $1,250.00) Tj ET', 'latin1'));
+  const pdfBuf = Buffer.concat([
+    Buffer.from('%PDF-1.4\n1 0 obj\n<< /Length ' + pdfStream.length + ' /Filter /FlateDecode >>\nstream\n', 'latin1'),
+    pdfStream,
+    Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1')
+  ]);
+  fs.writeFileSync(path.join(fmtDir, 'renewal-quote.pdf'), pdfBuf);
+  fs.writeFileSync(path.join(fmtDir, 'scanned-only.pdf'), Buffer.from('%PDF-1.4\n1 0 obj\n<< /Subtype /Image /Length 4 >>\nstream\n1234\nendstream\nendobj\n%%EOF\n', 'latin1'));
+  fs.writeFileSync(path.join(fmtDir, 'roadmap.pptx'), makeTestZip([
+    ['ppt/slides/slide1.xml', '<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Q1 Budget Review</a:t></a:r></a:p><a:p><a:r><a:t>Owner birch@example.invalid saving $450.00</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>']
+  ]));
+  fs.writeFileSync(path.join(fmtDir, 'notes.rtf'), '{\\rtf1\\ansi{\\fonttbl\\f0 Helvetica;}Review note for cedar@example.invalid\\par Estimated renewal $320.00\\par}');
+  fs.writeFileSync(path.join(fmtDir, 'lab-host.rdp'), 'full address:s:lab-01.example.invalid\ngatewayhostname:s:gw.example.invalid\nusername:s:ops-admin\n');
+  fs.writeFileSync(path.join(fmtDir, 'settings.jsonc'), '// synthetic config\n{\n  /* block comment */\n  "service": "billing-sync",\n  "owner": "alder@example.invalid",\n}\n');
+  fs.writeFileSync(path.join(fmtDir, 'private-cert.p12'), Buffer.from('SYNTHETIC-CERT-MUST-NOT-READ'));
+  fs.writeFileSync(path.join(fmtDir, 'server-key.pem'), Buffer.from('SYNTHETIC-KEY-MUST-NOT-READ'));
+
+  const loadedFmt = loadFolderFiles(fmtDir);
+  const sensSkips = loadedFmt.skipped.filter(s => s.reason === 'sensitive-key');
+  assert.equal(sensSkips.length, 2, 'must intentionally skip .p12 and .pem with reason sensitive-key');
+  assert.ok(!loadedFmt.files.some(f => f.ext === '.p12' || f.ext === '.pem'), 'sensitive key/cert files must never enter loaded files');
+  const fmtModel = deconstructFolder(loadedFmt.files, { rootName: 'fmt-pack' });
+  const fmtSet = new Set(fmtModel.files.map(f => f.format));
+  for (const want of ['PDF', 'PPTX', 'RTF', 'RDP', 'JSONC']) {
+    assert.ok(fmtSet.has(want), `must parse ${want} in zero-dep core`);
+  }
+  const quotePdf = fmtModel.files.find(f => f.name === 'renewal-quote.pdf');
+  assert.ok(quotePdf && quotePdf.records.some(r => String(r.fields.Amount || '').includes('$1,250.00')), 'FlateDecode PDF must extract dollar amounts');
+  const scannedPdf = fmtModel.files.find(f => f.name === 'scanned-only.pdf');
+  assert.equal(scannedPdf.structurePath, 'pdf.scanned', 'image-only PDF must be labeled honestly as pdf.scanned');
+  const pptxFile = fmtModel.files.find(f => f.format === 'PPTX');
+  assert.ok(pptxFile && pptxFile.records[0].fields.Title.includes('Q1 Budget Review'), 'PPTX must extract slide title');
+  const rtfFile = fmtModel.files.find(f => f.format === 'RTF');
+  assert.ok(rtfFile && !JSON.stringify(rtfFile.records).includes('Helvetica') && JSON.stringify(rtfFile.records).includes('$320.00'), 'RTF must strip fonttbl and preserve text');
+  const rdpFile = fmtModel.files.find(f => f.format === 'RDP');
+  assert.ok(rdpFile && rdpFile.role === 'inventory' && rdpFile.records[0].fields.Host === 'lab-01.example.invalid', 'RDP must parse host inventory');
+
+  fs.writeFileSync(path.join(srcDir, 'secret-bundle.p12'), 'MUST-REJECT-403');
+  const readSens = await fetch(`${url}/api/files/read`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ sourceId: addSrc.connector.id, rel: 'secret-bundle.p12' })
+  });
+  assert.equal(readSens.status, 403, '/api/files/read must reject .p12 sensitive key bundles with 403');
+
+  console.log('OK: app/smoke_test.mjs passed (17/17 security, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
