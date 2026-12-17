@@ -582,6 +582,19 @@ let showSafetyReceipt = false;
 let showCustomizeHome = false;
 let chatMode = 'explore';
 let chatDraftText = '';
+let dynamicFollowUps = [];
+function extractFollowUpsFromText(text) {
+  const out = [];
+  const seen = new Set();
+  for (const ln of String(text || '').split(/\r?\n/)) {
+    const cleaned = ln.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/[*_`]/g, '').trim();
+    if (cleaned.length >= 12 && cleaned.length <= 96 && cleaned.endsWith('?')) {
+      const k = cleaned.toLowerCase();
+      if (!seen.has(k)) { seen.add(k); out.push(cleaned); }
+    }
+  }
+  return out.slice(-3);
+}
 function autoSizeChatInput(el) {
   if (!el) return;
   el.style.height = 'auto';
@@ -1287,7 +1300,7 @@ function runImportSequence(model, customFlag) {
   isCustomImport = customFlag;
   initResolutions(D);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
-  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; biFilterCol = ''; biFilterVal = ''; biExcluded = new Set(); lastBiExport = null; lastBiBrief = ''; showSafetyReceipt = false;
+  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; biFilterCol = ''; biFilterVal = ''; biExcluded = new Set(); lastBiExport = null; lastBiBrief = ''; showSafetyReceipt = false; dynamicFollowUps = []; chatDraftText = '';
   aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
   activeCtx = null;
   chatOpen = false;
@@ -2647,7 +2660,12 @@ function answerChatQuestion(rawQ) {
       links: [
         ...D.files.slice(0, 2).map(f => ({ kind: 'file', id: f.id, label: f.format + ' · ' + f.name })),
         ...(D.findings.length ? [{ kind: 'export', id: 'brief', label: 'Exec Brief →' }] : [])
-      ]
+      ],
+      followUps: [
+        rolls.length ? 'Summarize numeric totals across files' : 'What formats are linked?',
+        D.summary.costImpact ? 'What is costing us money?' : (D.files[0] ? ('Walk me through ' + D.files[0].name) : 'What questions does this folder raise?'),
+        D.edges.some(e => e.dimension === 'value_overlap') ? 'Show value-match links' : 'What questions does this folder raise?'
+      ].slice(0, 3)
     };
   }
 
@@ -2879,12 +2897,16 @@ async function submitChat(text) {
       messages.pop();
       if (r.ok && j.reply) {
         messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode });
+        const nextFu = (Array.isArray(j.followUps) && j.followUps.length) ? j.followUps : extractFollowUpsFromText(j.reply);
+        if (nextFu.length) dynamicFollowUps = nextFu.slice(0, 3);
       } else {
         messages.push({ role: 'ai', text: (j.error ? ('Proxy/LLM note: ' + j.error + ' — ') : '') + localAns.text, links: localAns.links || [], mode: chatMode });
+        if (Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
       }
     } catch (err) {
       messages.pop();
       messages.push({ role: 'ai', text: 'Fallback to plain code (' + err.message + '): ' + localAns.text, links: localAns.links || [] });
+      if (Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
     } finally {
       liveState.busy = false;
       renderChatPane();
@@ -2894,7 +2916,12 @@ async function submitChat(text) {
     return;
   }
 
-  messages.push({ role: 'ai', text: localAns.text, links: localAns.links || [] });
+  messages.push({ role: 'ai', text: localAns.text, links: localAns.links || [], mode: chatMode });
+  if (Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
+  else {
+    const parsedFu = extractFollowUpsFromText(localAns.text);
+    if (parsedFu.length) dynamicFollowUps = parsedFu;
+  }
   renderChatPane();
   const log = document.getElementById('chatLog');
   if (log) log.scrollTop = log.scrollHeight;
@@ -5594,9 +5621,10 @@ function renderChatPane() {
 
   const isLive = Boolean(INITIAL.liveToken);
   const isDraftMode = chatMode === 'draft';
-  const starters = isDraftMode
+  const defaultStarters = isDraftMode
     ? ['Build a 1-page summary for my manager', 'Draft a cleaned CSV of the main items', 'Draft a follow-up email or action checklist']
     : startersForLens(roleLens);
+  const starters = dynamicFollowUps.length ? dynamicFollowUps : defaultStarters;
   const selVal = liveState.selected ? (liveState.selected.provider + '::' + liveState.selected.model) : 'offline::offline';
 
   let modelControl = '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Connect OpenCode, Open WebUI MCP, or a live proxy LLM">Connect AI / MCP ▾</button>';
@@ -5999,6 +6027,7 @@ document.addEventListener('click', e => {
     const nextMode = modeBtn.dataset.chatMode === 'draft' ? 'draft' : 'explore';
     if (chatMode !== nextMode) {
       chatMode = nextMode;
+      dynamicFollowUps = [];
       notify(chatMode === 'draft' ? 'Switched to 🛠 Draft mode (saves only to outputs/, originals read-only).' : 'Switched to 🔒 Explore mode (read-only).');
       renderChatPane();
     }

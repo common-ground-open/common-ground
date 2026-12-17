@@ -205,7 +205,7 @@ try {
         }));
         return;
       }
-      res.end(JSON.stringify({ choices: [{ message: { content: 'Proxy Qwen response grounded in deconstructed map.' } }] }));
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Proxy Qwen response grounded in deconstructed map.\nFOLLOW_UPS: ["Which cost center grew most?", "Compare maintenance by equipment type?"]' } }] }));
       return;
     }
     res.writeHead(404); res.end();
@@ -279,6 +279,8 @@ try {
     assert.equal(liveChat.mode, 'live');
     assert.equal(liveChat.model, 'qwen2.5-coder:32b');
     assert.ok(liveChat.reply.includes('Proxy Qwen response'));
+    assert.ok(!liveChat.reply.includes('FOLLOW_UPS:'), 'FOLLOW_UPS metadata line must be stripped from visible reply');
+    assert.deepEqual(liveChat.followUps, ['Which cost center grew most?', 'Compare maintenance by equipment type?'], 'followUps must be extracted from latest LLM reply');
 
     const suggestRes = await (await fetch(`${url}/api/suggest-views`, {
       method: 'POST', headers: auth,

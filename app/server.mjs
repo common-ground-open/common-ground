@@ -673,10 +673,35 @@ export function createCommonGroundServer(options = {}) {
           modeGuidance,
           'Formatting & tone rules: Respond in clear, plain English using clean Markdown for fast scanning — short section headings (###), concise bullet lists, **bold** key figures/file names, and a compact Markdown table when comparing items. Cite exact filenames/rows when present and avoid giant walls of prose.',
           'When asked for an overview, confirm in plain English what files/sheets the user shared, what they appear to track together, the key plain-code totals or cross-file links detected, and 2-3 natural follow-up questions.',
+          'At the very end of your response, put a single final line in this exact format for UI suggestion buttons: FOLLOW_UPS: ["concise next question 1?", "concise next question 2?", "concise next question 3?"] (2-3 concrete follow-ups directly grounded in what you just wrote, each under 72 characters).',
           wsSummary
         ].filter(Boolean).join('\n\n');
-        const reply = await callLLM(store, { provider: sel.provider, model: sel.model, messages: history, contextSummary });
-        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply });
+        const rawReply = await callLLM(store, { provider: sel.provider, model: sel.model, messages: history, contextSummary });
+        let reply = String(rawReply || '');
+        let followUps = [];
+        const fuMatch = reply.match(/\n?\s*FOLLOW_UPS:\s*(\[[\s\S]*?\])\s*$/i);
+        if (fuMatch) {
+          try {
+            const arr = JSON.parse(fuMatch[1]);
+            if (Array.isArray(arr)) {
+              followUps = arr.map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 96)).filter(s => s.length >= 6).slice(0, 3);
+            }
+          } catch {}
+          reply = reply.slice(0, fuMatch.index).trimEnd();
+        }
+        if (!followUps.length) {
+          const qHits = [];
+          const seenQ = new Set();
+          for (const ln of reply.split(/\r?\n/)) {
+            const cleaned = ln.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').replace(/[*_`]/g, '').trim();
+            if (cleaned.length >= 12 && cleaned.length <= 96 && cleaned.endsWith('?')) {
+              const key = cleaned.toLowerCase();
+              if (!seenQ.has(key)) { seenQ.add(key); qHits.push(cleaned); }
+            }
+          }
+          followUps = qHits.slice(-3);
+        }
+        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply, followUps });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/suggest-views') {
