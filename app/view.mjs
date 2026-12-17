@@ -381,7 +381,7 @@ function buildMcpPrompt(it, st) {
     'a) ' + st.opts.a + '\\n' +
     'b) ' + st.opts.b + '\\n' +
     'c) ' + st.opts.c + '\\n' +
-    'Recommended: ' + (st.chosen || 'a') + (optText ? ' (' + optText + ')' : '');
+    'Selected: ' + (st.chosen || 'a') + (optText ? ' (' + optText + ')' : '');
 }
 
 // Select option in-place without destroying the focused input element

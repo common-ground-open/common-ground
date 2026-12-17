@@ -201,6 +201,9 @@ button{cursor:pointer}
 .calm-summary{margin:0 0 .8rem;color:var(--muted);font-size:.88rem;line-height:1.5}
 .calm-stats{display:flex;flex-wrap:wrap;gap:.4rem;padding:.6rem .72rem;background:var(--surface);border:1px solid var(--border);border-radius:11px;margin-bottom:1.05rem}
 .calm-llm-box{background:var(--surface);border:1px solid rgba(94,168,126,.36);border-radius:11px;padding:.72rem .85rem;margin-bottom:1rem}
+.calm-safety-box{background:var(--surface);border:1px solid var(--border-strong);border-radius:11px;padding:.7rem .85rem;margin-bottom:1rem;font-size:.77rem}
+.calm-safety-list{display:flex;flex-direction:column;gap:.24rem;max-height:8.5rem;overflow-y:auto;scrollbar-gutter:stable;margin-top:.4rem;padding-right:.2rem}
+.calm-safety-row{display:flex;align-items:center;gap:.38rem;font-size:.74rem;padding:.18rem .35rem;border-radius:6px;background:var(--card);border:1px solid var(--border)}
 .path-list{display:flex;flex-direction:column;gap:.55rem}
 .path-item{width:100%;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:12px;
   padding:.82rem .95rem;display:flex;align-items:flex-start;gap:.75rem;transition:border-color .14s,background .14s}
@@ -264,11 +267,15 @@ button.path-item:hover{border-color:var(--sage);background:var(--raise)}
 
 /* Proportional BI & Architecture Treemap */
 .wds-panel{background:var(--surface);border:1px solid var(--border);border-radius:13px;padding:.75rem .85rem;margin-bottom:.75rem}
-.bi-bar{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-top:.5rem;padding:.44rem .58rem;
+.bi-bar{display:flex;align-items:center;gap:.42rem;flex-wrap:wrap;margin-top:.5rem;padding:.46rem .6rem;
   background:var(--card);border:1px solid var(--border);border-radius:10px}
 .bi-lbl{font-size:.7rem;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.bi-sel{height:1.8rem;max-width:16.5rem;padding:0 .48rem;border-radius:7px;border:1px solid var(--border-strong);
+.bi-word{font-size:.77rem;font-weight:600;color:var(--muted)}
+.bi-sel{height:1.82rem;max-width:15.5rem;padding:0 .48rem;border-radius:7px;border:1px solid var(--border-strong);
   background:var(--surface);color:var(--text);font-size:.76rem;font-weight:550}
+.whatif-bar{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-top:.5rem;padding:.46rem .62rem;
+  background:var(--amber-soft);border:1px solid rgba(216,162,74,.42);border-radius:10px;font-size:.76rem}
+.whatif-delta{font-weight:700;color:var(--amber)}
 .wds-grid{display:grid;grid-template-columns:minmax(0,1fr) 13.5rem;gap:.75rem;margin-top:.55rem;align-items:stretch}
 .treemap{position:relative;width:100%;height:16.4rem;background:var(--canvas);border:1px solid var(--border);
   border-radius:10px;overflow:hidden}
@@ -309,11 +316,19 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .bk-INI,.bk-TOML{background-color:rgba(141,153,160,.30)}
 .bk-MD,.bk-TEXT{background-color:rgba(238,138,122,.34)}
 
-.legend{display:flex;flex-direction:column;gap:.28rem;background:var(--card);border:1px solid var(--border);
-  border-radius:10px;padding:.52rem .58rem;overflow-y:auto;scrollbar-gutter:stable;max-height:16.4rem}
+.legend{display:flex;flex-direction:column;gap:.24rem;background:var(--card);border:1px solid var(--border);
+  border-radius:10px;padding:.52rem .54rem;overflow-y:auto;scrollbar-gutter:stable;max-height:16.4rem}
+.leg-row{display:flex;align-items:center;gap:.18rem}
+.leg-row .leg-item{flex:1;min-width:0}
 .leg-item{width:100%;display:flex;align-items:center;gap:.38rem;border:1px solid transparent;background:transparent;
-  border-radius:7px;padding:.24rem .36rem;font-size:.74rem;text-align:left}
+  border-radius:7px;padding:.24rem .34rem;font-size:.74rem;text-align:left}
 .leg-item:hover,.leg-item.on{background:var(--raise);border-color:var(--border-strong)}
+.leg-x{flex:none;width:1.42rem;height:1.42rem;border-radius:6px;border:1px solid transparent;background:transparent;
+  color:var(--muted);display:grid;place-items:center;font-size:.76rem;line-height:1}
+.leg-x:hover{background:var(--raise);border-color:var(--border-strong);color:var(--text)}
+.leg-row.excluded{opacity:.52}
+.leg-row.excluded .leg-name{text-decoration:line-through}
+.leg-row.excluded .leg-x{color:var(--sage);border-color:rgba(94,168,126,.38)}
 .leg-sw{width:.68rem;height:.68rem;border-radius:3px;flex:none}
 .leg-pct{margin-left:auto;font-size:.7rem;color:var(--muted)}
 .bi-bars{margin-top:.6rem;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:.58rem .72rem;display:flex;flex-direction:column;gap:.36rem}
@@ -521,7 +536,11 @@ let folderFilter = null;
 let treemapGroup = 'folder_file';
 let treemapMetric = 'records';
 let biGroupFilter = null;
+let biFilterCol = '';
+let biFilterVal = '';
+let biExcluded = new Set();
 let lastBiExport = null;
+let lastBiBrief = '';
 let biVisuals = { treemap: true, bars: false, totals: false, flow: false };
 let mapLayout = 'treemap';
 let hoverTarget = null;
@@ -532,6 +551,7 @@ let activeCtx = null;
 let roleLens = 'budget';
 let showAiPanel = false;
 let showLaunchLlmForm = false;
+let showSafetyReceipt = false;
 let dismissLaunchLlm = false;
 let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, modelChosen: false, busy: false };
 let modelFilterQuery = '';
@@ -918,12 +938,36 @@ function initResolutions(model) {
   R = {};
   for (const f of model.findings || []) {
     R[f.id] = {
-      chosen: 'a',
+      chosen: '',
       opts: { a: f.defaultOpts.a, b: f.defaultOpts.b, c: f.defaultOpts.c },
       rationale: '',
       status: 'open'
     };
   }
+}
+
+function describeDecisionImpact(fn, chosen) {
+  if (!fn || !chosen) return '';
+  if (fn.kind === 'offboarded_billed' || fn.kind === 'ghost_seat' || fn.kind === 'duplicate_seat') {
+    if (chosen === 'a') return 'Included in Vendor Email & Clean CSV Patch' + (fn.costCents ? (' (' + fmtUsd(fn.costCents) + '/mo)') : '');
+    if (chosen === 'b') return 'Held for internal check (excluded from removal patch)';
+    return 'Kept active (excluded from removal patch)';
+  }
+  if (fn.kind === 'hardware_drift') {
+    if (chosen === 'a') return 'Routed endpoint retrieval ITSM ticket to cost-center owner';
+    if (chosen === 'b') return 'Routed CMDB status-update ticket to cost-center owner';
+    return 'Left untouched (no ITSM ticket staged)';
+  }
+  if (fn.kind === 'stale_public_contact' || fn.kind === 'unowned_public_service') {
+    if (chosen === 'c') return 'Left untouched (no webpage update ticket staged)';
+    return 'Routed public webpage update ticket in Action Pack';
+  }
+  if (fn.kind === 'verified_exception') {
+    return chosen === 'b'
+      ? 'Flagged for exception review in Action Pack'
+      : 'Preserved as documented exception in Vendor Email & CSV Patch';
+  }
+  return 'Recorded in Action Pack & Decision Receipt bundle';
 }
 initResolutions(D);
 
@@ -1050,7 +1094,7 @@ function runImportSequence(model, customFlag) {
   isCustomImport = customFlag;
   initResolutions(D);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
-  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; lastBiExport = null;
+  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; biFilterCol = ''; biFilterVal = ''; biExcluded = new Set(); lastBiExport = null; lastBiBrief = ''; showSafetyReceipt = false;
   aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
   activeCtx = null;
   chatOpen = false;
@@ -1848,12 +1892,31 @@ function deconstructClientFiles(fileObjs, rootName) {
       if (dupCount > 0) dupCol = keyCol;
     }
 
+    let biData = null;
+    if (parsed.records.length > 200) {
+      const numSet = new Set(numCols.map(c => c.header));
+      const keepCols = [];
+      for (const hd of parsed.headers) {
+        const dm = fieldDims[hd];
+        if (numSet.has(hd) || dm === 'money' || dm === 'cost_center' || dm === 'status' || dm === 'person' || dm === 'asset' || keepCols.length < 18) keepCols.push(hd);
+        if (keepCols.length >= 24) break;
+      }
+      const MAX_BI_CLIENT = 25000;
+      const bRows = [];
+      for (const r of dataRows) {
+        if (bRows.length >= MAX_BI_CLIENT) break;
+        bRows.push([r.line, ...keepCols.map(hd => (r.fields[hd] == null ? '' : String(r.fields[hd])))]);
+      }
+      biData = { cols: keepCols, rows: bRows, excludedSummaryRows, totalDataRows: dataRows.length, truncatedBi: dataRows.length > MAX_BI_CLIENT };
+    }
+
     files.push({
       id, rel, folder, name: f.displayName || name, ext, format, role, structurePath: parsed.structurePath,
       size: text.length || (f.rawPreview ? f.rawPreview.length : 0), recordCount: parsed.records.length,
       truncated: parsed.records.length > 200, headers: parsed.headers,
       fieldDims, joinFields, moneyField, statusField,
       numericSummary: { cols: numCols, dupCount, dupCol, excludedSummaryRows, totalRowsScanned: parsed.records.length },
+      biData,
       _allRecords: parsed.records,
       records: parsed.records.slice(0, 200), rawPreview: f.rawPreview || text.split(/\r?\n/).slice(0, 18).join('\n')
     });
@@ -2408,6 +2471,40 @@ function isSummaryRowBi(fields, headers) {
   return false;
 }
 
+function getBiSourceRows(fl) {
+  if (!fl) return { rows: [], excludedSummaryRows: 0, fullCoverage: true, truncatedBi: false, totalDataRows: 0 };
+  if (fl.biData && Array.isArray(fl.biData.cols) && Array.isArray(fl.biData.rows)) {
+    if (!fl._biRowsCache) {
+      const cols = fl.biData.cols;
+      fl._biRowsCache = fl.biData.rows.map(arr => {
+        const fields = {};
+        for (let i = 0; i < cols.length; i++) fields[cols[i]] = arr[i + 1] ?? '';
+        return { line: arr[0], fields };
+      });
+    }
+    return {
+      rows: fl._biRowsCache,
+      excludedSummaryRows: fl.biData.excludedSummaryRows || 0,
+      fullCoverage: !fl.biData.truncatedBi,
+      truncatedBi: Boolean(fl.biData.truncatedBi),
+      totalDataRows: fl.biData.totalDataRows || fl._biRowsCache.length
+    };
+  }
+  const rows = [];
+  let excludedSummaryRows = 0;
+  for (const r of fl.records || []) {
+    if (isSummaryRowBi(r.fields, fl.headers)) { excludedSummaryRows++; continue; }
+    rows.push(r);
+  }
+  return {
+    rows,
+    excludedSummaryRows: (fl.numericSummary && fl.numericSummary.excludedSummaryRows) || excludedSummaryRows,
+    fullCoverage: !fl.truncated,
+    truncatedBi: false,
+    totalDataRows: rows.length
+  };
+}
+
 function discoverBiOptions() {
   const metrics = [];
   const groups = [];
@@ -2417,8 +2514,9 @@ function discoverBiOptions() {
   const prefCatRe = /(cost_center|dept|department|type|category|equipment|model|vendor|service|tier|status|location|division|program|class|owner|role|fund|region)/i;
 
   for (const fl of D.files || []) {
-    if (!fl.headers || !fl.headers.length || !fl.records || !fl.records.length) continue;
-    const dataRows = fl.records.filter(r => !isSummaryRowBi(r.fields, fl.headers));
+    if (!fl.headers || !fl.headers.length || (!fl.records || !fl.records.length) && !fl.biData) continue;
+    const biSrc = getBiSourceRows(fl);
+    const dataRows = biSrc.rows;
     if (!dataRows.length) continue;
 
     // 1. Discover numeric / dollar metrics in this file
@@ -2566,6 +2664,8 @@ function buildTreemapHtml(vFiles) {
   let summaryMeta = '';
   let titleText = '';
   let barRows = [];
+  let whereSentenceHtml = '';
+  let whatIfHtml = '';
 
   if (isDataBi) {
     // BI Column Mode: scope cleanly to a single source file/sheet so metrics never double-count
@@ -2579,21 +2679,66 @@ function buildTreemapHtml(vFiles) {
     const isMoney = Boolean(metricObj && metricObj.isMoney);
 
     if (fl && gCol) {
-      const dataRows = (fl.records || []).filter(r => !isSummaryRowBi(r.fields, fl.headers));
+      const biSrc = getBiSourceRows(fl);
+      const baseRows = biSrc.rows;
+
+      // Discover optional plain-English "where [Column] is [Value]" filter columns on this file
+      const filterCols = [];
+      const seenFCol = new Set();
+      for (const hd of fl.headers || []) {
+        if (hd === gCol || hd === mCol || seenFCol.has(hd)) continue;
+        const vals = new Set();
+        for (const r of baseRows) {
+          const v = String(r.fields[hd] ?? '').trim();
+          if (v) vals.add(v);
+        }
+        if (vals.size >= 2 && vals.size <= 30) {
+          seenFCol.add(hd);
+          filterCols.push({ col: hd, vals: [...vals].sort((a, b) => a.localeCompare(b)) });
+        }
+      }
+      if (biFilterCol && !filterCols.some(c => c.col === biFilterCol)) {
+        biFilterCol = '';
+        biFilterVal = '';
+      }
+      const activeFilterObj = biFilterCol ? filterCols.find(c => c.col === biFilterCol) : null;
+      if (activeFilterObj && biFilterVal && !activeFilterObj.vals.includes(biFilterVal)) {
+        biFilterVal = '';
+      }
+
+      if (filterCols.length) {
+        const fcOpts = [
+          '<option value=""' + (!biFilterCol ? ' selected' : '') + '>All rows</option>',
+          ...filterCols.map(c => '<option value="' + h(c.col) + '"' + (biFilterCol === c.col ? ' selected' : '') + '>' + h(c.col) + '</option>')
+        ].join('');
+        whereSentenceHtml = '<span class="bi-word">where</span><select class="bi-sel" id="biFilterColSel" aria-label="Filter column">' + fcOpts + '</select>';
+        if (activeFilterObj) {
+          const fvOpts = [
+            '<option value=""' + (!biFilterVal ? ' selected' : '') + '>All (' + activeFilterObj.vals.length + ')</option>',
+            ...activeFilterObj.vals.map(v => '<option value="' + h(v) + '"' + (biFilterVal === v ? ' selected' : '') + '>' + h(v) + '</option>')
+          ].join('');
+          whereSentenceHtml += '<span class="bi-word">is</span><select class="bi-sel" id="biFilterValSel" aria-label="Filter value">' + fvOpts + '</select>';
+        }
+      }
+
+      const dataRows = (biFilterCol && biFilterVal)
+        ? baseRows.filter(r => String(r.fields[biFilterCol] ?? '').trim() === biFilterVal)
+        : baseRows;
+
       // Choose an informative item-label column for inner sub-blocks
       const itemCol = fl.headers.find(hd => hd !== gCol && hd !== mCol && (fl.fieldDims[hd] === 'person' || fl.fieldDims[hd] === 'asset' || /(name|email|asset|tag|service|title|item|device|id)/i.test(hd)))
         || fl.headers.find(hd => hd !== gCol && hd !== mCol)
         || gCol;
 
       const byGrp = new Map();
-      let grandSigned = 0, grandAbs = 0, rowCountUsed = 0;
+      let grandSigned = 0, grandAbs = 0, rowCountUsed = 0, skippedNonNum = 0;
 
       for (const r of dataRows) {
         const gVal = String(r.fields[gCol] ?? '').trim() || '(Blank)';
         let val = 1;
         if (mCol) {
           const parsed = parseMoneyClient(r.fields[mCol]);
-          if (parsed === null) continue;
+          if (parsed === null) { skippedNonNum++; continue; }
           val = parsed; // integer cents (or *100 for counts)
         }
         const absW = Math.max(1, Math.abs(val));
@@ -2613,19 +2758,101 @@ function buildTreemapHtml(vFiles) {
       const allGroups = [...byGrp.values()].sort((a, b) => b.weight - a.weight);
       allGroups.forEach((g, idx) => { g.colorKey = BI_PALETTE[idx % BI_PALETTE.length]; });
 
-      lastBiExport = {
-        filename: ('bi-' + gCol + '-by-' + (mCol || 'count')).toLowerCase().replace(/[^a-z0-9-]+/g, '-') + '.csv',
-        headers: [gCol, 'Items', mCol || 'Record Count', 'Share %', 'Source File'],
+      // Live What-If Sandbox: zero-risk exclusion with instant Before -> After delta
+      const excludedGroups = allGroups.filter(g => biExcluded.has(g.name));
+      const includedGroups = allGroups.filter(g => !biExcluded.has(g.name));
+      const hasWhatIf = excludedGroups.length > 0;
+      const afterSigned = includedGroups.reduce((a, g) => a + g.signed, 0);
+      const afterAbs = includedGroups.reduce((a, g) => a + g.weight, 0);
+
+      if (hasWhatIf) {
+        const diffSigned = afterSigned - grandSigned;
+        const signCh = diffSigned > 0 ? '+' : (diffSigned < 0 ? '−' : '');
+        const deltaStr = signCh + fmtVal(Math.abs(diffSigned));
+        const pctDelta = grandSigned !== 0 ? Math.round(((afterSigned - grandSigned) / Math.abs(grandSigned)) * 100) : 0;
+        const pctStr = (pctDelta > 0 ? '+' : '') + pctDelta + '%';
+        const exNames = excludedGroups.slice(0, 3).map(g => g.name).join(', ') + (excludedGroups.length > 3 ? (' +' + (excludedGroups.length - 3) + ' more') : '');
+        whatIfHtml = '<div class="whatif-bar" aria-label="What-If sandbox delta">' +
+          '<span class="pill p-amber">What-If</span>' +
+          '<span>Excluding <strong>' + excludedGroups.length + '</strong> (' + h(exNames) + '):</span>' +
+          '<span class="mono">Before: <strong>' + h(fmtVal(grandSigned)) + '</strong> → After: <strong>' + h(fmtVal(afterSigned)) + '</strong></span>' +
+          '<span class="whatif-delta mono">(' + h(deltaStr) + ' / ' + h(pctStr) + ')</span>' +
+          '<div class="spacer"></div>' +
+          '<button class="icon-btn" id="btnCopyBiBrief" title="Copy a concise plain-text What-If brief for email or chat">Copy Brief</button>' +
+          '<button class="icon-btn" id="btnResetWhatIf" title="Restore all excluded groups">↺ Reset What-If</button>' +
+          (INITIAL.liveToken
+            ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this What-If scenario CSV into outputs/ without touching source files">Save Scenario to outputs/</button>'
+            : '<button class="icon-btn" id="btnDlBiCsv" title="Download this What-If scenario as CSV">Download Scenario CSV</button>') +
+        '</div>';
+      }
+
+      const queryLine = 'Show ' + (mCol || 'Record Count') + ' by ' + gCol + (biFilterCol && biFilterVal ? (' where ' + biFilterCol + ' is ' + biFilterVal) : '');
+      const scopeLine = rowCountUsed + ' data rows' +
+        (biSrc.excludedSummaryRows ? (' · ' + biSrc.excludedSummaryRows + ' summary/Total row(s) excluded') : '') +
+        (skippedNonNum ? (' · ' + skippedNonNum + ' blank/non-numeric skipped') : '') +
+        (biSrc.truncatedBi ? (' (capped at first 25,000 of ' + biSrc.totalDataRows + ')') : ' · full sheet');
+      const briefLines = [
+        'Common Ground — Plain-Code Breakdown (' + fl.name + ')',
+        'Query: ' + queryLine,
+        'Scope: ' + scopeLine
+      ];
+      if (hasWhatIf) {
+        const diffS = afterSigned - grandSigned;
+        const sCh = diffS > 0 ? '+' : (diffS < 0 ? '-' : '');
+        const pD = grandSigned !== 0 ? Math.round(((afterSigned - grandSigned) / Math.abs(grandSigned)) * 100) : 0;
+        briefLines.push(
+          'What-If: Excluding ' + excludedGroups.map(g => g.name).join(', ') +
+          ' | Before: ' + fmtVal(grandSigned) + ' -> After: ' + fmtVal(afterSigned) +
+          ' (' + sCh + fmtVal(Math.abs(diffS)) + ' / ' + (pD > 0 ? '+' : '') + pD + '%)'
+        );
+      } else {
+        briefLines.push('Total: ' + fmtVal(grandSigned));
+      }
+      briefLines.push('', 'Breakdown:');
+      const bDenom = hasWhatIf ? afterAbs : grandAbs;
+      for (const g of includedGroups.slice(0, 12)) {
+        const gp = bDenom ? ((g.weight / bDenom) * 100).toFixed(1) : '0.0';
+        briefLines.push('- ' + g.name + ': ' + fmtVal(g.signed) + ' (' + gp + '% · ' + g.count + ' item' + (g.count === 1 ? '' : 's') + ')');
+      }
+      if (includedGroups.length > 12) briefLines.push('- ... +' + (includedGroups.length - 12) + ' more groups');
+      if (hasWhatIf) {
+        briefLines.push('Excluded (What-If): ' + excludedGroups.map(g => g.name + ' (' + fmtVal(g.signed) + ')').join(', '));
+      }
+      briefLines.push('', 'Source: ' + fl.rel + ' (read-only) · Plain-code integer math (0 AI math)');
+      lastBiBrief = briefLines.join('\n');
+
+      const fileSlug = ((hasWhatIf ? 'whatif-' : 'bi-') + gCol + '-by-' + (mCol || 'count') + (biFilterCol && biFilterVal ? ('-' + biFilterVal) : '')).toLowerCase().replace(/[^a-z0-9-]+/g, '-') + '.csv';
+      lastBiExport = hasWhatIf ? {
+        filename: fileSlug,
+        headers: [gCol, 'Status', 'Items', mCol || 'Record Count', 'Before Share %', 'After Share %', 'Filter', 'Source File'],
+        rows: allGroups.map(g => {
+          const isEx = biExcluded.has(g.name);
+          return [
+            g.name,
+            isEx ? 'Excluded (What-If)' : 'Included',
+            g.count,
+            fmtVal(g.signed),
+            (grandAbs ? ((g.weight / grandAbs) * 100).toFixed(1) : '0.0') + '%',
+            isEx ? '0.0%' : ((afterAbs ? ((g.weight / afterAbs) * 100).toFixed(1) : '0.0') + '%'),
+            (biFilterCol && biFilterVal) ? (biFilterCol + ' = ' + biFilterVal) : 'All rows',
+            fl.rel
+          ];
+        })
+      } : {
+        filename: fileSlug,
+        headers: [gCol, 'Items', mCol || 'Record Count', 'Share %', 'Filter', 'Source File'],
         rows: allGroups.map(g => [
           g.name,
           g.count,
           fmtVal(g.signed),
           (grandAbs ? ((g.weight / grandAbs) * 100).toFixed(1) : '0.0') + '%',
+          (biFilterCol && biFilterVal) ? (biFilterCol + ' = ' + biFilterVal) : 'All rows',
           fl.rel
         ])
       };
 
-      const shownGroups = biGroupFilter ? allGroups.filter(g => g.name === biGroupFilter) : allGroups;
+      const activeDenom = hasWhatIf ? afterAbs : grandAbs;
+      const shownGroups = biGroupFilter ? includedGroups.filter(g => g.name === biGroupFilter) : includedGroups;
       const rowA = [], rowB = [];
       let wA = 0, wB = 0;
       for (const g of shownGroups) {
@@ -2641,7 +2868,7 @@ function buildTreemapHtml(vFiles) {
         const gBoxes = layoutRects(rb.item.items, rb.x, rb.y, rb.w, rb.h, true);
         for (const gb of gBoxes) {
           const g = gb.item;
-          const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+          const pct = activeDenom ? Math.max(1, Math.round((g.weight / activeDenom) * 100)) : 0;
           const sortedItems = [...g.items].sort((a, b) => b.weight - a.weight);
           const displayItems = sortedItems.length > 14
             ? [
@@ -2676,30 +2903,51 @@ function buildTreemapHtml(vFiles) {
         }
       }
 
-      innerCanvasHtml = groupHtml.length ? groupHtml.join('') : '<div style="display:grid;place-items:center;height:100%" class="tiny muted">No non-empty numeric values in this column.</div>';
-      legendTitle = gCol + ' (' + allGroups.length + ')';
-      const maxBarW = allGroups.length ? Math.max(...allGroups.map(x => x.weight)) : 1;
-      barRows = allGroups.map(g => {
-        const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+      innerCanvasHtml = groupHtml.length
+        ? groupHtml.join('')
+        : (hasWhatIf
+          ? '<div style="display:grid;place-items:center;height:100%" class="tiny muted">All groups excluded in What-If sandbox — click <strong>Reset What-If</strong> above to restore.</div>'
+          : '<div style="display:grid;place-items:center;height:100%" class="tiny muted">No non-empty numeric values in this slice.</div>');
+      legendTitle = gCol + ' (' + includedGroups.length + (hasWhatIf ? ('/' + allGroups.length) : '') + ') · × What-If';
+      const maxBarW = includedGroups.length ? Math.max(...includedGroups.map(x => x.weight)) : 1;
+      barRows = includedGroups.map(g => {
+        const pct = activeDenom ? Math.max(1, Math.round((g.weight / activeDenom) * 100)) : 0;
         const barPct = maxBarW ? Math.max(2, Math.round((g.weight / maxBarW) * 100)) : 0;
         const ctxStr = g.name + ' (' + gCol + ' · ' + (mCol || 'Rows') + ': ' + fmtVal(g.signed) + ', ' + pct + '%)';
         return { label: g.name, colorKey: g.colorKey, valText: fmtVal(g.signed), pct, barPct, active: biGroupFilter === g.name, attr: 'data-bi-group="' + h(g.name) + '" data-bi-ctx="' + h(ctxStr) + '"' };
       });
-      legendHtml = allGroups.map(g => {
-        const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+      const orderedLegend = [...includedGroups, ...excludedGroups];
+      legendHtml = orderedLegend.map(g => {
+        const isEx = biExcluded.has(g.name);
+        const pct = isEx ? 0 : (activeDenom ? Math.max(1, Math.round((g.weight / activeDenom) * 100)) : 0);
         const ctxStr = g.name + ' (' + gCol + ' · ' + (mCol || 'Rows') + ': ' + fmtVal(g.signed) + ', ' + pct + '%)';
-        return '<button class="leg-item ' + (biGroupFilter === g.name ? 'on' : '') + '" data-bi-group="' + h(g.name) + '" data-bi-ctx="' + h(ctxStr) + '">' +
-          '<span class="leg-sw bk-' + h(g.colorKey) + '"></span>' +
-          '<span style="font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(g.name) + '</span>' +
-          '<span class="tiny mono muted" style="white-space:nowrap">' + h(fmtVal(g.signed)) + '</span>' +
-          '<span class="leg-pct">' + pct + '%</span>' +
-        '</button>';
+        const mainBtnAttr = isEx
+          ? ('data-bi-exclude="' + h(g.name) + '" title="Restore ' + h(g.name) + ' into What-If total"')
+          : ('data-bi-group="' + h(g.name) + '" data-bi-ctx="' + h(ctxStr) + '" title="Isolate ' + h(g.name) + ' &amp; set Chat context"');
+        return '<div class="leg-row' + (isEx ? ' excluded' : '') + '">' +
+          '<button class="leg-item ' + (!isEx && biGroupFilter === g.name ? 'on' : '') + '" ' + mainBtnAttr + '>' +
+            '<span class="leg-sw bk-' + h(g.colorKey) + '"></span>' +
+            '<span class="leg-name" style="font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(g.name) + '</span>' +
+            '<span class="tiny mono muted" style="white-space:nowrap">' + h(fmtVal(g.signed)) + '</span>' +
+            '<span class="leg-pct">' + (isEx ? 'off' : (pct + '%')) + '</span>' +
+          '</button>' +
+          '<button class="leg-x" data-bi-exclude="' + h(g.name) + '" aria-label="' + (isEx ? ('Restore ' + h(g.name)) : ('Exclude ' + h(g.name) + ' in What-If')) + '" title="' + (isEx ? 'Restore into What-If total' : 'Exclude from What-If total (source file untouched)') + '">' + (isEx ? '+' : '×') + '</button>' +
+        '</div>';
       }).join('');
-      titleText = (mCol ? (mCol + ' by ' + gCol) : ('Items by ' + gCol)) + ' · ' + fl.name;
-      summaryMeta = '<span class="pill p-amber">Total: ' + h(fmtVal(grandSigned)) + '</span>' +
-        '<span class="pill p-muted">' + rowCountUsed + ' rows · ' + h(fl.rel) + '</span>' +
-        (fl.truncated ? '<span class="pill p-sky">First 200 of ' + fl.recordCount + ' rows</span>' : '') +
+      titleText = (mCol ? (mCol + ' by ' + gCol) : ('Items by ' + gCol)) + (biFilterCol && biFilterVal ? (' · where ' + biFilterCol + ' = ' + biFilterVal) : '') + ' · ' + fl.name;
+      const proofTip = 'Full-sheet plain-code integer math: ' + rowCountUsed + ' data row(s) summed' +
+        (biSrc.excludedSummaryRows ? (' · ' + biSrc.excludedSummaryRows + ' summary/Total row(s) excluded') : '') +
+        (skippedNonNum ? (' · ' + skippedNonNum + ' blank/non-numeric cell(s) skipped') : '') +
+        ' · Source file strictly read-only.';
+      const proofPill = biSrc.truncatedBi
+        ? '<span class="pill p-sky" title="' + h(proofTip) + '">First 25,000 of ' + biSrc.totalDataRows + ' rows</span>'
+        : '<span class="pill p-sage" title="' + h(proofTip) + '">✓ All ' + rowCountUsed + ' rows' + (biSrc.excludedSummaryRows ? (' · ' + biSrc.excludedSummaryRows + ' Total skipped') : '') + '</span>';
+      summaryMeta = '<span class="pill p-amber">' + (hasWhatIf ? 'After: ' : 'Total: ') + h(fmtVal(hasWhatIf ? afterSigned : grandSigned)) + '</span>' +
+        proofPill +
+        '<span class="pill p-muted">' + h(fl.rel) + '</span>' +
+        (biFilterCol && biFilterVal ? '<button class="chip on" id="clearBiWhereChip">' + h(biFilterCol) + ': ' + h(biFilterVal) + ' ×</button>' : '') +
         (biGroupFilter ? '<button class="chip on" id="clearBiGrpChip">' + h(gCol) + ': ' + h(biGroupFilter) + ' ×</button>' : '') +
+        '<button class="icon-btn" id="btnCopyBiBrief" title="Copy a concise plain-text summary of this breakdown for email or chat">Copy Brief</button>' +
         '<button class="icon-btn" id="btnDlBiCsv" title="Download this BI breakdown as CSV">Download CSV</button>' +
         (INITIAL.liveToken ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this BI breakdown into outputs/ without touching source files">Save to outputs/</button>' : '');
     }
@@ -2828,14 +3076,16 @@ function buildTreemapHtml(vFiles) {
         <div class="spacer"></div>
         ${summaryMeta}
       </div>
-      <div class="bi-bar" aria-label="Treemap BI lens controls">
-        <label class="bi-lbl" for="biGroupSel">Group by</label>
-        <select class="bi-sel" id="biGroupSel">${groupOptsHtml}</select>
-        <label class="bi-lbl" for="biMetricSel">Size by</label>
-        <select class="bi-sel" id="biMetricSel">${metricOptsHtml}</select>
+      <div class="bi-bar" aria-label="Plain-English BI sentence controls">
+        <span class="bi-word">Show</span>
+        <select class="bi-sel" id="biMetricSel" aria-label="Metric to show">${metricOptsHtml}</select>
+        <span class="bi-word">by</span>
+        <select class="bi-sel" id="biGroupSel" aria-label="Group by column">${groupOptsHtml}</select>
+        ${whereSentenceHtml}
         <div class="spacer"></div>
         ${presetChips}
       </div>
+      ${whatIfHtml}
       ${biVisuals.treemap ? `
         <div class="wds-grid">
           <div class="treemap" id="treemapBox">${innerCanvasHtml}</div>
@@ -3616,11 +3866,43 @@ function renderFocusPicker() {
       ? '<span class="pill p-sage" title="Inferred from file and column schemas only (0 raw rows sent).">✨ ' + h(extrap.inferredRole) + '</span><button class="calm-link" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻</button>'
       : '<span class="pill p-muted" title="Detected in plain code from headers and file roles.">' + h(extrap.inferredRole) + '</span>');
 
+  const safetyReceiptHtml = showSafetyReceipt ? `
+    <div class="calm-safety-box" aria-label="Safety and scope receipt">
+      <div class="row" style="margin-bottom:.38rem">
+        <strong>Safety &amp; Scope Receipt</strong>
+        <span class="pill p-sage">0 source files modified</span>
+        <span class="pill p-muted">${isLive ? 'Writes only to outputs/' : '0 network requests (offline)'}</span>
+        <div class="spacer"></div>
+        <button class="calm-link" id="btnToggleSafetyReceipt">Close</button>
+      </div>
+      <div class="tiny muted">
+        ${isLive
+          ? (liveConnected ? ('AI posture: headers &amp; schemas only sent to ' + h(liveState.selected.model) + ' · 0 raw rows sent unless you ask in Chat.') : 'AI posture: Plain-Code Local · 0 AI calls · 0 bytes leave this machine.')
+          : 'AI posture: 100% offline in your browser (connect-src none) · 0 bytes leave this machine.'}
+      </div>
+      <div class="calm-safety-list">
+        ${(D.files || []).map(fl => {
+          const exSum = (fl.numericSummary && fl.numericSummary.excludedSummaryRows) || 0;
+          return '<div class="calm-safety-row">' +
+            '<span class="fmt fmt-' + h(fl.format) + '">' + h(fl.format) + '</span>' +
+            '<span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fl.rel) + '</span>' +
+            '<div class="spacer"></div>' +
+            '<span class="tiny muted" style="white-space:nowrap">' + fl.recordCount + ' rows' + (exSum ? (' · ' + exSum + ' Total skipped') : '') + '</span>' +
+          '</div>';
+        }).join('')}
+      </div>
+      ${skipped.length
+        ? '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped (' + skipped.length + '):</strong> ' + h(skipped.map(x => x.name + (x.reason ? (' (' + x.reason + ')') : '')).join(', ')) + '</div>'
+        : '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped:</strong> 0 files</div>'}
+    </div>
+  ` : '';
+
   return `
     <section class="calm-wrap">
       <div class="calm-sheet">
         <div class="row">
           <span class="pill p-sage" title="${isLive ? 'Source files stay strictly read-only. Exports and AI drafts save cleanly into outputs/.' : 'Read-only local breakdown.'}">Read-Only Breakdown · ${h(D.rootName)}</span>
+          <button class="icon-btn ${showSafetyReceipt ? 'on' : ''}" id="btnToggleSafetyReceipt" aria-expanded="${showSafetyReceipt ? 'true' : 'false'}" title="Inspect exact files read, skipped files, and local-only guarantees">🔒 Local &amp; Read-Only ${showSafetyReceipt ? '▴' : '▾'}</button>
           ${aiTag}
           <div class="spacer"></div>
           ${llmPill}
@@ -3633,7 +3915,9 @@ function renderFocusPicker() {
           ${s.findingsCount ? '<span class="pill p-amber">' + s.findingsCount + ' to review</span>' : '<span class="pill p-sage">0 conflicts</span>'}
           ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
         </div>
-        ${skipped.length ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem" title="' + h(skipped.map(x => x.name).join(', ')) + '">Skipped ' + skipped.length + ' unsupported file(s)</div>' : ''}
+        ${s.linksCount === 0 && s.filesCount > 0 ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem">0 cross-file links yet — drop a second sheet sharing an email, asset ID, or cost center to connect them.</div>' : ''}
+        ${skipped.length && !showSafetyReceipt ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem" title="' + h(skipped.map(x => x.name).join(', ')) + '">Skipped ' + skipped.length + ' unsupported file(s)</div>' : ''}
+        ${safetyReceiptHtml}
         ${inlineLlmForm}
         <div class="path-list">
           <button class="path-item" title="${h(baseFm.desc)}" ${baseId === 'architecture' && views[0] ? ('data-jump-bi-g="' + h(views[0].group) + '" data-jump-bi-m="' + h(views[0].metric) + '"') : ('data-pick-focus="' + h(baseId) + '"')}>
@@ -4042,7 +4326,7 @@ function renderFindingDetail(id) {
     ${renderEvidenceCards(fn.sources)}
 
     <section class="res-box">
-      <div class="sec-lbl">Resolve This Item (Click anywhere on an option to select · Edit text inline)</div>
+      <div class="sec-lbl">Choose Your Decision (Select a, b, or c · Edit wording inline)</div>
       ${['a', 'b', 'c'].map(k => `
         <div class="opt ${res.chosen === k ? 'chosen' : ''}" data-pick-opt="${k}">
           <span class="opt-k">${k}</span>
@@ -4051,8 +4335,9 @@ function renderFindingDetail(id) {
       `).join('')}
       <label class="tiny muted" for="ratBox" style="display:block;margin-top:.55rem">Private rationale (optional — stays local only)</label>
       <textarea class="rat" id="ratBox" placeholder="Optional note explaining why you chose this option...">${h(res.rationale)}</textarea>
+      <div class="tiny muted" id="decisionImpactNote" style="margin-top:.5rem">${res.chosen ? ('Action Pack effect: ' + h(describeDecisionImpact(fn, res.chosen))) : 'Select option a, b, or c above to preview its effect in the Action Pack.'}</div>
       <div class="row" style="margin-top:.65rem">
-        <button class="btn primary" id="btnMarkResolved">${res.status === 'resolved' ? 'Update Decision' : 'Mark Resolved'}</button>
+        <button class="btn primary" id="btnMarkResolved" ${res.chosen ? '' : 'disabled'}>${res.status === 'resolved' ? ('Update Decision (' + h(res.chosen) + ')') : (res.chosen ? ('Confirm Decision (' + h(res.chosen) + ')') : 'Select a, b, or c to Confirm')}</button>
         ${openNext ? '<button class="btn" data-open-finding="' + h(openNext.id) + '">Next Open →</button>' : ''}
         <div class="spacer"></div>
         <span class="tiny mono muted">${h(fn.citations.slice(0, 2).join(' '))}</span>
@@ -4365,7 +4650,7 @@ function buildActionPack() {
     '# Common Ground — Executive Action Brief (' + D.rootName + ')',
     '',
     '- **Scope Deconstructed:** ' + D.summary.filesCount + ' files across ' + D.summary.foldersCount + ' folders (' + D.summary.formats.join(', ') + ') · ' + D.summary.linksCount + ' inferred cross-format links',
-    '- **Mode:** ' + (previewMode ? 'Preview (recommended a options staged — confirm decisions to lock)' : ('Human-reviewed (' + activeFinds.length + ' decision(s) confirmed)')),
+    '- **Mode:** ' + (previewMode ? 'Draft preview (Option a shown — awaiting SME review)' : ('Human-reviewed (' + activeFinds.length + ' decision(s) confirmed)')),
     '- **Recoverable Spend:** **' + fmtUsd(monthlySavedCents) + '/mo** (**' + fmtUsd(annualSavedCents) + '/yr** annualized · plain-code integer cents) across ' + seatReclaims.length + ' seat line(s)',
     '- **Endpoint & Public Web Risks Actioned:** ' + tickets.length + ' ITSM ticket(s) (' + hwTickets.length + ' hardware retrieval, ' + pubTickets.length + ' public website update) routed to cost-center owners',
     '- **Exceptions Honored:** ' + keptExceptions.length + ' documented exception(s) kept active with zero disruption',
@@ -4511,15 +4796,17 @@ function renderExportView() {
     `;
   }
 
+  const firstOpen = D.findings.find(f => R[f.id] && R[f.id].status !== 'resolved');
   return `
     <section class="hero">
       <div class="row">
         <span class="pill p-sage">Deconstruction → Agency</span>
         ${pk.previewMode
-          ? '<span class="pill p-amber">Live Preview (Recommended a) · Confirm items to lock</span>'
+          ? '<span class="pill p-amber">Draft Preview (Option a) · Review items to lock</span>'
           : '<span class="pill p-sage">' + pk.activeCount + ' / ' + pk.totalCount + ' Decisions Confirmed</span>'}
         <div class="spacer"></div>
-        ${pk.totalCount ? '<button class="btn primary" id="btnApplyAllRec">Confirm All Recommended (a)</button>' : ''}
+        ${firstOpen ? '<button class="btn primary" data-open-finding="' + h(firstOpen.id) + '">Review Open Items →</button>' : ''}
+        ${firstOpen ? '<button class="btn" id="btnApplyAllOptA" title="Apply option (a) across all remaining open items in one step">Apply Option (a) to All Open</button>' : ''}
         ${pk.activeCount ? '<button class="btn" id="btnClearResolved">Reset Decisions</button>' : ''}
       </div>
       <h2>Reconstructed Action Pack<span class="tip-i" tabindex="0" title="Synthesized live in plain code from your workspace (${h(D.summary.formats.join(', ') || 'loaded files')}) and your a / b / c choices.">?</span></h2>
@@ -4619,6 +4906,14 @@ function selectOptionInPlace(optKey) {
   document.querySelectorAll('[data-pick-opt]').forEach(el => {
     el.classList.toggle('chosen', el.dataset.pickOpt === optKey);
   });
+  const btn = document.getElementById('btnMarkResolved');
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = (R[st.id].status === 'resolved' ? 'Update Decision (' : 'Confirm Decision (') + optKey + ')';
+  }
+  const note = document.getElementById('decisionImpactNote');
+  const fn = D.findings.find(x => x.id === st.id);
+  if (note && fn) note.textContent = 'Action Pack effect: ' + describeDecisionImpact(fn, optKey);
 }
 
 function render() {
@@ -4830,6 +5125,9 @@ document.addEventListener('click', e => {
     treemapGroup = jumpBi.dataset.jumpBiG;
     treemapMetric = jumpBi.dataset.jumpBiM;
     biGroupFilter = null;
+    biFilterCol = '';
+    biFilterVal = '';
+    biExcluded = new Set();
     stage = 'ready';
     hist = [{ screen: 'root', tab: 'focus' }];
     hIdx = 0;
@@ -4871,6 +5169,37 @@ document.addEventListener('click', e => {
     treemapGroup = biPreset.dataset.biPresetG;
     treemapMetric = biPreset.dataset.biPresetM;
     biGroupFilter = null;
+    biFilterCol = '';
+    biFilterVal = '';
+    biExcluded = new Set();
+    render();
+    return;
+  }
+  const biExBtn = t.closest('[data-bi-exclude]');
+  if (biExBtn) {
+    const g = biExBtn.dataset.biExclude;
+    if (biExcluded.has(g)) biExcluded.delete(g);
+    else {
+      biExcluded.add(g);
+      if (biGroupFilter === g) biGroupFilter = null;
+    }
+    activeCtx = biExcluded.size
+      ? { label: 'What-If sandbox (excluding ' + [...biExcluded].slice(0, 3).join(', ') + (biExcluded.size > 3 ? (' +' + (biExcluded.size - 3) + ' more') : '') + ')', kind: 'whatif', id: '' }
+      : null;
+    render();
+    return;
+  }
+  if (t.closest('#btnResetWhatIf')) {
+    biExcluded = new Set();
+    if (activeCtx && activeCtx.kind === 'whatif') activeCtx = null;
+    render();
+    return;
+  }
+  if (t.closest('#clearBiWhereChip')) {
+    biFilterCol = '';
+    biFilterVal = '';
+    biExcluded = new Set();
+    biGroupFilter = null;
     render();
     return;
   }
@@ -4883,6 +5212,19 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#clearBiGrpChip')) { biGroupFilter = null; render(); return; }
+  if (t.closest('#btnToggleSafetyReceipt')) {
+    showSafetyReceipt = !showSafetyReceipt;
+    render();
+    return;
+  }
+  if (t.closest('#btnCopyBiBrief') && lastBiBrief) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lastBiBrief).then(() => notify('Copied plain-code BI brief to clipboard.')).catch(() => notify('Could not access clipboard.'));
+    } else {
+      notify('Clipboard unavailable — use Download CSV or Save to outputs/.');
+    }
+    return;
+  }
   if ((t.closest('#btnDlBiCsv') || t.closest('#btnSaveBiOut')) && lastBiExport) {
     const lines = [
       lastBiExport.headers.map(csvEscapeCell).join(','),
@@ -5070,12 +5412,13 @@ document.addEventListener('click', e => {
 
   const actTab = t.closest('[data-action-tab]');
   if (actTab) { actionTab = actTab.dataset.actionTab; render(); return; }
-  if (t.closest('#btnApplyAllRec')) {
+  if (t.closest('#btnApplyAllOptA')) {
+    let applied = 0;
     for (const f of D.findings) {
-      if (R[f.id] && R[f.id].status !== 'resolved') { R[f.id].chosen = 'a'; R[f.id].status = 'resolved'; }
+      if (R[f.id] && R[f.id].status !== 'resolved') { R[f.id].chosen = 'a'; R[f.id].status = 'resolved'; applied++; }
     }
     localReceiptDigest = null;
-    notify('Confirmed recommended option (a) across all findings.');
+    notify('Applied option (a) to ' + applied + ' open item' + (applied === 1 ? '' : 's') + '.');
     render(); return;
   }
   if (t.closest('#btnClearResolved')) {
@@ -5137,10 +5480,13 @@ document.addEventListener('click', e => {
   if (pickOpt) { selectOptionInPlace(pickOpt.dataset.pickOpt); return; }
   if (t.closest('#btnMarkResolved')) {
     const st = cur();
-    if (st.screen === 'finding' && R[st.id]) {
+    if (st.screen === 'finding' && R[st.id] && R[st.id].chosen) {
       R[st.id].status = 'resolved';
       localReceiptDigest = null;
-      notify('Marked resolved as option ' + R[st.id].chosen + '.');
+      const fn = D.findings.find(x => x.id === st.id);
+      const doneN = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved').length;
+      const impact = describeDecisionImpact(fn, R[st.id].chosen);
+      notify('Decision (' + R[st.id].chosen + ') recorded · ' + impact + ' (' + doneN + '/' + D.findings.length + ' decided).');
       render();
     }
     return;
@@ -5221,31 +5567,55 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'biFilterColSel') {
+    biFilterCol = e.target.value;
+    biFilterVal = '';
+    biExcluded = new Set();
+    biGroupFilter = null;
+    render();
+    return;
+  }
+  if (e.target && e.target.id === 'biFilterValSel') {
+    biFilterVal = e.target.value;
+    biExcluded = new Set();
+    biGroupFilter = null;
+    render();
+    return;
+  }
   if (e.target && e.target.id === 'biGroupSel') {
+    const prevG = treemapGroup;
     const nextG = e.target.value;
     treemapGroup = nextG;
     biGroupFilter = null;
+    biExcluded = new Set();
     const bi = discoverBiOptions();
     if (nextG.startsWith('col:')) {
       const gObj = bi.groups.find(g => g.key === nextG);
+      const prevObj = bi.groups.find(g => g.key === prevG);
+      if (!prevObj || !gObj || prevObj.fileId !== gObj.fileId) { biFilterCol = ''; biFilterVal = ''; }
       const curM = bi.metrics.find(m => m.key === treemapMetric);
       if (gObj && (!curM || curM.fileId !== gObj.fileId)) {
         const sameFileM = bi.metrics.find(m => m.fileId === gObj.fileId && m.isMoney) || bi.metrics.find(m => m.fileId === gObj.fileId);
         treemapMetric = sameFileM ? sameFileM.key : 'records';
       }
-    } else if (treemapMetric.startsWith('num:')) {
-      treemapMetric = 'records';
+    } else {
+      biFilterCol = ''; biFilterVal = '';
+      if (treemapMetric.startsWith('num:')) treemapMetric = 'records';
     }
     render();
     return;
   }
   if (e.target && e.target.id === 'biMetricSel') {
+    const prevM = treemapMetric;
     const nextM = e.target.value;
     treemapMetric = nextM;
     biGroupFilter = null;
+    biExcluded = new Set();
     const bi = discoverBiOptions();
     if (nextM.startsWith('num:')) {
       const mObj = bi.metrics.find(m => m.key === nextM);
+      const prevObj = bi.metrics.find(m => m.key === prevM);
+      if (!prevObj || !mObj || prevObj.fileId !== mObj.fileId) { biFilterCol = ''; biFilterVal = ''; }
       const curG = bi.groups.find(g => g.key === treemapGroup);
       if (mObj && (!curG || curG.fileId !== mObj.fileId)) {
         const sameFileG = bi.groups.find(g => g.fileId === mObj.fileId);
@@ -5253,6 +5623,7 @@ document.addEventListener('change', e => {
       }
     } else if (nextM === 'bytes' && treemapGroup.startsWith('col:')) {
       treemapGroup = 'folder_file';
+      biFilterCol = ''; biFilterVal = '';
     }
     render();
     return;

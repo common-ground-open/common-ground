@@ -363,10 +363,12 @@ try {
   const mCtx = mh.indexOf('class="ctx-col"');
   assert.ok(mRail > 0 && mChat > mRail && mCtx > mChat, 'portable map must preserve 3-column [navRail | left chatPane | right ctx-col] order');
   assert.ok(!mh.includes('folderPicker') && !mh.includes('Choose Folder'), 'portable map must not include a startup folder picker');
-  assert.ok(mh.includes('biGroupSel') && mh.includes('biMetricSel') && mh.includes('discoverBiOptions'), 'portable map must include dynamic BI Treemap controls');
+  assert.ok(mh.includes('biGroupSel') && mh.includes('biMetricSel') && mh.includes('discoverBiOptions') && mh.includes('biFilterColSel') && mh.includes('data-bi-exclude') && mh.includes('btnResetWhatIf'), 'portable map must include Plain-English BI sentence and live What-If sandbox controls');
   assert.ok(mh.includes('Settings') && mh.includes('btnCopyOfflineBrief') && mh.includes('buildSanitizedContextBrief'), 'portable map must include Settings menu with offline-only sanitized Context Brief');
   assert.ok(mh.includes('collectDroppedFiles') && mh.includes('webkitGetAsEntry'), 'portable map must support recursive folder drag-and-drop');
   assert.ok(mh.includes('Reconstructed Action Pack') && mh.includes('Vendor Email') && mh.includes('Clean CSV Patch'), 'Action Pack agency outputs must be present');
+  assert.ok(!mh.includes('Confirm All Recommended') && mh.includes('btnApplyAllOptA') && mh.includes('describeDecisionImpact'), 'portable map decisions must stay SME-neutral without Recommended bias');
+  assert.ok(mh.includes('getBiSourceRows') && mh.includes('btnCopyBiBrief') && mh.includes('btnToggleSafetyReceipt'), 'portable map must include full-sheet BI math, Copy Brief, and Safety & Scope Receipt');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
