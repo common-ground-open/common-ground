@@ -472,6 +472,7 @@ let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], s
 let modelFilterQuery = '';
 let aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
 let savedOutputs = [];
+let watchDropOnFocus = false;
 let messages = [];
 
 const ROLE_LENSES = [
@@ -608,6 +609,66 @@ async function fetchLiveModels() {
   } catch {}
 }
 if (INITIAL.liveToken) fetchLiveModels();
+
+async function openLocalFolder(which) {
+  if (!INITIAL.liveToken) return;
+  try {
+    const r = await fetch('/api/open-folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ which })
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error((j && j.error) || 'Could not open folder');
+    if (which === 'drop') {
+      watchDropOnFocus = true;
+      notify('Opened drop-files-here/ — copy files or folders in, then return here or click Re-scan.');
+    } else {
+      notify('Opened outputs/ folder.');
+    }
+  } catch (err) {
+    notify(err.message || 'Could not open folder');
+  }
+}
+
+async function collectDroppedFiles(dataTransfer) {
+  const items = dataTransfer && dataTransfer.items ? [...dataTransfer.items] : [];
+  const entries = items.map(it => (typeof it.webkitGetAsEntry === 'function' ? it.webkitGetAsEntry() : null)).filter(Boolean);
+  if (!entries.length) return dataTransfer && dataTransfer.files ? [...dataTransfer.files] : [];
+
+  const out = [];
+  const MAX_COLLECT = 120;
+  async function walk(entry, prefix) {
+    if (!entry || out.length >= MAX_COLLECT) return;
+    if (entry.isFile) {
+      await new Promise(res => {
+        entry.file(f => {
+          if (f) {
+            try { Object.defineProperty(f, '_cgRel', { value: prefix ? (prefix + '/' + f.name) : f.name }); } catch {}
+            out.push(f);
+          }
+          res();
+        }, () => res());
+      });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      const nextPre = prefix ? (prefix + '/' + entry.name) : entry.name;
+      while (out.length < MAX_COLLECT) {
+        const batch = await new Promise(res => reader.readEntries(res, () => res([])));
+        if (!batch || !batch.length) break;
+        for (const child of batch) {
+          if (out.length >= MAX_COLLECT) break;
+          await walk(child, nextPre);
+        }
+      }
+    }
+  }
+  for (const en of entries) {
+    if (out.length >= MAX_COLLECT) break;
+    await walk(en, '');
+  }
+  return out;
+}
 
 async function saveOutputToDisk(filename, content) {
   if (!INITIAL.liveToken) {
@@ -1992,7 +2053,7 @@ async function handleImportedFiles(fileList) {
 
   const expanded = [];
   for (const f of picked) {
-    const rel = f.webkitRelativePath || f.name;
+    const rel = f._cgRel || f.webkitRelativePath || f.name;
     const ext = f.name.slice(f.name.lastIndexOf('.')).toLowerCase();
     if (ext === '.xlsx' || ext === '.docx') {
       try {
@@ -2816,9 +2877,11 @@ function renderNavRail() {
     </button>
     ${showDisplayPop ? `
       <div class="r-pop" role="dialog" aria-label="Settings">
-        <div class="pop-row"><span class="tiny muted">Add files</span><button class="icon-btn" id="btnImportFiles">Choose Files…</button></div>
+        ${INITIAL.liveToken
+          ? '<div class="pop-row"><span class="tiny muted">Inputs</span><button class="icon-btn" id="btnOpenDropDir">Open drop-files-here/</button></div>'
+          : '<div class="pop-row"><span class="tiny muted">Add files</span><button class="icon-btn" id="btnImportFiles">Choose Files…</button></div>'}
         ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">AI model</span><button class="icon-btn" id="btnSettingsLlm">Model &amp; Proxy…</button></div>' : ''}
-        ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">Saved drafts</span><span class="pill p-sage mono">outputs/ (' + savedOutputs.length + ')</span></div>' : ''}
+        ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">Outputs</span><button class="icon-btn" id="btnOpenOutputsDir">Open outputs/ (' + savedOutputs.length + ')</button></div>' : ''}
         ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
         ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
@@ -3113,18 +3176,20 @@ function renderLanding() {
         <span class="pill p-sage" title="${isLive ? 'Runs strictly on 127.0.0.1. Source files stay read-only; zero cloud uploads.' : "Runs 100% offline in your browser (CSP: connect-src 'none'). Zero data leaves your device."}">${isLive ? 'Local · Read-Only' : 'Offline · Zero Uploads'}</span>
         <h1>Common Ground</h1>
         <p>${isLive
-          ? 'Copy files into <strong>drop-files-here/</strong> or pick them below.'
-          : 'Drop spreadsheets, emails, and exports locally — or try the sample below.'}</p>
+          ? 'Copy your files or folders into <strong>drop-files-here/</strong> — read strictly read-only on your machine.'
+          : 'Drop a folder or files locally — or try the sample below.'}</p>
         ${renderConnectLlmCard()}
         <div class="drop-zone">
-          <div class="tiny muted" title="Reads only files you explicitly drop or place in drop-files-here/ — never scans other folders.">Drop files here</div>
+          <div class="tiny muted" title="${isLive ? 'Common Ground reads only files placed inside drop-files-here/ — never touches other folders.' : 'Drop any local folder or files — 100% in-browser, zero uploads.'}">${isLive ? '1. Copy files/folders into drop-files-here/   ·   2. Scan' : 'Drop files or a folder here'}</div>
           <div class="fmt-cloud">
             ${['CSV', 'TSV', 'XLSX', 'DOCX', 'EML', 'HTML', 'JSON', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
           <div class="drop-actions">
-            <button class="btn primary" id="btnRunDemoImport">${isDemoInitial ? ('Try ' + s.formats.length + '-Format Demo') : ('Open Workspace (' + s.filesCount + ')')}</button>
-            ${isLive ? '<button class="btn" id="btnRescanDrop">↻ Re-scan</button>' : '<button class="btn" id="btnDlPortable">Save Offline Copy</button>'}
-            <button class="btn" id="btnLandingFiles">Choose Files…</button>
+            ${isLive
+              ? (isDemoInitial
+                ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button><button class="btn" id="btnRescanDrop">↻ Scan drop-files-here/</button><button class="btn" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button>'
+                : '<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button><button class="btn" id="btnOpenDropDir">Open drop-files-here/</button><button class="btn" id="btnRescanDrop">↻ Re-scan</button>')
+              : '<button class="btn primary" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button><button class="btn" id="btnDlPortable">Save Offline Copy</button><button class="btn" id="btnLandingFiles">Choose Files…</button>'}
           </div>
         </div>
         <div class="tiny muted" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
@@ -3543,8 +3608,9 @@ function renderFocusPicker() {
           <button class="calm-link" data-pick-focus="architecture">BI Visuals</button>
           <button class="calm-link" data-pick-focus="executive">Exec Brief</button>
           <span>·</span>
-          <button class="calm-link" id="btnLandingFiles">Files…</button>
-          ${isLive ? '<button class="calm-link" id="btnRescanDrop">↻ Re-scan</button><button class="calm-link" id="btnPickerUrlToggle">+ URL</button>' : ''}
+          ${isLive
+            ? '<button class="calm-link" id="btnOpenDropDir">Open drop-files-here/</button><button class="calm-link" id="btnRescanDrop">↻ Re-scan</button><button class="calm-link" id="btnPickerUrlToggle">+ URL</button>'
+            : '<button class="calm-link" id="btnLandingFiles">Files…</button>'}
         </div>
       </div>
     </section>
@@ -4639,6 +4705,8 @@ document.addEventListener('click', e => {
     }
     return;
   }
+  if (t.closest('#btnOpenDropDir')) { showDisplayPop = false; openLocalFolder('drop'); return; }
+  if (t.closest('#btnOpenOutputsDir')) { showDisplayPop = false; openLocalFolder('outputs'); return; }
   if (t.closest('#btnRescanDrop')) {
     if (INITIAL.liveToken) {
       notify('Re-scanning drop-files-here/ & granted sources…');
@@ -5135,14 +5203,39 @@ document.getElementById('filesPicker').addEventListener('change', e => {
 });
 
 let dragDepth = 0;
-window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('drag-over'); });
+window.addEventListener('dragenter', e => {
+  e.preventDefault();
+  if (INITIAL.liveToken) return;
+  dragDepth++; document.body.classList.add('drag-over');
+});
 window.addEventListener('dragover', e => { e.preventDefault(); });
-window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('drag-over'); });
-window.addEventListener('drop', e => {
+window.addEventListener('dragleave', () => {
+  if (INITIAL.liveToken) return;
+  dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('drag-over');
+});
+window.addEventListener('drop', async e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('drag-over');
-  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-    handleImportedFiles(e.dataTransfer.files);
+  if (INITIAL.liveToken) {
+    notify('Copy files or folders into drop-files-here/ (click "Open drop-files-here/"), then click Re-scan.');
+    return;
   }
+  const collected = await collectDroppedFiles(e.dataTransfer);
+  if (collected && collected.length) handleImportedFiles(collected);
+});
+
+window.addEventListener('focus', () => {
+  if (!INITIAL.liveToken || !watchDropOnFocus) return;
+  watchDropOnFocus = false;
+  fetch('/api/deconstruct', { headers: { 'x-cg-token': INITIAL.liveToken } })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => {
+      if (!j || !Array.isArray(j.files)) return;
+      const changed = (INITIAL.isDemo !== false && j.files.length > 0) || (INITIAL.isDemo === false && j.files.length !== D.files.length);
+      if (changed) {
+        notify('Detected ' + j.files.length + ' file(s) in drop-files-here/ — loading…');
+        setTimeout(() => window.location.reload(), 350);
+      }
+    }).catch(() => {});
 });
 
 window.addEventListener('resize', () => {

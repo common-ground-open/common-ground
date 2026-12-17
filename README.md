@@ -10,10 +10,10 @@ Drop a copy of the spreadsheets, emails, exports, configs, and logs you touch ev
 
 ### 1. Download / Unzip & Double-Click (Recommended Local Flow)
 After downloading and unzipping this repo:
-1. Drag a copy of your spreadsheets, emails, exports, or saved webpages into **[`drop-files-here/`](drop-files-here/)** *(strictly read-only and git-ignored automatically so your source files stay untouched and private)*.
+1. Drag a copy of your spreadsheets, emails, exports, or saved webpages (subfolders welcome) into **[`drop-files-here/`](drop-files-here/)** *(strictly read-only and git-ignored automatically so your source files stay untouched and private)* — or launch first and click **`Open drop-files-here/`** inside the app to open it directly in Finder / Explorer.
 2. Double-click **`Start Common Ground.command`** (macOS) or **`Start Common Ground.bat`** (Windows) *(not `index.html`)* — leave the small terminal window open while working.
-   - Starts the local zero-dep web app and opens **`http://127.0.0.1:4174/deconstruct`** automatically with a calm **Read-Only Breakdown + 1 / 2 / 3** starting sheet (or the interactive demo if `drop-files-here/` is empty).
-   - Anything you export, clean, or draft with an LLM can be saved via 1-click **`Save to outputs/`** into **[`outputs/`](outputs/)** *(git-ignored, dated, never overwrites existing files, never touches `drop-files-here/`)*.
+   - Starts the local zero-dep web app and opens **`http://127.0.0.1:4174/deconstruct`** automatically with a calm **Read-Only Breakdown + 1 / 2 / 3** starting sheet (or opens the landing screen with 1-click **`Open drop-files-here/`** + auto-detect on return if empty).
+   - Anything you export, clean, or draft with an LLM can be saved via 1-click **`Save to outputs/`** into **[`outputs/`](outputs/)** *(git-ignored, dated, never overwrites existing files, never touches `drop-files-here/`; open directly anytime from **`⚙ Settings → Open outputs/`**)*.
    - If Node.js 18+ is not installed yet, the launcher gracefully opens [`app/common-ground-portable.html`](app/common-ground-portable.html) offline in your browser instead.
    - Click **`⚡ Connect LLM`** on the start sheet — or **`LLM`** on the left rail / **`Proxy ▾`** in the left Chat pane (or set `OPENAI_BASE_URL` + `OPENAI_API_KEY` / `CG_PROXY_URL` + `CG_PROXY_KEY`, and optional `CG_DEFAULT_MODEL`) — to auto-fetch `GET /v1/models` (filtering out non-chat embedding/rerank/audio models), search/filter models, and pick a **default model that sticks across sessions** in `~/.common-ground/local/compute.json`.
 
