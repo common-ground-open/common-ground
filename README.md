@@ -40,7 +40,7 @@ node app/demo.mjs --save-map app/common-ground-portable.html
    - Recursively parses multi-sheet binary **`.xlsx`** workbooks, **`.docx`** Word tables, **`.eml`** email threads, **`.html`/`.htm`** public webpages (HTML tables, JSON-LD org schemas, and `mailto:` contacts), auto-delimited **`.csv`** (`,` / `;` / `|`), **`.tsv`**, nested **`.json`**, **`.jsonl`**, **`.xml`**, **`.yaml`**, **`.sql`** dumps, **`.log`** streams, **`.ini`**, and **`.md`** tables.
    - Optionally snapshot live public HTTPS webpages into your local workspace via `node app/mcp.mjs --fetch-url https://...` or `⚙ → Public site snapshot` in the live local server (`/deconstruct`) — strictly SSRF-guarded (HTTPS-only, private/loopback/metadata IP & DNS blocking, anonymous, 5s timeout, 2 MB cap).
    - Connects silos automatically via semantic keys (`email`, `asset_tag`, `cost_center`) **and value-overlap fingerprinting** — linking ugly legacy headers like `erp_allocations.emp_ref ↔ sso_directory.uid` or `endpoints.ip ↔ vpn-auth.log.ip` without manual mapping.
-   - Renders a clean **3-column workspace**: **Slim Vertical Nav Rail** (far left: Focus, Files, Entities, Actions, Chat, LLM, Re-scan, More) | **Collapsible Left Chat Pane** | **Right-Hand Data & Context Window** with a minimal Finder/Explorer breadcrumb bar (`←` Back, `↑` Up, `⌂` Home, `Cards | Table | Treemap` switcher, full-pane drill-down) and **Toggleable BI Visual Aids** (**Treemap**, **Ranked Bars**, **Numeric Totals**, and **X-Ray Flow Map** — sliced live via `Group by` × `Size by` across any discovered dollar/numeric metric, Record Count, or File Size in bytes, with 1-click presets and CSV / `outputs/` export).
+   - Renders a clean **3-column workspace**: **Slim Vertical Nav Rail** (far left: Focus, Files, Entities, Actions, Chat, LLM, Re-scan, Settings) | **Collapsible Left Chat Pane** | **Right-Hand Data & Context Window** with a minimal Finder/Explorer breadcrumb bar (`←` Back, `↑` Up, `⌂` Home, `Cards | Table | Treemap` switcher, full-pane drill-down) and **Toggleable BI Visual Aids** (**Treemap**, **Ranked Bars**, **Numeric Totals**, and **X-Ray Flow Map** — sliced live via `Group by` × `Size by` across any discovered dollar/numeric metric, Record Count, or File Size in bytes, with 1-click presets and CSV / `outputs/` export).
 
 2. **Ask Better Questions (Calm Read-Only Breakdown + 1 / 2 / 3 Start & Left Chat Pane):**
    - After import, a single uncluttered **Read-Only Breakdown** summarizes what was detected and offers **3 clear paths**: **(1)** the primary focused view for your data, **(2)** go deeper in the **BI Treemap** & cross-format links, or **(3)** type your own question/goal directly to open the **Left Chat Pane**.
@@ -54,9 +54,13 @@ node app/demo.mjs --save-map app/common-ground-portable.html
 
 ---
 
-## Slot Into What You Already Use (MCP — OpenCode, Open WebUI, Claude Desktop)
+## Slot Into What You Already Use (MCP, Local Ollama, or Offline Context Brief)
 
-Don't want another chat app? Run `app/mcp.mjs` so your existing AI host keeps its configured proxy keys and models while gaining all **10 plain-code Common Ground tools**:
+Don't want another chat app — or testing Common Ground with a personal AI subscription? There are three zero-extra-API-cost ways to pair it with what you already use:
+
+- **MCP (`stdio` / `--http`):** Plug `app/mcp.mjs` into **Claude Desktop** (works on regular consumer Claude plans), **OpenCode**, or **Open WebUI** so your host keeps its own models/subscriptions while gaining all **10 plain-code Common Ground tools**.
+- **Free Local Models (Ollama / LM Studio):** Install Ollama locally and pull any fast 3B/4B+ model — the local web app (`Start Common Ground`) auto-discovers it automatically with zero keys and zero cloud uploads.
+- **Offline Sanitized Context Brief:** In the zero-install offline/portable HTML (`index.html` / GitHub Pages), open **`⚙ Settings → Copy Context Brief`** to copy a sanitized Markdown summary (headers, exact plain-code totals, masked findings — 0 raw rows) for pasting into any browser AI chat. *(For sensitive workplace data, always use local models or organization-approved endpoints.)*
 
 ### OpenCode (`opencode.json`) — `stdio`
 ```json

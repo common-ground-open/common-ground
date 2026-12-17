@@ -2790,6 +2790,53 @@ function buildTreemapHtml(vFiles) {
   `;
 }
 
+function buildSanitizedContextBrief() {
+  const maskEmails = s => String(s ?? '').replace(/([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, '$1***$2');
+  const s = D.summary;
+  const rolls = buildUniversalNumericRollup();
+  const ccRows = buildCostCenterRollup();
+  const lines = [
+    '# Common Ground — Sanitized Context Brief (' + D.rootName + ')',
+    '',
+    '> Generated offline in plain code (0 raw rows included; email addresses masked). Paste into any AI chat to brainstorm questions and next steps.',
+    '',
+    '## Overview',
+    '- **Items Mapped:** ' + s.filesCount + ' across ' + s.foldersCount + ' folder(s) (' + s.formats.join(', ') + ')',
+    '- **Cross-Format Links:** ' + s.linksCount + ' inferred joins across ' + s.entitiesCount + ' entities',
+    '- **Flagged Items:** ' + s.findingsCount + ' open · ' + s.exceptionsCount + ' documented exception(s)' + (s.costImpact ? (' · ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) recoverable') : ''),
+    '',
+    '## File Schemas (Headers Only)',
+    ...D.files.slice(0, 20).map(fl => '- **' + fl.name + '** (' + fl.format + ', ' + fl.recordCount + ' rows): ' + (fl.headers.slice(0, 12).join(', ') || fl.structurePath))
+  ];
+  if (ccRows.length) {
+    lines.push('', '## Plain-Code Cost Center / Department Rollup');
+    for (const r of ccRows.slice(0, 15)) {
+      lines.push('- **' + r.costCenter + '**' + (r.department ? ' (' + r.department + ')' : '') + ': spend ' + fmtUsd(r.spendCents) + (r.budgetCents !== null ? (', budget/cap ' + fmtUsd(r.budgetCents)) : '') + (r.reclaimCents ? (', reclaimable ' + fmtUsd(r.reclaimCents) + '/mo') : ''));
+    }
+  }
+  if (rolls.length) {
+    lines.push('', '## Plain-Code Numeric Column Totals');
+    for (const r of rolls.slice(0, 12)) {
+      const colStr = r.cols.map(c => c.header + '=' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100))).join(', ');
+      if (colStr || r.dupCount) lines.push('- **' + r.rel + '** (' + r.recordCount + ' rows): ' + (colStr || 'no numeric cols') + (r.dupCount ? (' · ' + r.dupCount + ' duplicate(s) in ' + r.dupCol) : ''));
+    }
+  }
+  if (D.findings.length) {
+    lines.push('', '## Flagged Cross-File Items (Masked)');
+    for (const f of D.findings.slice(0, 12)) {
+      lines.push('- **' + f.label + '**: ' + maskEmails(f.summary) + (f.costCents ? (' (' + fmtUsd(f.costCents) + '/mo)') : ''));
+    }
+  }
+  lines.push(
+    '',
+    '## Starter Prompts',
+    '1. Based on these file schemas and totals, what are the highest-value questions I should investigate first?',
+    '2. Which columns or tables look like they belong together, and what recurring manual work could be simplified?',
+    '3. What anomalies or cost drivers stand out from these plain-code rollups?'
+  );
+  return lines.join('\n') + '\n';
+}
+
 /* ==================== Slim Left Vertical Rail & Finder Chrome ==================== */
 function renderNavRail() {
   const rail = document.getElementById('navRail');
@@ -2829,17 +2876,19 @@ function renderNavRail() {
     </button>
     <div class="spacer"></div>
     ${INITIAL.liveToken ? '<button class="r-btn" id="btnRescanDrop" title="Re-scan drop-files-here/ and granted sources"><span class="r-ic">↻</span><span class="r-lbl">Re-scan</span></button>' : ''}
-    <button class="r-btn ${showDisplayPop ? 'on' : ''}" id="btnDisplay" title="Import, public URL snapshot, theme &amp; display settings" aria-expanded="${showDisplayPop}">
-      <span class="r-ic">⚙</span><span class="r-lbl">More</span>
+    <button class="r-btn ${showDisplayPop ? 'on' : ''}" id="btnDisplay" title="Settings: theme, text size, files &amp; workspace options" aria-expanded="${showDisplayPop}">
+      <span class="r-ic">⚙</span><span class="r-lbl">Settings</span>
     </button>
     ${showDisplayPop ? `
-      <div class="r-pop" role="dialog" aria-label="Workspace &amp; display settings">
+      <div class="r-pop" role="dialog" aria-label="Settings">
         <div class="pop-row"><span class="tiny muted">Add files</span><button class="icon-btn" id="btnImportFiles">Choose Files…</button></div>
+        ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">AI model</span><button class="icon-btn" id="btnSettingsLlm">Model &amp; Proxy…</button></div>' : ''}
         ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">Saved drafts</span><span class="pill p-sage mono">outputs/ (' + savedOutputs.length + ')</span></div>' : ''}
         ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
         ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
         <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
+        ${!INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted" title="Copies a sanitized schema &amp; plain-code totals brief (emails masked, 0 raw rows) for any external AI chat.">AI brief</span><button class="icon-btn" id="btnCopyOfflineBrief">Copy Context Brief</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Run offline</span><button class="icon-btn" id="btnDlPortable">Save .html copy</button></div>
         <div class="pop-row"><span class="tiny muted">Start over</span><button class="icon-btn" id="btnReplayLanding">Import screen</button></div>
       </div>
@@ -4581,6 +4630,36 @@ document.addEventListener('click', e => {
   if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavRail(); }
 
   if (t.closest('#btnDlPortable')) { showDisplayPop = false; downloadOfflineCopy(); return; }
+  if (t.closest('#btnSettingsLlm')) {
+    showDisplayPop = false;
+    if (stage === 'focus') {
+      showLaunchLlmForm = true;
+      render();
+      setTimeout(() => { const el = document.getElementById('startModelFilter') || document.getElementById('launchProxyUrlIn'); if (el) el.focus(); }, 60);
+    } else {
+      stage = 'ready';
+      if (!messages.length) seedChatWelcome(activeFocus);
+      chatOpen = true;
+      showAiPanel = true;
+      render();
+      setTimeout(() => { const el = document.getElementById('chatModelFilter') || document.getElementById('proxyUrlIn'); if (el) el.focus(); }, 60);
+    }
+    return;
+  }
+  if (t.closest('#btnCopyOfflineBrief')) {
+    showDisplayPop = false;
+    const brief = buildSanitizedContextBrief();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(brief)
+        .then(() => { renderNavRail(); notify('Copied sanitized Context Brief (0 raw rows; emails masked).'); })
+        .catch(() => { triggerBlobDownload('common-ground-context-brief.md', 'text/markdown;charset=utf-8', brief); renderNavRail(); notify('Downloaded common-ground-context-brief.md.'); });
+    } else {
+      triggerBlobDownload('common-ground-context-brief.md', 'text/markdown;charset=utf-8', brief);
+      renderNavRail();
+      notify('Downloaded common-ground-context-brief.md.');
+    }
+    return;
+  }
   if (t.closest('#btnDlCcCsv') || t.closest('#btnSaveCcOut')) {
     const rows = buildCostCenterRollup();
     const hdr = ['Cost Center', 'Department', 'Owner', 'Service', 'Billed Seats', 'Approved Seats', 'Actual / Billed USD', 'Budget / Cap USD', 'Post-Reclaim / Remaining USD', 'Reclaimable Monthly USD', 'Sign-Off Required'];

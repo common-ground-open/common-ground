@@ -364,6 +364,7 @@ try {
   assert.ok(mRail > 0 && mChat > mRail && mCtx > mChat, 'portable map must preserve 3-column [navRail | left chatPane | right ctx-col] order');
   assert.ok(!mh.includes('folderPicker') && !mh.includes('Choose Folder'), 'portable map must not include a startup folder picker');
   assert.ok(mh.includes('biGroupSel') && mh.includes('biMetricSel') && mh.includes('discoverBiOptions'), 'portable map must include dynamic BI Treemap controls');
+  assert.ok(mh.includes('Settings') && mh.includes('btnCopyOfflineBrief') && mh.includes('buildSanitizedContextBrief'), 'portable map must include Settings menu with offline-only sanitized Context Brief');
   assert.ok(mh.includes('Reconstructed Action Pack') && mh.includes('Vendor Email') && mh.includes('Clean CSV Patch'), 'Action Pack agency outputs must be present');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
