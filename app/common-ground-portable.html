@@ -206,11 +206,15 @@ button.path-item:hover{border-color:var(--sage);background:var(--raise)}
 
 /* Proportional BI & Architecture Treemap */
 .wds-panel{background:var(--surface);border:1px solid var(--border);border-radius:13px;padding:.75rem .85rem;margin-bottom:.75rem}
-.bi-bar{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-top:.5rem;padding:.44rem .58rem;
+.bi-bar{display:flex;align-items:center;gap:.42rem;flex-wrap:wrap;margin-top:.5rem;padding:.46rem .6rem;
   background:var(--card);border:1px solid var(--border);border-radius:10px}
 .bi-lbl{font-size:.7rem;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.bi-sel{height:1.8rem;max-width:16.5rem;padding:0 .48rem;border-radius:7px;border:1px solid var(--border-strong);
+.bi-word{font-size:.77rem;font-weight:600;color:var(--muted)}
+.bi-sel{height:1.82rem;max-width:15.5rem;padding:0 .48rem;border-radius:7px;border:1px solid var(--border-strong);
   background:var(--surface);color:var(--text);font-size:.76rem;font-weight:550}
+.whatif-bar{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-top:.5rem;padding:.46rem .62rem;
+  background:var(--amber-soft);border:1px solid rgba(216,162,74,.42);border-radius:10px;font-size:.76rem}
+.whatif-delta{font-weight:700;color:var(--amber)}
 .wds-grid{display:grid;grid-template-columns:minmax(0,1fr) 13.5rem;gap:.75rem;margin-top:.55rem;align-items:stretch}
 .treemap{position:relative;width:100%;height:16.4rem;background:var(--canvas);border:1px solid var(--border);
   border-radius:10px;overflow:hidden}
@@ -251,11 +255,19 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .bk-INI,.bk-TOML{background-color:rgba(141,153,160,.30)}
 .bk-MD,.bk-TEXT{background-color:rgba(238,138,122,.34)}
 
-.legend{display:flex;flex-direction:column;gap:.28rem;background:var(--card);border:1px solid var(--border);
-  border-radius:10px;padding:.52rem .58rem;overflow-y:auto;scrollbar-gutter:stable;max-height:16.4rem}
+.legend{display:flex;flex-direction:column;gap:.24rem;background:var(--card);border:1px solid var(--border);
+  border-radius:10px;padding:.52rem .54rem;overflow-y:auto;scrollbar-gutter:stable;max-height:16.4rem}
+.leg-row{display:flex;align-items:center;gap:.18rem}
+.leg-row .leg-item{flex:1;min-width:0}
 .leg-item{width:100%;display:flex;align-items:center;gap:.38rem;border:1px solid transparent;background:transparent;
-  border-radius:7px;padding:.24rem .36rem;font-size:.74rem;text-align:left}
+  border-radius:7px;padding:.24rem .34rem;font-size:.74rem;text-align:left}
 .leg-item:hover,.leg-item.on{background:var(--raise);border-color:var(--border-strong)}
+.leg-x{flex:none;width:1.42rem;height:1.42rem;border-radius:6px;border:1px solid transparent;background:transparent;
+  color:var(--muted);display:grid;place-items:center;font-size:.76rem;line-height:1}
+.leg-x:hover{background:var(--raise);border-color:var(--border-strong);color:var(--text)}
+.leg-row.excluded{opacity:.52}
+.leg-row.excluded .leg-name{text-decoration:line-through}
+.leg-row.excluded .leg-x{color:var(--sage);border-color:rgba(94,168,126,.38)}
 .leg-sw{width:.68rem;height:.68rem;border-radius:3px;flex:none}
 .leg-pct{margin-left:auto;font-size:.7rem;color:var(--muted)}
 .bi-bars{margin-top:.6rem;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:.58rem .72rem;display:flex;flex-direction:column;gap:.36rem}
@@ -456,6 +468,9 @@ let folderFilter = null;
 let treemapGroup = 'folder_file';
 let treemapMetric = 'records';
 let biGroupFilter = null;
+let biFilterCol = '';
+let biFilterVal = '';
+let biExcluded = new Set();
 let lastBiExport = null;
 let biVisuals = { treemap: true, bars: false, totals: false, flow: false };
 let mapLayout = 'treemap';
@@ -985,7 +1000,7 @@ function runImportSequence(model, customFlag) {
   isCustomImport = customFlag;
   initResolutions(D);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
-  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; lastBiExport = null;
+  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; biFilterCol = ''; biFilterVal = ''; biExcluded = new Set(); lastBiExport = null;
   aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
   activeCtx = null;
   chatOpen = false;
@@ -2501,6 +2516,8 @@ function buildTreemapHtml(vFiles) {
   let summaryMeta = '';
   let titleText = '';
   let barRows = [];
+  let whereSentenceHtml = '';
+  let whatIfHtml = '';
 
   if (isDataBi) {
     // BI Column Mode: scope cleanly to a single source file/sheet so metrics never double-count
@@ -2514,7 +2531,51 @@ function buildTreemapHtml(vFiles) {
     const isMoney = Boolean(metricObj && metricObj.isMoney);
 
     if (fl && gCol) {
-      const dataRows = (fl.records || []).filter(r => !isSummaryRowBi(r.fields, fl.headers));
+      const baseRows = (fl.records || []).filter(r => !isSummaryRowBi(r.fields, fl.headers));
+
+      // Discover optional plain-English "where [Column] is [Value]" filter columns on this file
+      const filterCols = [];
+      const seenFCol = new Set();
+      for (const hd of fl.headers || []) {
+        if (hd === gCol || hd === mCol || seenFCol.has(hd)) continue;
+        const vals = new Set();
+        for (const r of baseRows) {
+          const v = String(r.fields[hd] ?? '').trim();
+          if (v) vals.add(v);
+        }
+        if (vals.size >= 2 && vals.size <= 30) {
+          seenFCol.add(hd);
+          filterCols.push({ col: hd, vals: [...vals].sort((a, b) => a.localeCompare(b)) });
+        }
+      }
+      if (biFilterCol && !filterCols.some(c => c.col === biFilterCol)) {
+        biFilterCol = '';
+        biFilterVal = '';
+      }
+      const activeFilterObj = biFilterCol ? filterCols.find(c => c.col === biFilterCol) : null;
+      if (activeFilterObj && biFilterVal && !activeFilterObj.vals.includes(biFilterVal)) {
+        biFilterVal = '';
+      }
+
+      if (filterCols.length) {
+        const fcOpts = [
+          '<option value=""' + (!biFilterCol ? ' selected' : '') + '>All rows</option>',
+          ...filterCols.map(c => '<option value="' + h(c.col) + '"' + (biFilterCol === c.col ? ' selected' : '') + '>' + h(c.col) + '</option>')
+        ].join('');
+        whereSentenceHtml = '<span class="bi-word">where</span><select class="bi-sel" id="biFilterColSel" aria-label="Filter column">' + fcOpts + '</select>';
+        if (activeFilterObj) {
+          const fvOpts = [
+            '<option value=""' + (!biFilterVal ? ' selected' : '') + '>All (' + activeFilterObj.vals.length + ')</option>',
+            ...activeFilterObj.vals.map(v => '<option value="' + h(v) + '"' + (biFilterVal === v ? ' selected' : '') + '>' + h(v) + '</option>')
+          ].join('');
+          whereSentenceHtml += '<span class="bi-word">is</span><select class="bi-sel" id="biFilterValSel" aria-label="Filter value">' + fvOpts + '</select>';
+        }
+      }
+
+      const dataRows = (biFilterCol && biFilterVal)
+        ? baseRows.filter(r => String(r.fields[biFilterCol] ?? '').trim() === biFilterVal)
+        : baseRows;
+
       // Choose an informative item-label column for inner sub-blocks
       const itemCol = fl.headers.find(hd => hd !== gCol && hd !== mCol && (fl.fieldDims[hd] === 'person' || fl.fieldDims[hd] === 'asset' || /(name|email|asset|tag|service|title|item|device|id)/i.test(hd)))
         || fl.headers.find(hd => hd !== gCol && hd !== mCol)
@@ -2548,19 +2609,65 @@ function buildTreemapHtml(vFiles) {
       const allGroups = [...byGrp.values()].sort((a, b) => b.weight - a.weight);
       allGroups.forEach((g, idx) => { g.colorKey = BI_PALETTE[idx % BI_PALETTE.length]; });
 
-      lastBiExport = {
-        filename: ('bi-' + gCol + '-by-' + (mCol || 'count')).toLowerCase().replace(/[^a-z0-9-]+/g, '-') + '.csv',
-        headers: [gCol, 'Items', mCol || 'Record Count', 'Share %', 'Source File'],
+      // Live What-If Sandbox: zero-risk exclusion with instant Before -> After delta
+      const excludedGroups = allGroups.filter(g => biExcluded.has(g.name));
+      const includedGroups = allGroups.filter(g => !biExcluded.has(g.name));
+      const hasWhatIf = excludedGroups.length > 0;
+      const afterSigned = includedGroups.reduce((a, g) => a + g.signed, 0);
+      const afterAbs = includedGroups.reduce((a, g) => a + g.weight, 0);
+
+      if (hasWhatIf) {
+        const diffSigned = afterSigned - grandSigned;
+        const signCh = diffSigned > 0 ? '+' : (diffSigned < 0 ? '−' : '');
+        const deltaStr = signCh + fmtVal(Math.abs(diffSigned));
+        const pctDelta = grandSigned !== 0 ? Math.round(((afterSigned - grandSigned) / Math.abs(grandSigned)) * 100) : 0;
+        const pctStr = (pctDelta > 0 ? '+' : '') + pctDelta + '%';
+        const exNames = excludedGroups.slice(0, 3).map(g => g.name).join(', ') + (excludedGroups.length > 3 ? (' +' + (excludedGroups.length - 3) + ' more') : '');
+        whatIfHtml = '<div class="whatif-bar" aria-label="What-If sandbox delta">' +
+          '<span class="pill p-amber">What-If</span>' +
+          '<span>Excluding <strong>' + excludedGroups.length + '</strong> (' + h(exNames) + '):</span>' +
+          '<span class="mono">Before: <strong>' + h(fmtVal(grandSigned)) + '</strong> → After: <strong>' + h(fmtVal(afterSigned)) + '</strong></span>' +
+          '<span class="whatif-delta mono">(' + h(deltaStr) + ' / ' + h(pctStr) + ')</span>' +
+          '<div class="spacer"></div>' +
+          '<button class="icon-btn" id="btnResetWhatIf" title="Restore all excluded groups">↺ Reset What-If</button>' +
+          (INITIAL.liveToken
+            ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this What-If scenario CSV into outputs/ without touching source files">Save Scenario to outputs/</button>'
+            : '<button class="icon-btn" id="btnDlBiCsv" title="Download this What-If scenario as CSV">Download Scenario CSV</button>') +
+        '</div>';
+      }
+
+      const fileSlug = ((hasWhatIf ? 'whatif-' : 'bi-') + gCol + '-by-' + (mCol || 'count') + (biFilterCol && biFilterVal ? ('-' + biFilterVal) : '')).toLowerCase().replace(/[^a-z0-9-]+/g, '-') + '.csv';
+      lastBiExport = hasWhatIf ? {
+        filename: fileSlug,
+        headers: [gCol, 'Status', 'Items', mCol || 'Record Count', 'Before Share %', 'After Share %', 'Filter', 'Source File'],
+        rows: allGroups.map(g => {
+          const isEx = biExcluded.has(g.name);
+          return [
+            g.name,
+            isEx ? 'Excluded (What-If)' : 'Included',
+            g.count,
+            fmtVal(g.signed),
+            (grandAbs ? ((g.weight / grandAbs) * 100).toFixed(1) : '0.0') + '%',
+            isEx ? '0.0%' : ((afterAbs ? ((g.weight / afterAbs) * 100).toFixed(1) : '0.0') + '%'),
+            (biFilterCol && biFilterVal) ? (biFilterCol + ' = ' + biFilterVal) : 'All rows',
+            fl.rel
+          ];
+        })
+      } : {
+        filename: fileSlug,
+        headers: [gCol, 'Items', mCol || 'Record Count', 'Share %', 'Filter', 'Source File'],
         rows: allGroups.map(g => [
           g.name,
           g.count,
           fmtVal(g.signed),
           (grandAbs ? ((g.weight / grandAbs) * 100).toFixed(1) : '0.0') + '%',
+          (biFilterCol && biFilterVal) ? (biFilterCol + ' = ' + biFilterVal) : 'All rows',
           fl.rel
         ])
       };
 
-      const shownGroups = biGroupFilter ? allGroups.filter(g => g.name === biGroupFilter) : allGroups;
+      const activeDenom = hasWhatIf ? afterAbs : grandAbs;
+      const shownGroups = biGroupFilter ? includedGroups.filter(g => g.name === biGroupFilter) : includedGroups;
       const rowA = [], rowB = [];
       let wA = 0, wB = 0;
       for (const g of shownGroups) {
@@ -2576,7 +2683,7 @@ function buildTreemapHtml(vFiles) {
         const gBoxes = layoutRects(rb.item.items, rb.x, rb.y, rb.w, rb.h, true);
         for (const gb of gBoxes) {
           const g = gb.item;
-          const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+          const pct = activeDenom ? Math.max(1, Math.round((g.weight / activeDenom) * 100)) : 0;
           const sortedItems = [...g.items].sort((a, b) => b.weight - a.weight);
           const displayItems = sortedItems.length > 14
             ? [
@@ -2611,29 +2718,42 @@ function buildTreemapHtml(vFiles) {
         }
       }
 
-      innerCanvasHtml = groupHtml.length ? groupHtml.join('') : '<div style="display:grid;place-items:center;height:100%" class="tiny muted">No non-empty numeric values in this column.</div>';
-      legendTitle = gCol + ' (' + allGroups.length + ')';
-      const maxBarW = allGroups.length ? Math.max(...allGroups.map(x => x.weight)) : 1;
-      barRows = allGroups.map(g => {
-        const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+      innerCanvasHtml = groupHtml.length
+        ? groupHtml.join('')
+        : (hasWhatIf
+          ? '<div style="display:grid;place-items:center;height:100%" class="tiny muted">All groups excluded in What-If sandbox — click <strong>Reset What-If</strong> above to restore.</div>'
+          : '<div style="display:grid;place-items:center;height:100%" class="tiny muted">No non-empty numeric values in this slice.</div>');
+      legendTitle = gCol + ' (' + includedGroups.length + (hasWhatIf ? ('/' + allGroups.length) : '') + ') · × What-If';
+      const maxBarW = includedGroups.length ? Math.max(...includedGroups.map(x => x.weight)) : 1;
+      barRows = includedGroups.map(g => {
+        const pct = activeDenom ? Math.max(1, Math.round((g.weight / activeDenom) * 100)) : 0;
         const barPct = maxBarW ? Math.max(2, Math.round((g.weight / maxBarW) * 100)) : 0;
         const ctxStr = g.name + ' (' + gCol + ' · ' + (mCol || 'Rows') + ': ' + fmtVal(g.signed) + ', ' + pct + '%)';
         return { label: g.name, colorKey: g.colorKey, valText: fmtVal(g.signed), pct, barPct, active: biGroupFilter === g.name, attr: 'data-bi-group="' + h(g.name) + '" data-bi-ctx="' + h(ctxStr) + '"' };
       });
-      legendHtml = allGroups.map(g => {
-        const pct = grandAbs ? Math.max(1, Math.round((g.weight / grandAbs) * 100)) : 0;
+      const orderedLegend = [...includedGroups, ...excludedGroups];
+      legendHtml = orderedLegend.map(g => {
+        const isEx = biExcluded.has(g.name);
+        const pct = isEx ? 0 : (activeDenom ? Math.max(1, Math.round((g.weight / activeDenom) * 100)) : 0);
         const ctxStr = g.name + ' (' + gCol + ' · ' + (mCol || 'Rows') + ': ' + fmtVal(g.signed) + ', ' + pct + '%)';
-        return '<button class="leg-item ' + (biGroupFilter === g.name ? 'on' : '') + '" data-bi-group="' + h(g.name) + '" data-bi-ctx="' + h(ctxStr) + '">' +
-          '<span class="leg-sw bk-' + h(g.colorKey) + '"></span>' +
-          '<span style="font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(g.name) + '</span>' +
-          '<span class="tiny mono muted" style="white-space:nowrap">' + h(fmtVal(g.signed)) + '</span>' +
-          '<span class="leg-pct">' + pct + '%</span>' +
-        '</button>';
+        const mainBtnAttr = isEx
+          ? ('data-bi-exclude="' + h(g.name) + '" title="Restore ' + h(g.name) + ' into What-If total"')
+          : ('data-bi-group="' + h(g.name) + '" data-bi-ctx="' + h(ctxStr) + '" title="Isolate ' + h(g.name) + ' &amp; set Chat context"');
+        return '<div class="leg-row' + (isEx ? ' excluded' : '') + '">' +
+          '<button class="leg-item ' + (!isEx && biGroupFilter === g.name ? 'on' : '') + '" ' + mainBtnAttr + '>' +
+            '<span class="leg-sw bk-' + h(g.colorKey) + '"></span>' +
+            '<span class="leg-name" style="font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(g.name) + '</span>' +
+            '<span class="tiny mono muted" style="white-space:nowrap">' + h(fmtVal(g.signed)) + '</span>' +
+            '<span class="leg-pct">' + (isEx ? 'off' : (pct + '%')) + '</span>' +
+          '</button>' +
+          '<button class="leg-x" data-bi-exclude="' + h(g.name) + '" aria-label="' + (isEx ? ('Restore ' + h(g.name)) : ('Exclude ' + h(g.name) + ' in What-If')) + '" title="' + (isEx ? 'Restore into What-If total' : 'Exclude from What-If total (source file untouched)') + '">' + (isEx ? '+' : '×') + '</button>' +
+        '</div>';
       }).join('');
-      titleText = (mCol ? (mCol + ' by ' + gCol) : ('Items by ' + gCol)) + ' · ' + fl.name;
-      summaryMeta = '<span class="pill p-amber">Total: ' + h(fmtVal(grandSigned)) + '</span>' +
+      titleText = (mCol ? (mCol + ' by ' + gCol) : ('Items by ' + gCol)) + (biFilterCol && biFilterVal ? (' · where ' + biFilterCol + ' = ' + biFilterVal) : '') + ' · ' + fl.name;
+      summaryMeta = '<span class="pill p-amber">' + (hasWhatIf ? 'After: ' : 'Total: ') + h(fmtVal(hasWhatIf ? afterSigned : grandSigned)) + '</span>' +
         '<span class="pill p-muted">' + rowCountUsed + ' rows · ' + h(fl.rel) + '</span>' +
         (fl.truncated ? '<span class="pill p-sky">First 200 of ' + fl.recordCount + ' rows</span>' : '') +
+        (biFilterCol && biFilterVal ? '<button class="chip on" id="clearBiWhereChip">' + h(biFilterCol) + ': ' + h(biFilterVal) + ' ×</button>' : '') +
         (biGroupFilter ? '<button class="chip on" id="clearBiGrpChip">' + h(gCol) + ': ' + h(biGroupFilter) + ' ×</button>' : '') +
         '<button class="icon-btn" id="btnDlBiCsv" title="Download this BI breakdown as CSV">Download CSV</button>' +
         (INITIAL.liveToken ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this BI breakdown into outputs/ without touching source files">Save to outputs/</button>' : '');
@@ -2763,14 +2883,16 @@ function buildTreemapHtml(vFiles) {
         <div class="spacer"></div>
         ${summaryMeta}
       </div>
-      <div class="bi-bar" aria-label="Treemap BI lens controls">
-        <label class="bi-lbl" for="biGroupSel">Group by</label>
-        <select class="bi-sel" id="biGroupSel">${groupOptsHtml}</select>
-        <label class="bi-lbl" for="biMetricSel">Size by</label>
-        <select class="bi-sel" id="biMetricSel">${metricOptsHtml}</select>
+      <div class="bi-bar" aria-label="Plain-English BI sentence controls">
+        <span class="bi-word">Show</span>
+        <select class="bi-sel" id="biMetricSel" aria-label="Metric to show">${metricOptsHtml}</select>
+        <span class="bi-word">by</span>
+        <select class="bi-sel" id="biGroupSel" aria-label="Group by column">${groupOptsHtml}</select>
+        ${whereSentenceHtml}
         <div class="spacer"></div>
         ${presetChips}
       </div>
+      ${whatIfHtml}
       ${biVisuals.treemap ? `
         <div class="wds-grid">
           <div class="treemap" id="treemapBox">${innerCanvasHtml}</div>
@@ -4765,6 +4887,9 @@ document.addEventListener('click', e => {
     treemapGroup = jumpBi.dataset.jumpBiG;
     treemapMetric = jumpBi.dataset.jumpBiM;
     biGroupFilter = null;
+    biFilterCol = '';
+    biFilterVal = '';
+    biExcluded = new Set();
     stage = 'ready';
     hist = [{ screen: 'root', tab: 'focus' }];
     hIdx = 0;
@@ -4805,6 +4930,37 @@ document.addEventListener('click', e => {
   if (biPreset) {
     treemapGroup = biPreset.dataset.biPresetG;
     treemapMetric = biPreset.dataset.biPresetM;
+    biGroupFilter = null;
+    biFilterCol = '';
+    biFilterVal = '';
+    biExcluded = new Set();
+    render();
+    return;
+  }
+  const biExBtn = t.closest('[data-bi-exclude]');
+  if (biExBtn) {
+    const g = biExBtn.dataset.biExclude;
+    if (biExcluded.has(g)) biExcluded.delete(g);
+    else {
+      biExcluded.add(g);
+      if (biGroupFilter === g) biGroupFilter = null;
+    }
+    activeCtx = biExcluded.size
+      ? { label: 'What-If sandbox (excluding ' + [...biExcluded].slice(0, 3).join(', ') + (biExcluded.size > 3 ? (' +' + (biExcluded.size - 3) + ' more') : '') + ')', kind: 'whatif', id: '' }
+      : null;
+    render();
+    return;
+  }
+  if (t.closest('#btnResetWhatIf')) {
+    biExcluded = new Set();
+    if (activeCtx && activeCtx.kind === 'whatif') activeCtx = null;
+    render();
+    return;
+  }
+  if (t.closest('#clearBiWhereChip')) {
+    biFilterCol = '';
+    biFilterVal = '';
+    biExcluded = new Set();
     biGroupFilter = null;
     render();
     return;
@@ -5156,31 +5312,55 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'biFilterColSel') {
+    biFilterCol = e.target.value;
+    biFilterVal = '';
+    biExcluded = new Set();
+    biGroupFilter = null;
+    render();
+    return;
+  }
+  if (e.target && e.target.id === 'biFilterValSel') {
+    biFilterVal = e.target.value;
+    biExcluded = new Set();
+    biGroupFilter = null;
+    render();
+    return;
+  }
   if (e.target && e.target.id === 'biGroupSel') {
+    const prevG = treemapGroup;
     const nextG = e.target.value;
     treemapGroup = nextG;
     biGroupFilter = null;
+    biExcluded = new Set();
     const bi = discoverBiOptions();
     if (nextG.startsWith('col:')) {
       const gObj = bi.groups.find(g => g.key === nextG);
+      const prevObj = bi.groups.find(g => g.key === prevG);
+      if (!prevObj || !gObj || prevObj.fileId !== gObj.fileId) { biFilterCol = ''; biFilterVal = ''; }
       const curM = bi.metrics.find(m => m.key === treemapMetric);
       if (gObj && (!curM || curM.fileId !== gObj.fileId)) {
         const sameFileM = bi.metrics.find(m => m.fileId === gObj.fileId && m.isMoney) || bi.metrics.find(m => m.fileId === gObj.fileId);
         treemapMetric = sameFileM ? sameFileM.key : 'records';
       }
-    } else if (treemapMetric.startsWith('num:')) {
-      treemapMetric = 'records';
+    } else {
+      biFilterCol = ''; biFilterVal = '';
+      if (treemapMetric.startsWith('num:')) treemapMetric = 'records';
     }
     render();
     return;
   }
   if (e.target && e.target.id === 'biMetricSel') {
+    const prevM = treemapMetric;
     const nextM = e.target.value;
     treemapMetric = nextM;
     biGroupFilter = null;
+    biExcluded = new Set();
     const bi = discoverBiOptions();
     if (nextM.startsWith('num:')) {
       const mObj = bi.metrics.find(m => m.key === nextM);
+      const prevObj = bi.metrics.find(m => m.key === prevM);
+      if (!prevObj || !mObj || prevObj.fileId !== mObj.fileId) { biFilterCol = ''; biFilterVal = ''; }
       const curG = bi.groups.find(g => g.key === treemapGroup);
       if (mObj && (!curG || curG.fileId !== mObj.fileId)) {
         const sameFileG = bi.groups.find(g => g.fileId === mObj.fileId);
@@ -5188,6 +5368,7 @@ document.addEventListener('change', e => {
       }
     } else if (nextM === 'bytes' && treemapGroup.startsWith('col:')) {
       treemapGroup = 'folder_file';
+      biFilterCol = ''; biFilterVal = '';
     }
     render();
     return;
