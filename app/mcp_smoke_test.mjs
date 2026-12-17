@@ -372,6 +372,7 @@ try {
   assert.ok(mh.includes('id="paneResizer"') && mh.includes('renderChatMarkdown') && mh.includes('btnStartOverview') && mh.includes('Give me an overview'), 'portable map must include 50/50 draggable split resizer, Markdown chat formatter, and Path 1 Give me an overview');
   assert.ok(mh.includes('renderHomeView') && mh.includes('btnCustomizeHome') && mh.includes('btnPinBiHome') && mh.includes('Show on Home'), 'portable map must include Customizable Home dashboard and Show on Home pinning');
   assert.ok(mh.includes('parsePdfBrowserBuffer') && mh.includes('parsePptxBrowserEntries') && mh.includes('sensitive-key'), 'portable map must include PDF/PPTX/RTF/RDP/JSONC offline parsers and sensitive-key guard');
+  assert.ok(mh.includes('renderVisualsView') && mh.includes('data-apply-home-tpl="finops"') && mh.includes('data-chat-mode="draft"'), 'portable map must include Visuals room, Home templates, and Explore/Draft chat mode');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');

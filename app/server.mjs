@@ -663,9 +663,14 @@ export function createCommonGroundServer(options = {}) {
           ? b.history.slice(-12).map(m => ({ role: m.role === 'user' ? 'user' : 'ai', text: String(m.text || '').slice(0, 1200) }))
           : [{ role: 'user', text }];
         const lens = String(b.roleLens || 'leadership').slice(0, 40);
+        const chatMode = String(b.chatMode || 'explore').toLowerCase() === 'draft' ? 'draft' : 'explore';
         const wsSummary = String(b.workspaceContext || '').slice(0, 6000);
+        const modeGuidance = chatMode === 'draft'
+          ? 'Active Chat Mode: DRAFT (Write-Safe Outputs Only — source files remain strictly read-only). Produce clean, ready-to-save deliverables (reconciled CSV inside ```csv ... ``` fences, executive Markdown summaries, vendor/team emails, or checklists) so the user can review and save straight to outputs/ with 1 click.'
+          : 'Active Chat Mode: EXPLORE (Strictly Read-Only). Focus on plain-English explanations, confirming what the user shared, spotting patterns or anomalies, citing exact filenames/rows, and surfacing sharp follow-up questions. Do not pretend to modify any files.';
         const contextSummary = [
           `Active Role Lens: ${lens}.`,
+          modeGuidance,
           'Formatting & tone rules: Respond in clear, plain English using clean Markdown for fast scanning — short section headings (###), concise bullet lists, **bold** key figures/file names, and a compact Markdown table when comparing items. Cite exact filenames/rows when present and avoid giant walls of prose.',
           'When asked for an overview, confirm in plain English what files/sheets the user shared, what they appear to track together, the key plain-code totals or cross-file links detected, and 2-3 natural follow-up questions.',
           wsSummary
