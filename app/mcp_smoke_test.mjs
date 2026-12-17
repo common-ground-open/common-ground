@@ -368,6 +368,7 @@ try {
   assert.ok(mh.includes('collectDroppedFiles') && mh.includes('webkitGetAsEntry'), 'portable map must support recursive folder drag-and-drop');
   assert.ok(mh.includes('Reconstructed Action Pack') && mh.includes('Vendor Email') && mh.includes('Clean CSV Patch'), 'Action Pack agency outputs must be present');
   assert.ok(!mh.includes('Confirm All Recommended') && mh.includes('btnApplyAllOptA') && mh.includes('describeDecisionImpact'), 'portable map decisions must stay SME-neutral without Recommended bias');
+  assert.ok(mh.includes('getBiSourceRows') && mh.includes('btnCopyBiBrief') && mh.includes('btnToggleSafetyReceipt'), 'portable map must include full-sheet BI math, Copy Brief, and Safety & Scope Receipt');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');

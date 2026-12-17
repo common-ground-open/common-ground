@@ -1925,6 +1925,37 @@ function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRe
   return { cols, dupCount, dupCol, excludedSummaryRows, totalRowsScanned: allRecords.length };
 }
 
+const MAX_BI_ROWS = 25000;
+function buildCompactBiData(headers, fieldDims, numericSummary, allRecs) {
+  if (!Array.isArray(allRecs) || allRecs.length <= 200) return null;
+  const numSet = new Set((numericSummary && Array.isArray(numericSummary.cols) ? numericSummary.cols : []).map(c => c.header));
+  const keepCols = [];
+  for (const hd of headers || []) {
+    const dm = fieldDims && fieldDims[hd];
+    if (numSet.has(hd) || dm === 'money' || dm === 'cost_center' || dm === 'status' || dm === 'person' || dm === 'asset' || keepCols.length < 18) {
+      keepCols.push(hd);
+    }
+    if (keepCols.length >= 24) break;
+  }
+  const rows = [];
+  let excludedSummaryRows = 0;
+  let totalDataRows = 0;
+  for (const r of allRecs) {
+    if (isSummaryRow(r.fields, headers)) { excludedSummaryRows++; continue; }
+    totalDataRows++;
+    if (rows.length < MAX_BI_ROWS) {
+      rows.push([r.line, ...keepCols.map(hd => (r.fields[hd] == null ? '' : String(r.fields[hd])))]);
+    }
+  }
+  return {
+    cols: keepCols,
+    rows,
+    excludedSummaryRows,
+    totalDataRows,
+    truncatedBi: totalDataRows > MAX_BI_ROWS
+  };
+}
+
 function detectFieldDimension(header, values) {
   const nh = normHeader(header);
   const nonEmpty = values.filter(v => v !== '');
@@ -2156,6 +2187,7 @@ export function deconstructFolder(fileList, options = {}) {
 
       const allRecs = parsed.records.map(r => ({ line: r.__row, fields: stripRowMeta(r) }));
       const numericSummary = computeFileNumericSummary(parsed.headers, fieldDims, joinFields, format, allRecs);
+      const biData = buildCompactBiData(parsed.headers, fieldDims, numericSummary, allRecs);
 
       const entry = {
         id,
@@ -2176,6 +2208,7 @@ export function deconstructFolder(fileList, options = {}) {
         moneyField,
         statusField,
         numericSummary,
+        biData,
         _allRecords: allRecs,
         records: allRecs.slice(0, 200),
         rawPreview: rawPreview || ''

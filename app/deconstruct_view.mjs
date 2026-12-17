@@ -201,6 +201,9 @@ button{cursor:pointer}
 .calm-summary{margin:0 0 .8rem;color:var(--muted);font-size:.88rem;line-height:1.5}
 .calm-stats{display:flex;flex-wrap:wrap;gap:.4rem;padding:.6rem .72rem;background:var(--surface);border:1px solid var(--border);border-radius:11px;margin-bottom:1.05rem}
 .calm-llm-box{background:var(--surface);border:1px solid rgba(94,168,126,.36);border-radius:11px;padding:.72rem .85rem;margin-bottom:1rem}
+.calm-safety-box{background:var(--surface);border:1px solid var(--border-strong);border-radius:11px;padding:.7rem .85rem;margin-bottom:1rem;font-size:.77rem}
+.calm-safety-list{display:flex;flex-direction:column;gap:.24rem;max-height:8.5rem;overflow-y:auto;scrollbar-gutter:stable;margin-top:.4rem;padding-right:.2rem}
+.calm-safety-row{display:flex;align-items:center;gap:.38rem;font-size:.74rem;padding:.18rem .35rem;border-radius:6px;background:var(--card);border:1px solid var(--border)}
 .path-list{display:flex;flex-direction:column;gap:.55rem}
 .path-item{width:100%;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:12px;
   padding:.82rem .95rem;display:flex;align-items:flex-start;gap:.75rem;transition:border-color .14s,background .14s}
@@ -537,6 +540,7 @@ let biFilterCol = '';
 let biFilterVal = '';
 let biExcluded = new Set();
 let lastBiExport = null;
+let lastBiBrief = '';
 let biVisuals = { treemap: true, bars: false, totals: false, flow: false };
 let mapLayout = 'treemap';
 let hoverTarget = null;
@@ -547,6 +551,7 @@ let activeCtx = null;
 let roleLens = 'budget';
 let showAiPanel = false;
 let showLaunchLlmForm = false;
+let showSafetyReceipt = false;
 let dismissLaunchLlm = false;
 let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, modelChosen: false, busy: false };
 let modelFilterQuery = '';
@@ -1089,7 +1094,7 @@ function runImportSequence(model, customFlag) {
   isCustomImport = customFlag;
   initResolutions(D);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
-  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; biFilterCol = ''; biFilterVal = ''; biExcluded = new Set(); lastBiExport = null;
+  treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; biFilterCol = ''; biFilterVal = ''; biExcluded = new Set(); lastBiExport = null; lastBiBrief = ''; showSafetyReceipt = false;
   aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
   activeCtx = null;
   chatOpen = false;
@@ -1887,12 +1892,31 @@ function deconstructClientFiles(fileObjs, rootName) {
       if (dupCount > 0) dupCol = keyCol;
     }
 
+    let biData = null;
+    if (parsed.records.length > 200) {
+      const numSet = new Set(numCols.map(c => c.header));
+      const keepCols = [];
+      for (const hd of parsed.headers) {
+        const dm = fieldDims[hd];
+        if (numSet.has(hd) || dm === 'money' || dm === 'cost_center' || dm === 'status' || dm === 'person' || dm === 'asset' || keepCols.length < 18) keepCols.push(hd);
+        if (keepCols.length >= 24) break;
+      }
+      const MAX_BI_CLIENT = 25000;
+      const bRows = [];
+      for (const r of dataRows) {
+        if (bRows.length >= MAX_BI_CLIENT) break;
+        bRows.push([r.line, ...keepCols.map(hd => (r.fields[hd] == null ? '' : String(r.fields[hd])))]);
+      }
+      biData = { cols: keepCols, rows: bRows, excludedSummaryRows, totalDataRows: dataRows.length, truncatedBi: dataRows.length > MAX_BI_CLIENT };
+    }
+
     files.push({
       id, rel, folder, name: f.displayName || name, ext, format, role, structurePath: parsed.structurePath,
       size: text.length || (f.rawPreview ? f.rawPreview.length : 0), recordCount: parsed.records.length,
       truncated: parsed.records.length > 200, headers: parsed.headers,
       fieldDims, joinFields, moneyField, statusField,
       numericSummary: { cols: numCols, dupCount, dupCol, excludedSummaryRows, totalRowsScanned: parsed.records.length },
+      biData,
       _allRecords: parsed.records,
       records: parsed.records.slice(0, 200), rawPreview: f.rawPreview || text.split(/\r?\n/).slice(0, 18).join('\n')
     });
@@ -2447,6 +2471,40 @@ function isSummaryRowBi(fields, headers) {
   return false;
 }
 
+function getBiSourceRows(fl) {
+  if (!fl) return { rows: [], excludedSummaryRows: 0, fullCoverage: true, truncatedBi: false, totalDataRows: 0 };
+  if (fl.biData && Array.isArray(fl.biData.cols) && Array.isArray(fl.biData.rows)) {
+    if (!fl._biRowsCache) {
+      const cols = fl.biData.cols;
+      fl._biRowsCache = fl.biData.rows.map(arr => {
+        const fields = {};
+        for (let i = 0; i < cols.length; i++) fields[cols[i]] = arr[i + 1] ?? '';
+        return { line: arr[0], fields };
+      });
+    }
+    return {
+      rows: fl._biRowsCache,
+      excludedSummaryRows: fl.biData.excludedSummaryRows || 0,
+      fullCoverage: !fl.biData.truncatedBi,
+      truncatedBi: Boolean(fl.biData.truncatedBi),
+      totalDataRows: fl.biData.totalDataRows || fl._biRowsCache.length
+    };
+  }
+  const rows = [];
+  let excludedSummaryRows = 0;
+  for (const r of fl.records || []) {
+    if (isSummaryRowBi(r.fields, fl.headers)) { excludedSummaryRows++; continue; }
+    rows.push(r);
+  }
+  return {
+    rows,
+    excludedSummaryRows: (fl.numericSummary && fl.numericSummary.excludedSummaryRows) || excludedSummaryRows,
+    fullCoverage: !fl.truncated,
+    truncatedBi: false,
+    totalDataRows: rows.length
+  };
+}
+
 function discoverBiOptions() {
   const metrics = [];
   const groups = [];
@@ -2456,8 +2514,9 @@ function discoverBiOptions() {
   const prefCatRe = /(cost_center|dept|department|type|category|equipment|model|vendor|service|tier|status|location|division|program|class|owner|role|fund|region)/i;
 
   for (const fl of D.files || []) {
-    if (!fl.headers || !fl.headers.length || !fl.records || !fl.records.length) continue;
-    const dataRows = fl.records.filter(r => !isSummaryRowBi(r.fields, fl.headers));
+    if (!fl.headers || !fl.headers.length || (!fl.records || !fl.records.length) && !fl.biData) continue;
+    const biSrc = getBiSourceRows(fl);
+    const dataRows = biSrc.rows;
     if (!dataRows.length) continue;
 
     // 1. Discover numeric / dollar metrics in this file
@@ -2620,7 +2679,8 @@ function buildTreemapHtml(vFiles) {
     const isMoney = Boolean(metricObj && metricObj.isMoney);
 
     if (fl && gCol) {
-      const baseRows = (fl.records || []).filter(r => !isSummaryRowBi(r.fields, fl.headers));
+      const biSrc = getBiSourceRows(fl);
+      const baseRows = biSrc.rows;
 
       // Discover optional plain-English "where [Column] is [Value]" filter columns on this file
       const filterCols = [];
@@ -2671,14 +2731,14 @@ function buildTreemapHtml(vFiles) {
         || gCol;
 
       const byGrp = new Map();
-      let grandSigned = 0, grandAbs = 0, rowCountUsed = 0;
+      let grandSigned = 0, grandAbs = 0, rowCountUsed = 0, skippedNonNum = 0;
 
       for (const r of dataRows) {
         const gVal = String(r.fields[gCol] ?? '').trim() || '(Blank)';
         let val = 1;
         if (mCol) {
           const parsed = parseMoneyClient(r.fields[mCol]);
-          if (parsed === null) continue;
+          if (parsed === null) { skippedNonNum++; continue; }
           val = parsed; // integer cents (or *100 for counts)
         }
         const absW = Math.max(1, Math.abs(val));
@@ -2718,12 +2778,48 @@ function buildTreemapHtml(vFiles) {
           '<span class="mono">Before: <strong>' + h(fmtVal(grandSigned)) + '</strong> → After: <strong>' + h(fmtVal(afterSigned)) + '</strong></span>' +
           '<span class="whatif-delta mono">(' + h(deltaStr) + ' / ' + h(pctStr) + ')</span>' +
           '<div class="spacer"></div>' +
+          '<button class="icon-btn" id="btnCopyBiBrief" title="Copy a concise plain-text What-If brief for email or chat">Copy Brief</button>' +
           '<button class="icon-btn" id="btnResetWhatIf" title="Restore all excluded groups">↺ Reset What-If</button>' +
           (INITIAL.liveToken
             ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this What-If scenario CSV into outputs/ without touching source files">Save Scenario to outputs/</button>'
             : '<button class="icon-btn" id="btnDlBiCsv" title="Download this What-If scenario as CSV">Download Scenario CSV</button>') +
         '</div>';
       }
+
+      const queryLine = 'Show ' + (mCol || 'Record Count') + ' by ' + gCol + (biFilterCol && biFilterVal ? (' where ' + biFilterCol + ' is ' + biFilterVal) : '');
+      const scopeLine = rowCountUsed + ' data rows' +
+        (biSrc.excludedSummaryRows ? (' · ' + biSrc.excludedSummaryRows + ' summary/Total row(s) excluded') : '') +
+        (skippedNonNum ? (' · ' + skippedNonNum + ' blank/non-numeric skipped') : '') +
+        (biSrc.truncatedBi ? (' (capped at first 25,000 of ' + biSrc.totalDataRows + ')') : ' · full sheet');
+      const briefLines = [
+        'Common Ground — Plain-Code Breakdown (' + fl.name + ')',
+        'Query: ' + queryLine,
+        'Scope: ' + scopeLine
+      ];
+      if (hasWhatIf) {
+        const diffS = afterSigned - grandSigned;
+        const sCh = diffS > 0 ? '+' : (diffS < 0 ? '-' : '');
+        const pD = grandSigned !== 0 ? Math.round(((afterSigned - grandSigned) / Math.abs(grandSigned)) * 100) : 0;
+        briefLines.push(
+          'What-If: Excluding ' + excludedGroups.map(g => g.name).join(', ') +
+          ' | Before: ' + fmtVal(grandSigned) + ' -> After: ' + fmtVal(afterSigned) +
+          ' (' + sCh + fmtVal(Math.abs(diffS)) + ' / ' + (pD > 0 ? '+' : '') + pD + '%)'
+        );
+      } else {
+        briefLines.push('Total: ' + fmtVal(grandSigned));
+      }
+      briefLines.push('', 'Breakdown:');
+      const bDenom = hasWhatIf ? afterAbs : grandAbs;
+      for (const g of includedGroups.slice(0, 12)) {
+        const gp = bDenom ? ((g.weight / bDenom) * 100).toFixed(1) : '0.0';
+        briefLines.push('- ' + g.name + ': ' + fmtVal(g.signed) + ' (' + gp + '% · ' + g.count + ' item' + (g.count === 1 ? '' : 's') + ')');
+      }
+      if (includedGroups.length > 12) briefLines.push('- ... +' + (includedGroups.length - 12) + ' more groups');
+      if (hasWhatIf) {
+        briefLines.push('Excluded (What-If): ' + excludedGroups.map(g => g.name + ' (' + fmtVal(g.signed) + ')').join(', '));
+      }
+      briefLines.push('', 'Source: ' + fl.rel + ' (read-only) · Plain-code integer math (0 AI math)');
+      lastBiBrief = briefLines.join('\n');
 
       const fileSlug = ((hasWhatIf ? 'whatif-' : 'bi-') + gCol + '-by-' + (mCol || 'count') + (biFilterCol && biFilterVal ? ('-' + biFilterVal) : '')).toLowerCase().replace(/[^a-z0-9-]+/g, '-') + '.csv';
       lastBiExport = hasWhatIf ? {
@@ -2839,11 +2935,19 @@ function buildTreemapHtml(vFiles) {
         '</div>';
       }).join('');
       titleText = (mCol ? (mCol + ' by ' + gCol) : ('Items by ' + gCol)) + (biFilterCol && biFilterVal ? (' · where ' + biFilterCol + ' = ' + biFilterVal) : '') + ' · ' + fl.name;
+      const proofTip = 'Full-sheet plain-code integer math: ' + rowCountUsed + ' data row(s) summed' +
+        (biSrc.excludedSummaryRows ? (' · ' + biSrc.excludedSummaryRows + ' summary/Total row(s) excluded') : '') +
+        (skippedNonNum ? (' · ' + skippedNonNum + ' blank/non-numeric cell(s) skipped') : '') +
+        ' · Source file strictly read-only.';
+      const proofPill = biSrc.truncatedBi
+        ? '<span class="pill p-sky" title="' + h(proofTip) + '">First 25,000 of ' + biSrc.totalDataRows + ' rows</span>'
+        : '<span class="pill p-sage" title="' + h(proofTip) + '">✓ All ' + rowCountUsed + ' rows' + (biSrc.excludedSummaryRows ? (' · ' + biSrc.excludedSummaryRows + ' Total skipped') : '') + '</span>';
       summaryMeta = '<span class="pill p-amber">' + (hasWhatIf ? 'After: ' : 'Total: ') + h(fmtVal(hasWhatIf ? afterSigned : grandSigned)) + '</span>' +
-        '<span class="pill p-muted">' + rowCountUsed + ' rows · ' + h(fl.rel) + '</span>' +
-        (fl.truncated ? '<span class="pill p-sky">First 200 of ' + fl.recordCount + ' rows</span>' : '') +
+        proofPill +
+        '<span class="pill p-muted">' + h(fl.rel) + '</span>' +
         (biFilterCol && biFilterVal ? '<button class="chip on" id="clearBiWhereChip">' + h(biFilterCol) + ': ' + h(biFilterVal) + ' ×</button>' : '') +
         (biGroupFilter ? '<button class="chip on" id="clearBiGrpChip">' + h(gCol) + ': ' + h(biGroupFilter) + ' ×</button>' : '') +
+        '<button class="icon-btn" id="btnCopyBiBrief" title="Copy a concise plain-text summary of this breakdown for email or chat">Copy Brief</button>' +
         '<button class="icon-btn" id="btnDlBiCsv" title="Download this BI breakdown as CSV">Download CSV</button>' +
         (INITIAL.liveToken ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this BI breakdown into outputs/ without touching source files">Save to outputs/</button>' : '');
     }
@@ -3762,11 +3866,43 @@ function renderFocusPicker() {
       ? '<span class="pill p-sage" title="Inferred from file and column schemas only (0 raw rows sent).">✨ ' + h(extrap.inferredRole) + '</span><button class="calm-link" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻</button>'
       : '<span class="pill p-muted" title="Detected in plain code from headers and file roles.">' + h(extrap.inferredRole) + '</span>');
 
+  const safetyReceiptHtml = showSafetyReceipt ? `
+    <div class="calm-safety-box" aria-label="Safety and scope receipt">
+      <div class="row" style="margin-bottom:.38rem">
+        <strong>Safety &amp; Scope Receipt</strong>
+        <span class="pill p-sage">0 source files modified</span>
+        <span class="pill p-muted">${isLive ? 'Writes only to outputs/' : '0 network requests (offline)'}</span>
+        <div class="spacer"></div>
+        <button class="calm-link" id="btnToggleSafetyReceipt">Close</button>
+      </div>
+      <div class="tiny muted">
+        ${isLive
+          ? (liveConnected ? ('AI posture: headers &amp; schemas only sent to ' + h(liveState.selected.model) + ' · 0 raw rows sent unless you ask in Chat.') : 'AI posture: Plain-Code Local · 0 AI calls · 0 bytes leave this machine.')
+          : 'AI posture: 100% offline in your browser (connect-src none) · 0 bytes leave this machine.'}
+      </div>
+      <div class="calm-safety-list">
+        ${(D.files || []).map(fl => {
+          const exSum = (fl.numericSummary && fl.numericSummary.excludedSummaryRows) || 0;
+          return '<div class="calm-safety-row">' +
+            '<span class="fmt fmt-' + h(fl.format) + '">' + h(fl.format) + '</span>' +
+            '<span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fl.rel) + '</span>' +
+            '<div class="spacer"></div>' +
+            '<span class="tiny muted" style="white-space:nowrap">' + fl.recordCount + ' rows' + (exSum ? (' · ' + exSum + ' Total skipped') : '') + '</span>' +
+          '</div>';
+        }).join('')}
+      </div>
+      ${skipped.length
+        ? '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped (' + skipped.length + '):</strong> ' + h(skipped.map(x => x.name + (x.reason ? (' (' + x.reason + ')') : '')).join(', ')) + '</div>'
+        : '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped:</strong> 0 files</div>'}
+    </div>
+  ` : '';
+
   return `
     <section class="calm-wrap">
       <div class="calm-sheet">
         <div class="row">
           <span class="pill p-sage" title="${isLive ? 'Source files stay strictly read-only. Exports and AI drafts save cleanly into outputs/.' : 'Read-only local breakdown.'}">Read-Only Breakdown · ${h(D.rootName)}</span>
+          <button class="icon-btn ${showSafetyReceipt ? 'on' : ''}" id="btnToggleSafetyReceipt" aria-expanded="${showSafetyReceipt ? 'true' : 'false'}" title="Inspect exact files read, skipped files, and local-only guarantees">🔒 Local &amp; Read-Only ${showSafetyReceipt ? '▴' : '▾'}</button>
           ${aiTag}
           <div class="spacer"></div>
           ${llmPill}
@@ -3780,7 +3916,8 @@ function renderFocusPicker() {
           ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
         </div>
         ${s.linksCount === 0 && s.filesCount > 0 ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem">0 cross-file links yet — drop a second sheet sharing an email, asset ID, or cost center to connect them.</div>' : ''}
-        ${skipped.length ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem" title="' + h(skipped.map(x => x.name).join(', ')) + '">Skipped ' + skipped.length + ' unsupported file(s)</div>' : ''}
+        ${skipped.length && !showSafetyReceipt ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem" title="' + h(skipped.map(x => x.name).join(', ')) + '">Skipped ' + skipped.length + ' unsupported file(s)</div>' : ''}
+        ${safetyReceiptHtml}
         ${inlineLlmForm}
         <div class="path-list">
           <button class="path-item" title="${h(baseFm.desc)}" ${baseId === 'architecture' && views[0] ? ('data-jump-bi-g="' + h(views[0].group) + '" data-jump-bi-m="' + h(views[0].metric) + '"') : ('data-pick-focus="' + h(baseId) + '"')}>
@@ -5075,6 +5212,19 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#clearBiGrpChip')) { biGroupFilter = null; render(); return; }
+  if (t.closest('#btnToggleSafetyReceipt')) {
+    showSafetyReceipt = !showSafetyReceipt;
+    render();
+    return;
+  }
+  if (t.closest('#btnCopyBiBrief') && lastBiBrief) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lastBiBrief).then(() => notify('Copied plain-code BI brief to clipboard.')).catch(() => notify('Could not access clipboard.'));
+    } else {
+      notify('Clipboard unavailable — use Download CSV or Save to outputs/.');
+    }
+    return;
+  }
   if ((t.closest('#btnDlBiCsv') || t.closest('#btnSaveBiOut')) && lastBiExport) {
     const lines = [
       lastBiExport.headers.map(csvEscapeCell).join(','),
