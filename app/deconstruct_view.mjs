@@ -769,8 +769,8 @@ function buildFullSessionExportMd() {
   if (rolls.length) {
     lines.push('## Plain-Code Full-Sheet Numeric Totals', '');
     for (const r of rolls.slice(0, 20)) {
-      const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100))).join(' · ');
-      if (cStr) lines.push('- **' + r.rel + '** (' + r.recordCount + ' rows): ' + cStr);
+      const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' [doc mention]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]'))).join(' · ');
+      if (cStr) lines.push('- **' + r.rel + '** (' + r.recordCount + ' rows scanned): ' + cStr);
     }
     lines.push('');
   }
@@ -800,12 +800,48 @@ function focusMeta(id) {
   return ROLE_LENSES.find(x => x.id === id) || ROLE_LENSES[0];
 }
 
+function lensOverrideKey(rootName) {
+  return 'cg_lens_override_v1::' + String(rootName || 'workspace').toLowerCase();
+}
+
+function getSavedLensOverride(rootName) {
+  try {
+    const v = localStorage.getItem(lensOverrideKey(rootName));
+    if (v && ROLE_LENSES.some(x => x.id === v)) return v;
+  } catch {}
+  return null;
+}
+
+function saveLensOverride(rootName, lensId) {
+  try {
+    if (lensId && ROLE_LENSES.some(x => x.id === lensId)) localStorage.setItem(lensOverrideKey(rootName), lensId);
+    else localStorage.removeItem(lensOverrideKey(rootName));
+  } catch {}
+}
+
+function detectRoleLensWithReason(model) {
+  const files = (model && model.files) || [];
+  const saved = getSavedLensOverride(model && model.rootName);
+  if (saved) {
+    return { lens: saved, reason: 'Saved manual lens preference (click another lens below to switch)', overridden: true };
+  }
+  const billingFiles = files.filter(f => f.role === 'billing');
+  if (billingFiles.length) {
+    return { lens: 'spend', reason: 'Billing table(s) detected: ' + billingFiles.slice(0, 2).map(f => f.name).join(', '), overridden: false };
+  }
+  const offFiles = files.filter(f => f.role === 'offboarding');
+  if (offFiles.length) {
+    return { lens: 'access', reason: 'Offboarding/ITSM file(s) detected: ' + offFiles.slice(0, 2).map(f => f.name).join(', '), overridden: false };
+  }
+  const invFiles = files.filter(f => f.role === 'inventory');
+  if (invFiles.length) {
+    return { lens: 'assets', reason: 'Inventory/asset file(s) detected: ' + invFiles.slice(0, 2).map(f => f.name).join(', '), overridden: false };
+  }
+  return { lens: 'architecture', reason: 'Mixed files (' + ((model && model.summary && model.summary.formats && model.summary.formats.length) || 0) + ' formats) with no dedicated billing or offboarding table', overridden: false };
+}
+
 function detectRoleLens(model) {
-  const roles = new Set((model.files || []).map(f => f.role));
-  if (roles.has('billing')) return 'spend';
-  if (roles.has('offboarding')) return 'access';
-  if (roles.has('inventory')) return 'assets';
-  return 'architecture';
+  return detectRoleLensWithReason(model).lens;
 }
 activeFocus = detectRoleLens(D);
 roleLens = activeFocus;
@@ -1355,13 +1391,18 @@ function seedChatWelcome(focusId) {
   const fid = focusId || activeFocus || detectRoleLens(D);
   const s = D.summary;
   const ccRows = buildCostCenterRollup();
-  let line = s.filesCount + ' items · ' + s.formats.length + ' formats · ' + s.linksCount + ' links. Ask anything or click a row.';
+  const ccHasSeats = ccRows.some(r => r.billedSeats > 0);
+  const ccHasMoney = ccRows.some(r => r.hasActual || r.budgetCents !== null);
+  const ccTableVisible = ccRows.length > 0 && (ccHasSeats || ccHasMoney);
+  let line = s.filesCount + ' items · ' + s.formats.length + ' formats · ' + s.linksCount + ' links. Ask anything or inspect a file.';
   let links = [];
   if (fid === 'spend' && s.costImpact) {
-    line = s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) recoverable' + (ccRows.length ? (' across ' + ccRows.length + ' cost centers') : '') + '. Ask anything.';
+    line = s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr) recoverable' + (ccTableVisible ? (' across ' + ccRows.length + ' cost centers') : '') + '. Ask anything.';
     links = [{ kind: 'export', id: 'email', label: 'Vendor Email →' }, { kind: 'export', id: 'csv', label: 'Clean CSV Patch →' }];
-  } else if (fid === 'spend' && ccRows.length) {
+  } else if (fid === 'spend' && ccTableVisible) {
     line = ccRows.length + ' cost centers rolled up across ' + s.filesCount + ' files. Ask anything or click a row.';
+  } else if (fid === 'spend' && ccRows.length) {
+    line = s.filesCount + ' items · ' + s.formats.length + ' formats · ' + ccRows.length + ' department/group label(s) detected (no budget/actuals columns found). Ask anything.';
   } else if (fid === 'access') {
     const accHits = findingsForFocus('access');
     line = accHits.length ? (accHits.length + ' access/public-listing item(s) across ' + s.formats.join(', ') + '.') : ('0 access conflicts across ' + s.filesCount + ' files.');
@@ -1424,9 +1465,10 @@ function goUp() {
   else go({ screen: 'root', tab: 'home' });
 }
 
-function enterFocus(focusId) {
+function enterFocus(focusId, persistChoice) {
   activeFocus = focusId;
   roleLens = focusId;
+  if (persistChoice !== false) saveLensOverride(D.rootName, focusId);
   const fm = focusMeta(focusId);
   focusViewMode = fm.defaultMode || 'cards';
   showFlowMap = false;
@@ -1792,17 +1834,30 @@ function flattenClient(obj, pre = '', out = {}, depth = 0) {
   return out;
 }
 
+const CLIENT_CURRENCY_CELL_RE = /^(?:\(\s*[-+]?\s*|[-+]?\s*)?[$€£]\s*\d|^\(?[-+]?\d[\d,]*(?:\.\d+)?\s*[$€£]\)?$/;
+const CLIENT_FREE_TEXT_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key)($|_)/i;
+const CLIENT_MONEY_HDR_RE = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
+const CLIENT_NON_MONEY_HDR_RE = /(^|_)(date|year|id|code|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
+
+function splitWordsClient(h) {
+  return String(h || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+}
+
 function parseMoneyClient(v) {
   let s = String(v ?? '').trim();
   if (!s) return null;
+  if (/\d\s+\d/.test(s)) return null;
   let neg = false;
   if (s.startsWith('(') && s.endsWith(')')) { neg = true; s = s.slice(1, -1).trim(); }
   if (s.endsWith('-')) { neg = true; s = s.slice(0, -1).trim(); }
-  s = s.replace(/^[-+]/, m => { if (m === '-') neg = !neg; return ''; });
-  s = s.replace(/[$€£,\s]/g, '');
-  if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) return null;
+  s = s.replace(/^[-+]/, m => { if (m === '-') neg = !neg; return ''; }).trim();
+  const hasSym = /^[$€£]|[$€£]$/.test(s);
+  s = s.replace(/^[$€£]\s*/, '').replace(/\s*[$€£]$/, '').replace(/,/g, '');
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(s)) return null;
+  const intPart = s.split('.')[0] || '';
+  if (!hasSym && intPart.length > 12) return null;
   const n = Number(s);
-  if (!Number.isFinite(n)) return null;
+  if (!Number.isFinite(n) || Math.abs(n) > 1e12) return null;
   const c = Math.round(n * 100);
   return neg ? -c : c;
 }
@@ -2241,16 +2296,29 @@ function deconstructClientFiles(fileObjs, rootName) {
       parsed = f.preParsed;
     }
 
+    const isDocPseudo = format === 'PDF' || format === 'RTF' || format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(parsed.structurePath || ''));
     const fieldDims = {}, joinFields = {};
+    let moneyRowCount = 0;
     for (const hd of parsed.headers) {
       const vals = parsed.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
       const nh = normH(hd);
+      const w = splitWordsClient(hd);
       let dim = 'attribute';
-      if (vals.filter(v => inlineEmailRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(email|person|assigned_to|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead|published_contact)$/.test(nh)) dim = 'person';
-      else if (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /(cost_center|gl_code|gl_account|account_code|fund_code|^fund$|^dept$|^department$|dept_code|org_unit|budget_code|division|program)/.test(nh)) dim = 'cost_center';
-      else if (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh)) dim = 'asset';
-      else if (!/(date|year|_id$|_code$|pct|percent|rate|month_num|day|phone|zip)/.test(nh) && /(monthly_usd|monthly_cost|monthly_cap|monthly_budget|annual_usd|unit_cost|price|cost_usd|budget|actual|variance|amount|total_usd|spend|target_usd|threshold_usd|forecast|balance)/.test(nh) && vals.some(v => parseMoneyClient(v) !== null)) dim = 'money';
-      else if (/(^|_)(status|state|action)$/.test(nh)) dim = 'status';
+      const emailHits = vals.filter(v => inlineEmailRe.test(v)).length;
+      if (emailHits > 0 && (isDocPseudo ? w === 'email' : emailHits >= Math.ceil(vals.length * 0.5))) dim = 'person';
+      else if (!isDocPseudo && /^(email|person|assigned_to|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead|published_contact)$/.test(nh)) dim = 'person';
+      else if (!isDocPseudo && (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /(cost_center|gl_code|gl_account|account_code|fund_code|^fund$|^dept$|^department$|dept_code|org_unit|budget_code|division|program)/.test(nh))) dim = 'cost_center';
+      else if (!isDocPseudo && (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh))) dim = 'asset';
+      else if (!CLIENT_FREE_TEXT_COL_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w) && vals.length > 0) {
+        const mHits = vals.filter(v => parseMoneyClient(v) !== null).length;
+        const dHits = vals.filter(v => CLIENT_CURRENCY_CELL_RE.test(v)).length;
+        const ratioOk = mHits >= Math.ceil(vals.length * 0.6);
+        if (isDocPseudo ? (w === 'amount' && dHits > 0 && ratioOk) : (ratioOk && (CLIENT_MONEY_HDR_RE.test(w) || dHits >= Math.ceil(vals.length * 0.6)))) {
+          dim = 'money';
+          if (mHits > moneyRowCount) moneyRowCount = mHits;
+        }
+      }
+      if (dim === 'attribute' && !isDocPseudo && /(^|_)(status|state|action)$/.test(nh)) dim = 'status';
       fieldDims[hd] = dim;
       if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) joinFields[dim] = hd;
     }
@@ -2263,13 +2331,15 @@ function deconstructClientFiles(fileObjs, rootName) {
     else if (format === 'LOG' || /security|auth|audit|vpn|\.log$/.test(low)) role = 'security_log';
     else if (format === 'SQL') role = 'database';
     else if (/exception|waiver|contractor/.test(low)) role = 'exception';
+    else if (format === 'RDP') role = 'inventory';
+    else if (isDocPseudo) role = 'document';
     else if (format === 'INI' || /policy|config|rule/.test(low)) role = 'policy';
     else if (/offboard|ticket|itsm/.test(low)) role = 'offboarding';
     else if (/billing|seat|invoice|vendor/.test(low) && dset.has('person') && dset.has('money')) role = 'billing';
     else if (/budget|approver|ledger|catalog|service|department|actuals|forecast/.test(low)) role = 'catalog';
     else if (/sso|identity|directory|hr/.test(low) && dset.has('person')) role = 'identity';
     else if (/inventory|endpoint|device|hardware|asset/.test(low) && dset.has('asset')) role = 'inventory';
-    else if (dset.has('person') && dset.has('money')) role = 'billing';
+    else if (dset.has('person') && dset.has('money') && moneyRowCount >= 2) role = 'billing';
     else if (dset.has('asset')) role = 'inventory';
     else if (dset.has('cost_center')) role = 'catalog';
 
@@ -2287,18 +2357,31 @@ function deconstructClientFiles(fileObjs, rootName) {
     for (const hd of parsed.headers) {
       const dm = fieldDims[hd];
       if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
-      let sumCents = 0, cnt = 0, hasDollar = false;
+      const w = splitWordsClient(hd);
+      if (CLIENT_FREE_TEXT_COL_RE.test(w)) continue;
+      if (isDocPseudo && w !== 'amount') continue;
+      let sumCents = 0, cnt = 0, nonEmpty = 0, dollarCount = 0;
       for (const r of dataRows) {
         const raw = String(r.fields[hd] ?? '').trim();
         if (!raw) continue;
-        if (/[$€£]/.test(raw)) hasDollar = true;
+        nonEmpty++;
         const c = parseMoneyClient(raw);
-        if (c !== null) { sumCents += c; cnt++; }
+        if (c !== null) {
+          sumCents += c;
+          cnt++;
+          if (CLIENT_CURRENCY_CELL_RE.test(raw)) dollarCount++;
+        }
       }
-      const isMoneyHint = dm === 'money' || hasDollar || /(usd|cost|price|budget|actual|variance|amount|cap|target|spend|forecast|balance)/i.test(hd);
-      const isCountHint = /(seat|qty|count|hours|units)/i.test(hd);
-      if ((isMoneyHint && cnt >= 1) || (isCountHint && cnt >= 2 && cnt >= Math.ceil(dataRows.length * 0.6))) {
-        numCols.push({ header: hd, sumCents, isMoney: isMoneyHint, count: cnt });
+      if (!cnt || !nonEmpty) continue;
+      const parseRatio = cnt / nonEmpty;
+      const dollarRatio = dollarCount / cnt;
+      const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
+      const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
+      const isCountHint = !isMoney && /(^|_)(seats?|qty|quantity|count|hours?|units?|headcount|cap|capacity)($|_)/i.test(w);
+      if (isMoney) {
+        numCols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt });
+      } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(dataRows.length * 0.5)) {
+        numCols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt });
       }
     }
     let dupCount = 0, dupCol = '';
@@ -3055,7 +3138,7 @@ async function submitChat(text) {
       const j = await r.json();
       messages.pop();
       if (r.ok && j.reply) {
-        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode, retrievedFiles: Array.isArray(j.retrievedFiles) ? j.retrievedFiles : undefined });
+        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode, retrievedFiles: Array.isArray(j.retrievedFiles) ? j.retrievedFiles : undefined, coverage: j.coverage || undefined });
         const nextFu = (Array.isArray(j.followUps) && j.followUps.length) ? j.followUps : extractFollowUpsFromText(j.reply);
         if (nextFu.length) dynamicFollowUps = nextFu.slice(0, 3);
       } else {
@@ -4259,6 +4342,24 @@ function buildCostCenterRollup() {
     }
   }
 
+  if (Array.isArray(D.costCenterRollup) && D.costCenterRollup.length) {
+    for (const src of D.costCenterRollup) {
+      const row = ensure(src.costCenter);
+      if (!row) continue;
+      row.department = src.department || '';
+      row.service = src.service || '';
+      row.owner = src.owner || '';
+      row.approvedSeats = src.approvedSeats;
+      row.targetCents = src.targetCents;
+      row.capCents = src.capCents;
+      row.signThresholdCents = src.signThresholdCents;
+      row.billedSeats = src.billedSeats || 0;
+      row.billedCents = src.billedCents || 0;
+      row.actualCents = src.actualCents || 0;
+      row.hasActual = Boolean(src.hasActual);
+      for (const fmt of src.formats || []) row.sources.add(fmt);
+    }
+  } else {
   for (const fl of D.files) {
     const ccField = fl.joinFields && fl.joinFields.cost_center;
     if (!ccField) continue;
@@ -4307,6 +4408,7 @@ function buildCostCenterRollup() {
         if (ac !== null) { row.actualCents += ac; row.hasActual = true; }
       }
     }
+  }
   }
 
   for (const fn of D.findings) {
@@ -4393,20 +4495,31 @@ function buildUniversalNumericRollup() {
     }
     if (!fl.records || !fl.records.length) continue;
     const cols = [];
+    const isDocPseudo = fl.format === 'PDF' || fl.format === 'RTF' || fl.format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(fl.structurePath || ''));
     for (const hd of fl.headers || []) {
       const dm = fl.fieldDims && fl.fieldDims[hd];
       if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
-      let sumCents = 0, cnt = 0, hasDollar = false;
+      const w = splitWordsClient(hd);
+      if (CLIENT_FREE_TEXT_COL_RE.test(w)) continue;
+      if (isDocPseudo && w !== 'amount') continue;
+      let sumCents = 0, cnt = 0, nonEmpty = 0, dollarCount = 0;
       for (const r of fl.records) {
         const raw = String(r.fields[hd] ?? '').trim();
         if (!raw) continue;
-        if (/[$€£]/.test(raw)) hasDollar = true;
+        nonEmpty++;
         const c = parseMoneyClient(raw);
-        if (c !== null) { sumCents += c; cnt++; }
+        if (c !== null) { sumCents += c; cnt++; if (CLIENT_CURRENCY_CELL_RE.test(raw)) dollarCount++; }
       }
-      const isMoney = dm === 'money' || hasDollar || /(usd|cost|price|budget|actual|variance|amount|cap|target|spend|forecast|balance)/i.test(hd);
-      if ((isMoney && cnt >= 1) || (cnt >= 2 && cnt >= Math.ceil(fl.records.length * 0.6) && /seat|qty|count|hours|units/i.test(hd))) {
-        cols.push({ header: hd, sumCents, isMoney, count: cnt });
+      if (!cnt || !nonEmpty) continue;
+      const parseRatio = cnt / nonEmpty;
+      const dollarRatio = dollarCount / cnt;
+      const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
+      const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
+      const isCountHint = !isMoney && /(^|_)(seats?|qty|quantity|count|hours?|units?|headcount|cap|capacity)($|_)/i.test(w);
+      if (isMoney) {
+        cols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt });
+      } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(fl.records.length * 0.5)) {
+        cols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt });
       }
     }
     let dupCount = 0, dupCol = '';
@@ -4447,8 +4560,8 @@ function renderUniversalRollupPanel() {
             ${rollups.map(r => `
               <tr class="click-row" data-open-file="${h(r.fileId)}">
                 <td><span class="fmt fmt-${h(r.format)}">${h(r.format)}</span></td>
-                <td class="mono">${h(r.rel)}<div class="tiny muted">${r.recordCount} rows${r.excludedSummaryRows ? (' · ' + r.excludedSummaryRows + ' summary row(s) excluded') : ''}</div></td>
-                <td><div class="row">${r.cols.map(c => '<span class="pill ' + (c.isMoney ? 'p-amber' : 'p-muted') + '">' + h(c.header) + ': ' + h(c.isMoney ? fmtUsd(c.sumCents) : String(Math.round(c.sumCents / 100))) + '</span>').join('') || '<span class="tiny muted">—</span>'}</div></td>
+                <td class="mono">${h(r.rel)}<div class="tiny muted">${r.recordCount} rows scanned${r.recordCount > 200 ? ' (preview shows first 200)' : ''}${r.excludedSummaryRows ? (' · ' + r.excludedSummaryRows + ' summary row(s) excluded') : ''}</div></td>
+                <td><div class="row">${r.cols.map(c => '<span class="pill ' + (c.isMoney ? 'p-amber' : 'p-muted') + '" title="' + h(c.isMoney ? (c.fromDocument ? 'Document currency mentions extracted from text' : 'Verified currency column total') : 'Unit-less numeric sum (not currency)') + '">' + h(c.header) + ': ' + h(c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US')) + '</span>').join('') || '<span class="tiny muted">—</span>'}</div></td>
                 <td>${r.dupCount ? '<span class="pill p-amber">' + r.dupCount + ' dup (' + h(r.dupCol) + ')</span>' : '<span class="pill p-sage">None</span>'}</td>
               </tr>
             `).join('')}
@@ -4471,7 +4584,8 @@ function renderFocusPicker() {
   const rawQs = (extrap.suggestedQuestions && extrap.suggestedQuestions.length) ? extrap.suggestedQuestions : heur.suggestedQuestions;
   const domainQs = rawQs.filter(q => !/^give me an overview/i.test(String(q || '').trim())).slice(0, 3);
 
-  const baseId = detectRoleLens(D);
+  const lensInfo = detectRoleLensWithReason(D);
+  const baseId = lensInfo.lens;
   const baseFm = focusMeta(baseId);
   const baseHits = findingsForFocus(baseId);
   const deepView = views[0] || { label: 'BI Treemap & Links', group: 'folder_file', metric: 'records', why: '' };
@@ -4547,7 +4661,9 @@ function renderFocusPicker() {
       </div>
       <div class="tiny muted">
         ${isLive
-          ? (liveConnected ? ('AI posture: headers &amp; schemas only sent to ' + h(liveState.selected.model) + ' · 0 raw rows sent unless you ask in Chat.') : 'AI posture: Plain-Code Local · 0 AI calls · 0 bytes leave this machine.')
+          ? (liveConnected
+            ? ('Role &amp; view suggestions: file &amp; column schemas only sent to ' + h(liveState.selected.provider + ' / ' + liveState.selected.model) + ' (0 raw rows).<br>Active Chat: when you ask a question, up to 12 matched files\' excerpts (≤8 matched rows/file) and plain-code totals are sent to ' + h(liveState.selected.provider + ' / ' + liveState.selected.model) + '.')
+            : 'AI posture: Plain-Code Local · 0 AI calls · 0 bytes leave this machine.')
           : 'AI posture: 100% offline in your browser (connect-src none) · 0 bytes leave this machine.'}
       </div>
       <div class="calm-safety-list">
@@ -4576,6 +4692,7 @@ function renderFocusPicker() {
         <div class="row">
           <span class="pill p-sage" title="${isLive ? 'Source files stay strictly read-only. Exports and AI drafts save cleanly into outputs/.' : 'Read-only local breakdown.'}">Read-Only Breakdown · ${h(D.rootName)}</span>
           <button class="icon-btn ${showSafetyReceipt ? 'on' : ''}" id="btnToggleSafetyReceipt" aria-expanded="${showSafetyReceipt ? 'true' : 'false'}" title="Inspect exact files read, skipped files, and local-only guarantees">🔒 Local &amp; Read-Only ${showSafetyReceipt ? '▴' : '▾'}</button>
+          <span class="pill p-muted" title="${h('Why this lens: ' + lensInfo.reason)}">Lens: ${h(baseFm.label)}${lensInfo.overridden ? ' (saved)' : ''}</span>
           ${aiTag}
           <div class="spacer"></div>
           ${llmPill}
@@ -5870,7 +5987,7 @@ node app/mcp.mjs --http</pre>
         <div class="msg ${m.role}">
           ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + (m.mode === 'draft' ? ' · 🛠 Draft' : '') + '</div>' : ''}
           ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
-          ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>Searched ' + D.files.length + ' files · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => '<span class="pill p-muted mono">' + h(rf.split('/').pop()) + '</span>').join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
+          ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>' + (m.coverage ? ('Sampled ' + m.coverage.sampledFilesCount + ' of ' + m.coverage.totalFiles + ' files' + (m.coverage.directoryListedCount < m.coverage.totalFiles ? (' · index ' + m.coverage.directoryListedCount + '/' + m.coverage.totalFiles) : '')) : ('Searched ' + D.files.length + ' files')) + ' · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => '<span class="pill p-muted mono">' + h(rf.split('/').pop()) + '</span>').join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
           ${(m.links && m.links.length) || (m.role === 'ai' && idx > 0) ? '<div class="msg-links">' +
             (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
             (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
