@@ -431,7 +431,7 @@ export function createCommonGroundServer(options = {}) {
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const grantedRes = readGrantedFilesSafe(mine);
         const combined = [...dropRes.files, ...grantedRes.files].slice(0, 60);
-        const skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 20);
+        const skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 100);
         let model = null;
         let hasUserFiles = false;
         if (combined.length) {
@@ -646,7 +646,7 @@ export function createCommonGroundServer(options = {}) {
           ? 'drop-files-here'
           : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
         const out = deconstructFolder(combined, { rootName });
-        out.skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 20);
+        out.skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 100);
         return sendJson(res, 200, out);
       }
 
@@ -718,9 +718,16 @@ export function createCommonGroundServer(options = {}) {
             return sendJson(res, 200, { mode: 'error', provider: sel.provider, model: sel.model, error: 'Model did not return structured JSON suggestions.' });
           }
           const parsed = JSON.parse(text.slice(sIdx, eIdx + 1));
+          const rawSummary = String(parsed.summary || '').trim();
+          let cleanSummary = rawSummary;
+          if (cleanSummary.length > 520) {
+            const cut = cleanSummary.slice(0, 520);
+            const lastSent = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+            cleanSummary = lastSent >= 120 ? cut.slice(0, lastSent + 1) : (cut.replace(/\s+\S*$/, '') + '…');
+          }
           const suggestion = {
             inferredRole: String(parsed.inferredRole || '').trim().slice(0, 80) || 'Operations & Data Analyst',
-            summary: String(parsed.summary || '').trim().slice(0, 280),
+            summary: cleanSummary,
             suggestedViews: Array.isArray(parsed.suggestedViews) ? parsed.suggestedViews.slice(0, 4).map(v => ({
               label: String(v && v.label || '').trim().slice(0, 64),
               fileId: String(v && v.fileId || '').trim().slice(0, 80),
