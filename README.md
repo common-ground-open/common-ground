@@ -47,8 +47,8 @@ node app/demo.mjs --save-map app/common-ground-portable.html
    - **Schema-Only AI Extrapolation:** When a local LLM/proxy is connected, Common Ground automatically sends **file & column schemas only (0 raw rows)** to infer your likely role (e.g., *Equipment Inventory & Maintenance Steward*, *Financial Systems Advisor*), suggest plain-code-validated **BI Treemap slices**, and generate domain-specific starter questions — falling back cleanly to a deterministic plain-code read offline.
    - The collapsible **Left Chat Pane** supports live `Context:` pills as you click through the right-hand data window, 1-click **`Save to outputs/`** on AI drafts (extracting CSV tables or Markdown without touching source files), and works in plain code offline or against your local Ollama / OpenAI-compatible proxy (`qwen*`, etc.).
 
-3. **Take Verifiable Action (5-Tab Action Pack + Human-Only Signing):**
-   - Click any finding to inspect stitched multi-format evidence side-by-side and choose **`a / b / c`**.
+3. **Take Verifiable Action (Neutral SME `a / b / c` + 5-Tab Action Pack + Human-Only Signing):**
+   - Click any finding to inspect stitched multi-format evidence side-by-side and choose **`a / b / c`** neutrally — nothing is pre-selected or labeled "Recommended" so subject-matter experts make the call with a live 1-line preview of how each choice updates the Action Pack.
    - Open **Actions** to synthesize 5 live outputs in plain code from your choices: **Vendor Credit Email**, **Owner-Routed ITSM Tickets** (enriched from XML IPs, JSONL tickets, and YAML/TSV cost-center owners), **Clean CSV Patch + Line Diff**, **Executive Brief (Markdown)**, and **RFC-0001 Decision Receipts**.
    - **Hard Signing Fence:** AI agents can inspect read-only sources and stage proposals, but can **never** access your local Ed25519 private key or sign a receipt.
 

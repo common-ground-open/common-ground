@@ -595,7 +595,7 @@ function renderCtx() {
       ${pendingProps.slice(0, 5).map(p => `<div class="addon-item" style="flex-direction:column;gap:.4rem">
         <div><strong>${esc(p.question)}</strong> <span class="badge warn">awaiting human sign-off</span></div>
         <div class="row">
-          ${['a', 'b', 'c'].filter(k => p.options && p.options[k]).map(k => `<button class="btn sm ${p.recommended === k ? 'primary' : ''}" data-act="approve-prop" data-id="${esc(p.id)}" data-k="${k}">Sign ${k}: ${esc(p.options[k].slice(0, 28))}</button>`).join('')}
+          ${['a', 'b', 'c'].filter(k => p.options && p.options[k]).map(k => `<button class="btn sm" data-act="approve-prop" data-id="${esc(p.id)}" data-k="${k}">Sign ${k}: ${esc(p.options[k].slice(0, 28))}</button>`).join('')}
         </div>
       </div>`).join('')}
     </div>` : ''}

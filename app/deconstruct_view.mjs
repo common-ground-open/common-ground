@@ -933,12 +933,36 @@ function initResolutions(model) {
   R = {};
   for (const f of model.findings || []) {
     R[f.id] = {
-      chosen: 'a',
+      chosen: '',
       opts: { a: f.defaultOpts.a, b: f.defaultOpts.b, c: f.defaultOpts.c },
       rationale: '',
       status: 'open'
     };
   }
+}
+
+function describeDecisionImpact(fn, chosen) {
+  if (!fn || !chosen) return '';
+  if (fn.kind === 'offboarded_billed' || fn.kind === 'ghost_seat' || fn.kind === 'duplicate_seat') {
+    if (chosen === 'a') return 'Included in Vendor Email & Clean CSV Patch' + (fn.costCents ? (' (' + fmtUsd(fn.costCents) + '/mo)') : '');
+    if (chosen === 'b') return 'Held for internal check (excluded from removal patch)';
+    return 'Kept active (excluded from removal patch)';
+  }
+  if (fn.kind === 'hardware_drift') {
+    if (chosen === 'a') return 'Routed endpoint retrieval ITSM ticket to cost-center owner';
+    if (chosen === 'b') return 'Routed CMDB status-update ticket to cost-center owner';
+    return 'Left untouched (no ITSM ticket staged)';
+  }
+  if (fn.kind === 'stale_public_contact' || fn.kind === 'unowned_public_service') {
+    if (chosen === 'c') return 'Left untouched (no webpage update ticket staged)';
+    return 'Routed public webpage update ticket in Action Pack';
+  }
+  if (fn.kind === 'verified_exception') {
+    return chosen === 'b'
+      ? 'Flagged for exception review in Action Pack'
+      : 'Preserved as documented exception in Vendor Email & CSV Patch';
+  }
+  return 'Recorded in Action Pack & Decision Receipt bundle';
 }
 initResolutions(D);
 
@@ -3755,6 +3779,7 @@ function renderFocusPicker() {
           ${s.findingsCount ? '<span class="pill p-amber">' + s.findingsCount + ' to review</span>' : '<span class="pill p-sage">0 conflicts</span>'}
           ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
         </div>
+        ${s.linksCount === 0 && s.filesCount > 0 ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem">0 cross-file links yet — drop a second sheet sharing an email, asset ID, or cost center to connect them.</div>' : ''}
         ${skipped.length ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem" title="' + h(skipped.map(x => x.name).join(', ')) + '">Skipped ' + skipped.length + ' unsupported file(s)</div>' : ''}
         ${inlineLlmForm}
         <div class="path-list">
@@ -4164,7 +4189,7 @@ function renderFindingDetail(id) {
     ${renderEvidenceCards(fn.sources)}
 
     <section class="res-box">
-      <div class="sec-lbl">Resolve This Item (Click anywhere on an option to select · Edit text inline)</div>
+      <div class="sec-lbl">Choose Your Decision (Select a, b, or c · Edit wording inline)</div>
       ${['a', 'b', 'c'].map(k => `
         <div class="opt ${res.chosen === k ? 'chosen' : ''}" data-pick-opt="${k}">
           <span class="opt-k">${k}</span>
@@ -4173,8 +4198,9 @@ function renderFindingDetail(id) {
       `).join('')}
       <label class="tiny muted" for="ratBox" style="display:block;margin-top:.55rem">Private rationale (optional — stays local only)</label>
       <textarea class="rat" id="ratBox" placeholder="Optional note explaining why you chose this option...">${h(res.rationale)}</textarea>
+      <div class="tiny muted" id="decisionImpactNote" style="margin-top:.5rem">${res.chosen ? ('Action Pack effect: ' + h(describeDecisionImpact(fn, res.chosen))) : 'Select option a, b, or c above to preview its effect in the Action Pack.'}</div>
       <div class="row" style="margin-top:.65rem">
-        <button class="btn primary" id="btnMarkResolved">${res.status === 'resolved' ? 'Update Decision' : 'Mark Resolved'}</button>
+        <button class="btn primary" id="btnMarkResolved" ${res.chosen ? '' : 'disabled'}>${res.status === 'resolved' ? ('Update Decision (' + h(res.chosen) + ')') : (res.chosen ? ('Confirm Decision (' + h(res.chosen) + ')') : 'Select a, b, or c to Confirm')}</button>
         ${openNext ? '<button class="btn" data-open-finding="' + h(openNext.id) + '">Next Open →</button>' : ''}
         <div class="spacer"></div>
         <span class="tiny mono muted">${h(fn.citations.slice(0, 2).join(' '))}</span>
@@ -4487,7 +4513,7 @@ function buildActionPack() {
     '# Common Ground — Executive Action Brief (' + D.rootName + ')',
     '',
     '- **Scope Deconstructed:** ' + D.summary.filesCount + ' files across ' + D.summary.foldersCount + ' folders (' + D.summary.formats.join(', ') + ') · ' + D.summary.linksCount + ' inferred cross-format links',
-    '- **Mode:** ' + (previewMode ? 'Preview (recommended a options staged — confirm decisions to lock)' : ('Human-reviewed (' + activeFinds.length + ' decision(s) confirmed)')),
+    '- **Mode:** ' + (previewMode ? 'Draft preview (Option a shown — awaiting SME review)' : ('Human-reviewed (' + activeFinds.length + ' decision(s) confirmed)')),
     '- **Recoverable Spend:** **' + fmtUsd(monthlySavedCents) + '/mo** (**' + fmtUsd(annualSavedCents) + '/yr** annualized · plain-code integer cents) across ' + seatReclaims.length + ' seat line(s)',
     '- **Endpoint & Public Web Risks Actioned:** ' + tickets.length + ' ITSM ticket(s) (' + hwTickets.length + ' hardware retrieval, ' + pubTickets.length + ' public website update) routed to cost-center owners',
     '- **Exceptions Honored:** ' + keptExceptions.length + ' documented exception(s) kept active with zero disruption',
@@ -4633,15 +4659,17 @@ function renderExportView() {
     `;
   }
 
+  const firstOpen = D.findings.find(f => R[f.id] && R[f.id].status !== 'resolved');
   return `
     <section class="hero">
       <div class="row">
         <span class="pill p-sage">Deconstruction → Agency</span>
         ${pk.previewMode
-          ? '<span class="pill p-amber">Live Preview (Recommended a) · Confirm items to lock</span>'
+          ? '<span class="pill p-amber">Draft Preview (Option a) · Review items to lock</span>'
           : '<span class="pill p-sage">' + pk.activeCount + ' / ' + pk.totalCount + ' Decisions Confirmed</span>'}
         <div class="spacer"></div>
-        ${pk.totalCount ? '<button class="btn primary" id="btnApplyAllRec">Confirm All Recommended (a)</button>' : ''}
+        ${firstOpen ? '<button class="btn primary" data-open-finding="' + h(firstOpen.id) + '">Review Open Items →</button>' : ''}
+        ${firstOpen ? '<button class="btn" id="btnApplyAllOptA" title="Apply option (a) across all remaining open items in one step">Apply Option (a) to All Open</button>' : ''}
         ${pk.activeCount ? '<button class="btn" id="btnClearResolved">Reset Decisions</button>' : ''}
       </div>
       <h2>Reconstructed Action Pack<span class="tip-i" tabindex="0" title="Synthesized live in plain code from your workspace (${h(D.summary.formats.join(', ') || 'loaded files')}) and your a / b / c choices.">?</span></h2>
@@ -4741,6 +4769,14 @@ function selectOptionInPlace(optKey) {
   document.querySelectorAll('[data-pick-opt]').forEach(el => {
     el.classList.toggle('chosen', el.dataset.pickOpt === optKey);
   });
+  const btn = document.getElementById('btnMarkResolved');
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = (R[st.id].status === 'resolved' ? 'Update Decision (' : 'Confirm Decision (') + optKey + ')';
+  }
+  const note = document.getElementById('decisionImpactNote');
+  const fn = D.findings.find(x => x.id === st.id);
+  if (note && fn) note.textContent = 'Action Pack effect: ' + describeDecisionImpact(fn, optKey);
 }
 
 function render() {
@@ -5226,12 +5262,13 @@ document.addEventListener('click', e => {
 
   const actTab = t.closest('[data-action-tab]');
   if (actTab) { actionTab = actTab.dataset.actionTab; render(); return; }
-  if (t.closest('#btnApplyAllRec')) {
+  if (t.closest('#btnApplyAllOptA')) {
+    let applied = 0;
     for (const f of D.findings) {
-      if (R[f.id] && R[f.id].status !== 'resolved') { R[f.id].chosen = 'a'; R[f.id].status = 'resolved'; }
+      if (R[f.id] && R[f.id].status !== 'resolved') { R[f.id].chosen = 'a'; R[f.id].status = 'resolved'; applied++; }
     }
     localReceiptDigest = null;
-    notify('Confirmed recommended option (a) across all findings.');
+    notify('Applied option (a) to ' + applied + ' open item' + (applied === 1 ? '' : 's') + '.');
     render(); return;
   }
   if (t.closest('#btnClearResolved')) {
@@ -5293,10 +5330,13 @@ document.addEventListener('click', e => {
   if (pickOpt) { selectOptionInPlace(pickOpt.dataset.pickOpt); return; }
   if (t.closest('#btnMarkResolved')) {
     const st = cur();
-    if (st.screen === 'finding' && R[st.id]) {
+    if (st.screen === 'finding' && R[st.id] && R[st.id].chosen) {
       R[st.id].status = 'resolved';
       localReceiptDigest = null;
-      notify('Marked resolved as option ' + R[st.id].chosen + '.');
+      const fn = D.findings.find(x => x.id === st.id);
+      const doneN = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved').length;
+      const impact = describeDecisionImpact(fn, R[st.id].chosen);
+      notify('Decision (' + R[st.id].chosen + ') recorded · ' + impact + ' (' + doneN + '/' + D.findings.length + ' decided).');
       render();
     }
     return;

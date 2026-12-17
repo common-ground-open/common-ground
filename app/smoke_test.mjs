@@ -255,6 +255,7 @@ try {
     assert.ok(!deconHtml.includes('folderPicker') && !deconHtml.includes('Choose Folder'), 'startup must not include a folder picker');
     assert.ok(deconHtml.includes('biGroupSel') && deconHtml.includes('biMetricSel') && deconHtml.includes('File Size (Bytes)'), 'BI Treemap controls must be present');
     assert.ok(deconHtml.includes('biFilterColSel') && deconHtml.includes('biFilterValSel') && deconHtml.includes('data-bi-exclude') && deconHtml.includes('btnResetWhatIf'), 'Plain-English BI sentence where-filter and live What-If sandbox must be present');
+    assert.ok(!deconHtml.includes('Confirm All Recommended') && deconHtml.includes('btnApplyAllOptA') && deconHtml.includes('describeDecisionImpact'), 'decisions must remain SME-neutral (no Recommended bias) with live Action Pack impact feedback');
     assert.ok(deconHtml.includes('Read-Only Breakdown') && deconHtml.includes('startAskForm') && deconHtml.includes('Save to outputs/'), 'calm 1/2/3 breakdown and Save to outputs/ actions must be present');
     assert.ok(deconHtml.includes('data-bi-vis="treemap"') && deconHtml.includes('data-bi-vis="bars"') && deconHtml.includes('data-bi-vis="totals"') && deconHtml.includes('data-bi-vis="flow"'), 'toggleable BI visual aids must be present');
     assert.ok(deconHtml.includes('renderSearchableModelPicker') && deconHtml.includes('data-model-filter') && deconHtml.includes('data-model-sel'), 'searchable sticky model picker must be present');
