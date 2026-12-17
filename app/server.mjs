@@ -117,6 +117,18 @@ function openInDefaultBrowser(targetUrl) {
   } catch { /* ignore headless launch errors */ }
 }
 
+function openFolderInFileManager(dirPath) {
+  try {
+    if (process.platform === 'darwin') {
+      spawn('open', [dirPath], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'win32') {
+      spawn('explorer', [dirPath], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('xdg-open', [dirPath], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch { /* ignore headless launch errors */ }
+}
+
 function loadDropDirFiles(dropDir) {
   if (!dropDir || !fs.existsSync(dropDir)) return { files: [], skipped: [] };
   try {
@@ -348,6 +360,7 @@ async function callLLM(store, { provider, model, messages, contextSummary }) {
 export function createCommonGroundServer(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
   const skipModelProbes = !!options.skipModelProbes;
+  const skipOpenFolder = !!options.skipOpenFolder;
   const dropDir = options.dropDir !== undefined ? options.dropDir : DEFAULT_DROP_DIR;
   const outputDir = options.outputDir !== undefined ? options.outputDir : DEFAULT_OUTPUT_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
@@ -559,6 +572,23 @@ export function createCommonGroundServer(options = {}) {
         const b = await readBody(req, 6 * 1024 * 1024);
         const saved = safeSaveOutputFile(outputDir, b.filename, b.content);
         return sendJson(res, 200, { ok: true, saved, outputs: listOutputFiles(outputDir) });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/open-folder') {
+        const b = await readBody(req);
+        const which = String(b.which || '').trim();
+        if (which !== 'drop' && which !== 'outputs') {
+          return sendJson(res, 400, { error: 'which must be "drop" or "outputs"' });
+        }
+        const target = which === 'outputs' ? outputDir : dropDir;
+        if (!target) return sendJson(res, 500, { error: 'Folder unavailable' });
+        fs.mkdirSync(target, { recursive: true });
+        if (fs.lstatSync(target).isSymbolicLink()) {
+          return sendJson(res, 403, { error: 'Refusing to open symlinked folder' });
+        }
+        const real = fs.realpathSync(target);
+        if (!skipOpenFolder) openFolderInFileManager(real);
+        return sendJson(res, 200, { ok: true, which, opened: !skipOpenFolder, folderName: which === 'outputs' ? 'outputs/' : 'drop-files-here/' });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/files') {

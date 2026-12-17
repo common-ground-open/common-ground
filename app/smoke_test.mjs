@@ -25,7 +25,7 @@ fs.writeFileSync(path.join(srcDir, 'procurement.csv'), 'Tool,Billed Seats\nSuite
 fs.writeFileSync(outsideFile, 'must-never-be-read', 'utf8');
 
 const testOutputDir = path.join(tmpBase, 'outputs-test');
-const app = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, dropDir: path.join(tmpBase, 'drop-empty'), outputDir: testOutputDir, skipModelProbes: true });
+const app = createCommonGroundServer({ port: 0, dataDir: sharedDir, localDir, dropDir: path.join(tmpBase, 'drop-empty'), outputDir: testOutputDir, skipModelProbes: true, skipOpenFolder: true });
 const { url, token } = await app.start();
 
 try {
@@ -257,6 +257,7 @@ try {
     assert.ok(deconHtml.includes('Read-Only Breakdown') && deconHtml.includes('startAskForm') && deconHtml.includes('Save to outputs/'), 'calm 1/2/3 breakdown and Save to outputs/ actions must be present');
     assert.ok(deconHtml.includes('data-bi-vis="treemap"') && deconHtml.includes('data-bi-vis="bars"') && deconHtml.includes('data-bi-vis="totals"') && deconHtml.includes('data-bi-vis="flow"'), 'toggleable BI visual aids must be present');
     assert.ok(deconHtml.includes('renderSearchableModelPicker') && deconHtml.includes('data-model-filter') && deconHtml.includes('data-model-sel'), 'searchable sticky model picker must be present');
+    assert.ok(deconHtml.includes('btnOpenDropDir') && deconHtml.includes('btnOpenOutputsDir') && deconHtml.includes('collectDroppedFiles'), 'Open drop-files-here/, Open outputs/, and offline recursive folder drop must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,
@@ -403,7 +404,23 @@ try {
   const outList = await (await fetch(`${url}/api/outputs`, { headers: { 'X-CG-Token': token } })).json();
   assert.equal(outList.outputs.length, 3);
 
-  console.log('OK: app/smoke_test.mjs passed (15/15 security, outputs/ sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 16. Allow-listed POST /api/open-folder (drop & outputs only)
+  const openDrop = await (await fetch(`${url}/api/open-folder`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ which: 'drop' })
+  })).json();
+  assert.equal(openDrop.ok, true);
+  assert.equal(openDrop.folderName, 'drop-files-here/');
+  const openOut = await (await fetch(`${url}/api/open-folder`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ which: 'outputs' })
+  })).json();
+  assert.equal(openOut.ok, true);
+  assert.equal(openOut.folderName, 'outputs/');
+  const openBad = await fetch(`${url}/api/open-folder`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ which: '../etc' })
+  });
+  assert.equal(openBad.status, 400, 'open-folder must reject non-allowlisted folder names');
+
+  console.log('OK: app/smoke_test.mjs passed (16/16 security, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
