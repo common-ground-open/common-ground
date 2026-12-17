@@ -391,7 +391,7 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
 .tbl-wrap{overflow:auto;scrollbar-gutter:stable;border:1px solid var(--border);border-radius:11px;background:var(--card)}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
 th,td{padding:.52rem .68rem;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;font-size:.83rem;word-wrap:break-word}
-th{background:var(--surface);font-size:.71rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+th{background:var(--surface);font-size:.71rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);white-space:nowrap}
 tr:last-child td{border-bottom:0}
 tbody tr.click-row{cursor:pointer}
 tbody tr.click-row:hover td{background:var(--raise)}
@@ -440,6 +440,23 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 .diff-why{margin-left:auto;font-size:.7rem;opacity:.9;white-space:nowrap}
 .tkt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr));gap:.65rem;margin-bottom:.75rem}
 .tkt-card{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.78rem .88rem}
+.home-custom-bar{display:flex;align-items:center;gap:.38rem;flex-wrap:wrap;margin-top:.55rem;padding:.48rem .62rem;
+  background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.pin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(16.5rem,1fr));gap:.62rem;margin-bottom:.8rem}
+.pin-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.74rem .86rem;
+  display:flex;flex-direction:column;gap:.42rem;transition:border-color .14s,background .14s}
+.pin-card:hover{border-color:var(--sage);background:var(--raise)}
+.pin-head{display:flex;align-items:flex-start;gap:.4rem}
+.pin-open{flex:1;min-width:0;border:0;background:transparent;padding:0;text-align:left;color:var(--text)}
+.pin-title{font-weight:700;font-size:.86rem;line-height:1.3}
+.pin-sub{font-size:.73rem;color:var(--muted);margin-top:.12rem}
+.pin-val{font-size:1.05rem;font-weight:720;color:var(--amber);font-variant-numeric:tabular-nums}
+.pin-mini{display:flex;flex-direction:column;gap:.24rem;margin-top:.1rem}
+.pin-mini-row{display:grid;grid-template-columns:minmax(4rem,1fr) minmax(3rem,.9fr) auto;align-items:center;gap:.38rem;font-size:.72rem}
+.pin-mini-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.pin-mini-track{height:.38rem;background:var(--surface);border-radius:999px;overflow:hidden;border:1px solid var(--border)}
+.pin-mini-fill{height:100%;border-radius:999px}
+.pin-btn.pinned{background:var(--sage-soft)!important;border-color:var(--sage)!important;color:var(--sage)!important}
 .toast{position:fixed;bottom:1rem;left:1rem;z-index:85;background:var(--card);border:1px solid var(--sage);
   color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem}
 
@@ -528,6 +545,25 @@ let roleLens = 'budget';
 let showAiPanel = false;
 let showLaunchLlmForm = false;
 let showSafetyReceipt = false;
+let showCustomizeHome = false;
+const DEFAULT_HOME_WIDGETS = { bi: true, actions: true, totals: true, files: false, flow: false };
+let homeWidgets = { ...DEFAULT_HOME_WIDGETS };
+let homePins = [];
+try {
+  const savedW = JSON.parse(localStorage.getItem('cg_home_widgets_v1') || 'null');
+  if (savedW && typeof savedW === 'object') homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...savedW };
+} catch {}
+try {
+  const savedP = JSON.parse(localStorage.getItem('cg_home_pins_v1') || 'null');
+  if (Array.isArray(savedP)) homePins = savedP.slice(0, 24);
+} catch {}
+function saveHomeWidgets() {
+  try { localStorage.setItem('cg_home_widgets_v1', JSON.stringify(homeWidgets)); } catch {}
+}
+function saveHomePins() {
+  try { localStorage.setItem('cg_home_pins_v1', JSON.stringify(homePins.slice(0, 24))); } catch {}
+}
+let currentBiPinSpec = null;
 let dismissLaunchLlm = false;
 let liveState = { loaded: false, proxyUrl: '', proxyKeyMasked: '', groups: [], selected: { provider: 'offline', model: 'offline' }, modelChosen: false, busy: false };
 let modelFilterQuery = '';
@@ -1155,11 +1191,11 @@ function goBack() {
 function goUp() {
   const st = cur();
   if (st.screen === 'root') {
-    if (st.tab === 'files' || st.tab === 'entities') go({ screen: 'root', tab: 'focus' });
+    if (st.tab === 'files' || st.tab === 'entities' || st.tab === 'focus') go({ screen: 'root', tab: 'home' });
     return;
   }
   if (st.screen === 'entity') go({ screen: 'root', tab: 'entities' });
-  else go({ screen: 'root', tab: 'focus' });
+  else go({ screen: 'root', tab: 'home' });
 }
 
 function enterFocus(focusId) {
@@ -1182,7 +1218,7 @@ function enterFocus(focusId) {
 
 function goHome() {
   folderFilter = null; formatFilter = null; dimFilter = 'all';
-  go({ screen: 'root', tab: 'focus' });
+  go({ screen: 'root', tab: 'home' });
 }
 
 function resolvedCount() {
@@ -3094,6 +3130,21 @@ function buildTreemapHtml(vFiles) {
         '</div>';
       }).join('');
       titleText = (mCol ? (mCol + ' by ' + gCol) : ('Items by ' + gCol)) + (biFilterCol && biFilterVal ? (' · where ' + biFilterCol + ' = ' + biFilterVal) : '') + ' · ' + fl.name;
+      const biPinId = 'bi:' + fl.rel + '|' + gCol + '|' + (mCol || 'records') + '|' + (biFilterCol || '') + '=' + (biFilterVal || '') + '|' + [...biExcluded].sort().join(',');
+      currentBiPinSpec = {
+        id: biPinId,
+        kind: 'bi',
+        title: (mCol ? (mCol + ' by ' + gCol) : ('Count by ' + gCol)) + (biFilterCol && biFilterVal ? (' (' + biFilterCol + ' = ' + biFilterVal + ')') : ''),
+        fileRel: fl.rel,
+        fileName: fl.name,
+        gCol,
+        mCol: mCol || null,
+        isMoney,
+        filterCol: biFilterCol || '',
+        filterVal: biFilterVal || '',
+        excluded: [...biExcluded].sort()
+      };
+      const isBiPinned = homePins.some(p => p.id === biPinId);
       const proofTip = 'Full-sheet plain-code integer math: ' + rowCountUsed + ' data row(s) summed' +
         (biSrc.excludedSummaryRows ? (' · ' + biSrc.excludedSummaryRows + ' summary/Total row(s) excluded') : '') +
         (skippedNonNum ? (' · ' + skippedNonNum + ' blank/non-numeric cell(s) skipped') : '') +
@@ -3106,11 +3157,13 @@ function buildTreemapHtml(vFiles) {
         '<span class="pill p-muted">' + h(fl.rel) + '</span>' +
         (biFilterCol && biFilterVal ? '<button class="chip on" id="clearBiWhereChip">' + h(biFilterCol) + ': ' + h(biFilterVal) + ' ×</button>' : '') +
         (biGroupFilter ? '<button class="chip on" id="clearBiGrpChip">' + h(gCol) + ': ' + h(biGroupFilter) + ' ×</button>' : '') +
+        '<button class="icon-btn pin-btn ' + (isBiPinned ? 'pinned' : '') + '" id="btnPinBiHome" title="' + (isBiPinned ? 'Remove this BI slice from Home' : 'Pin this live BI slice to your Home dashboard') + '">' + (isBiPinned ? '★ On Home' : '☆ Show on Home') + '</button>' +
         '<button class="icon-btn" id="btnCopyBiBrief" title="Copy a concise plain-text summary of this breakdown for email or chat">Copy Brief</button>' +
         '<button class="icon-btn" id="btnDlBiCsv" title="Download this BI breakdown as CSV">Download CSV</button>' +
         (INITIAL.liveToken ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this BI breakdown into outputs/ without touching source files">Save to outputs/</button>' : '');
     }
   } else {
+    currentBiPinSpec = null;
     // Architectural Mode: Folder -> File OR File Format -> File, sized by Record Count or File Size (Bytes)
     const byBytes = treemapMetric === 'bytes';
     const fileW = f => byBytes ? Math.max(64, f.size || 64) : Math.max(2, f.recordCount);
@@ -3317,14 +3370,14 @@ function renderNavRail() {
   const resN = resolvedCount();
   const dark = document.documentElement.dataset.theme !== 'light';
   const liveConnected = Boolean(INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
-  const onFocus = stage === 'focus' || (stage === 'ready' && st.screen === 'root' && st.tab === 'focus');
+  const onHome = stage === 'focus' || (stage === 'ready' && st.screen === 'root' && (st.tab === 'home' || st.tab === 'focus'));
   const onFiles = stage === 'ready' && st.screen === 'root' && st.tab === 'files';
   const onEntities = stage === 'ready' && st.screen === 'root' && st.tab === 'entities';
   const onExport = stage === 'ready' && st.screen === 'export';
 
   rail.innerHTML = `
-    <button class="r-btn ${onFocus ? 'on' : ''}" id="btnSwitchFocus" title="Choose or switch practice focus">
-      <span class="r-ic">◈</span><span class="r-lbl">Focus</span>
+    <button class="r-btn ${onHome ? 'on' : ''}" data-tab="home" title="Customizable Home dashboard (${h(D.rootName)})">
+      <span class="r-ic">⌂</span><span class="r-lbl">Home</span>
     </button>
     <button class="r-btn ${onFiles ? 'on' : ''}" data-tab="files" title="Browse all parsed files &amp; tables (${D.files.length})">
       <span class="r-ic">▤</span><span class="r-lbl">Files (${D.files.length})</span>
@@ -3375,13 +3428,16 @@ function renderNavBar() {
 
   const st = cur();
   const canBack = hIdx > 0;
-  const canUp = st.screen !== 'root' || st.tab === 'files' || st.tab === 'entities';
+  const canUp = st.screen !== 'root' || st.tab === 'files' || st.tab === 'entities' || st.tab === 'focus';
   const fm = focusMeta(activeFocus);
+  const isHomeTab = st.screen === 'root' && st.tab === 'home';
   const crumbs = [
-    { label: D.rootName, act: 'picker', cur: false },
-    { label: fm.label, act: 'home', cur: st.screen === 'root' && st.tab === 'focus' && !folderFilter && !formatFilter }
+    { label: 'Home', act: 'home-dash', cur: isHomeTab && !folderFilter && !formatFilter, title: 'Home · Source: ' + D.rootName }
   ];
 
+  if (st.screen === 'root' && st.tab === 'focus') {
+    crumbs.push({ label: fm.label, act: 'focus-root', cur: !folderFilter && !formatFilter });
+  }
   if (st.screen === 'root' && st.tab === 'files') crumbs.push({ label: 'All Files', act: null, cur: true });
   else if (st.screen === 'root' && st.tab === 'entities') crumbs.push({ label: 'Entities', act: null, cur: true });
   else if (st.screen === 'root' && folderFilter) crumbs.push({ label: folderFilter + '/', act: null, cur: true });
@@ -3409,12 +3465,12 @@ function renderNavBar() {
       <div class="nav-grp" role="group" aria-label="Navigation">
         <button class="nav-ic" id="btnBack" title="Back (Alt+Left)" ${canBack ? '' : 'disabled'}>←</button>
         <button class="nav-ic" id="btnUp" title="Up one level (Alt+Up)" ${canUp ? '' : 'disabled'}>↑</button>
-        <button class="nav-ic" id="btnHome" title="Focus Home">⌂</button>
+        <button class="nav-ic" id="btnHome" title="Home">⌂</button>
       </div>
       <nav class="crumbs" aria-label="Breadcrumb">
         ${crumbs.map((c, i) => (i ? '<span class="sep">›</span>' : '') + (c.cur
-          ? '<span class="crumb cur">' + h(c.label) + '</span>'
-          : '<button class="crumb" data-crumb="' + h(c.act) + '">' + h(c.label) + '</button>')).join('')}
+          ? '<span class="crumb cur"' + (c.title ? (' title="' + h(c.title) + '"') : '') + '>' + h(c.label) + '</span>'
+          : '<button class="crumb" data-crumb="' + h(c.act) + '"' + (c.title ? (' title="' + h(c.title) + '"') : '') + '>' + h(c.label) + '</button>')).join('')}
       </nav>
       <div class="spacer"></div>
       ${onFocusRoot ? `
@@ -3940,7 +3996,7 @@ function renderUniversalRollupPanel() {
       </div>
       <div class="tbl-wrap">
         <table>
-          <colgroup><col style="width:10%"><col style="width:30%"><col style="width:42%"><col style="width:18%"></colgroup>
+          <colgroup><col style="width:5.4rem"><col style="width:32%"><col style="width:42%"><col style="width:16%"></colgroup>
           <thead><tr><th>Format</th><th>File / Sheet</th><th>Column Totals</th><th>Duplicates</th></tr></thead>
           <tbody>
             ${rollups.map(r => `
@@ -4161,6 +4217,172 @@ function renderFindingCards(list) {
         `;
       }).join('')}
     </div>
+  `;
+}
+
+function evaluateBiPin(pin) {
+  const fl = (D.files || []).find(f => f.rel === pin.fileRel) || (D.files || []).find(f => f.name === pin.fileName);
+  if (!fl) return null;
+  const biSrc = getBiSourceRows(fl);
+  const dataRows = (pin.filterCol && pin.filterVal)
+    ? biSrc.rows.filter(r => String(r.fields[pin.filterCol] ?? '').trim() === pin.filterVal)
+    : biSrc.rows;
+  const exSet = new Set(Array.isArray(pin.excluded) ? pin.excluded : []);
+  const byGrp = new Map();
+  let totalSigned = 0, totalAbs = 0, used = 0;
+  for (const r of dataRows) {
+    const gv = String(r.fields[pin.gCol] ?? '').trim() || '(Blank)';
+    let v = 1;
+    if (pin.mCol) {
+      const p = parseMoneyClient(r.fields[pin.mCol]);
+      if (p === null) continue;
+      v = p;
+    }
+    used++;
+    if (exSet.has(gv)) continue;
+    const aw = Math.max(1, Math.abs(v));
+    totalSigned += v;
+    totalAbs += aw;
+    if (!byGrp.has(gv)) byGrp.set(gv, { name: gv, signed: 0, weight: 0 });
+    const b = byGrp.get(gv);
+    b.signed += v;
+    b.weight += aw;
+  }
+  const top = [...byGrp.values()].sort((a, b) => b.weight - a.weight);
+  const fmtV = v => pin.mCol ? (pin.isMoney ? fmtUsd(v) : (Math.round(v) % 100 === 0 ? String(Math.round(v / 100)) : (v / 100).toFixed(2))) : (v + (v === 1 ? ' row' : ' rows'));
+  return { fl, totalText: fmtV(totalSigned), totalAbs, used, top: top.slice(0, 3).map((g, idx) => ({ name: g.name, val: fmtV(g.signed), pct: totalAbs ? Math.max(2, Math.round((g.weight / totalAbs) * 100)) : 0, colorKey: BI_PALETTE[idx % BI_PALETTE.length] })), excludedCount: exSet.size };
+}
+
+function renderHomePinsHtml() {
+  if (!homePins.length) return '';
+  const cards = homePins.map(pin => {
+    if (pin.kind === 'file') {
+      const fl = (D.files || []).find(f => f.rel === pin.fileRel) || (D.files || []).find(f => f.name === pin.fileName);
+      if (!fl) {
+        return '<div class="pin-card"><div class="pin-head"><div class="pin-open"><div class="pin-title">★ ' + h(pin.title || pin.fileRel) + '</div><div class="pin-sub">Not in current drop · click × to remove</div></div><button class="leg-x" data-unpin-home="' + h(pin.id) + '" title="Remove from Home">×</button></div></div>';
+      }
+      const topCol = fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols[0];
+      const topVal = topCol ? (topCol.header + ': ' + (topCol.isMoney ? fmtUsd(topCol.sumCents) : Math.round(topCol.sumCents / 100))) : (fl.recordCount + ' rows');
+      return '<div class="pin-card">' +
+        '<div class="pin-head">' +
+          '<button class="pin-open" data-open-file="' + h(fl.id) + '">' +
+            '<div class="row" style="margin-bottom:.2rem"><span class="fmt fmt-' + h(fl.format) + '">' + h(fl.format) + '</span><span class="pill p-muted">' + fl.recordCount + ' rows</span></div>' +
+            '<div class="pin-title">★ ' + h(fl.name) + '</div>' +
+            '<div class="pin-sub mono">' + h(fl.rel) + '</div>' +
+          '</button>' +
+          '<button class="leg-x" data-unpin-home="' + h(pin.id) + '" title="Remove from Home">×</button>' +
+        '</div>' +
+        '<div class="tiny mono" style="color:var(--sage)">' + h(topVal) + '</div>' +
+      '</div>';
+    }
+    const ev = evaluateBiPin(pin);
+    if (!ev) {
+      return '<div class="pin-card"><div class="pin-head"><div class="pin-open"><div class="pin-title">★ ' + h(pin.title) + '</div><div class="pin-sub">' + h(pin.fileName || pin.fileRel) + ' not in current drop</div></div><button class="leg-x" data-unpin-home="' + h(pin.id) + '" title="Remove from Home">×</button></div></div>';
+    }
+    return '<div class="pin-card">' +
+      '<div class="pin-head">' +
+        '<button class="pin-open" data-open-pin="' + h(pin.id) + '">' +
+          '<div class="row" style="margin-bottom:.15rem"><span class="pill p-sage">★ Pinned BI</span>' + (ev.excludedCount ? '<span class="pill p-amber">What-If (−' + ev.excludedCount + ')</span>' : '') + '</div>' +
+          '<div class="pin-title">' + h(pin.title) + '</div>' +
+          '<div class="pin-sub">' + h(ev.fl.name) + ' · ' + ev.used + ' rows</div>' +
+        '</button>' +
+        '<button class="leg-x" data-unpin-home="' + h(pin.id) + '" title="Remove from Home">×</button>' +
+      '</div>' +
+      '<div class="pin-val mono">' + h(ev.totalText) + '</div>' +
+      '<div class="pin-mini">' + ev.top.map(g =>
+        '<div class="pin-mini-row"><span class="pin-mini-lbl">' + h(g.name) + '</span><span class="pin-mini-track"><span class="pin-mini-fill bk-' + h(g.colorKey) + '" style="display:block;width:' + g.pct + '%"></span></span><span class="mono">' + h(g.val) + '</span></div>'
+      ).join('') + '</div>' +
+    '</div>';
+  }).join('');
+  return `
+    <div class="row" style="margin:0 0 .45rem">
+      <span class="sec-lbl" style="margin:0">★ Pinned on Home (${homePins.length})</span>
+      <span class="tiny muted">Recalculates live whenever you drop fresh files</span>
+    </div>
+    <div class="pin-grid">${cards}</div>
+  `;
+}
+
+function renderTopFilesWidget() {
+  const top = [...(D.files || [])].sort((a, b) => b.recordCount - a.recordCount).slice(0, 6);
+  if (!top.length) return '';
+  return `
+    <section class="cc-panel" style="margin-top:.8rem">
+      <div class="row" style="margin-bottom:.5rem">
+        <h3>Top Files (${D.files.length} total)</h3>
+        <div class="spacer"></div>
+        <button class="btn" data-tab="files">All Files →</button>
+      </div>
+      <div class="pin-grid" style="margin-bottom:0">
+        ${top.map(fl => `
+          <button class="f-card" data-open-file="${h(fl.id)}">
+            <div class="row">
+              <span class="fmt fmt-${h(fl.format)}">${h(fl.format)}</span>
+              <span class="pill p-muted">${fl.recordCount} rows</span>
+              <div class="spacer"></div>
+              <span class="cta">Open →</span>
+            </div>
+            <div class="f-card-title mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(fl.name)}</div>
+            <div class="f-card-desc mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(fl.rel)}</div>
+          </button>
+        `).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function renderHomeView() {
+  const s = D.summary;
+  const vFiles = visibleFiles();
+  const vEdges = visibleEdges();
+  const hasFindings = (D.findings || []).length > 0;
+  const anyWidgetOn = homePins.length > 0 || homeWidgets.bi || (homeWidgets.actions && hasFindings) || homeWidgets.totals || homeWidgets.files || homeWidgets.flow;
+
+  return `
+    <section class="hero">
+      <div class="row">
+        <h2 style="margin:0">Home</h2>
+        <span class="pill p-muted" title="Read-only source folder: ${h(D.rootName)}">${s.filesCount} items · ${s.linksCount} links</span>
+        ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
+        <div class="spacer"></div>
+        <button class="icon-btn ${showCustomizeHome ? 'on' : ''}" id="btnCustomizeHome" aria-expanded="${showCustomizeHome ? 'true' : 'false'}" title="Choose which widgets appear on your Home screen">Customize ${showCustomizeHome ? '▴' : '▾'}</button>
+        <button class="icon-btn" id="btnSwitchFocus" title="Return to the 1 / 2 / 3 Start Sheet">Start Sheet</button>
+      </div>
+      ${showCustomizeHome ? `
+        <div class="home-custom-bar" aria-label="Customize Home widgets">
+          <span class="bi-lbl">Show on Home</span>
+          <button class="chip ${homeWidgets.bi ? 'on' : ''}" data-home-widget="bi">BI Visuals</button>
+          <button class="chip ${homeWidgets.actions ? 'on' : ''}" data-home-widget="actions">Action Items (${D.findings.length})</button>
+          <button class="chip ${homeWidgets.totals ? 'on' : ''}" data-home-widget="totals">Numeric Totals</button>
+          <button class="chip ${homeWidgets.files ? 'on' : ''}" data-home-widget="files">Top Files</button>
+          <button class="chip ${homeWidgets.flow ? 'on' : ''}" data-home-widget="flow">Flow Map (${vEdges.length})</button>
+          <div class="spacer"></div>
+          <button class="calm-link" id="btnResetHomeWidgets">Reset defaults</button>
+        </div>
+      ` : ''}
+    </section>
+    ${renderHomePinsHtml()}
+    ${homeWidgets.bi ? `
+      <div class="row" style="margin:0 0 .45rem">
+        <span class="sec-lbl" style="margin:0">BI Visuals</span>
+        <div class="spacer"></div>
+        <button class="chip ${biVisuals.treemap ? 'on' : ''}" data-bi-vis="treemap">Treemap</button>
+        <button class="chip ${biVisuals.bars ? 'on' : ''}" data-bi-vis="bars">Bars</button>
+      </div>
+      ${buildTreemapHtml(vFiles)}
+    ` : ''}
+    ${homeWidgets.actions && hasFindings ? `
+      <div class="row" style="margin:.8rem 0 .45rem">
+        <span class="sec-lbl" style="margin:0">Open Action Items (${D.findings.length})</span>
+        <div class="spacer"></div>
+        <button class="btn primary" data-jump-kind="export" data-jump-id="email">Action Pack →</button>
+      </div>
+      ${renderFindingCards(D.findings)}
+    ` : ''}
+    ${homeWidgets.totals ? renderUniversalRollupPanel() : ''}
+    ${homeWidgets.files ? renderTopFilesWidget() : ''}
+    ${homeWidgets.flow ? renderMapView() : ''}
+    ${!anyWidgetOn ? '<div class="panel tiny muted">Your Home screen has no widgets enabled yet — click <strong>Customize ▾</strong> above or click <strong>☆ Show on Home</strong> on any BI slice or file to build your dashboard.</div>' : ''}
   `;
 }
 
@@ -4399,7 +4621,7 @@ function renderFilesView() {
   return renderKpis() + `
     <div class="tbl-wrap">
       <table>
-        <colgroup><col style="width:10%"><col style="width:27%"><col style="width:16%"><col style="width:9%"><col style="width:26%"><col style="width:12%"></colgroup>
+        <colgroup><col style="width:5.4rem"><col style="width:28%"><col style="width:16%"><col style="width:5.2rem"><col style="width:26%"><col style="width:6.2rem"></colgroup>
         <thead><tr><th>Format</th><th>Relative Path</th><th>Structure</th><th>Records</th><th>Detected Join Keys</th><th>Action</th></tr></thead>
         <tbody>
           ${D.files.map(fl => `
@@ -4528,6 +4750,7 @@ function renderFileDetail(id) {
         ${fl.truncated || fl.recordCount > fl.records.length ? '<span class="pill p-amber">Showing first ' + fl.records.length + ' of ' + fl.recordCount + ' rows (totals cover all ' + fl.recordCount + ')</span>' : ''}
         <span class="mono tiny muted">${h(fl.structurePath)}</span>
         <div class="spacer"></div>
+        <button class="btn pin-btn ${homePins.some(p => p.id === 'file:' + fl.rel) ? 'pinned' : ''}" data-pin-file="${h(fl.rel)}" title="Show or hide this file as a live card on your Home screen">${homePins.some(p => p.id === 'file:' + fl.rel) ? '★ On Home' : '☆ Show on Home'}</button>
         ${fl.headers.length ? '<button class="btn" data-dl-file-csv="' + h(fl.id) + '">Download CSV</button>' + (INITIAL.liveToken ? '<button class="btn" data-save-file-out="' + h(fl.id) + '">Save to outputs/</button>' : '') : ''}
         <div class="seg">
           <button class="${fileTabMode === 'table' ? 'on' : ''}" data-file-mode="table">Parsed Table</button>
@@ -5102,7 +5325,8 @@ function render() {
 
   const st = cur();
   if (st.screen === 'root') {
-    if (st.tab === 'findings') app.innerHTML = renderFindingsView();
+    if (st.tab === 'home') app.innerHTML = renderHomeView();
+    else if (st.tab === 'findings') app.innerHTML = renderFindingsView();
     else if (st.tab === 'files') app.innerHTML = renderFilesView();
     else if (st.tab === 'entities') app.innerHTML = renderEntitiesView();
     else app.innerHTML = renderFocusView();
@@ -5112,7 +5336,7 @@ function render() {
   else if (st.screen === 'edge') app.innerHTML = renderEdgeDetail(st.id);
   else if (st.screen === 'export') app.innerHTML = renderExportView();
 
-  if (st.screen === 'root' && st.tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) {
+  if (st.screen === 'root' && ((st.tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) || (st.tab === 'home' && homeWidgets.flow))) {
     requestAnimationFrame(() => drawWires());
   }
 }
@@ -5145,6 +5369,7 @@ function downloadOfflineCopy() {
     '<div class="shell" id="shell">',
     '  <nav class="vrail" id="navRail" aria-label="Workspace navigation" hidden></nav>',
     '  <aside class="chat-pane" id="chatPane" hidden></aside>',
+    '  <div class="pane-resizer" id="paneResizer" role="separator" aria-orientation="vertical" aria-label="Resize chat and data panes" tabindex="0" title="Drag to resize · Double-click to reset 50/50" hidden></div>',
     '  <div class="ctx-col">',
     '    <header class="chrome" id="chromeBar" hidden></header>',
     '    <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>',
@@ -5315,7 +5540,7 @@ document.addEventListener('click', e => {
   if (askJump) {
     const q = askJump.dataset.askJump;
     stage = 'ready';
-    hist = [{ screen: 'root', tab: 'focus' }];
+    hist = [{ screen: 'root', tab: 'home' }];
     hIdx = 0;
     if (!messages.length) seedChatWelcome(activeFocus);
     chatOpen = true;
@@ -5328,7 +5553,7 @@ document.addEventListener('click', e => {
     const sInp = document.getElementById('startAskInput');
     const typed = sInp ? sInp.value.trim() : '';
     stage = 'ready';
-    hist = [{ screen: 'root', tab: 'focus' }];
+    hist = [{ screen: 'root', tab: 'home' }];
     hIdx = 0;
     if (!messages.length) seedChatWelcome(activeFocus);
     chatOpen = true;
@@ -5387,6 +5612,90 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#clearBiGrpChip')) { biGroupFilter = null; render(); return; }
+  if (t.closest('#btnCustomizeHome')) {
+    showCustomizeHome = !showCustomizeHome;
+    render();
+    return;
+  }
+  const hwBtn = t.closest('[data-home-widget]');
+  if (hwBtn) {
+    const wk = hwBtn.dataset.homeWidget;
+    if (wk in homeWidgets) {
+      homeWidgets[wk] = !homeWidgets[wk];
+      saveHomeWidgets();
+      render();
+    }
+    return;
+  }
+  if (t.closest('#btnResetHomeWidgets')) {
+    homeWidgets = { ...DEFAULT_HOME_WIDGETS };
+    saveHomeWidgets();
+    notify('Reset Home widgets to defaults.');
+    render();
+    return;
+  }
+  if (t.closest('#btnPinBiHome') && currentBiPinSpec) {
+    const idx = homePins.findIndex(p => p.id === currentBiPinSpec.id);
+    if (idx >= 0) {
+      homePins.splice(idx, 1);
+      saveHomePins();
+      notify('Removed "' + currentBiPinSpec.title + '" from Home.');
+    } else {
+      homePins.unshift({ ...currentBiPinSpec });
+      saveHomePins();
+      notify('Pinned "' + currentBiPinSpec.title + '" to Home.');
+    }
+    render();
+    return;
+  }
+  const pinFileBtn = t.closest('[data-pin-file]');
+  if (pinFileBtn) {
+    const rel = pinFileBtn.dataset.pinFile;
+    const fl = D.files.find(f => f.rel === rel);
+    const pid = 'file:' + rel;
+    const idx = homePins.findIndex(p => p.id === pid);
+    if (idx >= 0) {
+      homePins.splice(idx, 1);
+      saveHomePins();
+      notify('Removed ' + (fl ? fl.name : rel) + ' from Home.');
+    } else if (fl) {
+      homePins.unshift({ id: pid, kind: 'file', title: fl.name, fileRel: fl.rel, fileName: fl.name });
+      saveHomePins();
+      notify('Pinned ' + fl.name + ' to Home.');
+    }
+    render();
+    return;
+  }
+  const unpinBtn = t.closest('[data-unpin-home]');
+  if (unpinBtn) {
+    const pid = unpinBtn.dataset.unpinHome;
+    homePins = homePins.filter(p => p.id !== pid);
+    saveHomePins();
+    notify('Removed card from Home.');
+    render();
+    return;
+  }
+  const openPinBtn = t.closest('[data-open-pin]');
+  if (openPinBtn) {
+    const pin = homePins.find(p => p.id === openPinBtn.dataset.openPin);
+    if (pin && pin.kind === 'bi') {
+      const fl = (D.files || []).find(f => f.rel === pin.fileRel) || (D.files || []).find(f => f.name === pin.fileName);
+      if (fl) {
+        activeFocus = 'architecture';
+        roleLens = 'architecture';
+        focusViewMode = 'treemap';
+        treemapGroup = 'col:' + fl.id + '::' + pin.gCol;
+        treemapMetric = pin.mCol ? ('num:' + fl.id + '::' + pin.mCol) : 'records';
+        biFilterCol = pin.filterCol || '';
+        biFilterVal = pin.filterVal || '';
+        biExcluded = new Set(Array.isArray(pin.excluded) ? pin.excluded : []);
+        biGroupFilter = null;
+        activeCtx = { label: pin.title + ' · ' + fl.name, kind: 'bi', id: '' };
+        go({ screen: 'root', tab: 'focus' });
+      }
+    }
+    return;
+  }
   if (t.closest('#btnToggleSafetyReceipt')) {
     showSafetyReceipt = !showSafetyReceipt;
     render();
@@ -5531,7 +5840,8 @@ document.addEventListener('click', e => {
   if (crumb) {
     const act = crumb.dataset.crumb;
     if (act === 'picker') { stage = 'focus'; chatOpen = false; render(); }
-    else if (act === 'home') goHome();
+    else if (act === 'home-dash' || act === 'home') goHome();
+    else if (act === 'focus-root') go({ screen: 'root', tab: 'focus' });
     else if (act.startsWith('tab:')) go({ screen: 'root', tab: act.slice(4) });
     return;
   }
@@ -5674,7 +5984,7 @@ document.addEventListener('submit', e => {
     const inp = document.getElementById('startAskInput');
     const q = inp ? inp.value.trim() : '';
     stage = 'ready';
-    hist = [{ screen: 'root', tab: 'focus' }];
+    hist = [{ screen: 'root', tab: 'home' }];
     hIdx = 0;
     if (!messages.length) seedChatWelcome(activeFocus);
     chatOpen = true;
