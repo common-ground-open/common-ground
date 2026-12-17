@@ -2401,7 +2401,7 @@ function classifyFileRole(rel, format, fieldDims) {
   return 'reference';
 }
 
-export function loadFolderFiles(rootDir, maxFiles = 60) {
+export function loadFolderFiles(rootDir, maxFiles = 2000, maxDepth = 10, maxTotalBytes = 120 * 1024 * 1024) {
   const realRoot = fs.realpathSync(rootDir);
   if (!fs.statSync(realRoot).isDirectory()) {
     throw Object.assign(new Error(`Not a directory: ${rootDir}`), { status: 400 });
@@ -2409,15 +2409,29 @@ export function loadFolderFiles(rootDir, maxFiles = 60) {
   const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const files = [];
   const skipped = [];
+  let totalReadBytes = 0;
+  let capNoted = false;
   function walk(dir, depth) {
-    if (depth > 4 || files.length >= maxFiles) return;
+    if (depth > maxDepth || files.length >= maxFiles || totalReadBytes >= maxTotalBytes) {
+      if ((files.length >= maxFiles || totalReadBytes >= maxTotalBytes) && !capNoted) {
+        capNoted = true;
+        skipped.push({ name: path.basename(dir), ext: '', reason: 'folder-budget-cap' });
+      }
+      return;
+    }
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true })
         .sort((a, b) => a.name.localeCompare(b.name));
     } catch { return; }
     for (const ent of entries) {
-      if (files.length >= maxFiles) break;
+      if (files.length >= maxFiles || totalReadBytes >= maxTotalBytes) {
+        if (!capNoted) {
+          capNoted = true;
+          skipped.push({ name: ent.name, ext: '', reason: 'folder-budget-cap' });
+        }
+        break;
+      }
       if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
       const full = path.join(dir, ent.name);
       let realFull;
@@ -2440,8 +2454,16 @@ export function loadFolderFiles(rootDir, maxFiles = 60) {
         skipped.push({ name: ent.name, ext, reason: 'over-5mb' });
         continue;
       }
+      if (totalReadBytes + st.size > maxTotalBytes) {
+        if (!capNoted) {
+          capNoted = true;
+          skipped.push({ name: ent.name, ext, reason: 'folder-budget-cap' });
+        }
+        break;
+      }
       let raw;
       try { raw = fs.readFileSync(realFull); } catch { skipped.push({ name: ent.name, ext, reason: 'locked' }); continue; }
+      totalReadBytes += raw.length;
       const rel = path.relative(realRoot, realFull).replace(/\\/g, '/');
       const hash = 'sha256:' + sha256(raw).toString('hex');
       try {

@@ -144,16 +144,221 @@ function readGrantedFilesSafe(mine) {
   const loaded = [];
   const skipped = [];
   if (!mine.length) return { files: loaded, skipped };
-  const listed = listAllowedFiles(mine).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 60);
+  const listed = listAllowedFiles(mine).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 500);
   for (const f of listed) {
     try {
       const r = readAllowedFile(mine, f.sourceId, f.rel);
       if (typeof r.text === 'string' || Array.isArray(r.sheets)) loaded.push(r);
     } catch (err) {
-      skipped.push({ name: f.rel || f.name, ext: f.ext, reason: err && err.status === 413 ? 'over-5mb' : 'unreadable' });
+      skipped.push({ name: f.rel || f.name, ext: f.ext, reason: err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable') });
     }
   }
   return { files: loaded, skipped };
+}
+
+const CHAT_STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'what', 'which', 'where', 'when', 'how', 'why', 'are', 'was', 'were', 'have', 'has', 'had', 'about', 'into', 'your', 'our', 'can', 'you', 'give', 'show', 'tell', 'list', 'all', 'any', 'file', 'files', 'data', 'here', 'does', 'did', 'not', 'but', 'out', 'per', 'its', 'more', 'most', 'some', 'many', 'much']);
+
+function tokenizeChatQuery(q) {
+  const raw = String(q || '').toLowerCase().match(/[a-z0-9._@/-]{2,}/g) || [];
+  const uniq = [];
+  const seen = new Set();
+  for (const tok of raw) {
+    if (CHAT_STOP_WORDS.has(tok) || seen.has(tok)) continue;
+    seen.add(tok);
+    uniq.push(tok);
+    if (uniq.length >= 24) break;
+  }
+  return uniq;
+}
+
+function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContextLabel = '', maxChars = 22000) {
+  const files = (model && Array.isArray(model.files)) ? model.files : [];
+  if (!files.length) return { text: '', retrievedFiles: [] };
+
+  const tokens = tokenizeChatQuery(`${queryText} ${activeContextLabel}`);
+  const isOverview = /overview|what did i share|what.*in (here|this)|summarize|all files|folder|inventory/i.test(String(queryText || ''));
+
+  // 1. Complete compact index of EVERY loaded file so the LLM is never blind to file #19..#2000
+  const invLines = [`Complete Read-Only File Directory (${files.length} parsed sheets/files across ${(model.folders || []).length} folders):`];
+  let invChars = 0;
+  for (const fl of files) {
+    const numCols = (fl.numericSummary && Array.isArray(fl.numericSummary.cols))
+      ? fl.numericSummary.cols.slice(0, 2).map(c => `${c.header}=${c.isMoney ? ('$' + (c.sumCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : Math.round(c.sumCents / 100)}`).join(', ')
+      : '';
+    const ln = `- ${fl.rel} [${fl.format}, ${fl.recordCount}r${numCols ? ', ' + numCols : ''}]`;
+    if (invChars + ln.length > 7500) {
+      invLines.push(`- ... (${files.length - invLines.length + 1} additional files indexed and searchable by keyword)`);
+      break;
+    }
+    invLines.push(ln);
+    invChars += ln.length + 1;
+  }
+
+  // Build map of raw full records/text by rel for deep row-level retrieval
+  const rawByRel = new Map();
+  for (const rf of loadedFiles || []) {
+    const rRel = String(rf.rel || rf.name || '').replace(/\\/g, '/');
+    if (Array.isArray(rf.sheets)) {
+      for (const sh of rf.sheets) rawByRel.set(`${rRel}#${sh.name}`, { headers: sh.headers || [], records: sh.records || [], text: sh.rawPreview || '' });
+    } else if (rf.pdf && Array.isArray(rf.pdf.records)) {
+      rawByRel.set(rRel, { headers: rf.pdf.headers || [], records: rf.pdf.records, text: rf.pdf.text || rf.text || '' });
+    } else if (rf.slides && Array.isArray(rf.slides.records)) {
+      rawByRel.set(rRel, { headers: rf.slides.headers || [], records: rf.slides.records, text: rf.slides.text || rf.text || '' });
+    } else {
+      rawByRel.set(rRel, { headers: [], records: [], text: String(rf.text || '') });
+    }
+  }
+
+  // 2. Score every file against query tokens + pull matching rows/snippets
+  const scored = [];
+  for (const fl of files) {
+    const relLow = String(fl.rel || '').toLowerCase();
+    const hdrLow = (fl.headers || []).join(' ').toLowerCase();
+    let score = 0;
+    for (const tk of tokens) {
+      if (relLow.includes(tk)) score += 40;
+      if (hdrLow.includes(tk)) score += 16;
+    }
+
+    const rawEntry = rawByRel.get(fl.rel);
+    const fullRecs = (rawEntry && rawEntry.records && rawEntry.records.length)
+      ? rawEntry.records.map(r => ({ line: r.__row || r.line || 0, fields: r.fields || r }))
+      : (fl.records || []);
+
+    const matchedRows = [];
+    if (tokens.length) {
+      for (const r of fullRecs.slice(0, 6000)) {
+        const flds = r.fields || {};
+        const lineStr = Object.entries(flds)
+          .filter(([k, v]) => k !== '__row' && v !== '' && v != null)
+          .map(([k, v]) => `${k}=${String(v).replace(/\s+/g, ' ').trim().slice(0, 80)}`)
+          .join(' | ');
+        const low = lineStr.toLowerCase();
+        let hits = 0;
+        for (const tk of tokens) if (low.includes(tk)) hits++;
+        if (hits > 0) {
+          score += hits * 3;
+          matchedRows.push({ hits, line: r.line || 0, text: lineStr });
+        }
+      }
+      matchedRows.sort((a, b) => b.hits - a.hits);
+    }
+
+    // Fallback text snippet match for PDF/RTF/MD/TXT/LOG
+    let snippet = '';
+    if (rawEntry && rawEntry.text && tokens.length && !matchedRows.length) {
+      const txtLow = rawEntry.text.toLowerCase();
+      for (const tk of tokens) {
+        const pos = txtLow.indexOf(tk);
+        if (pos >= 0) {
+          score += 12;
+          if (!snippet) snippet = rawEntry.text.slice(Math.max(0, pos - 120), Math.min(rawEntry.text.length, pos + 260)).replace(/\s+/g, ' ').trim();
+        }
+      }
+    }
+
+    if (score > 0 || isOverview) {
+      const tieBreak = (fl.numericSummary && fl.numericSummary.cols ? fl.numericSummary.cols.length * 4 : 0) + Math.min(20, Math.log2(Math.max(1, fl.recordCount)));
+      scored.push({ fl, score: score + (isOverview ? tieBreak : 0), matchedRows: matchedRows.slice(0, 10), snippet, fullRecs });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+
+  const detailBlocks = [];
+  const retrievedFiles = [];
+  let budget = Math.max(4000, maxChars - invChars - 400);
+
+  for (const item of scored.slice(0, 12)) {
+    const fl = item.fl;
+    const parts = [`### File: ${fl.rel} (${fl.format}, role: ${fl.role}, ${fl.recordCount} rows)`];
+    if (fl.headers && fl.headers.length) parts.push(`Headers: ${fl.headers.slice(0, 20).join(', ')}`);
+    if (fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols.length) {
+      parts.push('Full-Sheet Totals: ' + fl.numericSummary.cols.slice(0, 8).map(c =>
+        `${c.header}=${c.isMoney ? ('$' + (c.sumCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : Math.round(c.sumCents / 100)} (${c.count} rows)`
+      ).join(', '));
+    }
+    if (item.matchedRows.length) {
+      parts.push('Matched Rows:');
+      for (const mr of item.matchedRows.slice(0, 8)) parts.push(`  [row ${mr.line}] ${mr.text.slice(0, 260)}`);
+    } else if (item.snippet) {
+      parts.push('Matched Excerpt: ' + item.snippet.slice(0, 360));
+    } else if (item.fullRecs.length) {
+      parts.push('Sample Rows:');
+      for (const sr of item.fullRecs.slice(0, 3)) {
+        const lineStr = Object.entries(sr.fields || {}).filter(([k, v]) => k !== '__row' && v !== '' && v != null).slice(0, 8).map(([k, v]) => `${k}=${String(v).replace(/\s+/g, ' ').trim().slice(0, 60)}`).join(' | ');
+        if (lineStr) parts.push(`  [row ${sr.line || 0}] ${lineStr}`);
+      }
+    }
+    const blk = parts.join('\n');
+    if (blk.length > budget && detailBlocks.length > 0) break;
+    detailBlocks.push(blk);
+    retrievedFiles.push(fl.rel);
+    budget -= blk.length + 2;
+  }
+
+  const sections = [invLines.join('\n')];
+  if (detailBlocks.length) sections.push('Grounded Evidence Retrieved From Workspace:\n' + detailBlocks.join('\n\n'));
+  return { text: sections.join('\n\n'), retrievedFiles };
+}
+
+function getSessionFilePath(store) {
+  return path.join(store.localDir, 'deconstruct-session.json');
+}
+
+function readLocalDeconstructSession(store) {
+  const p = getSessionFilePath(store);
+  try {
+    if (!fs.existsSync(p)) return { updatedAt: null, rootName: '', chatMode: 'explore', compactedSummary: '', messages: [] };
+    const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return {
+      updatedAt: parsed.updatedAt || null,
+      rootName: String(parsed.rootName || ''),
+      chatMode: parsed.chatMode === 'draft' ? 'draft' : 'explore',
+      compactedSummary: String(parsed.compactedSummary || '').slice(0, 16000),
+      messages: Array.isArray(parsed.messages) ? parsed.messages.slice(-200).map(m => ({
+        role: m && m.role === 'user' ? 'user' : 'ai',
+        text: String((m && m.text) || '').slice(0, 16000),
+        links: Array.isArray(m && m.links) ? m.links.slice(0, 6) : [],
+        modelTag: m && m.modelTag ? String(m.modelTag).slice(0, 80) : undefined,
+        mode: m && m.mode === 'draft' ? 'draft' : 'explore',
+        retrievedFiles: Array.isArray(m && m.retrievedFiles) ? m.retrievedFiles.slice(0, 12) : undefined
+      })) : []
+    };
+  } catch {
+    return { updatedAt: null, rootName: '', chatMode: 'explore', compactedSummary: '', messages: [] };
+  }
+}
+
+function saveLocalDeconstructSession(store, data) {
+  fs.mkdirSync(store.localDir, { recursive: true });
+  const p = getSessionFilePath(store);
+  const clean = {
+    updatedAt: nowISO(),
+    rootName: String(data.rootName || '').slice(0, 120),
+    chatMode: data.chatMode === 'draft' ? 'draft' : 'explore',
+    compactedSummary: String(data.compactedSummary || '').slice(0, 16000),
+    messages: Array.isArray(data.messages) ? data.messages.slice(-200).map(m => ({
+      role: m && m.role === 'user' ? 'user' : 'ai',
+      text: String((m && m.text) || '').slice(0, 16000),
+      links: Array.isArray(m && m.links) ? m.links.slice(0, 6) : [],
+      modelTag: m && m.modelTag ? String(m.modelTag).slice(0, 80) : undefined,
+      mode: m && m.mode === 'draft' ? 'draft' : 'explore',
+      retrievedFiles: Array.isArray(m && m.retrievedFiles) ? m.retrievedFiles.slice(0, 12) : undefined
+    })) : []
+  };
+  fs.writeFileSync(p, JSON.stringify(clean, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  return clean;
+}
+
+function buildDeterministicCompaction(prevSummary, olderMsgs) {
+  const bullets = [];
+  if (prevSummary && prevSummary.trim()) bullets.push(prevSummary.trim());
+  for (const m of olderMsgs || []) {
+    const tag = m.role === 'user' ? 'User asked' : 'Assistant found';
+    const firstLine = String(m.text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 2).join(' ').slice(0, 220);
+    if (firstLine) bullets.push(`- **${tag}:** ${firstLine}`);
+  }
+  return bullets.join('\n').slice(0, 6000);
 }
 
 async function fetchWithTimeout(url, opts = {}, ms = 1400) {
@@ -430,8 +635,8 @@ export function createCommonGroundServer(options = {}) {
         const dropRes = loadDropDirFiles(dropDir);
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const grantedRes = readGrantedFilesSafe(mine);
-        const combined = [...dropRes.files, ...grantedRes.files].slice(0, 60);
-        const skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 100);
+        const combined = [...dropRes.files, ...grantedRes.files];
+        const skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 200);
         let model = null;
         let hasUserFiles = false;
         if (combined.length) {
@@ -641,17 +846,78 @@ export function createCommonGroundServer(options = {}) {
         const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
         const dropRes = sourceId ? { files: [], skipped: [] } : loadDropDirFiles(dropDir);
         const grantedRes = readGrantedFilesSafe(scoped);
-        const combined = [...dropRes.files, ...grantedRes.files].slice(0, 60);
+        const combined = [...dropRes.files, ...grantedRes.files];
         const rootName = dropRes.files.length && !grantedRes.files.length
           ? 'drop-files-here'
           : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
         const out = deconstructFolder(combined, { rootName });
-        out.skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 100);
+        out.skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 200);
         return sendJson(res, 200, out);
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/deconstruct-session') {
+        return sendJson(res, 200, { ok: true, session: readLocalDeconstructSession(store) });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/deconstruct-session') {
+        const b = await readBody(req, 4 * 1024 * 1024);
+        const saved = saveLocalDeconstructSession(store, b || {});
+        return sendJson(res, 200, { ok: true, session: saved });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/deconstruct-compact') {
+        const b = await readBody(req, 4 * 1024 * 1024);
+        const allMsgs = Array.isArray(b.messages) ? b.messages : [];
+        const prevSummary = String(b.compactedSummary || '').trim();
+        const keepRecent = 4;
+        if (allMsgs.length <= keepRecent && !prevSummary) {
+          return sendJson(res, 200, { ok: true, compacted: false, compactedSummary: prevSummary, messages: allMsgs });
+        }
+        const older = allMsgs.slice(0, Math.max(0, allMsgs.length - keepRecent));
+        const recent = allMsgs.slice(-keepRecent);
+        const beforeChars = prevSummary.length + allMsgs.reduce((a, m) => a + String((m && m.text) || '').length, 0);
+
+        const cfg = store.getLocalConfig();
+        const sel = (b.selectedModel && b.selectedModel.provider) ? b.selectedModel : (cfg.selectedModel || { provider: 'offline', model: 'offline' });
+        let compactedSummary = '';
+        if (sel.provider && sel.provider !== 'offline' && older.length) {
+          try {
+            const transcript = [
+              prevSummary ? ('Earlier compacted memory:\n' + prevSummary) : '',
+              'Older conversation turns to compact:',
+              ...older.map(m => `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${String(m.text || '').slice(0, 900)}`)
+            ].filter(Boolean).join('\n\n');
+            const sumReply = await callLLM(store, {
+              provider: sel.provider,
+              model: sel.model,
+              messages: [{ role: 'user', text: transcript.slice(0, 14000) }],
+              contextSummary: 'Compact the earlier conversation into a tight, factual Markdown memory block (max 8 bullets, under 300 words). Preserve exact filenames, dollar figures, key findings, user goals, and open questions. Do not invent facts.'
+            });
+            compactedSummary = String(sumReply || '').trim().slice(0, 6000);
+          } catch {}
+        }
+        if (!compactedSummary) {
+          compactedSummary = buildDeterministicCompaction(prevSummary, older);
+        }
+        const saved = saveLocalDeconstructSession(store, {
+          rootName: b.rootName || '',
+          chatMode: b.chatMode || 'explore',
+          compactedSummary,
+          messages: recent
+        });
+        const afterChars = compactedSummary.length + recent.reduce((a, m) => a + String((m && m.text) || '').length, 0);
+        return sendJson(res, 200, {
+          ok: true,
+          compacted: true,
+          compactedSummary: saved.compactedSummary,
+          messages: saved.messages,
+          beforeTokens: Math.round(beforeChars / 4),
+          afterTokens: Math.round(afterChars / 4)
+        });
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/deconstruct-chat') {
-        const b = await readBody(req);
+        const b = await readBody(req, 2 * 1024 * 1024);
         const text = String(b.text || '').trim();
         if (!text) return sendJson(res, 400, { error: 'Message text required' });
         const cfg = store.getLocalConfig();
@@ -660,11 +926,27 @@ export function createCommonGroundServer(options = {}) {
           return sendJson(res, 200, { mode: 'offline', reply: null });
         }
         const history = Array.isArray(b.history)
-          ? b.history.slice(-12).map(m => ({ role: m.role === 'user' ? 'user' : 'ai', text: String(m.text || '').slice(0, 1200) }))
+          ? b.history.slice(-16).map(m => ({ role: m.role === 'user' ? 'user' : 'ai', text: String(m.text || '').slice(0, 2400) }))
           : [{ role: 'user', text }];
         const lens = String(b.roleLens || 'leadership').slice(0, 40);
         const chatMode = String(b.chatMode || 'explore').toLowerCase() === 'draft' ? 'draft' : 'explore';
-        const wsSummary = String(b.workspaceContext || '').slice(0, 6000);
+        const compactedSummary = String(b.compactedSummary || '').trim().slice(0, 6000);
+        const activeCtxLabel = String(b.activeContextLabel || '').slice(0, 240);
+
+        // Full-folder server-side plain-code retrieval across ALL files in drop-files-here/ + granted sources
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        const dropRes = loadDropDirFiles(dropDir);
+        const grantedRes = readGrantedFilesSafe(mine);
+        const combined = [...dropRes.files, ...grantedRes.files];
+        let retrievalText = '';
+        let retrievedFiles = [];
+        if (combined.length) {
+          const liveModel = deconstructFolder(combined, { rootName: dropRes.files.length && !grantedRes.files.length ? 'drop-files-here' : 'workspace-sources' });
+          const ret = buildFullFolderChatEvidence(combined, liveModel, text, activeCtxLabel, 22000);
+          retrievalText = ret.text;
+          retrievedFiles = ret.retrievedFiles;
+        }
+        const wsSummary = retrievalText || String(b.workspaceContext || '').slice(0, 12000);
         const modeGuidance = chatMode === 'draft'
           ? 'Active Chat Mode: DRAFT (Write-Safe Outputs Only — source files remain strictly read-only). Produce clean, ready-to-save deliverables (reconciled CSV inside ```csv ... ``` fences, executive Markdown summaries, vendor/team emails, or checklists) so the user can review and save straight to outputs/ with 1 click.'
           : 'Active Chat Mode: EXPLORE (Strictly Read-Only). Focus on plain-English explanations, confirming what the user shared, spotting patterns or anomalies, citing exact filenames/rows, and surfacing sharp follow-up questions. Do not pretend to modify any files.';
@@ -674,6 +956,7 @@ export function createCommonGroundServer(options = {}) {
           'Formatting & tone rules: Respond in clear, plain English using clean Markdown for fast scanning — short section headings (###), concise bullet lists, **bold** key figures/file names, and a compact Markdown table when comparing items. Cite exact filenames/rows when present and avoid giant walls of prose.',
           'When asked for an overview, confirm in plain English what files/sheets the user shared, what they appear to track together, the key plain-code totals or cross-file links detected, and 2-3 natural follow-up questions.',
           'At the very end of your response, put a single final line in this exact format for UI suggestion buttons: FOLLOW_UPS: ["concise next question 1?", "concise next question 2?", "concise next question 3?"] (2-3 concrete follow-ups directly grounded in what you just wrote, each under 72 characters).',
+          compactedSummary ? ('Compacted Memory From Earlier In This Session:\n' + compactedSummary) : '',
           wsSummary
         ].filter(Boolean).join('\n\n');
         const rawReply = await callLLM(store, { provider: sel.provider, model: sel.model, messages: history, contextSummary });
@@ -701,7 +984,7 @@ export function createCommonGroundServer(options = {}) {
           }
           followUps = qHits.slice(-3);
         }
-        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply, followUps });
+        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply, followUps, retrievedFiles });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/suggest-views') {

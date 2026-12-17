@@ -548,6 +548,14 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 .mode-seg button.on-draft{background:var(--amber-soft);color:var(--amber)}
 .chat-foot.draft-mode{border-top-color:rgba(216,162,74,.45);background:linear-gradient(180deg,rgba(216,162,74,.06),transparent)}
 .chat-foot.draft-mode .chat-in{border-color:rgba(216,162,74,.52)}
+.chat-ctx-bar{flex:none;padding:.34rem .82rem;border-bottom:1px solid var(--border);background:var(--surface);display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;font-size:.71rem;color:var(--muted)}
+.ctx-meter{display:inline-flex;align-items:center;gap:.36rem}
+.ctx-meter-track{width:4.4rem;height:.38rem;border-radius:999px;background:var(--canvas);border:1px solid var(--border);overflow:hidden}
+.ctx-meter-fill{height:100%;border-radius:999px;background:var(--sage);transition:width .18s ease}
+.ctx-meter-fill.warn{background:var(--amber)}
+.ctx-meter-fill.high{background:var(--danger)}
+.compacted-box{background:var(--surface);border:1px solid rgba(94,168,126,.32);border-radius:10px;padding:.45rem .65rem;font-size:.76rem}
+.msg-sources{margin-top:.38rem;font-size:.7rem;color:var(--muted);display:flex;align-items:center;gap:.28rem;flex-wrap:wrap}
 .notes-pad{width:100%;min-height:5.5rem;padding:.56rem .68rem;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.82rem;line-height:1.48;resize:vertical}
 .toast{position:fixed;bottom:1rem;left:1rem;z-index:85;background:var(--card);border:1px solid var(--sage);
   color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem}
@@ -705,6 +713,80 @@ let aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
 let savedOutputs = [];
 let watchDropOnFocus = false;
 let messages = [];
+let compactedSummary = '';
+let showCompactedMem = false;
+let compactBusy = false;
+const CHAT_CTX_LIMIT_TOKENS = 32000;
+
+function estimateChatTokens() {
+  const msgChars = (messages || []).reduce((a, m) => a + String((m && m.text) || '').length, 0);
+  const sumChars = String(compactedSummary || '').length;
+  const ctxOverhead = Math.min(22000, Math.max(1200, (D.files ? D.files.length : 0) * 65 + 3200));
+  return Math.round((msgChars + sumChars + ctxOverhead) / 4);
+}
+
+function persistChatSession() {
+  const payload = {
+    rootName: D.rootName || '',
+    chatMode,
+    compactedSummary,
+    messages: messages.slice(-200)
+  };
+  if (INITIAL.liveToken) {
+    fetch('/api/deconstruct-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify(payload)
+    }).catch(() => {});
+  } else {
+    try { localStorage.setItem('cg_chat_session_v1', JSON.stringify(payload)); } catch {}
+  }
+}
+
+function buildFullSessionExportMd() {
+  const s = D.summary;
+  const rolls = buildUniversalNumericRollup();
+  const lines = [
+    '# Common Ground — Complete Session Report (' + D.rootName + ')',
+    '',
+    '- **Exported (UTC):** ' + new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    '- **Workspace Scope:** ' + s.filesCount + ' parsed item(s) across ' + s.foldersCount + ' folder(s) (' + s.formats.join(', ') + ') · ' + s.recordsCount + ' total rows · ' + s.linksCount + ' inferred links',
+    '- **Chat Turns:** ' + messages.length + (compactedSummary ? ' (+ compacted earlier memory)' : ''),
+    ''
+  ];
+  if (compactedSummary && compactedSummary.trim()) {
+    lines.push('## Compacted Earlier Memory', '', compactedSummary.trim(), '');
+  }
+  lines.push('## Conversation History', '');
+  for (const m of messages) {
+    const who = m.role === 'user' ? '### User' : ('### Assistant' + (m.modelTag ? (' (' + m.modelTag + ')') : '') + (m.mode === 'draft' ? ' [Draft]' : ''));
+    lines.push(who, '', String(m.text || '').trim());
+    if (Array.isArray(m.retrievedFiles) && m.retrievedFiles.length) {
+      lines.push('', '_Files read on this turn: ' + m.retrievedFiles.join(', ') + '_');
+    }
+    lines.push('');
+  }
+  if (rolls.length) {
+    lines.push('## Plain-Code Full-Sheet Numeric Totals', '');
+    for (const r of rolls.slice(0, 20)) {
+      const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100))).join(' · ');
+      if (cStr) lines.push('- **' + r.rel + '** (' + r.recordCount + ' rows): ' + cStr);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+if (!INITIAL.liveToken) {
+  try {
+    const savedSess = JSON.parse(localStorage.getItem('cg_chat_session_v1') || 'null');
+    if (savedSess && Array.isArray(savedSess.messages) && savedSess.messages.length) {
+      messages = savedSess.messages.slice(-200);
+      compactedSummary = String(savedSess.compactedSummary || '');
+      if (savedSess.chatMode === 'draft') chatMode = 'draft';
+    }
+  } catch {}
+}
 
 const ROLE_LENSES = [
   { id: 'spend', label: 'Spend & Renewals', practice: 'FinOps / ITAM', defaultMode: 'cards', desc: 'Cost center budget vs. actuals rollup, numeric totals, duplicate checks, and seat variances.' },
@@ -817,11 +899,21 @@ async function fetchLiveModels() {
   if (!INITIAL.liveToken) return;
   try {
     const hdrs = { 'x-cg-token': INITIAL.liveToken };
-    const [sr, mr, or] = await Promise.all([
+    const [sr, mr, or, sesr] = await Promise.all([
       fetch('/api/state', { headers: hdrs }),
       fetch('/api/models', { headers: hdrs }),
-      fetch('/api/outputs', { headers: hdrs }).catch(() => null)
+      fetch('/api/outputs', { headers: hdrs }).catch(() => null),
+      fetch('/api/deconstruct-session', { headers: hdrs }).catch(() => null)
     ]);
+    if (sesr && sesr.ok) {
+      const sesj = await sesr.json();
+      const s0 = sesj && sesj.session;
+      if (s0 && !messages.length) {
+        if (Array.isArray(s0.messages) && s0.messages.length) messages = s0.messages.slice(-200);
+        if (s0.compactedSummary) compactedSummary = String(s0.compactedSummary);
+        if (s0.chatMode === 'draft') chatMode = 'draft';
+      }
+    }
     if (or && or.ok) {
       const oj = await or.json();
       savedOutputs = Array.isArray(oj.outputs) ? oj.outputs : [];
@@ -871,7 +963,7 @@ async function collectDroppedFiles(dataTransfer) {
   if (!entries.length) return dataTransfer && dataTransfer.files ? [...dataTransfer.files] : [];
 
   const out = [];
-  const MAX_COLLECT = 120;
+  const MAX_COLLECT = 400;
   async function walk(entry, prefix) {
     if (!entry || out.length >= MAX_COLLECT) return;
     if (entry.isFile) {
@@ -2622,7 +2714,7 @@ async function handleImportedFiles(fileList) {
       return false;
     }
     return true;
-  }).slice(0, 60);
+  }).slice(0, 300);
   if (!picked.length) {
     const hasOldXls = skipped.some(x => x.ext === '.xls');
     const hasMsg = skipped.some(x => x.ext === '.msg');
@@ -2954,24 +3046,28 @@ async function submitChat(text) {
           selectedModel: liveState.selected,
           roleLens,
           chatMode,
-          history: messages.slice(0, -1).slice(-10),
+          compactedSummary,
+          activeContextLabel: activeCtx ? activeCtx.label : '',
+          history: messages.slice(0, -1).slice(-16),
           workspaceContext: buildWorkspaceChatContext()
         })
       });
       const j = await r.json();
       messages.pop();
       if (r.ok && j.reply) {
-        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode });
+        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode, retrievedFiles: Array.isArray(j.retrievedFiles) ? j.retrievedFiles : undefined });
         const nextFu = (Array.isArray(j.followUps) && j.followUps.length) ? j.followUps : extractFollowUpsFromText(j.reply);
         if (nextFu.length) dynamicFollowUps = nextFu.slice(0, 3);
       } else {
         messages.push({ role: 'ai', text: (j.error ? ('Proxy/LLM note: ' + j.error + ' — ') : '') + localAns.text, links: localAns.links || [], mode: chatMode });
         if (Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
       }
+      persistChatSession();
     } catch (err) {
       messages.pop();
       messages.push({ role: 'ai', text: 'Fallback to plain code (' + err.message + '): ' + localAns.text, links: localAns.links || [] });
       if (Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
+      persistChatSession();
     } finally {
       liveState.busy = false;
       renderChatPane();
@@ -2987,6 +3083,7 @@ async function submitChat(text) {
     const parsedFu = extractFollowUpsFromText(localAns.text);
     if (parsedFu.length) dynamicFollowUps = parsedFu;
   }
+  persistChatSession();
   renderChatPane();
   const log = document.getElementById('chatLog');
   if (log) log.scrollTop = log.scrollHeight;
@@ -5731,6 +5828,11 @@ node app/mcp.mjs --http</pre>
     }
   }
 
+  const estTok = estimateChatTokens();
+  const ctxPct = Math.min(100, Math.round((estTok / CHAT_CTX_LIMIT_TOKENS) * 100));
+  const meterCls = ctxPct >= 85 ? 'high' : ctxPct >= 60 ? 'warn' : '';
+  const tokLabel = estTok >= 1000 ? ('~' + (estTok / 1000).toFixed(1) + 'k') : ('~' + estTok);
+
   pane.innerHTML = `
     <div class="chat-head">
       <div class="mode-seg" role="group" aria-label="Chat mode">
@@ -5741,16 +5843,38 @@ node app/mcp.mjs --http</pre>
       <div class="spacer"></div>
       <button class="nav-ic" id="btnCloseChat" title="Hide chat">×</button>
     </div>
+    <div class="chat-ctx-bar" aria-label="Chat context meter and session controls">
+      <div class="ctx-meter" title="Estimated active context usage (${estTok} / ${CHAT_CTX_LIMIT_TOKENS} tokens) across persistent chat history + grounded file evidence. Click Compact to summarize older turns.">
+        <span class="mono">${tokLabel} / 32k (${ctxPct}%)</span>
+        <span class="ctx-meter-track"><span class="ctx-meter-fill ${meterCls}" style="display:block;width:${Math.max(3, ctxPct)}%"></span></span>
+      </div>
+      <div class="spacer"></div>
+      <button class="icon-btn" id="btnCompactChat" ${compactBusy || messages.length <= 4 ? 'disabled' : ''} title="Summarize older turns into a tight memory block while keeping the last 4 messages intact">${compactBusy ? 'Compacting…' : 'Compact'}</button>
+      <button class="icon-btn" id="btnExportSession" ${messages.length <= 1 && !compactedSummary ? 'disabled' : ''} title="Save the complete conversation + totals as a Markdown dossier in outputs/">Export Session</button>
+      <button class="icon-btn" id="btnClearChat" title="Clear chat history and reset the context window to 0%">Clear</button>
+    </div>
     ${aiDrawerHtml}
     <div class="chat-log" id="chatLog">
+      ${compactedSummary ? `
+        <div class="compacted-box">
+          <div class="row">
+            <span class="pill p-sage">📦 Compacted memory</span>
+            <span class="tiny muted">${Math.round(compactedSummary.length / 4)} tok</span>
+            <div class="spacer"></div>
+            <button class="calm-link" id="btnToggleCompacted">${showCompactedMem ? 'Hide ▴' : 'View ▾'}</button>
+          </div>
+          ${showCompactedMem ? '<div class="md-body" style="margin-top:.4rem">' + renderChatMarkdown(compactedSummary) + '</div>' : ''}
+        </div>
+      ` : ''}
       ${messages.map((m, idx) => `
         <div class="msg ${m.role}">
           ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + (m.mode === 'draft' ? ' · 🛠 Draft' : '') + '</div>' : ''}
           ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
+          ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>Searched ' + D.files.length + ' files · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => '<span class="pill p-muted mono">' + h(rf.split('/').pop()) + '</span>').join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
           ${(m.links && m.links.length) || (m.role === 'ai' && idx > 0) ? '<div class="msg-links">' +
             (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
             (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
-            (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this draft into outputs/ without touching source files">' + (m.mode === 'draft' || isDraftMode ? 'Save Draft to outputs/' : 'Save to outputs/') + '</button>' : '') +
+            (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this single reply into outputs/ without touching source files">' + (m.mode === 'draft' || isDraftMode ? 'Save Draft to outputs/' : 'Save to outputs/') + '</button>' : '') +
             '</div>' : ''}
         </div>
       `).join('')}
@@ -6093,7 +6217,69 @@ document.addEventListener('click', e => {
     if (chatMode !== nextMode) {
       chatMode = nextMode;
       dynamicFollowUps = [];
+      persistChatSession();
       notify(chatMode === 'draft' ? 'Switched to 🛠 Draft mode (saves only to outputs/, originals read-only).' : 'Switched to 🔒 Explore mode (read-only).');
+      renderChatPane();
+    }
+    return;
+  }
+  if (t.closest('#btnToggleCompacted')) {
+    showCompactedMem = !showCompactedMem;
+    renderChatPane();
+    return;
+  }
+  if (t.closest('#btnExportSession')) {
+    const md = buildFullSessionExportMd();
+    saveOutputToDisk('session-report.md', md);
+    return;
+  }
+  if (t.closest('#btnClearChat')) {
+    compactedSummary = '';
+    showCompactedMem = false;
+    dynamicFollowUps = [];
+    seedChatWelcome(activeFocus);
+    persistChatSession();
+    notify('Cleared chat context window (0% history).');
+    renderChatPane();
+    return;
+  }
+  if (t.closest('#btnCompactChat')) {
+    if (compactBusy || messages.length <= 4) return;
+    if (INITIAL.liveToken) {
+      compactBusy = true;
+      renderChatPane();
+      fetch('/api/deconstruct-compact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+        body: JSON.stringify({
+          rootName: D.rootName || '',
+          chatMode,
+          compactedSummary,
+          messages,
+          selectedModel: liveState.selected
+        })
+      }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+        if (!ok || !j.ok) throw new Error((j && j.error) || 'Could not compact session');
+        compactedSummary = j.compactedSummary || compactedSummary;
+        if (Array.isArray(j.messages)) messages = j.messages;
+        notify('Compacted earlier chat (' + (j.beforeTokens || 0) + ' -> ' + (j.afterTokens || 0) + ' tok) · last 4 turns kept.');
+      }).catch(err => notify(err.message)).finally(() => {
+        compactBusy = false;
+        renderChatPane();
+      });
+    } else {
+      const older = messages.slice(0, Math.max(0, messages.length - 4));
+      const recent = messages.slice(-4);
+      const bullets = [];
+      if (compactedSummary.trim()) bullets.push(compactedSummary.trim());
+      for (const m of older) {
+        const first = String(m.text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 2).join(' ').slice(0, 200);
+        if (first) bullets.push('- **' + (m.role === 'user' ? 'User' : 'Assistant') + ':** ' + first);
+      }
+      compactedSummary = bullets.join('\n').slice(0, 6000);
+      messages = recent;
+      persistChatSession();
+      notify('Compacted older turns into memory · last 4 turns kept.');
       renderChatPane();
     }
     return;

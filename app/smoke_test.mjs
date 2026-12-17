@@ -266,6 +266,7 @@ try {
     assert.ok(deconHtml.includes('data-bi-vis="treemap"') && deconHtml.includes('data-bi-vis="bars"') && deconHtml.includes('data-bi-vis="totals"') && deconHtml.includes('data-bi-vis="flow"'), 'toggleable BI visual aids must be present');
     assert.ok(deconHtml.includes('renderSearchableModelPicker') && deconHtml.includes('data-model-filter') && deconHtml.includes('data-model-sel'), 'searchable sticky model picker must be present');
     assert.ok(deconHtml.includes('btnOpenDropDir') && deconHtml.includes('btnOpenOutputsDir') && deconHtml.includes('collectDroppedFiles'), 'Open drop-files-here/, Open outputs/, and offline recursive folder drop must be present');
+    assert.ok(deconHtml.includes('btnCompactChat') && deconHtml.includes('btnClearChat') && deconHtml.includes('btnExportSession') && deconHtml.includes('estimateChatTokens') && deconHtml.includes('buildFullSessionExportMd'), 'Context Meter, Compact, Clear, and full-session Export controls must be present');
 
     const liveChat = await (await fetch(`${url}/api/deconstruct-chat`, {
       method: 'POST', headers: auth,
@@ -499,7 +500,97 @@ try {
   });
   assert.equal(readSens.status, 403, '/api/files/read must reject .p12 sensitive key bundles with 403');
 
-  console.log('OK: app/smoke_test.mjs passed (17/17 security, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 18. Full-folder (>60 files) scan & grounded retrieval, persistent machine-local chat session, and Compact/Clear context flow
+  const bigDropDir = path.join(tmpBase, 'big-drop-75');
+  fs.mkdirSync(path.join(bigDropDir, 'nested', 'deep'), { recursive: true });
+  for (let i = 1; i <= 75; i++) {
+    const sub = i > 65 ? path.join('nested', 'deep') : '';
+    const fname = `sheet-${String(i).padStart(3, '0')}.csv`;
+    const extra = i === 72 ? 'ZEBRA-9941,Studio Mixer,$4,200.00' : `ITEM-${i},Standard Gear,$100.00`;
+    fs.writeFileSync(path.join(bigDropDir, sub, fname), `Code,Item,Cost\n${extra}\n`, 'utf8');
+  }
+  const bigLoaded = loadFolderFiles(bigDropDir);
+  assert.equal(bigLoaded.files.length, 75, 'loadFolderFiles must scan well past the old 60-file cap');
+  assert.ok(bigLoaded.files.some(f => f.rel.includes('sheet-072.csv')), 'nested file #72 must be loaded');
+
+  let lastProxyPrompt = '';
+  const mockRetProxy = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      if (req.url.endsWith('/chat/completions')) {
+        lastProxyPrompt = body;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          choices: [{ message: { content: 'Found **ZEBRA-9941** in `nested/deep/sheet-072.csv` ($4,200.00).\nFOLLOW_UPS: ["Show all nested deep files?"]' } }]
+        }));
+      }
+      res.writeHead(404); res.end();
+    });
+  });
+  await new Promise(r => mockRetProxy.listen(0, '127.0.0.1', r));
+  const retProxyPort = mockRetProxy.address().port;
+  const bigLocalDir = path.join(tmpBase, 'big-local');
+  const bigSharedDir = path.join(tmpBase, 'big-shared');
+  const bigApp = createCommonGroundServer({
+    port: 0, dataDir: bigSharedDir, localDir: bigLocalDir, dropDir: bigDropDir,
+    outputDir: path.join(tmpBase, 'big-outputs'), skipModelProbes: true, skipOpenFolder: true
+  });
+  const bigInfo = await bigApp.start();
+  const bigAuth = { 'X-CG-Token': bigInfo.token, 'Content-Type': 'application/json' };
+  try {
+    await fetch(`${bigInfo.url}/api/config`, {
+      method: 'POST', headers: bigAuth,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${retProxyPort}`, keys: { proxy: 'sk-ret-synthetic' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    const retChat = await (await fetch(`${bigInfo.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: bigAuth,
+      body: JSON.stringify({ text: 'Where is ZEBRA-9941 and what does it cost?', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    })).json();
+    assert.equal(retChat.mode, 'live');
+    assert.ok(Array.isArray(retChat.retrievedFiles) && retChat.retrievedFiles.some(f => f.includes('sheet-072.csv')), 'server-side retrieval must surface needle file #72 out of 75 files');
+    assert.ok(lastProxyPrompt.includes('ZEBRA-9941') && lastProxyPrompt.includes('sheet-072.csv'), 'LLM prompt must contain grounded matched row from file #72');
+
+    // Persistent machine-local session (never inside sharedDir)
+    const longText = 'Detailed analysis turn '.repeat(35);
+    const sixMsgs = [
+      { role: 'user', text: 'Turn 1: ' + longText },
+      { role: 'ai', text: 'Reply 1: ' + longText },
+      { role: 'user', text: 'Turn 2: ' + longText },
+      { role: 'ai', text: 'Reply 2: ' + longText },
+      { role: 'user', text: 'Turn 3: check sheet-072.csv' },
+      { role: 'ai', text: 'Reply 3: ZEBRA-9941 is $4,200.00' }
+    ];
+    const saveSess = await (await fetch(`${bigInfo.url}/api/deconstruct-session`, {
+      method: 'POST', headers: bigAuth,
+      body: JSON.stringify({ rootName: 'big-drop-75', chatMode: 'draft', compactedSummary: '', messages: sixMsgs })
+    })).json();
+    assert.equal(saveSess.ok, true);
+    assert.equal(fs.existsSync(path.join(bigLocalDir, 'deconstruct-session.json')), true, 'session must persist in machine-local dir');
+    assert.equal(fs.existsSync(path.join(bigSharedDir, 'deconstruct-session.json')), false, 'session must NEVER enter shared CG_DATA_DIR');
+
+    const loadSess = await (await fetch(`${bigInfo.url}/api/deconstruct-session`, {
+      headers: { 'X-CG-Token': bigInfo.token }
+    })).json();
+    assert.equal(loadSess.session.chatMode, 'draft');
+    assert.equal(loadSess.session.messages.length, 6);
+
+    // Compact older turns while preserving last 4 turns verbatim
+    const compactRes = await (await fetch(`${bigInfo.url}/api/deconstruct-compact`, {
+      method: 'POST', headers: bigAuth,
+      body: JSON.stringify({ rootName: 'big-drop-75', chatMode: 'draft', messages: sixMsgs, selectedModel: { provider: 'offline', model: 'offline' } })
+    })).json();
+    assert.equal(compactRes.ok, true);
+    assert.equal(compactRes.compacted, true);
+    assert.equal(compactRes.messages.length, 4, 'compaction must retain the 4 most recent turns verbatim');
+    assert.ok(compactRes.compactedSummary.length > 20, 'compaction must produce a non-empty memory summary');
+    assert.ok(compactRes.afterTokens < compactRes.beforeTokens, 'compaction must reduce estimated token count');
+  } finally {
+    await bigApp.stop();
+    await new Promise(r => mockRetProxy.close(r));
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (18/18 security, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
