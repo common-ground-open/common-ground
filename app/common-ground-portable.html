@@ -158,6 +158,7 @@ button.path-item:hover{border-color:var(--sage);background:var(--raise)}
 .path-form{display:flex;gap:.42rem;margin-top:.55rem}
 .path-in{flex:1;min-width:0;padding:.44rem .62rem;border-radius:8px;border:1px solid var(--border-strong);background:var(--canvas);color:var(--text);font-size:.84rem}
 .calm-foot{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.35rem .65rem;margin-top:.95rem;font-size:.76rem;color:var(--muted)}
+.calm-sheet .starter{text-align:left;border-radius:10px;padding:.34rem .62rem;line-height:1.38}
 .calm-link{border:0;background:transparent;color:var(--muted);padding:.12rem .22rem;border-radius:5px;font-size:.76rem;text-decoration:underline;text-underline-offset:2px}
 .calm-link:hover{color:var(--sage)}
 
@@ -3967,21 +3968,29 @@ function renderFocusPicker() {
   const extrap = isAi ? aiSuggest.data : heur;
   const views = (extrap.suggestedViews && extrap.suggestedViews.length) ? extrap.suggestedViews : heur.suggestedViews;
   const rawQs = (extrap.suggestedQuestions && extrap.suggestedQuestions.length) ? extrap.suggestedQuestions : heur.suggestedQuestions;
-  const qs = ['Give me an overview', ...rawQs.filter(q => !/^give me an overview/i.test(String(q || '').trim()))].slice(0, 3);
+  const domainQs = rawQs.filter(q => !/^give me an overview/i.test(String(q || '').trim())).slice(0, 3);
 
   const baseId = detectRoleLens(D);
   const baseFm = focusMeta(baseId);
   const baseHits = findingsForFocus(baseId);
-  const baseTitle = baseId === 'spend'
-    ? (baseFm.label + (s.costImpact ? (' · ' + s.costImpact.monthlyFormatted + '/mo') : ''))
-    : (baseId === 'architecture' && views[0] ? views[0].label : baseFm.label);
-  const baseDesc = baseHits.length
-    ? (baseHits.length + ' cross-file item' + (baseHits.length === 1 ? '' : 's'))
-    : '';
-
   const deepView = views[0] || { label: 'BI Treemap & Links', group: 'folder_file', metric: 'records', why: '' };
-  const deepTitle = 'BI Visuals: ' + deepView.label;
-  const deepDesc = s.linksCount + ' links · Treemap, Bars, Totals & Flow';
+  const hasConflictFocus = baseHits.length > 0 && baseId !== 'architecture';
+  const path2Title = hasConflictFocus
+    ? (baseFm.label + (baseId === 'spend' && s.costImpact ? (' · ' + s.costImpact.monthlyFormatted + '/mo') : ''))
+    : ('BI Visuals: ' + deepView.label);
+  const path2Desc = hasConflictFocus
+    ? (baseHits.length + ' cross-file item' + (baseHits.length === 1 ? '' : 's') + ' · ' + s.linksCount + ' links')
+    : (s.linksCount + ' links · Treemap, Bars, Totals & Flow');
+  const path2Attr = hasConflictFocus
+    ? ('data-pick-focus="' + h(baseId) + '" title="' + h(baseFm.desc) + '"')
+    : ('data-jump-bi-g="' + h(deepView.group) + '" data-jump-bi-m="' + h(deepView.metric) + '" title="' + h(deepView.why || 'Interactive BI Treemap, Ranked Bars, Totals, and Flow Map.') + '"');
+
+  const skipCounts = new Map();
+  for (const sk of skipped) {
+    const k = sk.reason === 'over-5mb' ? 'over 5 MB' : (sk.ext || sk.reason || 'other');
+    skipCounts.set(k, (skipCounts.get(k) || 0) + 1);
+  }
+  const skipBreakdown = [...skipCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => n + ' ' + k).join(', ');
 
   const totalModels = countDiscoveredModels();
   const llmPill = isLive
@@ -4075,24 +4084,24 @@ function renderFocusPicker() {
           ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
         </div>
         ${s.linksCount === 0 && s.filesCount > 0 ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem">0 cross-file links yet — drop a second sheet sharing an email, asset ID, or cost center to connect them.</div>' : ''}
-        ${skipped.length && !showSafetyReceipt ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem" title="' + h(skipped.map(x => x.name).join(', ')) + '">Skipped ' + skipped.length + ' unsupported file(s)</div>' : ''}
+        ${skipped.length && !showSafetyReceipt ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem"><button class="calm-link" id="btnToggleSafetyReceipt" style="padding:0">Skipped ' + skipped.length + ' file' + (skipped.length === 1 ? '' : 's') + (skipBreakdown ? (' (' + h(skipBreakdown) + ')') : '') + ' · inspect list ▾</button></div>' : ''}
         ${safetyReceiptHtml}
         ${inlineLlmForm}
         <div class="path-list">
-          <button class="path-item" title="${h(baseFm.desc)}" ${baseId === 'architecture' && views[0] ? ('data-jump-bi-g="' + h(views[0].group) + '" data-jump-bi-m="' + h(views[0].metric) + '"') : ('data-pick-focus="' + h(baseId) + '"')}>
+          <button class="path-item" id="btnStartOverview" data-ask-jump="Give me an overview" title="Open the 50/50 chat workspace and get a plain-English confirmation of what you shared">
             <span class="path-num">1</span>
             <div class="path-body">
-              <div class="path-title">${h(baseTitle)}</div>
-              ${baseDesc ? '<div class="path-desc">' + h(baseDesc) + '</div>' : ''}
+              <div class="path-title">Give me an overview</div>
+              <div class="path-desc">${liveConnected ? ('Plain-English read of your ' + s.filesCount + ' items via ' + h(liveState.selected.model)) : ('Plain-English summary of your ' + s.filesCount + ' items, totals &amp; links')}</div>
             </div>
             <span class="cta" style="align-self:center">→</span>
           </button>
 
-          <button class="path-item" title="${h(deepView.why || 'Interactive BI Treemap, Ranked Bars, Totals, and Flow Map.')}" data-jump-bi-g="${h(deepView.group)}" data-jump-bi-m="${h(deepView.metric)}">
+          <button class="path-item" ${path2Attr}>
             <span class="path-num">2</span>
             <div class="path-body">
-              <div class="path-title">${h(deepTitle)}</div>
-              <div class="path-desc">${h(deepDesc)}</div>
+              <div class="path-title">${h(path2Title)}</div>
+              <div class="path-desc">${h(path2Desc)}</div>
             </div>
             <span class="cta" style="align-self:center">→</span>
           </button>
@@ -4102,10 +4111,10 @@ function renderFocusPicker() {
             <div class="path-body">
               <div class="path-title">Ask your own question</div>
               <form class="path-form" id="startAskForm">
-                <input class="path-in" id="startAskInput" placeholder="${h(qs[0] || 'Ask about this data...')}" autocomplete="off">
+                <input class="path-in" id="startAskInput" placeholder="${h(domainQs[0] || 'Ask about this data...')}" autocomplete="off">
                 <button class="btn primary" type="submit" id="btnChatAllFiles">Go →</button>
               </form>
-              ${qs.length ? '<div class="row" style="margin-top:.45rem">' + qs.slice(0, 3).map(q => '<button type="button" class="starter" data-ask-jump="' + h(q) + '">' + h(q) + '</button>').join('') + '</div>' : ''}
+              ${domainQs.length ? '<div class="row" style="margin-top:.5rem;gap:.38rem">' + domainQs.slice(0, 2).map(q => '<button type="button" class="starter" data-ask-jump="' + h(q) + '">' + h(q) + '</button>').join('') + '</div>' : ''}
             </div>
           </div>
         </div>
