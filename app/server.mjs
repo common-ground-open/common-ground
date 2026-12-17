@@ -665,7 +665,9 @@ export function createCommonGroundServer(options = {}) {
         const lens = String(b.roleLens || 'leadership').slice(0, 40);
         const wsSummary = String(b.workspaceContext || '').slice(0, 6000);
         const contextSummary = [
-          `Active Role Lens: ${lens}. Encourage curiosity, surface sharp follow-up questions grounded in the data, and cite exact files/lines when present.`,
+          `Active Role Lens: ${lens}.`,
+          'Formatting & tone rules: Respond in clear, plain English using clean Markdown for fast scanning — short section headings (###), concise bullet lists, **bold** key figures/file names, and a compact Markdown table when comparing items. Cite exact filenames/rows when present and avoid giant walls of prose.',
+          'When asked for an overview, confirm in plain English what files/sheets the user shared, what they appear to track together, the key plain-code totals or cross-file links detected, and 2-3 natural follow-up questions.',
           wsSummary
         ].filter(Boolean).join('\n\n');
         const reply = await callLLM(store, { provider: sel.provider, model: sel.model, messages: history, contextSummary });

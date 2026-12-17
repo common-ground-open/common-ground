@@ -321,25 +321,52 @@ html[data-theme="light"] .tm-block{border-color:rgba(255,255,255,.65);
 .thread-pill:hover{border-color:var(--sage);background:var(--raise)}
 .thread-pill.dim{opacity:.24}
 
-/* Left-Hand Sliding Chat / Inquiry Pane */
-.chat-pane{width:21rem;flex:none;background:var(--rail);border-right:1px solid var(--border);
-  display:flex;flex-direction:column;min-height:0;animation:slideInLeft .22s ease-out}
+/* Left-Hand Sliding Chat / Inquiry Pane (50/50 Default Split + Draggable Resizer) */
+.chat-pane{width:calc((100% - 3.9rem) * .5);min-width:17rem;max-width:calc(100% - 21rem);flex:0 0 auto;background:var(--rail);
+  border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0;animation:slideInLeft .22s ease-out}
 .chat-pane[hidden]{display:none}
+.pane-resizer{width:8px;flex:none;cursor:col-resize;position:relative;background:transparent;user-select:none;touch-action:none;z-index:12;margin-left:-4px;margin-right:-4px}
+.pane-resizer[hidden]{display:none}
+.pane-resizer::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:2px;transform:translateX(-50%);background:transparent;transition:background .12s}
+.pane-resizer:hover::after,.pane-resizer:focus-visible::after,.pane-resizer.dragging::after{background:var(--sage)}
+.pane-resizer::before{content:"";position:absolute;top:50%;left:50%;width:4px;height:2.2rem;transform:translate(-50%,-50%);
+  border-radius:999px;background:var(--border-strong);opacity:.55;transition:opacity .12s,background .12s}
+.pane-resizer:hover::before,.pane-resizer.dragging::before{opacity:1;background:var(--sage)}
+body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!important}
 @keyframes slideInLeft{from{opacity:0;transform:translateX(-1rem)}to{opacity:1;transform:none}}
-.chat-head{flex:none;padding:.55rem .78rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.36rem;flex-wrap:wrap}
-.chat-head h2{margin:0;font-size:.85rem;font-weight:650}
+.chat-head{flex:none;padding:.55rem .85rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.36rem;flex-wrap:wrap}
+.chat-head h2{margin:0;font-size:.86rem;font-weight:650}
 .lens-bar{flex:none;padding:.38rem .75rem;border-bottom:1px solid var(--border);display:flex;gap:.26rem;flex-wrap:wrap;background:var(--surface)}
 .lens-pill{border:1px solid var(--border);background:var(--card);color:var(--muted);border-radius:999px;padding:.14rem .48rem;font-size:.7rem;font-weight:600}
 .lens-pill:hover{border-color:var(--border-strong);color:var(--text)}
 .lens-pill.on{background:var(--sage-soft);border-color:var(--sage);color:var(--sage)}
-.ai-drawer{flex:none;padding:.62rem .78rem;border-bottom:1px solid var(--border);background:var(--surface);font-size:.77rem}
+.ai-drawer{flex:none;padding:.62rem .85rem;border-bottom:1px solid var(--border);background:var(--surface);font-size:.77rem}
 .ai-drawer label{display:block;font-size:.71rem;color:var(--muted);margin:.38rem 0 .14rem}
 .ai-in,.ai-sel{width:100%;border:1px solid var(--border-strong);background:var(--card);color:var(--text);border-radius:7px;padding:.34rem .5rem;font-size:.77rem}
-.ai-sel{width:auto;max-width:11.5rem;padding:.18rem .38rem;font-size:.73rem}
-.chat-log{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.75rem .8rem;display:flex;flex-direction:column;gap:.65rem}
-.msg{max-width:95%;padding:.58rem .74rem;border-radius:11px;font-size:.82rem;line-height:1.45;word-wrap:break-word}
-.msg.ai{align-self:flex-start;background:var(--card);border:1px solid var(--border)}
-.msg.user{align-self:flex-end;background:var(--sage-soft);border:1px solid rgba(94,168,126,.35)}
+.ai-sel{width:auto;max-width:13.5rem;padding:.18rem .38rem;font-size:.73rem}
+.chat-log{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.85rem .95rem;display:flex;flex-direction:column;gap:.72rem}
+.msg{max-width:96%;padding:.7rem .88rem;border-radius:12px;font-size:.85rem;line-height:1.55;word-wrap:break-word}
+.msg.ai{align-self:flex-start;background:var(--card);border:1px solid var(--border);width:min(100%,46rem)}
+.msg.user{align-self:flex-end;background:var(--sage-soft);border:1px solid rgba(94,168,126,.35);white-space:pre-wrap}
+.md-body>*:first-child{margin-top:0}
+.md-body>*:last-child{margin-bottom:0}
+.md-body p{margin:.42rem 0}
+.md-h{font-size:.89rem;font-weight:720;color:var(--text);margin:.7rem 0 .32rem;padding-bottom:.2rem;border-bottom:1px solid var(--border);letter-spacing:-.01em}
+.md-body>.md-h:first-child{margin-top:0}
+.md-ul,.md-ol{margin:.36rem 0 .48rem;padding-left:1.25rem;display:flex;flex-direction:column;gap:.24rem}
+.md-ul li::marker{color:var(--sage)}
+.md-ol li::marker{color:var(--muted);font-weight:650}
+.md-quote{margin:.45rem 0;padding:.36rem .65rem;border-left:3px solid var(--sage);background:var(--surface);border-radius:0 7px 7px 0;color:var(--muted);font-size:.82rem}
+.md-code{font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;font-size:.78rem;padding:.06rem .32rem;border-radius:5px;
+  background:var(--surface);border:1px solid var(--border);color:var(--text)}
+.md-pre{margin:.48rem 0;padding:.58rem .7rem;border-radius:8px;background:var(--surface);border:1px solid var(--border);
+  overflow-x:auto;scrollbar-gutter:stable;font-size:.76rem;line-height:1.45;white-space:pre}
+.md-tbl-wrap{margin:.5rem 0;overflow-x:auto;scrollbar-gutter:stable;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+.md-tbl{width:100%;border-collapse:collapse;table-layout:auto;font-size:.78rem}
+.md-tbl th,.md-tbl td{padding:.34rem .55rem;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;font-size:.78rem}
+.md-tbl th{background:var(--card);font-size:.69rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.md-money{color:var(--amber);font-weight:700;font-variant-numeric:tabular-nums;background:var(--amber-soft);padding:.03rem .28rem;border-radius:5px}
+.md-cite{font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;font-size:.72rem;color:var(--sage);background:var(--sage-soft);padding:.04rem .3rem;border-radius:5px}
 .msg-links{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.45rem}
 .msg-jump{border:1px solid var(--border-strong);background:var(--surface);color:var(--sage);border-radius:7px;
   padding:.18rem .46rem;font-size:.72rem;font-weight:600}
@@ -420,7 +447,8 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
   .vrail{width:100%;height:auto;flex-direction:row;justify-content:flex-start;overflow-x:auto;border-right:0;border-bottom:1px solid var(--border);padding:.32rem .5rem}
   .r-sep{width:1px;height:1.6rem;margin:0 .15rem}
   .r-pop{left:.5rem;top:calc(100% + .35rem);bottom:auto}
-  .chat-pane{width:100%;height:18.5rem;border-right:0;border-bottom:1px solid var(--border)}
+  .chat-pane{width:100%!important;max-width:100%;min-width:0;height:20rem;border-right:0;border-bottom:1px solid var(--border)}
+  .pane-resizer{display:none!important}
 }
 @media (max-width: 820px){
   .llm-grid{grid-template-columns:1fr}
@@ -433,7 +461,7 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 }
 @media print{
   html,body,.shell,.ctx-col,.pane-main{height:auto!important;overflow:visible!important;background:#ffffff!important;color:#111111!important}
-  .vrail,.chrome,.chat-pane,.toast,.btn,.icon-btn,.seg,.map-bar,.llm-banner{display:none!important}
+  .vrail,.chrome,.chat-pane,.pane-resizer,.toast,.btn,.icon-btn,.seg,.map-bar,.llm-banner{display:none!important}
   .hero,.cc-panel,.panel,.f-card,.ev-card,.tbl-wrap{background:#ffffff!important;border-color:#cccccc!important;box-shadow:none!important;break-inside:avoid}
   th{background:#f3f3f3!important;color:#333333!important}
   td,th{color:#111111!important;border-color:#dddddd!important}
@@ -445,6 +473,7 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 <div class="shell" id="shell">
   <nav class="vrail" id="navRail" aria-label="Workspace navigation" hidden></nav>
   <aside class="chat-pane" id="chatPane" hidden></aside>
+  <div class="pane-resizer" id="paneResizer" role="separator" aria-orientation="vertical" aria-label="Resize chat and data panes" tabindex="0" title="Drag to resize · Double-click to reset 50/50" hidden></div>
   <div class="ctx-col">
     <header class="chrome" id="chromeBar" hidden></header>
     <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>
@@ -463,6 +492,17 @@ let focusViewMode = 'cards';
 let showFlowMap = false;
 let isCustomImport = false;
 let chatOpen = Boolean(INITIAL.skipLanding);
+let chatSplitPct = 50;
+try {
+  const savedSplit = Number(localStorage.getItem('cg_chat_split_pct'));
+  if (Number.isFinite(savedSplit) && savedSplit >= 24 && savedSplit <= 76) chatSplitPct = savedSplit;
+} catch {}
+function applyChatSplit(pct, persist) {
+  chatSplitPct = Math.max(24, Math.min(76, Math.round(pct * 10) / 10));
+  const pane = document.getElementById('chatPane');
+  if (pane) pane.style.width = 'calc((100% - 3.9rem) * ' + (chatSplitPct / 100).toFixed(4) + ')';
+  if (persist) { try { localStorage.setItem('cg_chat_split_pct', String(chatSplitPct)); } catch {} }
+}
 let scale = 100;
 let showDisplayPop = false;
 let dimFilter = 'all';
@@ -518,26 +558,29 @@ activeFocus = detectRoleLens(D);
 roleLens = activeFocus;
 
 function startersForLens(lens) {
+  const baseOverview = 'Give me an overview';
   if (aiSuggest && aiSuggest.data && Array.isArray(aiSuggest.data.suggestedQuestions) && aiSuggest.data.suggestedQuestions.length) {
-    return aiSuggest.data.suggestedQuestions.slice(0, 3);
+    const aiQs = aiSuggest.data.suggestedQuestions.filter(q => !/^give me an overview/i.test(String(q || '').trim()));
+    return [baseOverview, ...aiQs.slice(0, 2)];
   }
   const firstPerson = (D.entities || []).find(e => e.dimension === 'person');
   const firstFile = (D.files || [])[0];
   if (lens === 'spend') {
     return D.summary.costImpact
-      ? ['What is costing us money?', 'Draft vendor credit email']
-      : ['Summarize numeric totals across files', 'What formats are linked?'];
+      ? [baseOverview, 'What is costing us money?', 'Draft vendor credit email']
+      : [baseOverview, 'Summarize numeric totals across files', 'What formats are linked?'];
   }
   if (lens === 'access') {
     const pubHits = (D.findings || []).some(f => f.kind === 'stale_public_contact' || f.kind === 'unowned_public_service');
     return [
+      baseOverview,
       pubHits ? 'What is stale or unowned on our public site?' : 'Which offboardings left access behind?',
       firstPerson ? ('Trace ' + firstPerson.key) : 'What questions does this folder raise?'
     ];
   }
-  if (lens === 'assets') return ['Unreturned hardware', 'Open ITSM tickets'];
-  if (lens === 'architecture') return ['Show value-match links', firstFile ? ('Summarize ' + firstFile.name) : 'What formats are linked?'];
-  return ['What questions does this folder raise?', D.findings.length ? 'Build Action Pack' : 'What formats are linked?'];
+  if (lens === 'assets') return [baseOverview, 'Unreturned hardware', 'Open ITSM tickets'];
+  if (lens === 'architecture') return [baseOverview, 'Show value-match links', firstFile ? ('Summarize ' + firstFile.name) : 'What formats are linked?'];
+  return [baseOverview, 'What questions does this folder raise?', D.findings.length ? 'Build Action Pack' : 'What formats are linked?'];
 }
 
 function countDiscoveredModels() {
@@ -914,6 +957,128 @@ const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[c]));
 const fmtUsd = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function formatMdInline(raw) {
+  let s = h(raw);
+  const codeSlots = [];
+  s = s.replace(/`([^`]+)`/g, (_, inner) => {
+    const idx = codeSlots.length;
+    codeSlots.push('<code class="md-code">' + inner + '</code>');
+    return '\u0000CODE' + idx + '\u0000';
+  });
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,;:!?])/g, '$1<em>$2</em>');
+  s = s.replace(/(\[row\s+\d+\s*[·|-]\s*[^\]\n]{1,60}\])/gi, '<span class="md-cite">$1</span>');
+  s = s.replace(/(^|[\s(>])([+\-−]?\$\d[\d,]*(?:\.\d{1,2})?(?:\/(?:mo|yr|year|month))?)/g, '$1<span class="md-money">$2</span>');
+  return s.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
+}
+
+function renderChatMarkdown(raw) {
+  const src = String(raw == null ? '' : raw).replace(/\r\n/g, '\n');
+  const blocks = [];
+  const fenceRe = /```[a-z0-9_-]*\n([\s\S]*?)```/gi;
+  let lastIdx = 0;
+  let m;
+  const parts = [];
+  while ((m = fenceRe.exec(src)) !== null) {
+    if (m.index > lastIdx) parts.push({ kind: 'md', text: src.slice(lastIdx, m.index) });
+    parts.push({ kind: 'code', text: m[1].replace(/\n$/, '') });
+    lastIdx = fenceRe.lastIndex;
+  }
+  if (lastIdx < src.length) parts.push({ kind: 'md', text: src.slice(lastIdx) });
+
+  for (const part of parts) {
+    if (part.kind === 'code') {
+      blocks.push('<pre class="md-pre mono">' + h(part.text) + '</pre>');
+      continue;
+    }
+    const lines = part.text.split('\n');
+    let i = 0;
+    while (i < lines.length) {
+      const ln = lines[i];
+      if (!ln.trim()) { i++; continue; }
+
+      // Markdown table
+      if (ln.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+        const parseCells = row => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+        const hdrs = parseCells(ln);
+        i += 2;
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+          bodyRows.push(parseCells(lines[i]));
+          i++;
+        }
+        blocks.push(
+          '<div class="md-tbl-wrap"><table class="md-tbl"><thead><tr>' +
+          hdrs.map(c => '<th>' + formatMdInline(c) + '</th>').join('') +
+          '</tr></thead><tbody>' +
+          bodyRows.map(r => '<tr>' + hdrs.map((_, ci) => '<td>' + formatMdInline(r[ci] || '') + '</td>').join('') + '</tr>').join('') +
+          '</tbody></table></div>'
+        );
+        continue;
+      }
+
+      // Heading
+      const hm = ln.match(/^\s*#{1,4}\s+(.+)$/);
+      if (hm) {
+        blocks.push('<div class="md-h">' + formatMdInline(hm[1].trim()) + '</div>');
+        i++;
+        continue;
+      }
+
+      // Blockquote
+      if (/^\s*>\s?/.test(ln)) {
+        const qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(formatMdInline(lines[i].replace(/^\s*>\s?/, '')));
+          i++;
+        }
+        blocks.push('<div class="md-quote">' + qLines.join('<br>') + '</div>');
+        continue;
+      }
+
+      // Unordered list
+      if (/^\s*[-*•]\s+/.test(ln)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+          items.push('<li>' + formatMdInline(lines[i].replace(/^\s*[-*•]\s+/, '')) + '</li>');
+          i++;
+        }
+        blocks.push('<ul class="md-ul">' + items.join('') + '</ul>');
+        continue;
+      }
+
+      // Ordered list
+      if (/^\s*\d+[.)]\s+/.test(ln)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          items.push('<li>' + formatMdInline(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>');
+          i++;
+        }
+        blocks.push('<ol class="md-ol">' + items.join('') + '</ol>');
+        continue;
+      }
+
+      // Paragraph (join contiguous plain lines)
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^\s*#{1,4}\s+/.test(lines[i]) &&
+        !/^\s*[-*•]\s+/.test(lines[i]) &&
+        !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+        !/^\s*>\s?/.test(lines[i]) &&
+        !(lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1]))
+      ) {
+        pLines.push(formatMdInline(lines[i].trim()));
+        i++;
+      }
+      if (pLines.length) blocks.push('<p>' + pLines.join('<br>') + '</p>');
+    }
+  }
+  return blocks.join('');
+}
 
 function notify(msg) {
   const el = document.getElementById('toast');
@@ -2160,6 +2325,42 @@ function answerChatQuestion(rawQ) {
   const low = q.toLowerCase();
   const scopedText = activeCtx ? (low + ' ' + activeCtx.label.toLowerCase()) : low;
 
+  // 0a. Plain-English Overview confirming what the user shared
+  if (/overview|what did i share|what.*in (here|this)|confirm.*shared|describe.*files|walk me through/.test(low)) {
+    const s = D.summary;
+    const rolls = buildUniversalNumericRollup();
+    const out = [
+      '### Overview of `' + D.rootName + '`',
+      'You shared **' + s.filesCount + ' item' + (s.filesCount === 1 ? '' : 's') + '** across **' + s.formats.length + ' format' + (s.formats.length === 1 ? '' : 's') + '** (' + s.formats.join(', ') + '), totaling **' + s.recordsCount + ' rows** and **' + s.linksCount + ' inferred cross-file link' + (s.linksCount === 1 ? '' : 's') + '**.',
+      '',
+      '### Files Loaded (Read-Only)',
+      ...D.files.slice(0, 10).map(fl => {
+        const hdrs = (fl.headers || []).slice(0, 6).join(', ');
+        return '- **' + fl.name + '** (`' + fl.format + '` · ' + fl.recordCount + ' rows)' + (hdrs ? ' — columns: `' + hdrs + '`' : '');
+      }),
+      ...(D.files.length > 10 ? ['- ...and **' + (D.files.length - 10) + ' more file(s)**'] : [])
+    ];
+    if (rolls.length) {
+      out.push('', '### Plain-Code Numeric Totals');
+      for (const r of rolls.slice(0, 5)) {
+        const cStr = r.cols.slice(0, 3).map(c => c.header + ': **' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100)) + '**').join(' · ');
+        if (cStr) out.push('- **' + r.rel + '**: ' + cStr);
+      }
+    }
+    if (D.findings.length) {
+      out.push('', '### Items Flagged for Review');
+      out.push('- **' + s.findingsCount + ' open item(s)**' + (s.costImpact ? (' totaling **' + s.costImpact.monthlyFormatted + '/mo** (**' + s.costImpact.annualizedFormatted + '/yr**)') : '') + (s.exceptionsCount ? (' · ' + s.exceptionsCount + ' documented exception(s) honored') : '') + '.');
+    }
+    out.push('', 'Ask a follow-up about any file, column, or total — or slice visually in **BI Visuals**.');
+    return {
+      text: out.join('\n'),
+      links: [
+        ...D.files.slice(0, 2).map(f => ({ kind: 'file', id: f.id, label: f.format + ' · ' + f.name })),
+        ...(D.findings.length ? [{ kind: 'export', id: 'brief', label: 'Exec Brief →' }] : [])
+      ]
+    };
+  }
+
   // 0. Curiosity / Role-framed "what questions does this folder raise?" & value-match links
   if (/question|raise|wonder|dream|curious|start|where.*go/.test(low)) {
     const valEdges = D.edges.filter(e => e.dimension === 'value_overlap');
@@ -2325,16 +2526,38 @@ function answerChatQuestion(rawQ) {
 
 function buildWorkspaceChatContext() {
   const s = D.summary;
+  const rolls = buildUniversalNumericRollup();
+  const ccRows = buildCostCenterRollup();
+  const fileLines = (D.files || []).slice(0, 18).map(fl => {
+    const hdrs = (fl.headers || []).slice(0, 10).join(', ');
+    const r0 = fl.records && fl.records[0] && fl.records[0].fields;
+    const sample = r0
+      ? (fl.headers || []).slice(0, 5).map(hd => hd + '=' + String(r0[hd] ?? '').replace(/\s+/g, ' ').trim().slice(0, 32)).filter(x => !x.endsWith('=')).join(', ')
+      : '';
+    return '- ' + fl.rel + ' (' + fl.format + ', role: ' + fl.role + ', ' + fl.recordCount + ' rows)' +
+      (hdrs ? (' | cols: ' + hdrs) : '') +
+      (sample ? (' | row1: ' + sample) : '');
+  });
+  const rollLines = rolls.slice(0, 10).map(r => {
+    const cStr = r.cols.slice(0, 5).map(c => c.header + '=' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100))).join(', ');
+    return cStr ? ('- ' + r.rel + ': ' + cStr + (r.dupCount ? (' (' + r.dupCount + ' duplicate(s) in ' + r.dupCol + ')') : '')) : '';
+  }).filter(Boolean);
+  const ccLines = ccRows.slice(0, 10).map(r =>
+    '- ' + r.costCenter + (r.department ? ' (' + r.department + ')' : '') + ': spend ' + fmtUsd(r.spendCents) + (r.budgetCents !== null ? (', budget ' + fmtUsd(r.budgetCents)) : '')
+  );
   const lines = [
-    'Workspace: ' + D.rootName + ' (' + s.filesCount + ' items, ' + s.foldersCount + ' folders, formats: ' + s.formats.join(', ') + ', ' + s.linksCount + ' links)',
-    s.costImpact ? ('Recoverable Spend: ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr)') : '',
+    'Workspace: ' + D.rootName + ' (' + s.filesCount + ' items, ' + s.foldersCount + ' folders, formats: ' + s.formats.join(', ') + ', ' + s.recordsCount + ' total rows, ' + s.linksCount + ' inferred links)',
+    s.costImpact ? ('Recoverable Spend (plain-code integer cents): ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr)') : '',
     activeCtx ? ('Currently Focused Item: ' + activeCtx.label + ' (' + activeCtx.kind + ')') : '',
-    'Findings:',
-    ...D.findings.slice(0, 12).map(f => '- ' + f.label + ' (' + f.entityKey + '): ' + f.summary + ' ' + f.citations.slice(0, 2).join(' ')),
-    'Inferred Value-Overlap Joins:',
-    ...D.edges.filter(e => e.dimension === 'value_overlap').slice(0, 8).map(e => '- ' + e.fromRel + '[' + e.fromField + '] <-> ' + e.toRel + '[' + e.toField + '] (' + e.sharedCount + ' shared)')
+    fileLines.length ? ('Loaded Files (Read-Only):\n' + fileLines.join('\n')) : '',
+    rollLines.length ? ('Plain-Code Full-Sheet Numeric Totals:\n' + rollLines.join('\n')) : '',
+    ccLines.length ? ('Cost Center Rollup:\n' + ccLines.join('\n')) : '',
+    D.findings.length ? ('Findings:\n' + D.findings.slice(0, 12).map(f => '- ' + f.label + ' (' + f.entityKey + '): ' + f.summary + ' ' + f.citations.slice(0, 2).join(' ')).join('\n')) : '',
+    D.edges.filter(e => e.dimension === 'value_overlap').length
+      ? ('Inferred Value-Overlap Joins:\n' + D.edges.filter(e => e.dimension === 'value_overlap').slice(0, 8).map(e => '- ' + e.fromRel + '[' + e.fromField + '] <-> ' + e.toRel + '[' + e.toField + '] (' + e.sharedCount + ' shared)').join('\n'))
+      : ''
   ];
-  return lines.filter(Boolean).join('\n');
+  return lines.filter(Boolean).join('\n\n');
 }
 
 async function submitChat(text) {
@@ -3743,7 +3966,8 @@ function renderFocusPicker() {
   const heur = buildHeuristicRead();
   const extrap = isAi ? aiSuggest.data : heur;
   const views = (extrap.suggestedViews && extrap.suggestedViews.length) ? extrap.suggestedViews : heur.suggestedViews;
-  const qs = (extrap.suggestedQuestions && extrap.suggestedQuestions.length) ? extrap.suggestedQuestions : heur.suggestedQuestions;
+  const rawQs = (extrap.suggestedQuestions && extrap.suggestedQuestions.length) ? extrap.suggestedQuestions : heur.suggestedQuestions;
+  const qs = ['Give me an overview', ...rawQs.filter(q => !/^give me an overview/i.test(String(q || '').trim()))].slice(0, 3);
 
   const baseId = detectRoleLens(D);
   const baseFm = focusMeta(baseId);
@@ -3881,7 +4105,7 @@ function renderFocusPicker() {
                 <input class="path-in" id="startAskInput" placeholder="${h(qs[0] || 'Ask about this data...')}" autocomplete="off">
                 <button class="btn primary" type="submit" id="btnChatAllFiles">Go →</button>
               </form>
-              ${qs.length ? '<div class="row" style="margin-top:.45rem">' + qs.slice(0, 2).map(q => '<button type="button" class="starter" data-ask-jump="' + h(q) + '">' + h(q) + '</button>').join('') + '</div>' : ''}
+              ${qs.length ? '<div class="row" style="margin-top:.45rem">' + qs.slice(0, 3).map(q => '<button type="button" class="starter" data-ask-jump="' + h(q) + '">' + h(q) + '</button>').join('') + '</div>' : ''}
             </div>
           </div>
         </div>
@@ -4755,8 +4979,15 @@ function renderExportView() {
 
 function renderChatPane() {
   const pane = document.getElementById('chatPane');
-  if (stage !== 'ready' || !chatOpen) { pane.hidden = true; return; }
+  const resizer = document.getElementById('paneResizer');
+  if (stage !== 'ready' || !chatOpen) {
+    pane.hidden = true;
+    if (resizer) resizer.hidden = true;
+    return;
+  }
   pane.hidden = false;
+  if (resizer) resizer.hidden = false;
+  applyChatSplit(chatSplitPct, false);
 
   const isLive = Boolean(INITIAL.liveToken);
   const starters = startersForLens(roleLens);
@@ -4812,8 +5043,8 @@ node app/mcp.mjs --http</pre>
     <div class="chat-log" id="chatLog">
       ${messages.map((m, idx) => `
         <div class="msg ${m.role}">
-          ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.2rem">' + h(m.modelTag) + '</div>' : ''}
-          <div>${h(m.text)}</div>
+          ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + '</div>' : ''}
+          ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
           ${(m.links && m.links.length) || (isLive && m.role === 'ai' && idx > 0) ? '<div class="msg-links">' +
             (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
             (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this response as a draft in outputs/">Save to outputs/</button>' : '') +
@@ -5612,6 +5843,53 @@ window.addEventListener('focus', () => {
 window.addEventListener('resize', () => {
   if (stage === 'ready' && cur().screen === 'root' && cur().tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) drawWires();
 });
+
+// Cursor-draggable 50/50 split pane resizer (#paneResizer)
+(function initPaneResizer() {
+  const handle = document.getElementById('paneResizer');
+  const rail = document.getElementById('navRail');
+  if (!handle) return;
+  let dragging = false;
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || window.innerWidth <= 1080) return;
+    dragging = true;
+    handle.classList.add('dragging');
+    document.body.classList.add('resizing');
+    try { handle.setPointerCapture(e.pointerId); } catch {}
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const railW = (rail && !rail.hidden) ? rail.getBoundingClientRect().width : 0;
+    const avail = Math.max(320, window.innerWidth - railW);
+    const pct = ((e.clientX - railW) / avail) * 100;
+    applyChatSplit(pct, false);
+  });
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove('dragging');
+    document.body.classList.remove('resizing');
+    applyChatSplit(chatSplitPct, true);
+    if (stage === 'ready' && cur().screen === 'root' && cur().tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) {
+      requestAnimationFrame(() => drawWires());
+    }
+  };
+  handle.addEventListener('pointerup', endDrag);
+  handle.addEventListener('pointercancel', endDrag);
+  handle.addEventListener('dblclick', () => {
+    applyChatSplit(50, true);
+    notify('Reset split view to 50/50.');
+    if (stage === 'ready' && cur().screen === 'root' && cur().tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) {
+      requestAnimationFrame(() => drawWires());
+    }
+  });
+  handle.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); applyChatSplit(chatSplitPct - 3, true); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); applyChatSplit(chatSplitPct + 3, true); }
+    else if (e.key === 'Home' || e.key === '0') { e.preventDefault(); applyChatSplit(50, true); }
+  });
+})();
 
 render();
 })();
