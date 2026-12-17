@@ -525,6 +525,30 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 .pin-mini-track{height:.38rem;background:var(--surface);border-radius:999px;overflow:hidden;border:1px solid var(--border)}
 .pin-mini-fill{height:100%;border-radius:999px}
 .pin-btn.pinned{background:var(--sage-soft)!important;border-color:var(--sage)!important;color:var(--sage)!important}
+.pulse-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem;margin-bottom:.75rem}
+.pulse-card{text-align:left;background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.56rem .72rem;transition:border-color .14s,background .14s}
+.pulse-card:hover{border-color:var(--sage);background:var(--raise)}
+.pulse-k{font-size:.67rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.pulse-v{font-size:1.06rem;font-weight:720;margin-top:.12rem}
+.pulse-s{font-size:.71rem;color:var(--muted);margin-top:.06rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.key-files-strip{display:flex;align-items:center;gap:.38rem;flex-wrap:wrap;margin-bottom:.75rem}
+.key-file-pill{display:inline-flex;align-items:center;gap:.32rem;padding:.24rem .55rem;border-radius:8px;border:1px solid var(--border);
+  background:var(--card);color:var(--text);font-size:.75rem;max-width:16.5rem;transition:border-color .14s,background .14s}
+.key-file-pill:hover{border-color:var(--sage);background:var(--raise)}
+.key-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.tpl-panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.78rem .9rem;margin-bottom:.8rem}
+.tpl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(12.5rem,1fr));gap:.52rem;margin-top:.48rem}
+.tpl-card{text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:.62rem .74rem;transition:border-color .14s,background .14s}
+.tpl-card:hover{border-color:var(--sage);background:var(--raise)}
+.tpl-title{font-weight:700;font-size:.83rem;color:var(--text)}
+.tpl-desc{font-size:.73rem;color:var(--muted);margin-top:.16rem;line-height:1.38}
+.mode-seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface)}
+.mode-seg button{border:0;background:transparent;color:var(--muted);padding:.2rem .52rem;font-size:.72rem;font-weight:650}
+.mode-seg button.on-explore{background:var(--sage-soft);color:var(--sage)}
+.mode-seg button.on-draft{background:var(--amber-soft);color:var(--amber)}
+.chat-foot.draft-mode{border-top-color:rgba(216,162,74,.45);background:linear-gradient(180deg,rgba(216,162,74,.06),transparent)}
+.chat-foot.draft-mode .chat-in{border-color:rgba(216,162,74,.52)}
+.notes-pad{width:100%;min-height:5.5rem;padding:.56rem .68rem;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.82rem;line-height:1.48;resize:vertical}
 .toast{position:fixed;bottom:1rem;left:1rem;z-index:85;background:var(--card);border:1px solid var(--sage);
   color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem}
 
@@ -538,7 +562,7 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 }
 @media (max-width: 820px){
   .llm-grid{grid-template-columns:1fr}
-  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpis,.pulse-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .wds-grid{grid-template-columns:1fr}
   .legend{max-height:none;flex-direction:row;flex-wrap:wrap}
   .leg-item{width:auto}
@@ -621,22 +645,37 @@ let showAiPanel = false;
 let showLaunchLlmForm = false;
 let showSafetyReceipt = false;
 let showCustomizeHome = false;
-const DEFAULT_HOME_WIDGETS = { bi: true, actions: true, totals: true, files: false, flow: false };
+let chatMode = 'explore';
+const DEFAULT_HOME_WIDGETS = { bi: false, actions: false, totals: false, files: false, flow: false, notes: false };
 let homeWidgets = { ...DEFAULT_HOME_WIDGETS };
 let homePins = [];
+let homeTemplateDismissed = false;
+let homeNotesText = '';
 try {
-  const savedW = JSON.parse(localStorage.getItem('cg_home_widgets_v1') || 'null');
+  const savedW = JSON.parse(localStorage.getItem('cg_home_widgets_v2') || 'null');
   if (savedW && typeof savedW === 'object') homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...savedW };
 } catch {}
 try {
   const savedP = JSON.parse(localStorage.getItem('cg_home_pins_v1') || 'null');
   if (Array.isArray(savedP)) homePins = savedP.slice(0, 24);
 } catch {}
+try {
+  homeTemplateDismissed = localStorage.getItem('cg_home_tpl_dismissed_v1') === '1';
+  homeNotesText = localStorage.getItem('cg_home_notes_v1') || '';
+} catch {}
 function saveHomeWidgets() {
-  try { localStorage.setItem('cg_home_widgets_v1', JSON.stringify(homeWidgets)); } catch {}
+  try { localStorage.setItem('cg_home_widgets_v2', JSON.stringify(homeWidgets)); } catch {}
 }
 function saveHomePins() {
   try { localStorage.setItem('cg_home_pins_v1', JSON.stringify(homePins.slice(0, 24))); } catch {}
+}
+function setHomeTemplateDismissed(val) {
+  homeTemplateDismissed = Boolean(val);
+  try { localStorage.setItem('cg_home_tpl_dismissed_v1', homeTemplateDismissed ? '1' : '0'); } catch {}
+}
+function saveHomeNotes(val) {
+  homeNotesText = String(val || '');
+  try { localStorage.setItem('cg_home_notes_v1', homeNotesText); } catch {}
 }
 let currentBiPinSpec = null;
 let dismissLaunchLlm = false;
@@ -1266,7 +1305,7 @@ function goBack() {
 function goUp() {
   const st = cur();
   if (st.screen === 'root') {
-    if (st.tab === 'files' || st.tab === 'entities' || st.tab === 'focus') go({ screen: 'root', tab: 'home' });
+    if (st.tab === 'files' || st.tab === 'entities' || st.tab === 'focus' || st.tab === 'visuals') go({ screen: 'root', tab: 'home' });
     return;
   }
   if (st.screen === 'entity') go({ screen: 'root', tab: 'entities' });
@@ -2889,6 +2928,7 @@ async function submitChat(text) {
           text: clean,
           selectedModel: liveState.selected,
           roleLens,
+          chatMode,
           history: messages.slice(0, -1).slice(-10),
           workspaceContext: buildWorkspaceChatContext()
         })
@@ -2896,9 +2936,9 @@ async function submitChat(text) {
       const j = await r.json();
       messages.pop();
       if (r.ok && j.reply) {
-        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model });
+        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode });
       } else {
-        messages.push({ role: 'ai', text: (j.error ? ('Proxy/LLM note: ' + j.error + ' — ') : '') + localAns.text, links: localAns.links || [] });
+        messages.push({ role: 'ai', text: (j.error ? ('Proxy/LLM note: ' + j.error + ' — ') : '') + localAns.text, links: localAns.links || [], mode: chatMode });
       }
     } catch (err) {
       messages.pop();
@@ -3643,31 +3683,32 @@ function renderNavRail() {
   const dark = document.documentElement.dataset.theme !== 'light';
   const liveConnected = Boolean(INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
   const onHome = stage === 'focus' || (stage === 'ready' && st.screen === 'root' && (st.tab === 'home' || st.tab === 'focus'));
+  const onVisuals = stage === 'ready' && st.screen === 'root' && st.tab === 'visuals';
   const onFiles = stage === 'ready' && st.screen === 'root' && st.tab === 'files';
-  const onEntities = stage === 'ready' && st.screen === 'root' && st.tab === 'entities';
-  const onExport = stage === 'ready' && st.screen === 'export';
+  const onLinks = stage === 'ready' && st.screen === 'root' && st.tab === 'entities';
+  const onOutputs = stage === 'ready' && st.screen === 'export';
 
   rail.innerHTML = `
-    <button class="r-btn ${onHome ? 'on' : ''}" data-tab="home" title="Customizable Home dashboard (${h(D.rootName)})">
+    <button class="r-btn ${onHome ? 'on' : ''}" data-tab="home" title="Customizable Home workbench (${h(D.rootName)})">
       <span class="r-ic">⌂</span><span class="r-lbl">Home</span>
     </button>
-    <button class="r-btn ${onFiles ? 'on' : ''}" data-tab="files" title="Browse all parsed files &amp; tables (${D.files.length})">
-      <span class="r-ic">▤</span><span class="r-lbl">Files (${D.files.length})</span>
+    <button class="r-btn ${onVisuals ? 'on' : ''}" data-tab="visuals" title="Plain-English BI Sentence, Treemap, Bars, What-If Sandbox &amp; Show on Home">
+      <span class="r-ic">◫</span><span class="r-lbl">Visuals</span>
     </button>
-    <button class="r-btn ${onEntities ? 'on' : ''}" data-tab="entities" title="Browse unified cross-file entities">
-      <span class="r-ic">◎</span><span class="r-lbl">Entities</span>
+    <button class="r-btn ${onFiles ? 'on' : ''}" data-tab="files" title="Browse all ${D.files.length} parsed files &amp; tables">
+      <span class="r-ic">▤</span><span class="r-lbl">Files</span>
     </button>
-    <button class="r-btn ${onExport ? 'on' : ''}" id="btnExport" title="Reconstruct emails, tickets, clean CSV patches, and receipts">
-      ${resN ? '<span class="r-dot" title="' + resN + ' resolved"></span>' : ''}
-      <span class="r-ic">✓</span><span class="r-lbl">Actions</span>
+    <button class="r-btn ${onLinks ? 'on' : ''}" data-tab="entities" title="People, assets, cost centers &amp; IDs matched across files (${D.summary.linksCount} links)">
+      <span class="r-ic">◎</span><span class="r-lbl">Links</span>
+    </button>
+    <button class="r-btn ${onOutputs ? 'on' : ''}" id="btnExport" title="Saved outputs/ drafts &amp; Action Pack (emails, tickets, clean CSV patches, receipts)">
+      ${resN || savedOutputs.length ? '<span class="r-dot" title="' + (resN ? (resN + ' decided') : (savedOutputs.length + ' saved output(s)')) + '"></span>' : ''}
+      <span class="r-ic">✓</span><span class="r-lbl">Outputs</span>
     </button>
     <div class="r-sep"></div>
-    <button class="r-btn ${stage === 'ready' && chatOpen ? 'on' : ''}" id="btnToggleChat" title="Toggle left chat pane">
+    <button class="r-btn ${stage === 'ready' && chatOpen ? 'on' : ''}" id="btnToggleChat" title="${liveConnected ? ('Toggle Chat (' + h(liveState.selected.model) + ')') : 'Toggle left chat pane'}">
+      ${liveConnected ? '<span class="r-dot" title="Connected: ' + h(liveState.selected.model) + '"></span>' : ''}
       <span class="r-ic">💬</span><span class="r-lbl">Chat</span>
-    </button>
-    <button class="r-btn ${stage === 'ready' && chatOpen && showAiPanel ? 'on' : ''}" id="btnRailLlm" title="${liveConnected ? ('Connected: ' + h(liveState.selected.model)) : 'Connect LLM / Proxy or MCP'}">
-      ${liveConnected ? '<span class="r-dot" title="LLM connected"></span>' : (INITIAL.liveToken ? '<span class="r-dot amber" title="Plain-code local (optional LLM)"></span>' : '')}
-      <span class="r-ic">⚡</span><span class="r-lbl">LLM</span>
     </button>
     <div class="spacer"></div>
     ${INITIAL.liveToken ? '<button class="r-btn" id="btnRescanDrop" title="Re-scan drop-files-here/ and granted sources"><span class="r-ic">↻</span><span class="r-lbl">Re-scan</span></button>' : ''}
@@ -3700,7 +3741,7 @@ function renderNavBar() {
 
   const st = cur();
   const canBack = hIdx > 0;
-  const canUp = st.screen !== 'root' || st.tab === 'files' || st.tab === 'entities' || st.tab === 'focus';
+  const canUp = st.screen !== 'root' || st.tab === 'files' || st.tab === 'entities' || st.tab === 'focus' || st.tab === 'visuals';
   const fm = focusMeta(activeFocus);
   const isHomeTab = st.screen === 'root' && st.tab === 'home';
   const crumbs = [
@@ -3710,8 +3751,9 @@ function renderNavBar() {
   if (st.screen === 'root' && st.tab === 'focus') {
     crumbs.push({ label: fm.label, act: 'focus-root', cur: !folderFilter && !formatFilter });
   }
-  if (st.screen === 'root' && st.tab === 'files') crumbs.push({ label: 'All Files', act: null, cur: true });
-  else if (st.screen === 'root' && st.tab === 'entities') crumbs.push({ label: 'Entities', act: null, cur: true });
+  if (st.screen === 'root' && st.tab === 'visuals') crumbs.push({ label: 'Visuals', act: null, cur: true });
+  else if (st.screen === 'root' && st.tab === 'files') crumbs.push({ label: 'Files', act: null, cur: true });
+  else if (st.screen === 'root' && st.tab === 'entities') crumbs.push({ label: 'Links', act: null, cur: true });
   else if (st.screen === 'root' && folderFilter) crumbs.push({ label: folderFilter + '/', act: null, cur: true });
   else if (st.screen === 'root' && formatFilter) crumbs.push({ label: formatFilter, act: null, cur: true });
   else if (st.screen === 'finding') {
@@ -3722,12 +3764,12 @@ function renderNavBar() {
     crumbs.push({ label: fl ? fl.rel : 'File', act: null, cur: true });
   } else if (st.screen === 'entity') {
     const en = D.entities.find(x => x.id === st.id);
-    crumbs.push({ label: en ? en.key : 'Entity', act: null, cur: true });
+    crumbs.push({ label: en ? en.key : 'Match', act: null, cur: true });
   } else if (st.screen === 'edge') {
     const eg = D.edges.find(x => x.id === st.id);
-    crumbs.push({ label: eg ? (eg.fromField + ' ↔ ' + eg.toField) : 'Thread', act: null, cur: true });
+    crumbs.push({ label: eg ? (eg.fromField + ' ↔ ' + eg.toField) : 'Link Thread', act: null, cur: true });
   } else if (st.screen === 'export') {
-    crumbs.push({ label: 'Action Pack', act: null, cur: true });
+    crumbs.push({ label: 'Outputs', act: null, cur: true });
   }
 
   const onFocusRoot = st.screen === 'root' && st.tab === 'focus';
@@ -4607,37 +4649,135 @@ function renderTopFilesWidget() {
   `;
 }
 
+function renderVisualsView() {
+  const vFiles = visibleFiles();
+  const vEdges = visibleEdges();
+  return `
+    <section class="hero">
+      <div class="row">
+        <h2 style="margin:0">Visuals<span class="tip-i" tabindex="0" title="Slice any dataset in plain code with the Plain-English BI Sentence, test What-If exclusions, or click Show on Home to pin any chart to your Home workbench.">?</span></h2>
+        <div class="spacer"></div>
+        <span class="bi-lbl">Display</span>
+        <button class="chip ${biVisuals.treemap ? 'on' : ''}" data-bi-vis="treemap" title="Proportional nested blocks">Treemap</button>
+        <button class="chip ${biVisuals.bars ? 'on' : ''}" data-bi-vis="bars" title="Ranked horizontal bars for exact comparison">Bars</button>
+        <button class="chip ${biVisuals.totals ? 'on' : ''}" data-bi-vis="totals" title="Plain-code numeric totals &amp; duplicate checks">Totals</button>
+        <button class="chip ${biVisuals.flow ? 'on' : ''}" data-bi-vis="flow" title="3-column X-Ray flow map &amp; schema threads">Flow (${vEdges.length})</button>
+      </div>
+    </section>
+    ${buildTreemapHtml(vFiles)}
+    ${biVisuals.totals ? renderUniversalRollupPanel() : ''}
+    ${biVisuals.flow ? renderMapView() : ''}
+  `;
+}
+
 function renderHomeView() {
   const s = D.summary;
   const vFiles = visibleFiles();
   const vEdges = visibleEdges();
   const hasFindings = (D.findings || []).length > 0;
-  const anyWidgetOn = homePins.length > 0 || homeWidgets.bi || (homeWidgets.actions && hasFindings) || homeWidgets.totals || homeWidgets.files || homeWidgets.flow;
+  const anyHeavyWidget = homeWidgets.bi || homeWidgets.actions || homeWidgets.totals || homeWidgets.files || homeWidgets.flow || homeWidgets.notes;
+  const showTemplates = !homeTemplateDismissed && !anyHeavyWidget;
+  const keyFiles = [...(D.files || [])].sort((a, b) => b.recordCount - a.recordCount).slice(0, 3);
 
   return `
     <section class="hero">
       <div class="row">
         <h2 style="margin:0">Home</h2>
-        <span class="pill p-muted" title="Read-only source folder: ${h(D.rootName)}">${s.filesCount} items · ${s.linksCount} links</span>
-        ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
+        <span class="pill p-muted" title="Read-only source folder: ${h(D.rootName)}">${h(D.rootName)}</span>
         <div class="spacer"></div>
-        <button class="icon-btn ${showCustomizeHome ? 'on' : ''}" id="btnCustomizeHome" aria-expanded="${showCustomizeHome ? 'true' : 'false'}" title="Choose which widgets appear on your Home screen">Customize ${showCustomizeHome ? '▴' : '▾'}</button>
+        <button class="icon-btn ${showCustomizeHome ? 'on' : ''}" id="btnCustomizeHome" aria-expanded="${showCustomizeHome ? 'true' : 'false'}" title="Pick a starter template or toggle Home widgets">Customize ${showCustomizeHome ? '▴' : '▾'}</button>
         <button class="icon-btn" id="btnSwitchFocus" title="Return to the 1 / 2 / 3 Start Sheet">Start Sheet</button>
       </div>
       ${showCustomizeHome ? `
         <div class="home-custom-bar" aria-label="Customize Home widgets">
-          <span class="bi-lbl">Show on Home</span>
+          <span class="bi-lbl">Templates</span>
+          <button class="chip" data-apply-home-tpl="finops">Budget &amp; FinOps</button>
+          <button class="chip" data-apply-home-tpl="itops">IT &amp; Operations</button>
+          <button class="chip" data-apply-home-tpl="exec">Executive Summary</button>
+          <div class="spacer"></div>
+          <button class="calm-link" id="btnResetHomeWidgets">Blank slate</button>
+        </div>
+        <div class="home-custom-bar" style="margin-top:.35rem" aria-label="Toggle individual Home widgets">
+          <span class="bi-lbl">Widgets</span>
           <button class="chip ${homeWidgets.bi ? 'on' : ''}" data-home-widget="bi">BI Visuals</button>
-          <button class="chip ${homeWidgets.actions ? 'on' : ''}" data-home-widget="actions">Action Items (${D.findings.length})</button>
           <button class="chip ${homeWidgets.totals ? 'on' : ''}" data-home-widget="totals">Numeric Totals</button>
+          <button class="chip ${homeWidgets.actions ? 'on' : ''}" data-home-widget="actions">Action Items (${D.findings.length})</button>
           <button class="chip ${homeWidgets.files ? 'on' : ''}" data-home-widget="files">Top Files</button>
           <button class="chip ${homeWidgets.flow ? 'on' : ''}" data-home-widget="flow">Flow Map (${vEdges.length})</button>
-          <div class="spacer"></div>
-          <button class="calm-link" id="btnResetHomeWidgets">Reset defaults</button>
+          <button class="chip ${homeWidgets.notes ? 'on' : ''}" data-home-widget="notes">Quick Notes</button>
         </div>
       ` : ''}
     </section>
-    ${renderHomePinsHtml()}
+
+    <div class="pulse-grid" aria-label="Workspace pulse">
+      <button class="pulse-card" data-tab="files">
+        <div class="pulse-k">Items Loaded</div>
+        <div class="pulse-v">${s.filesCount}</div>
+        <div class="pulse-s">${s.formats.length} format${s.formats.length === 1 ? '' : 's'} · ${s.recordsCount} rows</div>
+      </button>
+      <button class="pulse-card" data-tab="entities">
+        <div class="pulse-k">Cross-File Links</div>
+        <div class="pulse-v" style="color:var(--sky)">${s.linksCount}</div>
+        <div class="pulse-s">${s.entitiesCount} shared match${s.entitiesCount === 1 ? '' : 'es'}</div>
+      </button>
+      <button class="pulse-card" id="btnExport">
+        <div class="pulse-k">Items to Review</div>
+        <div class="pulse-v" style="color:${s.findingsCount ? 'var(--amber)' : 'var(--sage)'}">${s.findingsCount}</div>
+        <div class="pulse-s">${s.costImpact ? (h(s.costImpact.monthlyFormatted) + '/mo flagged') : (s.findingsCount ? 'Open in Outputs' : '0 conflicts')}</div>
+      </button>
+      <button class="pulse-card" ${INITIAL.liveToken ? 'id="btnOpenOutputsDir"' : 'id="btnExport"'}>
+        <div class="pulse-k">Saved Outputs</div>
+        <div class="pulse-v" style="color:var(--sage)">${savedOutputs.length}</div>
+        <div class="pulse-s">${INITIAL.liveToken ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
+      </button>
+    </div>
+
+    ${keyFiles.length ? `
+      <div class="key-files-strip" aria-label="Key files quick access">
+        <span class="bi-lbl">Key Files</span>
+        ${keyFiles.map(fl => '<button class="key-file-pill" data-open-file="' + h(fl.id) + '" title="' + h(fl.rel) + ' (' + fl.recordCount + ' rows)"><span class="fmt fmt-' + h(fl.format) + '">' + h(fl.format) + '</span><span class="key-file-name">' + h(fl.name) + '</span><span class="tiny muted">' + fl.recordCount + 'r</span></button>').join('')}
+        <button class="calm-link" data-tab="files">All ${D.files.length} →</button>
+      </div>
+    ` : ''}
+
+    ${showTemplates ? `
+      <section class="tpl-panel" aria-label="Home starter templates">
+        <div class="row">
+          <span class="sec-lbl" style="margin:0">Choose a Home Template (or keep it minimal)</span>
+          <div class="spacer"></div>
+          <button class="calm-link" id="btnDismissHomeTpl">Keep blank slate ×</button>
+        </div>
+        <div class="tpl-grid">
+          <button class="tpl-card" data-apply-home-tpl="finops">
+            <div class="tpl-title">Budget &amp; FinOps</div>
+            <div class="tpl-desc">Numeric Totals, BI Visuals, and Action Items for dollar reconciliation.</div>
+          </button>
+          <button class="tpl-card" data-apply-home-tpl="itops">
+            <div class="tpl-title">IT &amp; Operations</div>
+            <div class="tpl-desc">BI Visuals, Top Files, and X-Ray Flow Map for inventory &amp; systems.</div>
+          </button>
+          <button class="tpl-card" data-apply-home-tpl="exec">
+            <div class="tpl-title">Executive Summary</div>
+            <div class="tpl-desc">Action Items, Numeric Totals, and Top Files in one calm scan.</div>
+          </button>
+        </div>
+      </section>
+    ` : ''}
+
+    ${homePins.length
+      ? renderHomePinsHtml()
+      : '<div class="tiny muted" style="padding:.2rem .1rem .65rem"><strong>★ Pinned on Home:</strong> Nothing pinned yet — open <button class="calm-link" data-tab="visuals" style="padding:0">Visuals</button> or any file and click <strong>☆ Show on Home</strong> to add live cards here.</div>'}
+
+    ${homeWidgets.notes ? `
+      <section class="cc-panel" style="margin-bottom:.8rem">
+        <div class="row" style="margin-bottom:.4rem">
+          <h3 style="margin:0">Quick Notes</h3>
+          <span class="tiny muted">Saved locally in your browser · source files untouched</span>
+        </div>
+        <textarea class="notes-pad" id="homeNotesPad" placeholder="Jot down questions, variances, or follow-ups for this review...">${h(homeNotesText)}</textarea>
+      </section>
+    ` : ''}
+
     ${homeWidgets.bi ? `
       <div class="row" style="margin:0 0 .45rem">
         <span class="sec-lbl" style="margin:0">BI Visuals</span>
@@ -4651,14 +4791,13 @@ function renderHomeView() {
       <div class="row" style="margin:.8rem 0 .45rem">
         <span class="sec-lbl" style="margin:0">Open Action Items (${D.findings.length})</span>
         <div class="spacer"></div>
-        <button class="btn primary" data-jump-kind="export" data-jump-id="email">Action Pack →</button>
+        <button class="btn primary" data-jump-kind="export" data-jump-id="email">Outputs →</button>
       </div>
       ${renderFindingCards(D.findings)}
     ` : ''}
     ${homeWidgets.totals ? renderUniversalRollupPanel() : ''}
     ${homeWidgets.files ? renderTopFilesWidget() : ''}
     ${homeWidgets.flow ? renderMapView() : ''}
-    ${!anyWidgetOn ? '<div class="panel tiny muted">Your Home screen has no widgets enabled yet — click <strong>Customize ▾</strong> above or click <strong>☆ Show on Home</strong> on any BI slice or file to build your dashboard.</div>' : ''}
   `;
 }
 
@@ -5464,10 +5603,23 @@ function renderExportView() {
   }
 
   const firstOpen = D.findings.find(f => R[f.id] && R[f.id].status !== 'resolved');
+  const savedOutputsPanel = INITIAL.liveToken ? `
+    <section class="panel" style="margin-bottom:.8rem">
+      <div class="row" style="margin-bottom:.4rem">
+        <span class="sec-lbl" style="margin:0">Saved Drafts in outputs/ (${savedOutputs.length})</span>
+        <span class="tiny muted">Write-safe · source files untouched</span>
+        <div class="spacer"></div>
+        <button class="btn" id="btnOpenOutputsDir">Open outputs/ folder</button>
+      </div>
+      ${savedOutputs.length
+        ? '<div class="threads-list">' + savedOutputs.slice(0, 12).map(o => '<span class="thread-pill mono">' + h(o.name || o.fileName || o) + '</span>').join('') + '</div>'
+        : '<div class="tiny muted">No saved drafts yet — switch Chat to <strong>🛠 Draft</strong> mode or click <strong>Save to outputs/</strong> on any BI slice or export.</div>'}
+    </section>
+  ` : '';
   return `
     <section class="hero">
       <div class="row">
-        <span class="pill p-sage">Deconstruction → Agency</span>
+        <span class="pill p-sage">Outputs &amp; Agency</span>
         ${pk.previewMode
           ? '<span class="pill p-amber">Draft Preview (Option a) · Review items to lock</span>'
           : '<span class="pill p-sage">' + pk.activeCount + ' / ' + pk.totalCount + ' Decisions Confirmed</span>'}
@@ -5481,6 +5633,7 @@ function renderExportView() {
         ${tabs.map(([id, lbl]) => '<button class="' + (actionTab === id ? 'on' : '') + '" data-action-tab="' + id + '">' + lbl + '</button>').join('')}
       </div>
     </section>
+    ${savedOutputsPanel}
     ${bodyHtml}
   `;
 }
@@ -5498,7 +5651,10 @@ function renderChatPane() {
   applyChatSplit(chatSplitPct, false);
 
   const isLive = Boolean(INITIAL.liveToken);
-  const starters = startersForLens(roleLens);
+  const isDraftMode = chatMode === 'draft';
+  const starters = isDraftMode
+    ? ['Build a 1-page summary for my manager', 'Draft a cleaned CSV of the main items', 'Draft a follow-up email or action checklist']
+    : startersForLens(roleLens);
   const selVal = liveState.selected ? (liveState.selected.provider + '::' + liveState.selected.model) : 'offline::offline';
 
   let modelControl = '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Connect OpenCode, Open WebUI MCP, or a live proxy LLM">Connect AI / MCP ▾</button>';
@@ -5542,7 +5698,10 @@ node app/mcp.mjs --http</pre>
 
   pane.innerHTML = `
     <div class="chat-head">
-      <h2>Chat</h2>
+      <div class="mode-seg" role="group" aria-label="Chat mode">
+        <button class="${!isDraftMode ? 'on-explore' : ''}" data-chat-mode="explore" title="Strictly read-only exploration &amp; plain-English answers">🔒 Explore</button>
+        <button class="${isDraftMode ? 'on-draft' : ''}" data-chat-mode="draft" title="Draft deliverables (CSVs, memos, emails) for 1-click saving to outputs/ — source files remain strictly read-only">🛠 Draft</button>
+      </div>
       ${modelControl}
       <div class="spacer"></div>
       <button class="nav-ic" id="btnCloseChat" title="Hide chat">×</button>
@@ -5551,11 +5710,12 @@ node app/mcp.mjs --http</pre>
     <div class="chat-log" id="chatLog">
       ${messages.map((m, idx) => `
         <div class="msg ${m.role}">
-          ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + '</div>' : ''}
+          ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + (m.mode === 'draft' ? ' · 🛠 Draft' : '') + '</div>' : ''}
           ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
-          ${(m.links && m.links.length) || (isLive && m.role === 'ai' && idx > 0) ? '<div class="msg-links">' +
+          ${(m.links && m.links.length) || (m.role === 'ai' && idx > 0) ? '<div class="msg-links">' +
             (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
-            (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this response as a draft in outputs/">Save to outputs/</button>' : '') +
+            (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
+            (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this draft into outputs/ without touching source files">' + (m.mode === 'draft' || isDraftMode ? 'Save Draft to outputs/' : 'Save to outputs/') + '</button>' : '') +
             '</div>' : ''}
         </div>
       `).join('')}
@@ -5563,11 +5723,12 @@ node app/mcp.mjs --http</pre>
     <div class="chat-starters">
       ${starters.map(q => '<button class="starter" data-ask="' + h(q) + '">' + h(q) + '</button>').join('')}
     </div>
-    <div class="chat-foot">
+    <div class="chat-foot ${isDraftMode ? 'draft-mode' : ''}">
+      ${isDraftMode ? '<div class="tiny" style="color:var(--amber);margin-bottom:.34rem">🛠 Draft mode · outputs save only to <span class="mono">outputs/</span> (source files strictly read-only)</div>' : ''}
       ${activeCtx ? '<div class="ctx-pill"><span>Context: ' + h(activeCtx.label) + '</span><button class="ctx-x" id="btnClearCtx" title="Clear context">×</button></div>' : ''}
       <form class="chat-form" id="chatForm">
-        <input class="chat-in" id="chatInput" placeholder="Ask about this data..." autocomplete="off" ${liveState.busy ? 'disabled' : ''}>
-        <button class="btn primary" type="submit" ${liveState.busy ? 'disabled' : ''}>Ask</button>
+        <input class="chat-in" id="chatInput" placeholder="${isDraftMode ? 'Describe the CSV, memo, or checklist to draft...' : 'Ask about this data (read-only)...'}" autocomplete="off" ${liveState.busy ? 'disabled' : ''}>
+        <button class="btn primary" type="submit" ${liveState.busy ? 'disabled' : ''}>${isDraftMode ? 'Draft' : 'Ask'}</button>
       </form>
     </div>
   `;
@@ -5602,6 +5763,7 @@ function render() {
   const st = cur();
   if (st.screen === 'root') {
     if (st.tab === 'home') app.innerHTML = renderHomeView();
+    else if (st.tab === 'visuals') app.innerHTML = renderVisualsView();
     else if (st.tab === 'findings') app.innerHTML = renderFindingsView();
     else if (st.tab === 'files') app.innerHTML = renderFilesView();
     else if (st.tab === 'entities') app.innerHTML = renderEntitiesView();
@@ -5612,7 +5774,7 @@ function render() {
   else if (st.screen === 'edge') app.innerHTML = renderEdgeDetail(st.id);
   else if (st.screen === 'export') app.innerHTML = renderExportView();
 
-  if (st.screen === 'root' && ((st.tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) || (st.tab === 'home' && homeWidgets.flow))) {
+  if (st.screen === 'root' && ((st.tab === 'visuals' && biVisuals.flow) || (st.tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) || (st.tab === 'home' && homeWidgets.flow))) {
     requestAnimationFrame(() => drawWires());
   }
 }
@@ -5805,7 +5967,7 @@ document.addEventListener('click', e => {
     biFilterVal = '';
     biExcluded = new Set();
     stage = 'ready';
-    hist = [{ screen: 'root', tab: 'focus' }];
+    hist = [{ screen: 'root', tab: 'visuals' }];
     hIdx = 0;
     if (!messages.length) seedChatWelcome('architecture');
     chatOpen = true;
@@ -5888,6 +6050,40 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#clearBiGrpChip')) { biGroupFilter = null; render(); return; }
+  const modeBtn = t.closest('[data-chat-mode]');
+  if (modeBtn) {
+    const nextMode = modeBtn.dataset.chatMode === 'draft' ? 'draft' : 'explore';
+    if (chatMode !== nextMode) {
+      chatMode = nextMode;
+      notify(chatMode === 'draft' ? 'Switched to 🛠 Draft mode (saves only to outputs/, originals read-only).' : 'Switched to 🔒 Explore mode (read-only).');
+      renderChatPane();
+    }
+    return;
+  }
+  const tplBtn = t.closest('[data-apply-home-tpl]');
+  if (tplBtn) {
+    const tk = tplBtn.dataset.applyHomeTpl;
+    if (tk === 'finops') {
+      homeWidgets = { ...DEFAULT_HOME_WIDGETS, totals: true, bi: true, actions: true };
+      const bi = discoverBiOptions();
+      if (bi.presets && bi.presets[0]) { treemapGroup = bi.presets[0].group; treemapMetric = bi.presets[0].metric; }
+    } else if (tk === 'itops') {
+      homeWidgets = { ...DEFAULT_HOME_WIDGETS, bi: true, files: true, flow: true };
+    } else if (tk === 'exec') {
+      homeWidgets = { ...DEFAULT_HOME_WIDGETS, actions: true, totals: true, files: true };
+    }
+    saveHomeWidgets();
+    setHomeTemplateDismissed(true);
+    showCustomizeHome = false;
+    notify('Applied Home template — adjust anytime via Customize ▾.');
+    render();
+    return;
+  }
+  if (t.closest('#btnDismissHomeTpl')) {
+    setHomeTemplateDismissed(true);
+    render();
+    return;
+  }
   if (t.closest('#btnCustomizeHome')) {
     showCustomizeHome = !showCustomizeHome;
     render();
@@ -5906,7 +6102,9 @@ document.addEventListener('click', e => {
   if (t.closest('#btnResetHomeWidgets')) {
     homeWidgets = { ...DEFAULT_HOME_WIDGETS };
     saveHomeWidgets();
-    notify('Reset Home widgets to defaults.');
+    setHomeTemplateDismissed(false);
+    showCustomizeHome = false;
+    notify('Reset Home to blank slate with templates.');
     render();
     return;
   }
@@ -5967,7 +6165,7 @@ document.addEventListener('click', e => {
         biExcluded = new Set(Array.isArray(pin.excluded) ? pin.excluded : []);
         biGroupFilter = null;
         activeCtx = { label: pin.title + ' · ' + fl.name, kind: 'bi', id: '' };
-        go({ screen: 'root', tab: 'focus' });
+        go({ screen: 'root', tab: 'visuals' });
       }
     }
     return;
@@ -6221,17 +6419,28 @@ document.addEventListener('click', e => {
     if (el) saveOutputToDisk(saveOutBtn.dataset.saveOutName || 'common-ground-output.txt', el.textContent);
     return;
   }
+  const copyMsgBtn = t.closest('[data-copy-msg-idx]');
+  if (copyMsgBtn) {
+    const m = messages[Number(copyMsgBtn.dataset.copyMsgIdx)];
+    if (m && m.text && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(m.text).then(() => notify('Copied response to clipboard.')).catch(() => notify('Could not access clipboard.'));
+    }
+    return;
+  }
   const saveMsgBtn = t.closest('[data-save-msg-idx]');
   if (saveMsgBtn) {
     const idx = Number(saveMsgBtn.dataset.saveMsgIdx);
     const m = messages[idx];
     if (m && m.text) {
+      const prevUser = messages[idx - 1] && messages[idx - 1].role === 'user' ? messages[idx - 1].text : '';
+      const heading = (m.text.match(/^\s*#{1,3}\s+([^\n]+)/m) || ['', ''])[1];
+      const slugBase = String(heading || prevUser || 'chat-draft').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36) || 'chat-draft';
       const csvBlock = m.text.match(/```csv\s*\r?\n([\s\S]*?)```/i);
       if (csvBlock && csvBlock[1].trim()) {
-        saveOutputToDisk('chat-table-draft.csv', csvBlock[1].trim() + '\n');
+        saveOutputToDisk(slugBase + '.csv', csvBlock[1].trim() + '\n');
       } else {
         const md = '# Common Ground Draft' + (m.modelTag ? (' (' + m.modelTag + ')') : '') + '\n\n' + m.text + '\n';
-        saveOutputToDisk('chat-draft.md', md);
+        saveOutputToDisk(slugBase + '.md', md);
       }
     }
     return;
@@ -6281,7 +6490,9 @@ document.addEventListener('submit', e => {
 });
 
 document.addEventListener('mouseover', e => {
-  if (stage !== 'ready' || cur().screen !== 'root' || cur().tab !== 'focus' || focusViewMode !== 'treemap') return;
+  const st = cur();
+  const onFlowHost = stage === 'ready' && st.screen === 'root' && ((st.tab === 'visuals' && biVisuals.flow) || (st.tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) || (st.tab === 'home' && homeWidgets.flow));
+  if (!onFlowHost) return;
   const flNode = e.target.closest('[data-file-node]');
   const fNode = e.target.closest('[data-folder-node]');
   const fnNode = e.target.closest('[data-finding-node]');
@@ -6305,6 +6516,10 @@ document.addEventListener('focusin', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target && e.target.id === 'homeNotesPad') {
+    saveHomeNotes(e.target.value);
+    return;
+  }
   if (e.target && e.target.dataset && e.target.dataset.modelFilter) {
     modelFilterQuery = e.target.value;
     const sel = document.getElementById(e.target.dataset.modelFilter);
