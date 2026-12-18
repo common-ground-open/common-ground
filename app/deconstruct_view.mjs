@@ -47,6 +47,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     authRequired,
     isDemo: options.isDemo !== undefined ? Boolean(options.isDemo) : true,
     skippedFiles: Array.isArray(options.skippedFiles) ? options.skippedFiles : [],
+    workspaceFingerprint: String(options.workspaceFingerprint || ''),
     liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
@@ -1575,11 +1576,17 @@ function parseCsvClient(text) {
   const sniffLines = src.split(/\r?\n/).filter(l => l.trim()).slice(0, 5);
   let cComma = 0, cSemi = 0, cPipe = 0;
   for (const ln of sniffLines) {
-    let q0 = false;
+    let q0 = false, atStart = true;
     for (let i = 0; i < ln.length; i++) {
       const ch = ln[i];
-      if (ch === '"') q0 = !q0;
-      else if (!q0) { if (ch === ',') cComma++; else if (ch === ';') cSemi++; else if (ch === '|') cPipe++; }
+      if (q0) {
+        if (ch === '"' && ln[i + 1] === '"') { i++; }
+        else if (ch === '"') { q0 = false; atStart = false; }
+      } else if (ch === '"' && atStart) { q0 = true; atStart = false; }
+      else if (ch === ',' || ch === ';' || ch === '|') {
+        if (ch === ',') cComma++; else if (ch === ';') cSemi++; else cPipe++;
+        atStart = true;
+      } else if (!/\s/.test(ch)) { atStart = false; }
     }
   }
   const delim = (cComma >= cSemi && cComma >= cPipe && cComma > 0) ? ',' : (cSemi >= cPipe && cSemi > 0) ? ';' : cPipe > 0 ? '|' : ',';
@@ -1589,7 +1596,7 @@ function parseCsvClient(text) {
       if (ch === '"' && src[i + 1] === '"') { curCell += '"'; i++; }
       else if (ch === '"') inQ = false;
       else curCell += ch;
-    } else if (ch === '"') inQ = true;
+    } else if (ch === '"' && curCell === '') inQ = true;
     else if (ch === delim) { row.push(curCell.trim()); curCell = ''; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && src[i + 1] === '\n') i++;
@@ -1628,7 +1635,8 @@ async function extractZipBrowser(arrayBuffer) {
   const cdOff = dv.getUint32(eocd + 16, true);
   const cdCnt = Math.min(dv.getUint16(eocd + 10, true), MAX_ENTRIES);
   const dec = new TextDecoder('utf-8');
-  let pos = cdOff, totalOut = 0;
+  let pos = cdOff;
+  const candidates = [];
   for (let n = 0; n < cdCnt && pos + 46 <= bytes.length; n++) {
     if (dv.getUint32(pos, true) !== 0x02014b50) break;
     const method = dv.getUint16(pos + 10, true);
@@ -1641,6 +1649,13 @@ async function extractZipBrowser(arrayBuffer) {
     const name = dec.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
     pos += 46 + nameLen + extraLen + cmtLen;
     if (name.endsWith('/') || !isNeeded(name) || uncompSize > MAX_ENTRY_BYTES || locOff + 30 > bytes.length) continue;
+    const isMeta = name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels' || name === 'xl/sharedStrings.xml' || name === 'xl/styles.xml' || name === 'word/document.xml';
+    candidates.push({ name, method, compSize, uncompSize, locOff, priority: isMeta ? 0 : 1 });
+  }
+  candidates.sort((a, b) => a.priority - b.priority || a.uncompSize - b.uncompSize);
+  let totalOut = 0;
+  for (const cand of candidates) {
+    const { name, method, compSize, locOff } = cand;
     const lName = dv.getUint16(locOff + 26, true);
     const lExtra = dv.getUint16(locOff + 28, true);
     const start = locOff + 30 + lName + lExtra;
@@ -1840,31 +1855,80 @@ function flattenClient(obj, pre = '', out = {}, depth = 0) {
   return out;
 }
 
-const CLIENT_CURRENCY_CELL_RE = /^(?:\(\s*[-+]?\s*|[-+]?\s*)?[$€£]\s*\d|^\(?[-+]?\d[\d,]*(?:\.\d+)?\s*[$€£]\)?$/;
-const CLIENT_FREE_TEXT_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key)($|_)/i;
+const CLIENT_CURRENCY_SYM_RE = /[$€£]/;
+const CLIENT_FREE_TEXT_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key|id|ids|num|number|no|ref|code)($|_)/i;
 const CLIENT_MONEY_HDR_RE = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
-const CLIENT_NON_MONEY_HDR_RE = /(^|_)(date|year|id|code|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
+const CLIENT_NON_MONEY_HDR_RE = /(^|_)(date|year|id|ids|code|num|number|no|ref|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
+const CLIENT_TRAILING_COUNT_RE = /(?:^|_)(?:seats?|qty|quantity|count|hours?|units?|headcount|cap|capacity)$/;
 
 function splitWordsClient(h) {
   return String(h || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 }
 
-function parseMoneyClient(v) {
+function detectColDecCommaClient(values) {
+  let euHits = 0, usHits = 0;
+  for (const raw of values || []) {
+    const s = String(raw ?? '').trim().replace(/^[\s(\-+−–$€£]+|[\s)\-$€£]+$/g, '');
+    if (!s) continue;
+    if (/^\d{1,3}(?:\.\d{3})+,\d{1,4}$/.test(s) || /^\d+,\d{1,2}$/.test(s)) euHits++;
+    else if (/^\d{1,3}(?:,\d{3})+\.\d{1,4}$/.test(s) || /^\d+\.\d{1,2}$/.test(s)) usHits++;
+  }
+  if (euHits > 0 && usHits === 0) return true;
+  if (usHits > 0 && euHits === 0) return false;
+  return undefined;
+}
+
+function parseMoneyClient(v, opts) {
   let s = String(v ?? '').trim();
   if (!s) return null;
   if (/\d\s+\d/.test(s)) return null;
+  s = s.replace(/[\u2212\u2013]/g, '-');
   let neg = false;
-  if (s.startsWith('(') && s.endsWith(')')) { neg = true; s = s.slice(1, -1).trim(); }
-  if (s.endsWith('-')) { neg = true; s = s.slice(0, -1).trim(); }
-  s = s.replace(/^[-+]/, m => { if (m === '-') neg = !neg; return ''; }).trim();
-  const hasSym = /^[$€£]|[$€£]$/.test(s);
-  s = s.replace(/^[$€£]\s*/, '').replace(/\s*[$€£]$/, '').replace(/,/g, '');
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = s;
+    s = s.trim();
+    if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
+    if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
+    if (/^[-+]/.test(s)) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
+    if (/^[$€£]/.test(s)) { s = s.slice(1).trim(); }
+    if (/[$€£]$/.test(s)) { s = s.slice(0, -1).trim(); }
+    if (s === prev) break;
+  }
+  if (!s) return null;
+  const decComma = opts && opts.decimalComma;
+  const hasDot = s.includes('.'), hasComma = s.includes(',');
+  if (hasDot && hasComma) {
+    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+      if (!/^\d{1,3}(?:\.\d{3})*,\d{1,4}$/.test(s)) return null;
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      if (!/^\d{1,3}(?:,\d{3})*\.\d{1,4}$/.test(s)) return null;
+      s = s.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    if (decComma === true) {
+      if (/^\d+,\d{1,4}$/.test(s)) s = s.replace(',', '.');
+      else return null;
+    } else if (/^\d+,\d{1,2}$/.test(s)) {
+      s = s.replace(',', '.');
+    } else if (/^\d{1,3}(?:,\d{3})+$/.test(s)) {
+      s = s.replace(/,/g, '');
+    } else return null;
+  } else if (hasDot) {
+    if (decComma === true && /^\d{1,3}(?:\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+    else if (!/^(?:\d+\.?\d*|\.\d+)$/.test(s)) return null;
+  }
   if (!/^(?:\d+\.?\d*|\.\d+)$/.test(s)) return null;
-  const intPart = s.split('.')[0] || '';
-  if (!hasSym && intPart.length > 12) return null;
-  const n = Number(s);
-  if (!Number.isFinite(n) || Math.abs(n) > 1e12) return null;
-  const c = Math.round(n * 100);
+  const parts = s.split('.');
+  const intRaw = (parts[0] || '0').replace(/^0+(?=\d)/, '') || '0';
+  const fracRaw = parts[1] || '';
+  if (intRaw.length > 12) return null;
+  const intVal = Number(intRaw);
+  if (!Number.isSafeInteger(intVal)) return null;
+  const d1 = Number(fracRaw[0] || '0'), d2 = Number(fracRaw[1] || '0'), d3 = Number(fracRaw[2] || '0');
+  let c = intVal * 100 + d1 * 10 + d2;
+  if (d3 >= 5) c += 1;
+  if (!Number.isSafeInteger(c)) return null;
   return neg ? -c : c;
 }
 
@@ -2002,10 +2066,15 @@ function deconstructClientFiles(fileObjs, rootName) {
     return m ? m[0].toLowerCase() : s.toLowerCase();
   };
   const isSumRow = (fields, headers) => {
+    const totRe = /\b(?:grand\s+|sub-?\s*)?totals?\b:?/i;
+    let checked = 0;
     for (const hd of headers || []) {
       const v = String((fields && fields[hd]) ?? '').trim();
       if (!v) continue;
-      return sumRowRe.test(v);
+      if (parseMoneyClient(v) !== null) continue;
+      checked++;
+      if (v.length <= 48 && totRe.test(v)) return true;
+      if (checked >= 3) break;
     }
     return false;
   };
@@ -2316,8 +2385,9 @@ function deconstructClientFiles(fileObjs, rootName) {
       else if (!isDocPseudo && (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /(cost_center|gl_code|gl_account|account_code|fund_code|^fund$|^dept$|^department$|dept_code|org_unit|budget_code|division|program)/.test(nh))) dim = 'cost_center';
       else if (!isDocPseudo && (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh))) dim = 'asset';
       else if (!CLIENT_FREE_TEXT_COL_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w) && vals.length > 0) {
-        const mHits = vals.filter(v => parseMoneyClient(v) !== null).length;
-        const dHits = vals.filter(v => CLIENT_CURRENCY_CELL_RE.test(v)).length;
+        const dc = detectColDecCommaClient(vals);
+        const mHits = vals.filter(v => parseMoneyClient(v, { decimalComma: dc }) !== null).length;
+        const dHits = vals.filter(v => CLIENT_CURRENCY_SYM_RE.test(v) && parseMoneyClient(v, { decimalComma: dc }) !== null).length;
         const ratioOk = mHits >= Math.ceil(vals.length * 0.6);
         if (isDocPseudo ? (w === 'amount' && dHits > 0 && ratioOk) : (ratioOk && (CLIENT_MONEY_HDR_RE.test(w) || dHits >= Math.ceil(vals.length * 0.6)))) {
           dim = 'money';
@@ -2366,28 +2436,28 @@ function deconstructClientFiles(fileObjs, rootName) {
       const w = splitWordsClient(hd);
       if (CLIENT_FREE_TEXT_COL_RE.test(w)) continue;
       if (isDocPseudo && w !== 'amount') continue;
-      let sumCents = 0, cnt = 0, nonEmpty = 0, dollarCount = 0;
-      for (const r of dataRows) {
-        const raw = String(r.fields[hd] ?? '').trim();
-        if (!raw) continue;
-        nonEmpty++;
-        const c = parseMoneyClient(raw);
+      const colVals = dataRows.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+      if (!colVals.length) continue;
+      const dc = detectColDecCommaClient(colVals);
+      let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
+      for (const raw of colVals) {
+        const c = parseMoneyClient(raw, { decimalComma: dc });
         if (c !== null) {
           sumCents += c;
           cnt++;
-          if (CLIENT_CURRENCY_CELL_RE.test(raw)) dollarCount++;
+          if (CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
         }
       }
-      if (!cnt || !nonEmpty) continue;
+      if (!cnt) continue;
       const parseRatio = cnt / nonEmpty;
       const dollarRatio = dollarCount / cnt;
       const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
       const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
-      const isCountHint = !isMoney && /(^|_)(seats?|qty|quantity|count|hours?|units?|headcount|cap|capacity)($|_)/i.test(w);
+      const isCountHint = !isMoney && CLIENT_TRAILING_COUNT_RE.test(w);
       if (isMoney) {
-        numCols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt });
+        numCols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
       } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(dataRows.length * 0.5)) {
-        numCols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt });
+        numCols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt });
       }
     }
     let dupCount = 0, dupCol = '';
@@ -3189,11 +3259,15 @@ function fmtBytes(b) {
 }
 
 function isSummaryRowBi(fields, headers) {
-  const re = /^(?:grand\s+)?(?:sub-?\s*)?totals?$/i;
+  const re = /\b(?:grand\s+|sub-?\s*)?totals?\b:?/i;
+  let checked = 0;
   for (const hd of headers || []) {
     const v = String((fields && fields[hd]) ?? '').trim();
     if (!v) continue;
-    return re.test(v);
+    if (parseMoneyClient(v) !== null) continue;
+    checked++;
+    if (v.length <= 48 && re.test(v)) return true;
+    if (checked >= 3) break;
   }
   return false;
 }
@@ -4580,24 +4654,24 @@ function buildUniversalNumericRollup() {
       const w = splitWordsClient(hd);
       if (CLIENT_FREE_TEXT_COL_RE.test(w)) continue;
       if (isDocPseudo && w !== 'amount') continue;
-      let sumCents = 0, cnt = 0, nonEmpty = 0, dollarCount = 0;
-      for (const r of fl.records) {
-        const raw = String(r.fields[hd] ?? '').trim();
-        if (!raw) continue;
-        nonEmpty++;
-        const c = parseMoneyClient(raw);
-        if (c !== null) { sumCents += c; cnt++; if (CLIENT_CURRENCY_CELL_RE.test(raw)) dollarCount++; }
+      const colVals = fl.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+      if (!colVals.length) continue;
+      const dc = detectColDecCommaClient(colVals);
+      let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
+      for (const raw of colVals) {
+        const c = parseMoneyClient(raw, { decimalComma: dc });
+        if (c !== null) { sumCents += c; cnt++; if (CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++; }
       }
-      if (!cnt || !nonEmpty) continue;
+      if (!cnt) continue;
       const parseRatio = cnt / nonEmpty;
       const dollarRatio = dollarCount / cnt;
       const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
       const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
-      const isCountHint = !isMoney && /(^|_)(seats?|qty|quantity|count|hours?|units?|headcount|cap|capacity)($|_)/i.test(w);
+      const isCountHint = !isMoney && CLIENT_TRAILING_COUNT_RE.test(w);
       if (isMoney) {
-        cols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt });
+        cols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
       } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(fl.records.length * 0.5)) {
-        cols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt });
+        cols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt });
       }
     }
     let dupCount = 0, dupCol = '';
@@ -7097,15 +7171,18 @@ window.addEventListener('drop', async e => {
 });
 
 window.addEventListener('focus', () => {
-  if (!INITIAL.liveToken || !watchDropOnFocus) return;
+  if (!INITIAL.liveToken) return;
+  const forceCheck = watchDropOnFocus;
   watchDropOnFocus = false;
+  if (!forceCheck && !INITIAL.workspaceFingerprint) return;
   fetch('/api/deconstruct', { headers: { 'x-cg-token': INITIAL.liveToken } })
     .then(r => r.ok ? r.json() : null)
     .then(j => {
       if (!j || !Array.isArray(j.files)) return;
-      const changed = (INITIAL.isDemo !== false && j.files.length > 0) || (INITIAL.isDemo === false && j.files.length !== D.files.length);
-      if (changed) {
-        notify('Detected ' + j.files.length + ' file(s) in drop-files-here/ — loading…');
+      const fpChanged = Boolean(j.workspaceFingerprint && INITIAL.workspaceFingerprint && j.workspaceFingerprint !== INITIAL.workspaceFingerprint);
+      const countChanged = (INITIAL.isDemo !== false && j.files.length > 0) || (INITIAL.isDemo === false && j.files.length !== D.files.length);
+      if (fpChanged || countChanged) {
+        notify('Workspace files changed (' + j.files.length + ' file(s)) — refreshing…');
         setTimeout(() => window.location.reload(), 350);
       }
     }).catch(() => {});

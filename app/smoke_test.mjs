@@ -14,10 +14,12 @@ import zlib from 'node:zlib';
 import { createCommonGroundServer, jcs } from './server.mjs';
 import {
   snapshotPublicUrl, deconstructFolder, loadFolderFiles,
+  parseCsv, parseMoneyCents, listAllowedFiles,
   createWorkspaceStore, grantSourceFolder, allowedConnectorsForMember,
   readAllowedFile, stageDecisionProposal, approveAndSignProposal,
   signDecisionReceipt, verifyAllMemberReceipts
 } from './core.mjs';
+import { renderDeconstructionViewHtml } from './deconstruct_view.mjs';
 
 const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-app-test-'));
 const sharedDir = path.join(tmpBase, 'shared-data');
@@ -842,7 +844,132 @@ try {
     await new Promise(r => mockH2.close(r));
   }
 
-  console.log('OK: app/smoke_test.mjs passed (20/20 C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 21. Math Accuracy, Zero-Drift Parity & Large-Scale Caching/Edge-Cap (v0.4.22: H4, H5, H6, M1-M5, M8, L2, L3)
+  const runCase = (name, csv) => deconstructFolder([{ rel: name, text: csv }], { rootName: 'm' }).files[0];
+  // H4: EU semicolon & decimal comma
+  const eu1 = runCase('eu1.csv', 'vendor;monthly_cost\nAcme;€1.234,56\nBeta;€2.000,00\n');
+  assert.equal(eu1.numericSummary.cols[0].sumCents, 323456, 'H4: €1.234,56 + €2.000,00 must sum to 323456c');
+  const eu2 = runCase('eu2.csv', 'vendor;amount\nAcme;12,50\nBeta;7,25\n');
+  assert.equal(eu2.numericSummary.cols[0].sumCents, 1975, 'H4: 12,50 + 7,25 must sum to 1975c');
+  // M1: Total: and IT Total rows excluded
+  const tot1 = runCase('tot1.csv', 'vendor,monthly_cost\nAcme,$100.00\nBeta,$200.00\nTotal:,$300.00\n');
+  assert.equal(tot1.numericSummary.cols[0].sumCents, 30000, 'M1: Total: row must be excluded');
+  assert.equal(tot1.numericSummary.excludedSummaryRows, 1);
+  const tot2 = runCase('tot2.csv', 'dept,vendor,monthly_cost\nIT,Acme,$100.00\nIT,Beta,$200.00\nIT Total,,$300.00\n');
+  assert.equal(tot2.numericSummary.cols[0].sumCents, 30000, 'M1: IT Total row must be excluded');
+  // M2: $(200.00) and Unicode minus −$200.00 refunds
+  const ref1 = runCase('ref1.csv', 'vendor,amount\nAcme,$500.00\nRefund,$(200.00)\n');
+  assert.equal(ref1.numericSummary.cols[0].sumCents, 30000, 'M2: $(200.00) refund must subtract');
+  const ref2 = runCase('ref2.csv', 'vendor,amount\nAcme,$500.00\nRefund,\u2212$200.00\n');
+  assert.equal(ref2.numericSummary.cols[0].sumCents, 30000, 'M2: Unicode minus −$200.00 refund must subtract');
+  // M3: stray inch-quote inside unquoted CSV field
+  const q1 = runCase('q1.csv', 'item,cost\n24" monitor,$100.00\nkeyboard,$50.00\nmouse,$25.00\n');
+  assert.equal(q1.recordCount, 3, 'M3: stray inch-quote must not swallow remaining CSV rows');
+  assert.equal(q1.numericSummary.cols[0].sumCents, 17500);
+  // M4: ID columns never summed as quantities
+  const idTrap = runCase('id-trap.csv', 'seat_id,unit_number,active_seats\n1001,2001,10\n1002,2002,15\n1003,2003,20\n');
+  assert.ok(!idTrap.numericSummary.cols.some(c => c.header === 'seat_id' || c.header === 'unit_number'), 'M4: seat_id and unit_number must never be summed');
+  assert.equal(idTrap.numericSummary.cols.find(c => c.header === 'active_seats').sumCents, 4500);
+  // L2: exact string half-up cent rounding ($1.005 + $1.005 = 202c)
+  assert.equal(parseMoneyCents('$1.005'), 101, 'L2: $1.005 must round half-up to 101c without float drift');
+  assert.equal(runCase('half.csv', 'sku,unit_cost\nA,$1.005\nB,$1.005\n').numericSummary.cols[0].sumCents, 202);
+
+  // H6: listAllowedFiles applies per-folder cap (2,000), never starving later folders
+  const h6Big = path.join(tmpBase, 'h6-big');
+  const h6Late = path.join(tmpBase, 'h6-late');
+  fs.mkdirSync(h6Big, { recursive: true }); fs.mkdirSync(h6Late, { recursive: true });
+  for (let i = 0; i < 120; i++) fs.writeFileSync(path.join(h6Big, `f${String(i).padStart(3, '0')}.csv`), 'a,b\n1,2\n', 'utf8');
+  fs.writeFileSync(path.join(h6Late, 'important.csv'), 'a,b\n1,2\n', 'utf8');
+  const h6Store = createWorkspaceStore(path.join(tmpBase, 'h6-data'), path.join(tmpBase, 'h6-local'));
+  const h6Key = h6Store.ensureDeviceKey(); h6Store.ensureWorkspace(h6Key);
+  grantSourceFolder(h6Store, h6Big, 'Big');
+  grantSourceFolder(h6Store, h6Late, 'Late');
+  const h6Listed = listAllowedFiles(allowedConnectorsForMember(h6Store, h6Key.memberId));
+  assert.equal(h6Listed.filter(f => f.sourceLabel === 'Big').length, 120, 'H6: Big folder must list past old 80-file cap');
+  assert.equal(h6Listed.filter(f => f.sourceLabel === 'Late').length, 1, 'H6: Late folder must never be starved');
+
+  // H5: Scale benchmark (100 files x 200 rows -> capped edges & slim HTML, well under old 35k edges / 30MB)
+  const scaleFiles = [];
+  const depts = ['eng', 'ops', 'sales', 'hr', 'fin', 'legal', 'it', 'mkt'];
+  for (let i = 0; i < 100; i++) {
+    const ls = ['owner,team,location,vendor,product,tier,region,notes,monthly_cost'];
+    for (let r = 0; r < 200; r++) ls.push(`user${(i * 37 + r) % 5000}@corp.invalid,${depts[r % 8]}-team${r % 40},site-${r % 30},vendor-${(r + i) % 90},prod-${r % 70},tier-${r % 5},region-${r % 12},note ${r % 55},$${(r % 50) + 1}.00`);
+    scaleFiles.push({ rel: `f${Math.floor(i / 25)}/export-${i}.csv`, text: ls.join('\n') });
+  }
+  const scaleModel = deconstructFolder(scaleFiles, { rootName: 'scale' });
+  assert.ok(scaleModel.edges.length <= 1200, `H5: edges must be capped (got ${scaleModel.edges.length})`);
+  const scaleHtml = renderDeconstructionViewHtml(scaleModel, { initialStage: 'focus', isDemo: false });
+  assert.ok(scaleHtml.length < 8 * 1024 * 1024, `H5: rendered HTML for 100 files must stay slim (<8MB, got ${(scaleHtml.length / 1e6).toFixed(1)}MB)`);
+
+  // M5 & H5/L3: >6,000-row chat search + workspace model cache hit & edit invalidation
+  const m5Drop = path.join(tmpBase, 'm5-drop');
+  fs.mkdirSync(m5Drop, { recursive: true });
+  const bigCsvLines = ['email,vendor,monthly_cost'];
+  for (let r = 1; r <= 7500; r++) bigCsvLines.push(`u${r}@example.invalid,${r === 7200 ? 'ZEBRAVENDOR' : 'acme'},$10.00`);
+  fs.writeFileSync(path.join(m5Drop, 'ledger-7500.csv'), bigCsvLines.join('\n') + '\n', 'utf8');
+  let m5Prompt = '';
+  const mockM5 = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      m5Prompt = body;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Found ZEBRAVENDOR.\nFOLLOW_UPS: ["Inspect row 7200?"]' } }] }));
+    });
+  });
+  await new Promise(r => mockM5.listen(0, '127.0.0.1', r));
+  const m5App = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'm5-data'), localDir: path.join(tmpBase, 'm5-local'),
+    dropDir: m5Drop, outputDir: path.join(tmpBase, 'm5-out'), skipModelProbes: true, skipOpenFolder: true
+  });
+  const m5Info = await m5App.start();
+  const m5Auth = { 'X-CG-Token': m5Info.token, 'Content-Type': 'application/json' };
+  try {
+    const d1 = await (await fetch(`${m5Info.url}/api/deconstruct`, { headers: { 'X-CG-Token': m5Info.token } })).json();
+    const d2 = await (await fetch(`${m5Info.url}/api/deconstruct`, { headers: { 'X-CG-Token': m5Info.token } })).json();
+    assert.equal(d1.cacheHit, false);
+    assert.equal(d2.cacheHit, true, 'H5: second /api/deconstruct must hit cached model');
+    assert.equal(d1.workspaceFingerprint, d2.workspaceFingerprint);
+
+    await fetch(`${m5Info.url}/api/config`, {
+      method: 'POST', headers: m5Auth,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockM5.address().port}`, keys: { proxy: 'sk-m5' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    const m5Chat = await (await fetch(`${m5Info.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: m5Auth,
+      body: JSON.stringify({ text: 'Which row mentions ZEBRAVENDOR?', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    })).json();
+    assert.ok(m5Prompt.includes('ZEBRAVENDOR'), 'M5: row 7200 (past old 6,000-row cap) must reach chat evidence');
+    assert.ok(m5Chat.retrievedFiles.includes('ledger-7500.csv'));
+
+    // L3: editing a file in place changes workspaceFingerprint and busts cache
+    fs.appendFileSync(path.join(m5Drop, 'ledger-7500.csv'), 'extra@example.invalid,acme,$10.00\n', 'utf8');
+    const d3 = await (await fetch(`${m5Info.url}/api/deconstruct`, { headers: { 'X-CG-Token': m5Info.token } })).json();
+    assert.equal(d3.cacheHit, false, 'L3: editing a file must invalidate cached model');
+    assert.notEqual(d3.workspaceFingerprint, d1.workspaceFingerprint, 'L3: workspaceFingerprint must change when file is edited');
+  } finally {
+    await m5App.stop();
+    await new Promise(r => mockM5.close(r));
+  }
+
+  // M8: Automated server vs. browser parser parity check on embedded deconstruct_view.mjs functions
+  const viewSrc = fs.readFileSync(new URL('./deconstruct_view.mjs', import.meta.url), 'utf8');
+  const extractFn = (name) => {
+    const start = viewSrc.indexOf(`function ${name}(`);
+    assert.ok(start > 0, `M8: missing client function ${name}`);
+    let depth = 0, started = false, end = start;
+    for (let i = start; i < viewSrc.length; i++) {
+      if (viewSrc[i] === '{') { depth++; started = true; }
+      else if (viewSrc[i] === '}') { depth--; if (started && depth === 0) { end = i + 1; break; } }
+    }
+    return viewSrc.slice(start, end);
+  };
+  const clientParseMoney = new Function(extractFn('parseMoneyClient') + '; return parseMoneyClient;')();
+  for (const sample of ['€1.234,56', '12,50', '$(200.00)', '\u2212$200.00', '$1.005', '$1,250.00', '($45.00)', '123 456']) {
+    assert.equal(clientParseMoney(sample), parseMoneyCents(sample), `M8: server/browser money parity mismatch on ${sample}`);
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (21/21 H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

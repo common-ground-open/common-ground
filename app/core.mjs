@@ -110,7 +110,7 @@ export function extractZipEntries(buf) {
   const cdOffset = buf.readUInt32LE(eocd + 16);
   const cdCount = Math.min(buf.readUInt16LE(eocd + 10), MAX_ZIP_ENTRIES);
   let pos = cdOffset;
-  let totalOut = 0;
+  const candidates = [];
   for (let n = 0; n < cdCount && pos + 46 <= buf.length; n++) {
     if (buf.readUInt32LE(pos) !== 0x02014b50) break;
     const method = buf.readUInt16LE(pos + 10);
@@ -124,19 +124,26 @@ export function extractZipEntries(buf) {
     pos += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith('/') || !isNeededOfficeZipEntry(name) || localOff + 30 > buf.length) continue;
     if (uncompSize > MAX_ZIP_ENTRY_BYTES) continue;
-    const lNameLen = buf.readUInt16LE(localOff + 26);
-    const lExtraLen = buf.readUInt16LE(localOff + 28);
-    const dataStart = localOff + 30 + lNameLen + lExtraLen;
-    if (dataStart + compSize > buf.length) continue;
-    const slice = buf.subarray(dataStart, dataStart + compSize);
+    const isMeta = name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels' || name === 'xl/sharedStrings.xml' || name === 'xl/styles.xml' || name === 'word/document.xml';
+    candidates.push({ name, method, compSize, uncompSize, localOff, priority: isMeta ? 0 : 1 });
+  }
+  // Extract core workbook/sharedStrings metadata first, and skip individual over-budget entries instead of aborting the whole ZIP
+  candidates.sort((a, b) => a.priority - b.priority || a.uncompSize - b.uncompSize);
+  let totalOut = 0;
+  for (const cand of candidates) {
+    const lNameLen = buf.readUInt16LE(cand.localOff + 26);
+    const lExtraLen = buf.readUInt16LE(cand.localOff + 28);
+    const dataStart = cand.localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + cand.compSize > buf.length) continue;
+    const slice = buf.subarray(dataStart, dataStart + cand.compSize);
     try {
-      const data = method === 8
+      const data = cand.method === 8
         ? zlib.inflateRawSync(slice, { maxOutputLength: MAX_ZIP_ENTRY_BYTES })
-        : method === 0 ? (slice.length <= MAX_ZIP_ENTRY_BYTES ? slice : null) : null;
+        : cand.method === 0 ? (slice.length <= MAX_ZIP_ENTRY_BYTES ? slice : null) : null;
       if (data) {
-        if (totalOut + data.length > MAX_ZIP_TOTAL_BYTES) break;
+        if (totalOut + data.length > MAX_ZIP_TOTAL_BYTES) continue;
         totalOut += data.length;
-        entries.set(name, data);
+        entries.set(cand.name, data);
       }
     } catch { /* skip corrupt or over-limit entry */ }
   }
@@ -786,10 +793,21 @@ function detectCsvDelimiter(src) {
   const counts = { ',': 0, ';': 0, '|': 0 };
   for (const line of lines) {
     let inQ = false;
+    let atFieldStart = true;
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
-      if (ch === '"') inQ = !inQ;
-      else if (!inQ && counts[ch] !== undefined) counts[ch]++;
+      if (inQ) {
+        if (ch === '"' && line[i + 1] === '"') { i++; }
+        else if (ch === '"') { inQ = false; atFieldStart = false; }
+      } else if (ch === '"' && atFieldStart) {
+        inQ = true;
+        atFieldStart = false;
+      } else if (counts[ch] !== undefined) {
+        counts[ch]++;
+        atFieldStart = true;
+      } else if (!/\s/.test(ch)) {
+        atFieldStart = false;
+      }
     }
   }
   if (counts[','] >= counts[';'] && counts[','] >= counts['|'] && counts[','] > 0) return ',';
@@ -809,7 +827,7 @@ export function parseCsv(text) {
       if (ch === '"' && src[i + 1] === '"') { cur += '"'; i++; }
       else if (ch === '"') inQ = false;
       else cur += ch;
-    } else if (ch === '"') {
+    } else if (ch === '"' && cur === '') {
       inQ = true;
     } else if (ch === delim) {
       row.push(cur.trim()); cur = '';
@@ -904,22 +922,83 @@ function pickKeyColumn(leftHeaders, rightHeaders, requestedKey) {
   return preferred || shared[0];
 }
 
-function parseMoneyCents(val) {
+function detectColumnDecimalComma(values) {
+  let euHits = 0, usHits = 0;
+  for (const raw of values || []) {
+    const s = String(raw ?? '').trim().replace(/^[\s(\-+−–$€£]+|[\s)\-$€£]+$/g, '');
+    if (!s) continue;
+    if (/^\d{1,3}(?:\.\d{3})+,\d{1,4}$/.test(s) || /^\d+,\d{1,2}$/.test(s)) euHits++;
+    else if (/^\d{1,3}(?:,\d{3})+\.\d{1,4}$/.test(s) || /^\d+\.\d{1,2}$/.test(s)) usHits++;
+  }
+  if (euHits > 0 && usHits === 0) return true;
+  if (usHits > 0 && euHits === 0) return false;
+  return undefined;
+}
+
+export function parseMoneyCents(val, opts = {}) {
   let s = String(val ?? '').trim();
   if (!s) return null;
   if (/\d\s+\d/.test(s)) return null; // Never concatenate space-separated numbers from free text
+  // Normalize Unicode minus / en-dash signs to ASCII hyphen
+  s = s.replace(/[\u2212\u2013]/g, '-');
   let neg = false;
-  if (s.startsWith('(') && s.endsWith(')')) { neg = true; s = s.slice(1, -1).trim(); }
-  if (s.endsWith('-')) { neg = true; s = s.slice(0, -1).trim(); }
-  s = s.replace(/^[-+]/, m => { if (m === '-') neg = !neg; return ''; }).trim();
-  const hasCurrencySym = /^[$€£]|[$€£]$/.test(s);
-  s = s.replace(/^[$€£]\s*/, '').replace(/\s*[$€£]$/, '').replace(/,/g, '');
+  let hasCurrencySym = false;
+  // Peel accounting parens, signs, and currency symbols in any valid order: ($200), $(200), -$200, $-200, 200-
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = s;
+    s = s.trim();
+    if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
+    if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
+    if (/^[-+]/.test(s)) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
+    if (/^[$€£]/.test(s)) { hasCurrencySym = true; s = s.slice(1).trim(); }
+    if (/[$€£]$/.test(s)) { hasCurrencySym = true; s = s.slice(0, -1).trim(); }
+    if (s === prev) break;
+  }
+  if (!s) return null;
+
+  const hasDot = s.includes('.');
+  const hasComma = s.includes(',');
+  if (hasDot && hasComma) {
+    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+      if (!/^\d{1,3}(?:\.\d{3})*,\d{1,4}$/.test(s)) return null;
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      if (!/^\d{1,3}(?:,\d{3})*\.\d{1,4}$/.test(s)) return null;
+      s = s.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    if (opts.decimalComma === true) {
+      if (/^\d+,\d{1,4}$/.test(s)) s = s.replace(',', '.');
+      else return null;
+    } else if (/^\d+,\d{1,2}$/.test(s)) {
+      // Unambiguous European decimal comma (1-2 decimal digits; US thousands always have 3)
+      s = s.replace(',', '.');
+    } else if (/^\d{1,3}(?:,\d{3})+$/.test(s)) {
+      s = s.replace(/,/g, '');
+    } else {
+      return null;
+    }
+  } else if (hasDot) {
+    if (opts.decimalComma === true && /^\d{1,3}(?:\.\d{3})+$/.test(s)) {
+      s = s.replace(/\./g, '');
+    } else if (!/^(?:\d+\.?\d*|\.\d+)$/.test(s)) {
+      return null;
+    }
+  }
+
   if (!/^(?:\d+\.?\d*|\.\d+)$/.test(s)) return null;
-  const intPart = s.split('.')[0] || '';
-  if (!hasCurrencySym && intPart.length > 12) return null; // Reject IDs, timestamps, serials without currency symbol
-  const n = Number(s);
-  if (!Number.isFinite(n) || Math.abs(n) > 1e12) return null;
-  const cents = Math.round(n * 100);
+  const parts = s.split('.');
+  const intRaw = (parts[0] || '0').replace(/^0+(?=\d)/, '') || '0';
+  const fracRaw = parts[1] || '';
+  if (intRaw.length > 12) return null; // Reject IDs, timestamps, serials, and >$999B overflows
+  const intVal = Number(intRaw);
+  if (!Number.isSafeInteger(intVal)) return null;
+  const d1 = Number(fracRaw[0] || '0');
+  const d2 = Number(fracRaw[1] || '0');
+  const d3 = Number(fracRaw[2] || '0');
+  let cents = intVal * 100 + d1 * 10 + d2;
+  if (d3 >= 5) cents += 1; // Exact half-up rounding on decimal string (zero IEEE-754 drift)
+  if (!Number.isSafeInteger(cents)) return null;
   return neg ? -cents : cents;
 }
 
@@ -1741,20 +1820,21 @@ export function allowedConnectorsForMember(store, memberId) {
   return all.filter(c => me.allowedSources.includes(c.id));
 }
 
-export function listAllowedFiles(connectors, query = '') {
+export function listAllowedFiles(connectors, query = '', opts = {}) {
   const results = [];
   const q = query.trim().toLowerCase();
-  const maxFiles = 80;
+  const maxPerSource = Number(opts.maxFilesPerSource) || 2000;
+  const maxDepth = Number(opts.maxDepth) || 10;
 
-  function walk(conn, rootReal, dir, depth) {
-    if (depth > 3 || results.length >= maxFiles) return;
+  function walk(conn, rootReal, dir, depth, state) {
+    if (depth > maxDepth || state.count >= maxPerSource) return;
     let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch { return; }
     for (const ent of entries) {
-      if (results.length >= maxFiles) break;
+      if (state.count >= maxPerSource) break;
       if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
       const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) { walk(conn, rootReal, full, depth + 1); continue; }
+      if (ent.isDirectory()) { walk(conn, rootReal, full, depth + 1, state); continue; }
       if (!ent.isFile()) continue;
       const ext = path.extname(ent.name).toLowerCase();
       if (!TEXT_EXTS.has(ext) && !IMG_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) continue;
@@ -1763,13 +1843,14 @@ export function listAllowedFiles(connectors, query = '') {
       let st;
       try { st = fs.statSync(full); } catch { continue; }
       results.push({ sourceId: conn.id, sourceLabel: conn.label, root: rootReal, rel, name: ent.name, ext, size: st.size, mtime: st.mtime.toISOString() });
+      state.count++;
     }
   }
 
   for (const conn of connectors) {
     try {
       const rootReal = fs.realpathSync(conn.path);
-      if (fs.statSync(rootReal).isDirectory()) walk(conn, rootReal, rootReal, 0);
+      if (fs.statSync(rootReal).isDirectory()) walk(conn, rootReal, rootReal, 0, { count: 0 });
     } catch { /* skip missing path */ }
   }
   return results;
@@ -2450,11 +2531,12 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INLINE_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 const COST_CENTER_RE = /^CC-\d+/i;
 const ASSET_TAG_RE = /^[A-Z]{2,5}-\d{3,6}$/;
-const SUMMARY_ROW_RE = /^(?:grand\s+)?(?:sub-?\s*)?totals?$/i;
-const CURRENCY_CELL_RE = /^(?:\(\s*[-+]?\s*|[-+]?\s*)?[$€£]\s*\d|^\(?[-+]?\d[\d,]*(?:\.\d+)?\s*[$€£]\)?$/;
-const FREE_TEXT_OR_ID_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key)($|_)/i;
+const SUMMARY_ROW_RE = /\b(?:grand\s+|sub-?\s*)?totals?\b:?/i;
+const CURRENCY_SYM_RE = /[$€£]/;
+const FREE_TEXT_OR_ID_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key|id|ids|num|number|no|ref|code)($|_)/i;
 const MONEY_HEADER_RE = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
-const NON_MONEY_HINT_RE = /(^|_)(date|year|id|code|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
+const NON_MONEY_HINT_RE = /(^|_)(date|year|id|ids|code|num|number|no|ref|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
+const TRAILING_COUNT_COL_RE = /(?:^|_)(?:seats?|qty|quantity|count|hours?|units?|headcount|cap|capacity)$/;
 
 function splitHeaderWords(h) {
   return String(h || '')
@@ -2477,10 +2559,14 @@ function extractEmailKey(raw) {
 }
 
 function isSummaryRow(fields, headers) {
+  let checkedLabelCells = 0;
   for (const h of headers || []) {
     const v = String((fields && fields[h]) ?? '').trim();
     if (!v) continue;
-    return SUMMARY_ROW_RE.test(v);
+    if (parseMoneyCents(v) !== null) continue;
+    checkedLabelCells++;
+    if (v.length <= 48 && SUMMARY_ROW_RE.test(v)) return true;
+    if (checkedLabelCells >= 3) break;
   }
   return false;
 }
@@ -2500,28 +2586,28 @@ function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRe
     const w = splitHeaderWords(hd);
     if (FREE_TEXT_OR_ID_COL_RE.test(w)) continue;
     if (isDocPseudo && w !== 'amount') continue;
-    let sumCents = 0, cnt = 0, nonEmpty = 0, dollarCount = 0;
-    for (const r of dataRows) {
-      const raw = String(r.fields[hd] ?? '').trim();
-      if (!raw) continue;
-      nonEmpty++;
-      const c = parseMoneyCents(raw);
+    const colVals = dataRows.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+    if (!colVals.length) continue;
+    const decComma = detectColumnDecimalComma(colVals);
+    let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
+    for (const raw of colVals) {
+      const c = parseMoneyCents(raw, { decimalComma: decComma });
       if (c !== null) {
         sumCents += c;
         cnt++;
-        if (CURRENCY_CELL_RE.test(raw)) dollarCount++;
+        if (CURRENCY_SYM_RE.test(raw)) dollarCount++;
       }
     }
-    if (!cnt || !nonEmpty) continue;
+    if (!cnt) continue;
     const parseRatio = cnt / nonEmpty;
     const dollarRatio = dollarCount / cnt;
     const hasMoneyHeader = MONEY_HEADER_RE.test(w) && !NON_MONEY_HINT_RE.test(w);
     const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
-    const isCountHint = !isMoney && /(^|_)(seats?|qty|quantity|count|hours?|units?|headcount|cap|capacity)($|_)/i.test(w);
+    const isCountHint = !isMoney && TRAILING_COUNT_COL_RE.test(w);
     if (isMoney) {
-      cols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt });
+      cols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
     } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(dataRows.length * 0.5)) {
-      cols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt });
+      cols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt });
     }
   }
   let dupCount = 0, dupCol = '';
@@ -2590,8 +2676,9 @@ function detectFieldDimension(header, values, opts = {}) {
   }
 
   if (!FREE_TEXT_OR_ID_COL_RE.test(w) && !NON_MONEY_HINT_RE.test(w) && nonEmpty.length > 0) {
-    const moneyHits = nonEmpty.filter(v => parseMoneyCents(v) !== null).length;
-    const dollarHits = nonEmpty.filter(v => CURRENCY_CELL_RE.test(v)).length;
+    const decComma = detectColumnDecimalComma(nonEmpty);
+    const moneyHits = nonEmpty.filter(v => parseMoneyCents(v, { decimalComma: decComma }) !== null).length;
+    const dollarHits = nonEmpty.filter(v => CURRENCY_SYM_RE.test(v) && parseMoneyCents(v, { decimalComma: decComma }) !== null).length;
     const ratioOk = moneyHits >= Math.ceil(nonEmpty.length * 0.6);
     if (isDocPseudo) {
       if (w === 'amount' && dollarHits > 0 && ratioOk) return 'money';
@@ -2968,14 +3055,54 @@ export function deconstructFolder(fileList, options = {}) {
     fileDimValues.set(pf.id, dimSets);
   }
 
-  // Infer cross-format join edges (semantic dimensions + value-overlap fingerprinting for ugly legacy headers)
-  const edges = [];
+  // Infer cross-format join edges using inverted value indexes (avoids O(N^2) blowups at 100-2000 files)
+  const rawEdges = [];
   const dimsOrder = ['person', 'asset', 'cost_center'];
   const genericWords = new Set(['active', 'inactive', 'suspended', 'deployed', 'returned', 'true', 'false', 'yes', 'no', 'pro', 'info', 'warn', 'error', 'engineering', 'operations', 'field systems', 'internal', 'production', 'edge', 'former', 'maintainer', 'lead', 'engineer', 'specialist', 'offboard_complete']);
+  const isLargeDrop = parsedFiles.length > 25;
+  const maxPostingsPerVal = isLargeDrop ? Math.max(12, Math.floor(parsedFiles.length * 0.35)) : parsedFiles.length;
 
-  const colValSets = new Map();
-  for (const pf of parsedFiles) {
-    const cols = new Map();
+  // 1. Semantic dimension edges via inverted index
+  for (const dim of dimsOrder) {
+    const inv = new Map();
+    for (let i = 0; i < parsedFiles.length; i++) {
+      const s = (fileDimValues.get(parsedFiles[i].id) || {})[dim];
+      if (!s || !s.size) continue;
+      for (const v of s) {
+        let arr = inv.get(v);
+        if (!arr) { arr = []; inv.set(v, arr); }
+        arr.push(i);
+      }
+    }
+    const pairShared = new Map();
+    for (const [val, idxs] of inv.entries()) {
+      if (idxs.length < 2 || idxs.length > maxPostingsPerVal) continue;
+      for (let a = 0; a < idxs.length; a++) {
+        for (let b = a + 1; b < idxs.length; b++) {
+          const pk = `${idxs[a]}:${idxs[b]}`;
+          let entry = pairShared.get(pk);
+          if (!entry) { entry = { i: idxs[a], j: idxs[b], count: 0, sample: [] }; pairShared.set(pk, entry); }
+          entry.count++;
+          if (entry.sample.length < 25) entry.sample.push(val);
+        }
+      }
+    }
+    for (const entry of pairShared.values()) {
+      const fa = parsedFiles[entry.i], fb = parsedFiles[entry.j];
+      rawEdges.push({
+        fromId: fa.id, toId: fb.id, fromRel: fa.rel, toRel: fb.rel,
+        fromFormat: fa.format, toFormat: fb.format, dimension: dim,
+        fromField: fa.joinFields[dim], toField: fb.joinFields[dim],
+        sharedCount: entry.count, sharedKeys: entry.sample.sort()
+      });
+    }
+  }
+
+  // 2. Value-overlap fingerprinting via inverted index across unmatched columns (emp_ref <-> uid, ip <-> ip)
+  const colEntries = [];
+  const valInv = new Map();
+  for (let i = 0; i < parsedFiles.length; i++) {
+    const pf = parsedFiles[i];
     for (const hd of pf.headers) {
       const dm = pf.fieldDims[hd];
       if (dm === 'money' || dm === 'status' || dm === 'person' || dm === 'asset' || dm === 'cost_center') continue;
@@ -2987,69 +3114,73 @@ export function deconstructFolder(fileList, options = {}) {
         if (genericWords.has(low)) continue;
         vals.add(low);
       }
-      if (vals.size >= 2) cols.set(hd, vals);
-    }
-    colValSets.set(pf.id, cols);
-  }
-
-  for (let i = 0; i < parsedFiles.length; i++) {
-    for (let j = i + 1; j < parsedFiles.length; j++) {
-      const a = parsedFiles[i];
-      const b = parsedFiles[j];
-      const aSets = fileDimValues.get(a.id) || {};
-      const bSets = fileDimValues.get(b.id) || {};
-      for (const dim of dimsOrder) {
-        if (!aSets[dim] || !bSets[dim]) continue;
-        const shared = [...aSets[dim]].filter(v => bSets[dim].has(v)).sort();
-        if (shared.length > 0) {
-          edges.push({
-            id: `edge-${edges.length + 1}`,
-            fromId: a.id,
-            toId: b.id,
-            fromRel: a.rel,
-            toRel: b.rel,
-            fromFormat: a.format,
-            toFormat: b.format,
-            dimension: dim,
-            fromField: a.joinFields[dim],
-            toField: b.joinFields[dim],
-            sharedCount: shared.length,
-            sharedKeys: shared.slice(0, 25)
-          });
-        }
-      }
-
-      // Value-overlap fingerprinting across unmatched columns (catches legacy names like emp_ref <-> uid, ip <-> ip)
-      const aCols = colValSets.get(a.id) || new Map();
-      const bCols = colValSets.get(b.id) || new Map();
-      for (const [af, av] of aCols.entries()) {
-        for (const [bf, bv] of bCols.entries()) {
-          const shared = [...av].filter(v => bv.has(v)).sort();
-          const minSize = Math.min(av.size, bv.size);
-          if (shared.length >= 2 && shared.length / Math.max(1, minSize) >= 0.35) {
-            edges.push({
-              id: `edge-${edges.length + 1}`,
-              fromId: a.id,
-              toId: b.id,
-              fromRel: a.rel,
-              toRel: b.rel,
-              fromFormat: a.format,
-              toFormat: b.format,
-              dimension: 'value_overlap',
-              fromField: af,
-              toField: bf,
-              sharedCount: shared.length,
-              sharedKeys: shared.slice(0, 25)
-            });
-            if (!a.joinFields.value_overlap) a.joinFields.value_overlap = af;
-            if (!b.joinFields.value_overlap) b.joinFields.value_overlap = bf;
-          }
-        }
+      if (vals.size < 2) continue;
+      const colIdx = colEntries.length;
+      colEntries.push({ fileIdx: i, field: hd, size: vals.size });
+      for (const v of vals) {
+        let arr = valInv.get(v);
+        if (!arr) { arr = []; valInv.set(v, arr); }
+        arr.push(colIdx);
       }
     }
   }
+  const colPairShared = new Map();
+  for (const [val, cIdxs] of valInv.entries()) {
+    if (cIdxs.length < 2 || cIdxs.length > maxPostingsPerVal) continue;
+    for (let a = 0; a < cIdxs.length; a++) {
+      for (let b = a + 1; b < cIdxs.length; b++) {
+        const ca = colEntries[cIdxs[a]], cb = colEntries[cIdxs[b]];
+        if (ca.fileIdx === cb.fileIdx) continue;
+        const lo = ca.fileIdx < cb.fileIdx ? cIdxs[a] : cIdxs[b];
+        const hi = ca.fileIdx < cb.fileIdx ? cIdxs[b] : cIdxs[a];
+        const pk = `${lo}:${hi}`;
+        let entry = colPairShared.get(pk);
+        if (!entry) { entry = { lo, hi, count: 0, sample: [] }; colPairShared.set(pk, entry); }
+        entry.count++;
+        if (entry.sample.length < 25) entry.sample.push(val);
+      }
+    }
+  }
+  for (const entry of colPairShared.values()) {
+    const ca = colEntries[entry.lo], cb = colEntries[entry.hi];
+    const minSize = Math.min(ca.size, cb.size);
+    if (entry.count >= 2 && entry.count / Math.max(1, minSize) >= 0.35) {
+      const fa = parsedFiles[ca.fileIdx], fb = parsedFiles[cb.fileIdx];
+      rawEdges.push({
+        fromId: fa.id, toId: fb.id, fromRel: fa.rel, toRel: fb.rel,
+        fromFormat: fa.format, toFormat: fb.format, dimension: 'value_overlap',
+        fromField: ca.field, toField: cb.field,
+        sharedCount: entry.count, sharedKeys: entry.sample.sort()
+      });
+      if (!fa.joinFields.value_overlap) fa.joinFields.value_overlap = ca.field;
+      if (!fb.joinFields.value_overlap) fb.joinFields.value_overlap = cb.field;
+    }
+  }
 
-  // Unified entities sorted by richness (most cross-format links first)
+  // Cap edges cleanly on large drops (>25 files) so 400-700 files never bloat memory or HTML
+  const totalEdgesInferred = rawEdges.length;
+  let edges;
+  if (!isLargeDrop) {
+    edges = rawEdges.map((e, idx) => ({ id: `edge-${idx + 1}`, ...e }));
+  } else {
+    rawEdges.sort((a, b) => (b.sharedCount - a.sharedCount) || (a.dimension === 'value_overlap' ? 1 : -1));
+    const perFile = new Map();
+    const kept = [];
+    const MAX_PER_FILE = 8;
+    const MAX_TOTAL_EDGES = 1200;
+    for (const e of rawEdges) {
+      if (kept.length >= MAX_TOTAL_EDGES) break;
+      const ca = perFile.get(e.fromId) || 0;
+      const cb = perFile.get(e.toId) || 0;
+      if (ca >= MAX_PER_FILE && cb >= MAX_PER_FILE) continue;
+      perFile.set(e.fromId, ca + 1);
+      perFile.set(e.toId, cb + 1);
+      kept.push({ id: `edge-${kept.length + 1}`, ...e });
+    }
+    edges = kept;
+  }
+
+  // Unified entities sorted by richness (most cross-format links first); slim source copies on large drops
   const entities = [...entityMap.values()].map(e => {
     const fileSet = new Set(e.sources.map(s => s.fileId));
     const fmtSet = new Set(e.sources.map(s => s.format));
@@ -3060,6 +3191,26 @@ export function deconstructFolder(fileList, options = {}) {
       fileIds: [...fileSet]
     };
   }).sort((a, b) => (b.fileCount - a.fileCount) || a.key.localeCompare(b.key));
+  if (parsedFiles.length > 40) {
+    let cumBiRows = 0;
+    for (const pf of parsedFiles) {
+      if (pf.rawPreview && pf.rawPreview.length > 600) pf.rawPreview = pf.rawPreview.slice(0, 600);
+      if (pf.biData && pf.biData.rows) {
+        if (cumBiRows + pf.biData.rows.length > 120000) pf.biData = null;
+        else cumBiRows += pf.biData.rows.length;
+      }
+      if (pf.records && pf.records.length > 80) pf.records = pf.records.slice(0, 80);
+    }
+    const maxEntities = 600;
+    if (entities.length > maxEntities) entities.length = maxEntities;
+    for (let ei = 0; ei < entities.length; ei++) {
+      const en = entities[ei];
+      if (en.sources.length > 16) en.sources = en.sources.slice(0, 16);
+      if (ei >= 100) {
+        en.sources = en.sources.map(({ fields, ...rest }) => ({ ...rest, fields: {} }));
+      }
+    }
+  }
 
   // Deterministic cross-format contradiction & exception analysis (0 AI calls)
   const findings = [];
@@ -3478,6 +3629,7 @@ export function deconstructFolder(fileList, options = {}) {
     formats,
     recordsCount: parsedFiles.reduce((acc, f) => acc + f.recordCount, 0),
     linksCount: edges.length,
+    totalEdgesInferred,
     entitiesCount: entities.length,
     findingsCount: conflictFindings.length,
     exceptionsCount: exceptionFindings.length,
