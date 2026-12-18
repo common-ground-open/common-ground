@@ -745,9 +745,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     for (const p of pending) {
       console.log(`${p.id}  [${p.createdAt}]  ${p.question}`);
-      if (p.options.a) console.log(`  a) ${p.options.a}`);
-      if (p.options.b) console.log(`  b) ${p.options.b}`);
-      if (p.options.c) console.log(`  c) ${p.options.c}`);
+      const oh = p.optionHashes || {};
+      if (p.options.a) console.log(`  a) ${p.options.a}${oh.a ? `  [sha256:${oh.a}]` : ''}`);
+      if (p.options.b) console.log(`  b) ${p.options.b}${oh.b ? `  [sha256:${oh.b}]` : ''}`);
+      if (p.options.c) console.log(`  c) ${p.options.c}${oh.c ? `  [sha256:${oh.c}]` : ''}`);
       console.log(`  Sign: node app/mcp.mjs --approve ${p.id} --choose ${p.recommended || 'a'}`);
     }
     process.exit(0);

@@ -1223,7 +1223,7 @@ export function createWorkspaceStore(dataDir, localDir) {
       openai: process.env.OPENAI_API_KEY,
       gemini: process.env.GEMINI_API_KEY,
       openrouter: process.env.OPENROUTER_API_KEY,
-      proxy: process.env.CG_PROXY_KEY || (effectiveProxyUrl(cfg) ? process.env.OPENAI_API_KEY : '')
+      proxy: process.env.CG_PROXY_KEY
     };
     return (cfg.keys && cfg.keys[name]) || envMap[name] || '';
   }
@@ -1232,33 +1232,86 @@ export function createWorkspaceStore(dataDir, localDir) {
     return k.length <= 8 ? '••••' : k.slice(0, 4) + '…' + k.slice(-4);
   }
 
+  // Machine-local trust pins (TOFU member pubkeys + founder anchor; NEVER stored in shared CG_DATA_DIR)
+  function getTrustPins() {
+    const p = path.join(localDir, 'trust-pins.json');
+    const pins = readJson(p, { founderMemberId: null, founderPubKey: null, members: {} });
+    if (!pins.members || typeof pins.members !== 'object') pins.members = {};
+    return pins;
+  }
+  const saveTrustPins = pins => writeJsonAtomic(path.join(localDir, 'trust-pins.json'), pins, 0o600);
+
+  function signMemberRoster(localKey, ws) {
+    if (!localKey || !localKey.privPem || !ws || localKey.memberId !== ws.founderMemberId) return null;
+    const members = listMembers().map(m => ({ id: m.id, name: m.name, role: m.role, pubKey: m.pubKey || null, allowedSources: m.allowedSources || [] }));
+    const unsigned = {
+      gp: 'grove-roster.v1',
+      workspaceId: ws.id,
+      issued_at: nowISO(),
+      issuer: { memberId: localKey.memberId, key: 'ed25519:' + localKey.pubB64u },
+      members
+    };
+    const digest = sha256(Buffer.from(jcs(unsigned), 'utf8'));
+    const sigInput = Buffer.concat([Buffer.from('grove-roster.v1/sig\n', 'utf8'), digest]);
+    const sigBytes = crypto.sign(null, sigInput, crypto.createPrivateKey(localKey.privPem));
+    const roster = { ...unsigned, id: 'gr1:sha256:' + digest.toString('hex'), sig: { alg: 'Ed25519', value: b64u(sigBytes) } };
+    writeJsonAtomic(path.join(dataDir, 'members', 'roster.json'), roster, 0o644);
+    return roster;
+  }
+
+  function getSignedRoster() {
+    return readJson(path.join(dataDir, 'members', 'roster.json'), null);
+  }
+
   // Shared workspace metadata & enrolled members
   function ensureWorkspace(localKey) {
     const wPath = path.join(dataDir, 'workspace.json');
     let ws = readJson(wPath, null);
+    let isFirstDevice = false;
     if (!ws) {
+      isFirstDevice = true;
       ws = {
         id: 'cg-' + crypto.randomBytes(4).toString('hex'),
         name: 'Common Ground',
         ring: 1,
         epoch: 'e0',
         founderMemberId: localKey.memberId,
+        founderPubKey: 'ed25519:' + localKey.pubB64u,
         createdAt: nowISO()
       };
       writeJsonAtomic(wPath, ws, 0o644);
     }
-    const founderProf = path.join(dataDir, 'members', localKey.memberId, 'profile.json');
-    if (!fs.existsSync(founderProf)) {
-      writeJsonAtomic(founderProf, {
+    const isFounder = isFirstDevice || ws.founderMemberId === localKey.memberId;
+    const myProf = path.join(dataDir, 'members', localKey.memberId, 'profile.json');
+    if (!fs.existsSync(myProf)) {
+      writeJsonAtomic(myProf, {
         id: localKey.memberId,
-        name: 'Founder (This Device)',
-        role: 'founder',
+        name: isFounder ? 'Founder (This Device)' : 'Member (This Device)',
+        role: isFounder ? 'founder' : 'member',
         pubKey: 'ed25519:' + localKey.pubB64u,
-        allowedSources: ['*'],
+        allowedSources: isFounder ? ['*'] : [],
         enrolledAt: nowISO()
       }, 0o644);
       fs.mkdirSync(path.join(dataDir, 'members', localKey.memberId, 'receipts'), { recursive: true });
     }
+    // Pin founder + own key in machine-local trust-pins.json (TOFU; immune to share-side tampering)
+    const pins = getTrustPins();
+    let pinsChanged = false;
+    if (!pins.founderMemberId && ws.founderMemberId) { pins.founderMemberId = ws.founderMemberId; pinsChanged = true; }
+    if (!pins.founderPubKey) {
+      const fPub = isFounder ? ('ed25519:' + localKey.pubB64u) : (ws.founderPubKey || (readJson(path.join(dataDir, 'members', ws.founderMemberId || '', 'profile.json'), null) || {}).pubKey || null);
+      if (fPub) { pins.founderPubKey = fPub; pinsChanged = true; }
+    }
+    if (pins.founderMemberId && pins.founderPubKey && !pins.members[pins.founderMemberId]) {
+      pins.members[pins.founderMemberId] = pins.founderPubKey;
+      pinsChanged = true;
+    }
+    if (!pins.members[localKey.memberId]) {
+      pins.members[localKey.memberId] = 'ed25519:' + localKey.pubB64u;
+      pinsChanged = true;
+    }
+    if (pinsChanged) saveTrustPins(pins);
+    if (isFounder) signMemberRoster(localKey, ws);
     return ws;
   }
 
@@ -1296,6 +1349,15 @@ export function createWorkspaceStore(dataDir, localDir) {
     const mDir = path.join(dataDir, 'members', cleanId);
     fs.mkdirSync(path.join(mDir, 'receipts'), { recursive: true });
     writeJsonAtomic(path.join(mDir, 'profile.json'), profile, 0o644);
+    // Pin enrolled member pubKey locally and re-sign roster if this device is founder
+    if (profile.pubKey) {
+      const pins = getTrustPins();
+      pins.members[profile.id] = profile.pubKey;
+      saveTrustPins(pins);
+    }
+    const devKey = readJson(path.join(localDir, 'device-key.json'), null);
+    const ws = getWorkspace();
+    if (devKey && devKey.memberId === ws.founderMemberId) signMemberRoster(devKey, ws);
     return profile;
   }
 
@@ -1353,28 +1415,46 @@ export function createWorkspaceStore(dataDir, localDir) {
     writeJsonAtomic(path.join(dataDir, 'threads', `${thread.id}.json`), thread, 0o644);
   }
 
-  // Shared read-only source connectors
+  // Machine-local read-only source connectors (NEVER trusted from writable shared CG_DATA_DIR)
   function getConnectors() {
-    return readJson(path.join(dataDir, 'sources', 'connectors.json'), []);
+    const list = readJson(path.join(localDir, 'connectors.json'), []);
+    return Array.isArray(list) ? list.map(c => ({ ...c, _localDir: localDir })) : [];
   }
-  const saveConnectors = list => writeJsonAtomic(path.join(dataDir, 'sources', 'connectors.json'), list, 0o644);
+  const saveConnectors = list => {
+    const clean = (Array.isArray(list) ? list : []).map(({ _localDir, ...rest }) => rest);
+    writeJsonAtomic(path.join(localDir, 'connectors.json'), clean, 0o600);
+  };
 
   return {
     dataDir, localDir, ensureDeviceKey, getLocalConfig, saveLocalConfig, effectiveProxyUrl, effectiveKey, maskKey,
+    getTrustPins, saveTrustPins, getSignedRoster, signMemberRoster,
     ensureWorkspace, getWorkspace, saveWorkspace, listMembers, enrollMember, listMemberReceipts, writeMemberReceipt,
     listProposals, getProposal, saveProposal,
     listThreads, getThread, saveThread, getConnectors, saveConnectors
   };
 }
 
+const ANSI_ESC_RE = /(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_])/g;
+const CTRL_OR_BIDI_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+export function sanitizeDecisionText(raw, maxLen = 400) {
+  return String(raw ?? '')
+    .replace(ANSI_ESC_RE, '')
+    .replace(CTRL_OR_BIDI_RE, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
 /* ===================== RFC-0001 Signing & Cross-Member Verification ===================== */
 export function stageDecisionProposal(store, { question, options, recommended, citations }) {
-  const cleanQ = String(question || '').trim();
+  const cleanQ = sanitizeDecisionText(question, 400);
   if (!cleanQ) throw Object.assign(new Error('question is required'), { status: 400 });
   const opts = {
-    a: String((options && options.a) || '').trim(),
-    b: String((options && options.b) || '').trim(),
-    c: String((options && options.c) || '').trim()
+    a: sanitizeDecisionText(options && options.a, 400),
+    b: sanitizeDecisionText(options && options.b, 400),
+    c: sanitizeDecisionText(options && options.c, 400)
   };
   if (!opts.a && !opts.b && !opts.c) {
     throw Object.assign(new Error('At least one option (a, b, or c) is required'), { status: 400 });
@@ -1383,10 +1463,15 @@ export function stageDecisionProposal(store, { question, options, recommended, c
   const prop = {
     id: 'prop-' + Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex'),
     status: 'pending_human_approval',
-    question: cleanQ.slice(0, 400),
+    question: cleanQ,
     options: opts,
+    optionHashes: {
+      a: opts.a ? sha256(Buffer.from(opts.a, 'utf8')).toString('hex').slice(0, 12) : '',
+      b: opts.b ? sha256(Buffer.from(opts.b, 'utf8')).toString('hex').slice(0, 12) : '',
+      c: opts.c ? sha256(Buffer.from(opts.c, 'utf8')).toString('hex').slice(0, 12) : ''
+    },
     recommended: ['a', 'b', 'c'].includes(recommended) ? recommended : null,
-    citations: Array.isArray(citations) ? citations.map(c => String(c).slice(0, 120)).slice(0, 20) : [],
+    citations: Array.isArray(citations) ? citations.map(c => sanitizeDecisionText(c, 120)).filter(Boolean).slice(0, 20) : [],
     secretLint: lint,
     signedReceiptId: null,
     createdAt: nowISO()
@@ -1406,7 +1491,8 @@ export function approveAndSignProposal(store, localKey, { proposalId, chosen, ra
     options: prop.options,
     chosen,
     rationale,
-    withholdRationale
+    withholdRationale,
+    aiAssist: { mode: 'proposed', role: 'proposer' }
   });
   prop.status = 'signed';
   prop.chosen = chosen;
@@ -1417,7 +1503,7 @@ export function approveAndSignProposal(store, localKey, { proposalId, chosen, ra
   return { proposal: prop, record };
 }
 
-export function signDecisionReceipt(store, localKey, { question, options, chosen, rationale, withholdRationale }) {
+export function signDecisionReceipt(store, localKey, { question, options, chosen, rationale, withholdRationale, aiAssist }) {
   const ws = store.getWorkspace();
   const existing = store.listMemberReceipts(localKey.memberId);
   const last = existing.length ? existing[existing.length - 1].record.packet : null;
@@ -1425,24 +1511,33 @@ export function signDecisionReceipt(store, localKey, { question, options, chosen
   const prev = last ? last.id : null;
   const ts = nowISO();
 
-  const body = { question: String(question).trim(), chosen: String(chosen), decided_at: ts };
+  const body = { question: sanitizeDecisionText(question, 400), chosen: String(chosen), decided_at: ts };
   if (options && typeof options === 'object') {
-    body.options = { a: String(options.a || ''), b: String(options.b || ''), c: String(options.c || '') };
+    body.options = {
+      a: sanitizeDecisionText(options.a, 400),
+      b: sanitizeDecisionText(options.b, 400),
+      c: sanitizeDecisionText(options.c, 400)
+    };
   }
 
   const disclosures = {};
-  if (rationale && String(rationale).trim()) {
+  const cleanRationale = sanitizeDecisionText(rationale, 1000);
+  if (cleanRationale) {
     if (withholdRationale !== false) {
       const salt = b64u(crypto.randomBytes(16));
-      const enc = b64u(Buffer.from(jcs([salt, 'rationale', String(rationale).trim()]), 'utf8'));
+      const enc = b64u(Buffer.from(jcs([salt, 'rationale', cleanRationale]), 'utf8'));
       const digest = b64u(sha256(Buffer.from(enc, 'utf8')));
       const decoys = [0, 1, 2].map(() => b64u(sha256(crypto.randomBytes(32))));
       body._sd = [digest, ...decoys].sort();
       disclosures.rationale = enc;
     } else {
-      body.rationale = String(rationale).trim();
+      body.rationale = cleanRationale;
     }
   }
+
+  const aiProv = (aiAssist && typeof aiAssist === 'object' && aiAssist.mode)
+    ? { mode: String(aiAssist.mode).slice(0, 32), role: String(aiAssist.role || 'proposer').slice(0, 32) }
+    : { mode: 'none', role: 'none' };
 
   // RFC-0001 Draft 0.2 wire envelope (byte-for-byte compatible with grove-packet.v1 verifiers)
   const unsigned = {
@@ -1456,7 +1551,7 @@ export function signDecisionReceipt(store, localKey, { question, options, chosen
     provenance: {
       authored_by: 'human',
       gate: { outcome: 'approve', consent: 'per_item' },
-      ai_assist: { mode: 'none', role: 'none' }
+      ai_assist: aiProv
     },
     ...(body._sd ? { sd: { alg: 'sha-256' } } : {})
   };
@@ -1510,18 +1605,48 @@ export function verifySinglePacket(packet, enrolledPubKey) {
   }
 }
 
+function verifySignedRoster(roster, founderPubKey) {
+  if (!roster || roster.gp !== 'grove-roster.v1' || !founderPubKey) return null;
+  if (!roster.issuer || roster.issuer.key !== founderPubKey) return null;
+  if (!roster.sig || roster.sig.alg !== 'Ed25519' || typeof roster.sig.value !== 'string') return null;
+  try {
+    const unsigned = { ...roster };
+    delete unsigned.id;
+    delete unsigned.sig;
+    const digest = sha256(Buffer.from(jcs(unsigned), 'utf8'));
+    if (roster.id !== 'gr1:sha256:' + digest.toString('hex')) return null;
+    const rawPub = Buffer.from(founderPubKey.slice('ed25519:'.length), 'base64url');
+    const pubKey = crypto.createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, rawPub]), format: 'der', type: 'spki' });
+    const sigInput = Buffer.concat([Buffer.from('grove-roster.v1/sig\n', 'utf8'), digest]);
+    const sigBytes = Buffer.from(roster.sig.value, 'base64url');
+    if (sigBytes.length !== 64 || !crypto.verify(null, sigInput, pubKey, sigBytes)) return null;
+    const map = new Map();
+    for (const m of roster.members || []) if (m && m.id && m.pubKey) map.set(m.id, m.pubKey);
+    return map;
+  } catch {
+    return null;
+  }
+}
+
 export function verifyAllMemberReceipts(store) {
   const members = store.listMembers();
+  const pins = typeof store.getTrustPins === 'function' ? store.getTrustPins() : { members: {} };
+  const rosterRaw = typeof store.getSignedRoster === 'function' ? store.getSignedRoster() : null;
+  const rosterKeys = pins.founderPubKey ? verifySignedRoster(rosterRaw, pins.founderPubKey) : null;
   const results = [];
   let validCount = 0, badCount = 0;
 
   for (const m of members) {
     const pkts = store.listMemberReceipts(m.id);
+    const pinnedKey = (pins.members && pins.members[m.id]) || null;
+    const rosterKey = rosterKeys ? (rosterKeys.get(m.id) || null) : null;
+    const trustedKey = pinnedKey || rosterKey || m.pubKey;
+    const keyTampered = Boolean((pinnedKey && m.pubKey && m.pubKey !== pinnedKey) || (rosterKey && m.pubKey && m.pubKey !== rosterKey));
     let expectedSeq = 0;
     let expectedPrev = null;
     for (const item of pkts) {
       const p = item.record.packet;
-      const v = verifySinglePacket(p, m.pubKey);
+      const v = keyTampered ? { ok: false, code: 'E_KEY_MISMATCH' } : verifySinglePacket(p, trustedKey);
       let ok = v.ok, code = v.code;
       if (ok && (!p.chain || p.chain.seq !== expectedSeq || p.chain.prev !== expectedPrev)) {
         ok = false; code = 'E_CHAIN';
@@ -1546,6 +1671,23 @@ export function verifyAllMemberReceipts(store) {
   return { ok: badCount === 0, total: results.length, valid: validCount, invalid: badCount, receipts: results };
 }
 
+function normFsPath(p) {
+  const r = path.resolve(p);
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+}
+
+function isPathInsideDir(targetPath, dirPath) {
+  const t = normFsPath(targetPath);
+  const d = normFsPath(dirPath);
+  const prefix = d.endsWith(path.sep) ? d : d + path.sep;
+  return t === d || t.startsWith(prefix);
+}
+
+function hasHiddenOrTempSegment(relPath) {
+  const parts = String(relPath || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  return parts.some(seg => (seg.startsWith('.') && seg !== '.' && seg !== '..') || seg.startsWith('~$'));
+}
+
 /* ===================== Read-Only Shared Sources (Realpath Jail + Per-Member Access) ===================== */
 export function grantSourceFolder(store, rawPath, label = '') {
   const clean = String(rawPath || '').trim();
@@ -1553,6 +1695,28 @@ export function grantSourceFolder(store, rawPath, label = '') {
   let real;
   try { real = fs.realpathSync(clean); } catch { throw Object.assign(new Error(`Folder does not exist: ${clean}`), { status: 400 }); }
   if (!fs.statSync(real).isDirectory()) throw Object.assign(new Error(`Path is not a directory: ${clean}`), { status: 400 });
+  // Refuse granting filesystem roots, home directory, hidden folders, or any ancestor/descendant of localDir
+  if (path.dirname(real) === real) {
+    throw Object.assign(new Error('Refusing to grant a filesystem root directory'), { status: 403 });
+  }
+  try {
+    const homeReal = fs.realpathSync(os.homedir());
+    if (normFsPath(real) === normFsPath(homeReal)) {
+      throw Object.assign(new Error('Refusing to grant your home directory directly; grant a specific project subfolder instead'), { status: 403 });
+    }
+  } catch (e) { if (e && e.status === 403) throw e; }
+  if (store && store.localDir) {
+    let locReal = path.resolve(store.localDir);
+    try { locReal = fs.realpathSync(store.localDir); } catch {}
+    if (isPathInsideDir(locReal, real) || isPathInsideDir(real, locReal)) {
+      throw Object.assign(new Error('Refusing to grant a folder containing or inside machine-local secrets'), { status: 403 });
+    }
+  }
+  const relParts = real.replace(/\\/g, '/').split('/').filter(Boolean);
+  const sensitiveDotDirs = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.config', '.npm', '.docker', '.git', '.common-ground']);
+  if (path.basename(real).startsWith('.') || (relParts.some(seg => sensitiveDotDirs.has(seg.toLowerCase())) && !(store && store.dataDir && isPathInsideDir(real, store.dataDir)))) {
+    throw Object.assign(new Error('Refusing to grant a hidden or sensitive dot-directory'), { status: 403 });
+  }
   const list = store.getConnectors();
   let conn = list.find(c => c.path === real);
   if (!conn) {
@@ -1611,17 +1775,35 @@ export function listAllowedFiles(connectors, query = '') {
   return results;
 }
 
-export function readAllowedFile(connectors, sourceId, relPath) {
+export function readAllowedFile(connectors, sourceId, relPath, opts = {}) {
   const conn = connectors.find(c => c.id === sourceId);
   if (!conn) throw Object.assign(new Error('Source not granted to this member'), { status: 403 });
+  if (hasHiddenOrTempSegment(relPath)) {
+    throw Object.assign(new Error('Refusing to read hidden or temporary path'), { status: 403 });
+  }
   const rootReal = fs.realpathSync(conn.path);
   const resolved = path.resolve(rootReal, relPath);
   let realTarget;
   try { realTarget = fs.realpathSync(resolved); }
   catch { throw Object.assign(new Error('File not found'), { status: 404 }); }
-  const prefix = rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep;
-  if (realTarget !== rootReal && !realTarget.startsWith(prefix)) {
+  if (!isPathInsideDir(realTarget, rootReal)) {
     throw Object.assign(new Error('Path traversal blocked'), { status: 403 });
+  }
+  const relFromRoot = path.relative(rootReal, realTarget);
+  if (hasHiddenOrTempSegment(relFromRoot)) {
+    throw Object.assign(new Error('Refusing to read hidden or temporary path'), { status: 403 });
+  }
+  // Defense-in-depth: never allow reading inside machine-local secrets directory
+  const localDirsToBlock = new Set();
+  if (opts && opts.localDir) localDirsToBlock.add(opts.localDir);
+  if (conn._localDir) localDirsToBlock.add(conn._localDir);
+  try { localDirsToBlock.add(resolveDefaultDirs().localDir); } catch {}
+  for (const ld of localDirsToBlock) {
+    let locReal = path.resolve(ld);
+    try { locReal = fs.realpathSync(ld); } catch {}
+    if (isPathInsideDir(realTarget, locReal)) {
+      throw Object.assign(new Error('Refusing to read machine-local secrets directory'), { status: 403 });
+    }
   }
   const st = fs.statSync(realTarget);
   if (!st.isFile()) throw Object.assign(new Error('Not a regular file'), { status: 400 });
