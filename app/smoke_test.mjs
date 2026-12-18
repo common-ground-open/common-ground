@@ -11,7 +11,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { createCommonGroundServer, jcs } from './server.mjs';
+import { createCommonGroundServer, detectStandaloneAppLauncher, jcs } from './server.mjs';
 import {
   snapshotPublicUrl, deconstructFolder, loadFolderFiles,
   parseCsv, parseMoneyCents, listAllowedFiles,
@@ -1266,7 +1266,46 @@ try {
   }
   assert.ok(viewSrc.includes('rolePackSelect') && viewSrc.includes('Load Role Sample') && viewSrc.includes('Evidence & Column Coverage Audit'), 'v0.4.27: 1-click Load Role Sample picker and session export evidence audit must be present');
 
-  console.log('OK: app/smoke_test.mjs passed (26/26 v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 27. Standalone App Window Mode (--app for macOS Cmd+Tab & Windows Alt+Tab + /manifest.webmanifest + /icon.svg, v0.4.28)
+  const macChrome = detectStandaloneAppLauncher('http://127.0.0.1:4174/deconstruct#cg_token=abc', '/tmp/cg-local', {
+    platform: 'darwin',
+    existsSync: p => p.replace(/\\/g, '/') === '/Applications/Google Chrome.app',
+    homedir: '/Users/test'
+  });
+  assert.equal(macChrome.mode, 'app-window');
+  assert.equal(macChrome.browser, 'Google Chrome');
+  assert.equal(macChrome.command, 'open');
+  assert.ok(macChrome.args.includes('-na') && macChrome.args.some(a => a.startsWith('--app=http://127.0.0.1:4174/')) && macChrome.args.some(a => a.includes('app-window-profile')), 'v0.4.28: macOS launcher must use isolated profile & --app window');
+
+  const macFallback = detectStandaloneAppLauncher('http://127.0.0.1:4174/deconstruct', '/tmp/cg-local', {
+    platform: 'darwin', existsSync: () => false, homedir: '/Users/test'
+  });
+  assert.equal(macFallback.mode, 'browser-fallback');
+  assert.equal(macFallback.command, 'open');
+
+  const winEdge = detectStandaloneAppLauncher('http://127.0.0.1:4174/deconstruct#cg_token=abc', 'C:\\cg-local', {
+    platform: 'win32',
+    existsSync: p => p.toLowerCase().endsWith('msedge.exe'),
+    env: { 'ProgramFiles(x86)': 'C:\\Program Files (x86)' }
+  });
+  assert.equal(winEdge.mode, 'app-window');
+  assert.equal(winEdge.browser, 'Microsoft Edge');
+  assert.ok(winEdge.command.toLowerCase().endsWith('msedge.exe') && winEdge.args.some(a => a.startsWith('--app=')));
+
+  const manifestRes = await fetch(`${url}/manifest.webmanifest`);
+  assert.equal(manifestRes.status, 200);
+  const manifestJson = await manifestRes.json();
+  assert.equal(manifestJson.display, 'standalone');
+  assert.equal(manifestJson.start_url, '/deconstruct');
+  const iconRes = await fetch(`${url}/icon.svg`);
+  assert.equal(iconRes.status, 200);
+  assert.ok((await iconRes.text()).includes('<svg'));
+
+  const macLauncherSrc = fs.readFileSync(new URL('../Start Common Ground.command', import.meta.url), 'utf8');
+  const winLauncherSrc = fs.readFileSync(new URL('../Start Common Ground.bat', import.meta.url), 'utf8');
+  assert.ok(macLauncherSrc.includes('--open --app') && winLauncherSrc.includes('--open --app'), 'v0.4.28: macOS and Windows double-click launchers must enable --app window mode');
+
+  console.log('OK: app/smoke_test.mjs passed (27/27 v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

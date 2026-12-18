@@ -7,7 +7,7 @@ if errorlevel 1 goto :offline
 node -e "process.exit(parseInt(process.versions.node,10)>=18?0:1)" >nul 2>nul
 if errorlevel 1 goto :offline
 
-node "%~dp0app\server.mjs" --open
+node "%~dp0app\server.mjs" --open --app
 if errorlevel 1 (
   echo.
   echo Common Ground exited with an error. Press any key to close...

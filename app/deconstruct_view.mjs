@@ -68,7 +68,9 @@ export function renderDeconstructionViewHtml(model, options = {}) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src ${cspConnect}; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src ${liveToken || authRequired ? "'self' data:" : 'data:'}; connect-src ${cspConnect}; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="theme-color" content="#0b0d0e">
+${liveToken || authRequired ? '<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" type="image/svg+xml" href="/icon.svg">' : ''}
 <title>${esc(title)}</title>
 <style>
 html[data-theme="dark"]{
