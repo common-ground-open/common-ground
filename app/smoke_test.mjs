@@ -1018,7 +1018,21 @@ try {
   const maskedOverview = clientOverviewCols({ format: 'CSV', role: 'inventory', headers: ['Username', 'Full Name', 'ULID', 'Department', 'Cost'], fieldDims: { Department: 'cost_center', Cost: 'money' } });
   assert.ok(maskedOverview.includes('+3 identity fields masked') && !maskedOverview.includes('ULID') && !maskedOverview.includes('Username'), 'Issue 3: identity-level columns must be masked in overview summary');
 
-  console.log('OK: app/smoke_test.mjs passed (22/22 Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 23. Dream/Linear Distill UI Pass + Chat Thinking Indicator, Double-Send Guard & Scroll Preservation (v0.4.24)
+  assert.ok(viewSrc.includes('chat-busy-line') && viewSrc.includes('Waiting for the AI reply…') && viewSrc.includes('the chat box unlocks when the reply lands'), 'v0.4.24: pulsing thinking indicator and locked-input status line must be present');
+  assert.ok(viewSrc.includes('if (liveState.busy) return;') && viewSrc.includes('isPendingPlaceholderMsg'), 'v0.4.24: double-send guard and pending-placeholder session filter must be present');
+  assert.ok(viewSrc.includes('chatPinnedBottom') && viewSrc.includes('prevScrollTop') && viewSrc.includes('wasAtBottom'), 'v0.4.24: chat scroll preservation must keep bottom sticky and preserve scrolled-up position');
+  assert.ok(viewSrc.includes('btnChatMenu') && viewSrc.includes('showChatMenu') && viewSrc.includes('showInlineCtxBar = messages.length > 4 || ctxPct >= 60'), 'v0.4.24: single-bar chat overflow menu and progressive inline context meter must be present');
+  assert.ok(viewSrc.includes('btnBiExportMenu') && viewSrc.includes('btnToggleFilesUrl') && viewSrc.includes('btnToggleLandingUrl'), 'v0.4.24: BI Export dropdown and on-demand Public URL disclosures must be present');
+  assert.ok(!viewSrc.includes('var(--surface2)'), 'v0.4.24: undefined --surface2 CSS variable must be fixed to --raise');
+  assert.ok(viewSrc.includes('<button class="calm-link" data-tab="visuals">BI Visuals</button>'), 'v0.4.24: Start Sheet BI Visuals link must route cleanly to visuals tab');
+  assert.ok(viewSrc.includes('<button class="pulse-card" data-tab="findings">'), 'v0.4.24: Home Items to Review card must route cleanly to findings tab without duplicate btnExport ID');
+  const clientIsPending = new Function(extractFn('isPendingPlaceholderMsg') + '; return isPendingPlaceholderMsg;')();
+  assert.equal(clientIsPending({ role: 'ai', pending: true, text: 'Anything' }), true, 'v0.4.24: pending flag must be excluded from persisted session');
+  assert.equal(clientIsPending({ role: 'ai', text: 'Thinking with qwen4-35b-a3b…' }), true, 'v0.4.24: stale Thinking placeholder must be filtered on restore');
+  assert.equal(clientIsPending({ role: 'ai', text: '### Overview of workspace' }), false, 'v0.4.24: completed AI reply must be persisted');
+
+  console.log('OK: app/smoke_test.mjs passed (23/23 v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

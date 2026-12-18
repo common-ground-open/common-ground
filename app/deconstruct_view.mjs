@@ -136,10 +136,10 @@ button{cursor:pointer}
 .ctx-col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .chrome{flex:none;z-index:25;background:var(--rail);border-bottom:1px solid var(--border);padding:.4rem .8rem}
 .chrome-in{width:100%;display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;position:relative}
-.nav-grp{display:inline-flex;align-items:center;gap:2px;background:var(--canvas);border:1px solid var(--border);border-radius:8px;padding:2px}
+.nav-grp{display:inline-flex;align-items:center;gap:2px;background:transparent;border:0;border-radius:8px;padding:0}
 .nav-ic{width:1.72rem;height:1.62rem;display:grid;place-items:center;border:0;border-radius:6px;
-  background:transparent;color:var(--text);font-size:.86rem;padding:0}
-.nav-ic:hover:not(:disabled){background:var(--card);color:var(--sage)}
+  background:transparent;color:var(--muted);font-size:.86rem;padding:0}
+.nav-ic:hover:not(:disabled){background:var(--card);color:var(--text)}
 .nav-ic:disabled{opacity:.3;cursor:not-allowed}
 .crumbs{display:flex;align-items:center;gap:.16rem;flex-wrap:wrap;font-size:.82rem;min-width:0;padding-left:.2rem}
 .crumb{border:0;background:transparent;color:var(--muted);padding:.16rem .38rem;border-radius:6px;max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -151,9 +151,9 @@ button{cursor:pointer}
 .seg button{border:0;background:transparent;color:var(--muted);padding:.2rem .52rem;border-radius:6px;font-size:.76rem;font-weight:600}
 .seg button.on{background:var(--card);color:var(--text)}
 .icon-btn{height:1.82rem;padding:0 .54rem;display:inline-flex;align-items:center;gap:.3rem;border-radius:8px;
-  border:1px solid var(--border);background:var(--card);color:var(--muted);font-size:.76rem;font-weight:550}
-.icon-btn:hover{border-color:var(--sage);color:var(--text)}
-.icon-btn.on,.icon-btn.has-n{color:var(--sage);border-color:var(--sage);background:var(--sage-soft)}
+  border:1px solid transparent;background:transparent;color:var(--muted);font-size:.76rem;font-weight:550;transition:background .12s,border-color .12s,color .12s}
+.icon-btn:hover{background:var(--card);border-color:var(--border);color:var(--text)}
+.icon-btn.on,.icon-btn.has-n{color:var(--sage);border-color:rgba(94,168,126,.45);background:var(--sage-soft)}
 .pop-row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.35rem 0}
 .pop-row+.pop-row{border-top:1px solid var(--border)}
 
@@ -180,15 +180,17 @@ button{cursor:pointer}
 .ai-sugg-btn .why{display:block;font-size:.69rem;font-weight:400;color:var(--muted);margin-top:.08rem}
 
 /* Landing / Portable Import Gate (shown before import; zero chat sidebar) */
-.landing{min-height:100%;display:grid;place-items:center;padding:1.5rem 1rem}
-.drop-card{width:min(42rem,100%);background:var(--card);border:1px solid var(--border-strong);border-radius:18px;
-  padding:1.8rem 1.9rem;box-shadow:var(--shadow);text-align:center}
-.drop-card h1{margin:.4rem 0 .35rem;font-size:1.55rem;letter-spacing:-.02em}
-.drop-card p{margin:0 auto 1.2rem;max-width:34rem;color:var(--muted);font-size:.92rem}
+.landing{min-height:100%;display:grid;place-items:center;padding:1.8rem 1rem}
+.drop-card{width:min(38rem,100%);background:transparent;border:0;border-radius:0;
+  padding:1.2rem .5rem;box-shadow:none;text-align:center}
+.drop-card h1{margin:.5rem 0 .4rem;font-size:1.75rem;letter-spacing:-.025em;font-weight:720}
+.drop-card p{margin:0 auto 1.35rem;max-width:32rem;color:var(--muted);font-size:.92rem;line-height:1.52}
 .drop-zone{border:1.5px dashed var(--border-strong);border-radius:14px;background:var(--surface);
-  padding:1.35rem 1.2rem;margin-bottom:1.1rem;transition:border-color .15s,background .15s}
-.drop-zone:hover{border-color:var(--sage);background:var(--raise)}
-.fmt-cloud{display:flex;justify-content:center;flex-wrap:wrap;gap:.35rem;margin:.7rem 0 1rem}
+  padding:1.4rem 1.25rem;margin-bottom:1rem;transition:border-color .15s,background .15s}
+.drop-zone.live-zone{border:1px solid var(--border);background:var(--surface)}
+.drop-zone:hover{border-color:var(--sage);background:var(--card)}
+.fmt-caption{font-size:.76rem;color:var(--muted);margin:.65rem 0 1.05rem;line-height:1.45}
+.landing-sub-links{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:.35rem .85rem;margin:.85rem 0 .45rem}
 .drop-actions{display:flex;justify-content:center;gap:.55rem;flex-wrap:wrap}
 .scan-card{width:min(36rem,100%);background:var(--card);border:1px solid var(--border-strong);border-radius:16px;
   padding:1.4rem 1.6rem;box-shadow:var(--shadow)}
@@ -199,11 +201,11 @@ button{cursor:pointer}
 .scan-line.done{color:var(--text)}
 
 /* Ultra-Calm Read-Only Breakdown + 1 / 2 / 3 Start Sheet */
-.calm-wrap{width:min(44rem,100%);margin:0 auto;padding:1.4rem .5rem 2.2rem}
-.calm-sheet{background:var(--card);border:1px solid var(--border-strong);border-radius:16px;padding:1.35rem 1.45rem;box-shadow:var(--shadow)}
-.calm-sheet h1{margin:.55rem 0 .28rem;font-size:1.38rem;letter-spacing:-.02em}
-.calm-summary{margin:0 0 .8rem;color:var(--muted);font-size:.88rem;line-height:1.5}
-.calm-stats{display:flex;flex-wrap:wrap;gap:.4rem;padding:.6rem .72rem;background:var(--surface);border:1px solid var(--border);border-radius:11px;margin-bottom:1.05rem}
+.calm-wrap{width:min(42rem,100%);margin:0 auto;padding:1.8rem .5rem 2.4rem}
+.calm-sheet{background:transparent;border:0;border-radius:0;padding:.2rem 0;box-shadow:none}
+.calm-sheet h1{margin:.65rem 0 .32rem;font-size:1.52rem;letter-spacing:-.025em;font-weight:720}
+.calm-summary{margin:0 0 .85rem;color:var(--muted);font-size:.88rem;line-height:1.52}
+.calm-stats{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;padding:0 0 .8rem;background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;margin-bottom:1.15rem}
 .calm-llm-box{background:var(--surface);border:1px solid rgba(94,168,126,.36);border-radius:11px;padding:.72rem .85rem;margin-bottom:1rem}
 .calm-safety-box{background:var(--surface);border:1px solid var(--border-strong);border-radius:11px;padding:.7rem .85rem;margin-bottom:1rem;font-size:.77rem}
 .calm-safety-list{display:flex;flex-direction:column;gap:.24rem;max-height:8.5rem;overflow-y:auto;scrollbar-gutter:stable;margin-top:.4rem;padding-right:.2rem}
@@ -235,34 +237,16 @@ button.path-item:hover{border-color:var(--sage);background:var(--raise)}
 .cc-var-pos{color:var(--amber);font-weight:700}
 .cc-var-ok{color:var(--sage);font-weight:650}
 
-/* Format architecture pills & cushion block colors */
-.fmt{display:inline-flex;align-items:center;padding:.08rem .4rem;border-radius:5px;font-size:.69rem;font-weight:700;
-  letter-spacing:.03em;font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace}
-.fmt-CSV{background:var(--sage-soft);color:var(--sage)}
-.fmt-TSV{background:var(--teal-soft);color:var(--teal)}
-.fmt-XLSX{background:rgba(94,168,126,.24);color:var(--sage)}
-.fmt-JSON{background:var(--sky-soft);color:var(--sky)}
-.fmt-JSONL{background:var(--violet-soft);color:var(--violet)}
-.fmt-XML{background:var(--amber-soft);color:var(--amber)}
-.fmt-YAML{background:rgba(122,182,217,.22);color:var(--sky)}
-.fmt-SQL{background:rgba(178,152,220,.24);color:var(--violet)}
-.fmt-LOG{background:rgba(216,162,74,.22);color:var(--amber)}
-.fmt-DOCX{background:var(--sky-soft);color:var(--sky)}
-.fmt-PPTX{background:var(--amber-soft);color:var(--amber)}
-.fmt-PDF{background:var(--danger-soft);color:var(--danger)}
-.fmt-RTF{background:var(--violet-soft);color:var(--violet)}
-.fmt-RDP{background:var(--teal-soft);color:var(--teal)}
-.fmt-JSONC{background:var(--sky-soft);color:var(--sky)}
-.fmt-EML{background:var(--amber-soft);color:var(--amber)}
-.fmt-HTML{background:var(--teal-soft);color:var(--teal)}
-.fmt-INI,.fmt-TOML{background:var(--slate-soft);color:var(--slate)}
-.fmt-MD,.fmt-TEXT{background:var(--danger-soft);color:var(--danger)}
+/* Format architecture pills — quiet monochrome hairlines so Sage/Amber stay strictly semantic */
+.fmt{display:inline-flex;align-items:center;padding:.06rem .38rem;border-radius:5px;font-size:.68rem;font-weight:650;
+  letter-spacing:.03em;font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;
+  background:var(--surface);border:1px solid var(--border);color:var(--muted)}
 
-.pill{display:inline-flex;align-items:center;gap:.22rem;padding:.08rem .42rem;border-radius:999px;font-size:.71rem;font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:.22rem;padding:.08rem .44rem;border-radius:999px;font-size:.71rem;font-weight:600}
 .p-amber{background:var(--amber-soft);color:var(--amber)}
 .p-danger{background:var(--danger-soft);color:var(--danger)}
 .p-sage{background:var(--sage-soft);color:var(--sage)}
-.p-sky{background:var(--sky-soft);color:var(--sky)}
+.p-sky{background:var(--surface);border:1px solid var(--border);color:var(--muted)}
 .p-muted{background:var(--surface);border:1px solid var(--border);color:var(--muted)}
 
 /* KPI Strip */
@@ -420,7 +404,18 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
 .chat-log{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.85rem .95rem;display:flex;flex-direction:column;gap:.72rem}
 .msg{max-width:96%;padding:.7rem .88rem;border-radius:12px;font-size:.85rem;line-height:1.55;word-wrap:break-word}
 .msg.ai{align-self:flex-start;background:var(--card);border:1px solid var(--border);width:min(100%,46rem)}
+.msg.ai.thinking{opacity:.82;animation:cgPulse 1.4s ease-in-out infinite}
 .msg.user{align-self:flex-end;background:var(--sage-soft);border:1px solid rgba(94,168,126,.35);white-space:pre-wrap}
+@keyframes cgPulse{0%,100%{opacity:.58}50%{opacity:1}}
+.chat-busy-line{display:flex;align-items:center;gap:.38rem;font-size:.73rem;color:var(--sage);margin-bottom:.36rem;animation:cgPulse 1.4s ease-in-out infinite}
+.chat-menu-wrap,.bi-export-wrap{position:relative;display:inline-flex}
+.chat-menu-pop,.bi-export-pop{position:absolute;top:calc(100% + .32rem);right:0;z-index:60;min-width:13.5rem;background:var(--card);
+  border:1px solid var(--border-strong);border-radius:11px;padding:.45rem .55rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.2rem}
+.menu-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:.5rem;border:0;background:transparent;color:var(--text);
+  border-radius:7px;padding:.38rem .5rem;font-size:.77rem;font-weight:550;text-align:left}
+.menu-item:hover:not(:disabled){background:var(--raise);color:var(--sage)}
+.menu-item:disabled{opacity:.42;cursor:not-allowed}
+.menu-sep{height:1px;background:var(--border);margin:.2rem 0}
 .md-body>*:first-child{margin-top:0}
 .md-body>*:last-child{margin-bottom:0}
 .md-body p{margin:.42rem 0}
@@ -447,7 +442,8 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
 .chat-starters{flex:none;padding:.45rem .8rem .15rem;display:flex;flex-wrap:wrap;gap:.3rem}
 .starter{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:999px;
   padding:.18rem .52rem;font-size:.72rem}
-.starter:hover{border-color:var(--sage);color:var(--text)}
+.starter:hover:not(:disabled){border-color:var(--sage);color:var(--text)}
+.starter:disabled,.msg-jump:disabled{opacity:.42;cursor:not-allowed}
 .chat-foot{flex:none;padding:.55rem .8rem .7rem;border-top:1px solid var(--border);background:var(--rail)}
 .ctx-pill{display:inline-flex;align-items:center;gap:.35rem;background:var(--sage-soft);border:1px solid rgba(94,168,126,.4);
   color:var(--sage);border-radius:7px;padding:.15rem .45rem;font-size:.72rem;margin-bottom:.4rem;max-width:100%}
@@ -468,8 +464,8 @@ tr:last-child td{border-bottom:0}
 tbody tr.click-row{cursor:pointer}
 tbody tr.click-row:hover td{background:var(--raise)}
 
-.hero{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.9rem 1rem;margin-bottom:.8rem}
-.hero h2{margin:.2rem 0 .22rem;font-size:1.1rem;line-height:1.3}
+.hero{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:.15rem 0 .75rem;margin-bottom:.95rem}
+.hero h2{margin:.15rem 0 .2rem;font-size:1.18rem;font-weight:700;letter-spacing:-.015em;line-height:1.3}
 .ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15.5rem,1fr));gap:.62rem;margin-bottom:.8rem}
 .ev-card{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.72rem .82rem}
 .ev-card-head{display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin-bottom:.48rem;padding-bottom:.38rem;border-bottom:1px solid var(--border)}
@@ -529,9 +525,9 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 .pin-mini-track{height:.38rem;background:var(--surface);border-radius:999px;overflow:hidden;border:1px solid var(--border)}
 .pin-mini-fill{height:100%;border-radius:999px}
 .pin-btn.pinned{background:var(--sage-soft)!important;border-color:var(--sage)!important;color:var(--sage)!important}
-.pulse-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem;margin-bottom:.75rem}
-.pulse-card{text-align:left;background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.56rem .72rem;transition:border-color .14s,background .14s}
-.pulse-card:hover{border-color:var(--sage);background:var(--raise)}
+.pulse-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.55rem;margin-bottom:.95rem}
+.pulse-card{text-align:left;background:transparent;border:1px solid var(--border);border-radius:10px;padding:.58rem .74rem;transition:border-color .14s,background .14s}
+.pulse-card:hover{border-color:var(--border-strong);background:var(--surface)}
 .pulse-k{font-size:.67rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
 .pulse-v{font-size:1.06rem;font-weight:720;margin-top:.12rem}
 .pulse-s{font-size:.71rem;color:var(--muted);margin-top:.06rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -568,7 +564,7 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 .ftree-fmt-head:hover{background:rgba(255,255,255,.035)}
 .ftree-files{display:flex;flex-direction:column;gap:.2rem;padding:.15rem 0 .25rem 1.15rem}
 .ftree-file{display:flex;align-items:center;gap:.45rem;padding:.32rem .5rem;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text);font:inherit;font-size:.76rem;text-align:left;cursor:pointer;width:100%}
-.ftree-file:hover{background:var(--surface2);border-color:var(--border)}
+.ftree-file:hover{background:var(--raise);border-color:var(--border)}
 .ai-note-pill{display:inline-flex;align-items:center;gap:.35rem;font-size:.72rem;color:var(--muted);margin-bottom:.38rem}
 .msg-sources{margin-top:.38rem;font-size:.7rem;color:var(--muted);display:flex;align-items:center;gap:.28rem;flex-wrap:wrap}
 .notes-pad{width:100%;min-height:5.5rem;padding:.56rem .68rem;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.82rem;line-height:1.48;resize:vertical}
@@ -669,6 +665,11 @@ let showLaunchLlmForm = false;
 let showSafetyReceipt = false;
 let showCustomizeHome = false;
 let showAllRailTools = false;
+let showChatMenu = false;
+let showBiExportMenu = false;
+let showLandingUrl = false;
+let showFilesUrl = false;
+let chatPinnedBottom = true;
 let filesViewMode = (D.files && D.files.length > 15) ? 'tree' : 'table';
 let expandedTreeFolders = new Set();
 let expandedTreeGroups = new Set();
@@ -744,12 +745,19 @@ function estimateChatTokens() {
   return Math.round((msgChars + sumChars + ctxOverhead) / 4);
 }
 
+function isPendingPlaceholderMsg(m) {
+  if (!m) return true;
+  if (m.pending) return true;
+  return m.role === 'ai' && /^Thinking with /i.test(String(m.text || '').trim());
+}
+
 function persistChatSession() {
+  const cleanMessages = messages.filter(m => !isPendingPlaceholderMsg(m)).slice(-200);
   const payload = {
     rootName: D.rootName || '',
     chatMode,
     compactedSummary,
-    messages: messages.slice(-200)
+    messages: cleanMessages
   };
   if (INITIAL.liveToken) {
     fetch('/api/deconstruct-session', {
@@ -800,7 +808,7 @@ if (!INITIAL.liveToken) {
   try {
     const savedSess = JSON.parse(localStorage.getItem('cg_chat_session_v1') || 'null');
     if (savedSess && Array.isArray(savedSess.messages) && savedSess.messages.length) {
-      messages = savedSess.messages.slice(-200);
+      messages = savedSess.messages.filter(m => !isPendingPlaceholderMsg(m)).slice(-200);
       compactedSummary = String(savedSess.compactedSummary || '');
       if (savedSess.chatMode === 'draft') chatMode = 'draft';
     }
@@ -964,7 +972,7 @@ async function fetchLiveModels() {
       const sesj = await sesr.json();
       const s0 = sesj && sesj.session;
       if (s0 && !messages.length) {
-        if (Array.isArray(s0.messages) && s0.messages.length) messages = s0.messages.slice(-200);
+        if (Array.isArray(s0.messages) && s0.messages.length) messages = s0.messages.filter(m => !isPendingPlaceholderMsg(m)).slice(-200);
         if (s0.compactedSummary) compactedSummary = String(s0.compactedSummary);
         if (s0.chatMode === 'draft') chatMode = 'draft';
       }
@@ -3285,8 +3293,10 @@ function buildWorkspaceChatContext() {
 }
 
 async function submitChat(text) {
+  if (liveState.busy) return;
   const clean = String(text || '').trim();
   if (!clean) return;
+  chatPinnedBottom = true;
   messages.push({ role: 'user', text: clean });
   const localAns = answerChatQuestion(clean);
   const isOverviewQuery = /overview|what did i share|what.*in (here|this)|confirm.*shared|describe.*files/.test(clean.toLowerCase());
@@ -3295,13 +3305,11 @@ async function submitChat(text) {
     liveState.busy = true;
     // For overview-class questions, show the verified plain-code overview IMMEDIATELY and enrich asynchronously
     const placeholderMsg = isOverviewQuery
-      ? { role: 'ai', text: localAns.text, links: localAns.links || [], mode: chatMode, statusNote: '✨ Adding AI summary with ' + liveState.selected.model + '…' }
-      : { role: 'ai', text: 'Thinking with ' + liveState.selected.model + '…', links: [] };
+      ? { role: 'ai', pending: true, text: localAns.text, links: localAns.links || [], mode: chatMode, statusNote: '✨ Adding AI summary with ' + liveState.selected.model + '…' }
+      : { role: 'ai', pending: true, text: 'Thinking with ' + liveState.selected.model + '…', links: [] };
     messages.push(placeholderMsg);
     if (isOverviewQuery && Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
     renderChatPane();
-    const log0 = document.getElementById('chatLog');
-    if (log0) log0.scrollTop = log0.scrollHeight;
     try {
       const r = await fetch('/api/deconstruct-chat', {
         method: 'POST',
@@ -3313,12 +3321,12 @@ async function submitChat(text) {
           chatMode,
           compactedSummary,
           activeContextLabel: activeCtx ? activeCtx.label : '',
-          history: messages.slice(0, -1).slice(-16),
+          history: messages.slice(0, -1).filter(m => !isPendingPlaceholderMsg(m)).slice(-16),
           workspaceContext: buildWorkspaceChatContext()
         })
       });
       const j = await r.json();
-      messages.pop();
+      if (messages.length && messages[messages.length - 1].pending) messages.pop();
       if (r.ok && j.reply) {
         messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode, retrievedFiles: Array.isArray(j.retrievedFiles) ? j.retrievedFiles : undefined, coverage: j.coverage || undefined });
         const nextFu = (Array.isArray(j.followUps) && j.followUps.length) ? j.followUps : extractFollowUpsFromText(j.reply);
@@ -3329,15 +3337,13 @@ async function submitChat(text) {
       }
       persistChatSession();
     } catch (err) {
-      messages.pop();
+      if (messages.length && messages[messages.length - 1].pending) messages.pop();
       messages.push({ role: 'ai', text: localAns.text, links: localAns.links || [], mode: chatMode, statusNote: humanizeLlmError(err && err.message), retryPrompt: clean });
       if (Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
       persistChatSession();
     } finally {
       liveState.busy = false;
       renderChatPane();
-      const log1 = document.getElementById('chatLog');
-      if (log1) log1.scrollTop = log1.scrollHeight;
     }
     return;
   }
@@ -3350,8 +3356,6 @@ async function submitChat(text) {
   }
   persistChatSession();
   renderChatPane();
-  const log = document.getElementById('chatLog');
-  if (log) log.scrollTop = log.scrollHeight;
 }
 
 /* ==================== Proportional BI & Architecture Treemap ==================== */
@@ -3685,11 +3689,11 @@ function buildTreemapHtml(vFiles) {
           '<span class="mono">Before: <strong>' + h(fmtVal(grandSigned)) + '</strong> → After: <strong>' + h(fmtVal(afterSigned)) + '</strong></span>' +
           '<span class="whatif-delta mono">(' + h(deltaStr) + ' / ' + h(pctStr) + ')</span>' +
           '<div class="spacer"></div>' +
-          '<button class="icon-btn" id="btnCopyBiBrief" title="Copy a concise plain-text What-If brief for email or chat">Copy Brief</button>' +
+          '<button class="icon-btn" data-bi-action="copy-brief" title="Copy a concise plain-text What-If brief for email or chat">Copy Brief</button>' +
           '<button class="icon-btn" id="btnResetWhatIf" title="Restore all excluded groups">↺ Reset What-If</button>' +
           (INITIAL.liveToken
-            ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this What-If scenario CSV into outputs/ without touching source files">Save Scenario to outputs/</button>'
-            : '<button class="icon-btn" id="btnDlBiCsv" title="Download this What-If scenario as CSV">Download Scenario CSV</button>') +
+            ? '<button class="icon-btn" data-bi-action="save-out" title="Save this What-If scenario CSV into outputs/ without touching source files">Save Scenario to outputs/</button>'
+            : '<button class="icon-btn" data-bi-action="dl-csv" title="Download this What-If scenario as CSV">Download Scenario CSV</button>') +
         '</div>';
       }
 
@@ -3870,9 +3874,16 @@ function buildTreemapHtml(vFiles) {
         (biFilterCol && biFilterVal ? '<button class="chip on" id="clearBiWhereChip">' + h(biFilterCol) + ': ' + h(biFilterVal) + ' ×</button>' : '') +
         (biGroupFilter ? '<button class="chip on" id="clearBiGrpChip">' + h(gCol) + ': ' + h(biGroupFilter) + ' ×</button>' : '') +
         '<button class="icon-btn pin-btn ' + (isBiPinned ? 'pinned' : '') + '" id="btnPinBiHome" title="' + (isBiPinned ? 'Remove this BI slice from Home' : 'Pin this live BI slice to your Home dashboard') + '">' + (isBiPinned ? '★ On Home' : '☆ Show on Home') + '</button>' +
-        '<button class="icon-btn" id="btnCopyBiBrief" title="Copy a concise plain-text summary of this breakdown for email or chat">Copy Brief</button>' +
-        '<button class="icon-btn" id="btnDlBiCsv" title="Download this BI breakdown as CSV">Download CSV</button>' +
-        (INITIAL.liveToken ? '<button class="icon-btn" id="btnSaveBiOut" title="Save this BI breakdown into outputs/ without touching source files">Save to outputs/</button>' : '');
+        '<div class="bi-export-wrap">' +
+          '<button class="icon-btn ' + (showBiExportMenu ? 'on' : '') + '" id="btnBiExportMenu" aria-expanded="' + (showBiExportMenu ? 'true' : 'false') + '" title="Copy brief, download CSV, or save to outputs/">Export ▾</button>' +
+          (showBiExportMenu ? (
+            '<div class="bi-export-pop" role="menu" aria-label="Export BI breakdown">' +
+              '<button class="menu-item" id="btnCopyBiBrief" role="menuitem" title="Copy a concise plain-text summary of this breakdown for email or chat"><span>Copy Brief</span></button>' +
+              '<button class="menu-item" id="btnDlBiCsv" role="menuitem" title="Download this BI breakdown as CSV"><span>Download CSV</span></button>' +
+              (INITIAL.liveToken ? '<button class="menu-item" id="btnSaveBiOut" role="menuitem" title="Save this BI breakdown into outputs/ without touching source files"><span>Save to outputs/</span></button>' : '') +
+            '</div>'
+          ) : '') +
+        '</div>';
     }
   } else {
     currentBiPinSpec = null;
@@ -4075,7 +4086,7 @@ function buildSanitizedContextBrief() {
 /* ==================== Slim Left Vertical Rail & Finder Chrome ==================== */
 function renderNavRail() {
   const rail = document.getElementById('navRail');
-  if (stage !== 'focus' && stage !== 'ready') { rail.hidden = true; return; }
+  if (stage !== 'ready') { rail.hidden = true; return; }
   rail.hidden = false;
 
   const st = cur();
@@ -4185,7 +4196,6 @@ function renderNavBar() {
       <div class="nav-grp" role="group" aria-label="Navigation">
         <button class="nav-ic" id="btnBack" title="Back (Alt+Left)" ${canBack ? '' : 'disabled'}>←</button>
         <button class="nav-ic" id="btnUp" title="Up one level (Alt+Up)" ${canUp ? '' : 'disabled'}>↑</button>
-        <button class="nav-ic" id="btnHome" title="Home">⌂</button>
       </div>
       <nav class="crumbs" aria-label="Breadcrumb">
         ${crumbs.map((c, i) => (i ? '<span class="sep">›</span>' : '') + (c.cur
@@ -4482,6 +4492,7 @@ function renderLanding() {
   const isLive = Boolean(INITIAL.liveToken);
   const extModel = isExternalModelSelected();
   const selProv = (liveState && liveState.selected && liveState.selected.provider) || 'offline';
+  const liveConnected = Boolean(isLive && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
   const topBadgeCls = !isLive ? 'p-sage' : (extModel ? 'p-amber' : 'p-sage');
   const topBadgeText = !isLive
     ? 'Offline · Zero Uploads'
@@ -4491,30 +4502,35 @@ function renderLanding() {
     : (extModel
       ? ('Source files stay read-only locally. Schema-only suggestions and active Chat excerpts (file directory + up to 12 files\' matched/sample rows) are sent to ' + selProv + '.')
       : 'Runs strictly on 127.0.0.1 with local plain-code or local model execution. Source files stay read-only.');
+  const llmLinkLabel = liveConnected
+    ? ('✓ Model: ' + liveState.selected.model)
+    : (countDiscoveredModels() > 0 ? ('⚡ Choose LLM (' + countDiscoveredModels() + ' ready)') : '⚡ Connect LLM (optional)');
   return `
     <section class="landing">
       <div class="drop-card">
         <span class="pill ${topBadgeCls}" title="${h(topBadgeTip)}">${h(topBadgeText)}</span>
         <h1>Common Ground</h1>
         <p>${isLive
-          ? 'Copy your files or folders into <strong>drop-files-here/</strong> — or paste a public HTTPS webpage below. Source files stay read-only on your machine.'
-          : 'Drop a folder or files locally — or try the sample below.'}</p>
-        ${renderConnectLlmCard()}
-        <div class="drop-zone">
-          <div class="tiny muted" title="${isLive ? 'Reads drop-files-here/, any folders you explicitly grant, and public URL snapshots you fetch — always strictly read-only.' : 'Drop any local folder or files — 100% in-browser, zero uploads.'}">${isLive ? '1. Copy files/folders into drop-files-here/   ·   2. Scan' : 'Drop files or a folder here'}</div>
-          <div class="fmt-cloud">
-            ${['CSV', 'TSV', 'XLSX', 'DOCX', 'PPTX', 'PDF', 'RTF', 'RDP', 'EML', 'HTML', 'JSON', 'JSONC', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
-          </div>
+          ? 'Copy your files or folders into <strong>drop-files-here/</strong> to build a read-only breakdown on your machine.'
+          : 'Drop any folder or files locally — or explore the built-in sample workspace.'}</p>
+        <div class="drop-zone ${isLive ? 'live-zone' : ''}">
+          <div class="tiny muted" title="${isLive ? 'Reads drop-files-here/, any folders you explicitly grant, and public URL snapshots you fetch — always strictly read-only.' : 'Drop any local folder or files — 100% in-browser, zero uploads.'}">${isLive ? '1. Copy files or folders into drop-files-here/   ·   2. Scan' : 'Drop files or a folder anywhere on this window'}</div>
+          <div class="fmt-caption">CSV, XLSX, PDF, DOCX, PPTX, EML, HTML, JSON, SQL, logs &amp; more</div>
           <div class="drop-actions">
             ${isLive
               ? (isDemoInitial
-                ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button><button class="btn" id="btnRescanDrop">↻ Scan drop-files-here/</button><button class="btn" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button>'
-                : '<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button><button class="btn" id="btnOpenDropDir">Open drop-files-here/</button><button class="btn" id="btnRescanDrop">↻ Re-scan</button>')
-              : '<button class="btn primary" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button><button class="btn" id="btnDlPortable">Save Offline Copy</button><button class="btn" id="btnLandingFiles">Choose Files…</button>'}
+                ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button><button class="btn" id="btnRescanDrop">↻ Scan</button><button class="calm-link" id="btnRunDemoImport" style="padding:.4rem .5rem">Try ' + s.formats.length + '-format demo</button>'
+                : '<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button><button class="btn" id="btnOpenDropDir">Open drop-files-here/</button><button class="calm-link" id="btnRescanDrop" style="padding:.4rem .5rem">↻ Re-scan</button>')
+              : '<button class="btn primary" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button><button class="btn" id="btnLandingFiles">Choose Files…</button><button class="calm-link" id="btnDlPortable" style="padding:.4rem .5rem">Save offline copy</button>'}
           </div>
-          ${renderPublicUrlIntakeRow('landingUrlIn', false)}
+          ${showLandingUrl ? renderPublicUrlIntakeRow('landingUrlIn', false) : ''}
         </div>
-        <div class="tiny muted" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
+        <div class="landing-sub-links">
+          ${isLive ? '<button class="calm-link" id="btnToggleLaunchLlm">' + h(llmLinkLabel) + '</button>' : ''}
+          <button class="calm-link" id="btnToggleLandingUrl">${showLandingUrl ? 'Hide public URL' : '🌐 Add public HTTPS URL'}</button>
+        </div>
+        ${showLaunchLlmForm ? renderConnectLlmCard() : ''}
+        <div class="tiny muted" style="margin-top:.65rem" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
       </div>
     </section>
   `;
@@ -4888,7 +4904,7 @@ function renderFocusPicker() {
         <strong style="font-size:.82rem">Model &amp; Proxy Setup</strong>
         <span class="tip-i" tabindex="0" title="Plain-code mapping runs with 0 AI calls. Selected default model and keys stay machine-local and stick across sessions.">?</span>
         <div class="spacer"></div>
-        <button class="calm-link" id="btnToggleLaunchLlm">Close</button>
+        <button class="calm-link" data-toggle-launch-llm="1">Close</button>
       </div>
       ${renderSearchableModelPicker('start')}
       <div class="llm-grid">
@@ -4908,12 +4924,6 @@ function renderFocusPicker() {
     </div>
   ` : '';
 
-  const aiTag = liveConnected && aiSuggest.status === 'loading'
-    ? '<span class="pill p-sky">✨ Reading schemas…</span>'
-    : (isAi
-      ? '<span class="pill p-sage" title="Inferred from file and column schemas only (0 raw rows sent).">✨ ' + h(extrap.inferredRole) + '</span><button class="calm-link" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻</button>'
-      : '<span class="pill p-muted" title="Detected in plain code from headers and file roles.">' + h(extrap.inferredRole) + '</span>');
-
   const safetyReceiptHtml = showSafetyReceipt ? `
     <div class="calm-safety-box" aria-label="Safety and scope receipt">
       <div class="row" style="margin-bottom:.38rem">
@@ -4921,7 +4931,7 @@ function renderFocusPicker() {
         <span class="pill p-sage">0 source files modified</span>
         <span class="pill p-muted">${isLive ? 'Writes only to outputs/' : '0 network requests (offline)'}</span>
         <div class="spacer"></div>
-        <button class="calm-link" id="btnToggleSafetyReceipt">Close</button>
+        <button class="calm-link" data-toggle-safety-receipt="1">Close</button>
       </div>
       <div class="tiny muted">
         ${isLive
@@ -4955,22 +4965,21 @@ function renderFocusPicker() {
       <div class="calm-sheet">
         <div class="row">
           <span class="pill p-sage" title="${isLive ? 'Source files stay strictly read-only. Exports and AI drafts save cleanly into outputs/.' : 'Read-only local breakdown.'}">Read-Only Breakdown · ${h(D.rootName)}</span>
-          <button class="icon-btn ${showSafetyReceipt ? 'on' : ''}" id="btnToggleSafetyReceipt" aria-expanded="${showSafetyReceipt ? 'true' : 'false'}" title="Inspect exact files read, skipped files, and local-only guarantees">🔒 Local &amp; Read-Only ${showSafetyReceipt ? '▴' : '▾'}</button>
-          <span class="pill p-muted" title="${h('Why this lens: ' + lensInfo.reason)}">Lens: ${h(baseFm.label)}${lensInfo.overridden ? ' (saved)' : ''}</span>
-          ${aiTag}
+          <button class="icon-btn ${showSafetyReceipt ? 'on' : ''}" id="btnToggleSafetyReceipt" aria-expanded="${showSafetyReceipt ? 'true' : 'false'}" title="Inspect exact files read, skipped files, and local-only guarantees">Safety &amp; Scope ${showSafetyReceipt ? '▴' : '▾'}</button>
           <div class="spacer"></div>
           ${llmPill}
         </div>
         <h1>Where do you want to start?</h1>
         ${isAi && extrap.summary ? '<p class="calm-summary">' + h(extrap.summary) + '</p>' : ''}
         <div class="calm-stats" aria-label="Detected dataset summary">
-          <span class="pill p-muted">${s.filesCount} items · ${s.formats.length} formats</span>
-          <span class="pill p-sky">${s.linksCount} links</span>
-          ${s.findingsCount ? '<span class="pill p-amber">' + s.findingsCount + ' to review</span>' : '<span class="pill p-sage">0 conflicts</span>'}
+          <span class="tiny muted">${s.filesCount} items · ${s.formats.length} formats · ${s.linksCount} links</span>
+          <span class="tiny muted" title="${h('Why this lens: ' + lensInfo.reason)}">· Lens: ${h(baseFm.label)}${lensInfo.overridden ? ' (saved)' : ''}</span>
+          ${s.findingsCount ? '<span class="pill p-amber">' + s.findingsCount + ' to review</span>' : ''}
           ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
+          ${liveConnected && aiSuggest.status === 'loading' ? '<span class="tiny muted">· ✨ Reading schemas…</span>' : (isAi ? '<span class="tiny muted" title="Inferred from file and column schemas only (0 raw rows sent).">· ✨ ' + h(extrap.inferredRole) + '</span><button class="calm-link" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻</button>' : '')}
         </div>
-        ${s.linksCount === 0 && s.filesCount > 0 ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem">0 cross-file links yet — drop a second sheet sharing an email, asset ID, or cost center to connect them.</div>' : ''}
-        ${skipped.length && !showSafetyReceipt ? '<div class="tiny muted" style="margin:-.55rem 0 .85rem"><button class="calm-link" id="btnToggleSafetyReceipt" style="padding:0">Skipped ' + skipped.length + ' file' + (skipped.length === 1 ? '' : 's') + (skipBreakdown ? (' (' + h(skipBreakdown) + ')') : '') + ' · inspect list ▾</button></div>' : ''}
+        ${s.linksCount === 0 && s.filesCount > 0 ? '<div class="tiny muted" style="margin:-.6rem 0 .85rem">0 cross-file links yet — drop a second sheet sharing an email, asset ID, or cost center to connect them.</div>' : ''}
+        ${skipped.length && !showSafetyReceipt ? '<div class="tiny muted" style="margin:-.6rem 0 .85rem"><button class="calm-link" data-toggle-safety-receipt="1" style="padding:0">Skipped ' + skipped.length + ' file' + (skipped.length === 1 ? '' : 's') + (skipBreakdown ? (' (' + h(skipBreakdown) + ')') : '') + ' · inspect list ▾</button></div>' : ''}
         ${safetyReceiptHtml}
         ${inlineLlmForm}
         <div class="path-list">
@@ -5008,7 +5017,7 @@ function renderFocusPicker() {
           <button class="calm-link" data-pick-focus="spend">Spend</button>
           <button class="calm-link" data-pick-focus="access">Access</button>
           <button class="calm-link" data-pick-focus="assets">Assets</button>
-          <button class="calm-link" data-pick-focus="architecture">BI Visuals</button>
+          <button class="calm-link" data-tab="visuals">BI Visuals</button>
           <button class="calm-link" data-pick-focus="executive">Exec Brief</button>
           <span>·</span>
           ${isLive
@@ -5187,8 +5196,6 @@ function renderHomeView() {
   const vFiles = visibleFiles();
   const vEdges = visibleEdges();
   const hasFindings = (D.findings || []).length > 0;
-  const anyHeavyWidget = homeWidgets.bi || homeWidgets.actions || homeWidgets.totals || homeWidgets.files || homeWidgets.flow || homeWidgets.notes;
-  const showTemplates = !homeTemplateDismissed && !anyHeavyWidget;
   const keyFiles = [...(D.files || [])].sort((a, b) => b.recordCount - a.recordCount).slice(0, 3);
 
   return `
@@ -5229,15 +5236,15 @@ function renderHomeView() {
       </button>
       <button class="pulse-card" data-tab="entities">
         <div class="pulse-k">Cross-File Links</div>
-        <div class="pulse-v" style="color:var(--sky)">${s.linksCount}</div>
+        <div class="pulse-v">${s.linksCount}</div>
         <div class="pulse-s">${s.entitiesCount} shared match${s.entitiesCount === 1 ? '' : 'es'}</div>
       </button>
-      <button class="pulse-card" id="btnExport">
+      <button class="pulse-card" data-tab="findings">
         <div class="pulse-k">Items to Review</div>
         <div class="pulse-v" style="color:${s.findingsCount ? 'var(--amber)' : 'var(--sage)'}">${s.findingsCount}</div>
-        <div class="pulse-s">${s.costImpact ? (h(s.costImpact.monthlyFormatted) + '/mo flagged') : (s.findingsCount ? 'Open in Outputs' : '0 conflicts')}</div>
+        <div class="pulse-s">${s.costImpact ? (h(s.costImpact.monthlyFormatted) + '/mo flagged') : (s.findingsCount ? 'Inspect findings' : '0 conflicts')}</div>
       </button>
-      <button class="pulse-card" ${INITIAL.liveToken ? 'id="btnOpenOutputsDir"' : 'id="btnExport"'}>
+      <button class="pulse-card" ${INITIAL.liveToken ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
         <div class="pulse-k">Saved Outputs</div>
         <div class="pulse-v" style="color:var(--sage)">${savedOutputs.length}</div>
         <div class="pulse-s">${INITIAL.liveToken ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
@@ -5252,33 +5259,9 @@ function renderHomeView() {
       </div>
     ` : ''}
 
-    ${showTemplates ? `
-      <section class="tpl-panel" aria-label="Home starter templates">
-        <div class="row">
-          <span class="sec-lbl" style="margin:0">Choose a Home Template (or keep it minimal)</span>
-          <div class="spacer"></div>
-          <button class="calm-link" id="btnDismissHomeTpl">Keep blank slate ×</button>
-        </div>
-        <div class="tpl-grid">
-          <button class="tpl-card" data-apply-home-tpl="finops">
-            <div class="tpl-title">Budget &amp; FinOps</div>
-            <div class="tpl-desc">Numeric Totals, BI Visuals, and Action Items for dollar reconciliation.</div>
-          </button>
-          <button class="tpl-card" data-apply-home-tpl="itops">
-            <div class="tpl-title">IT &amp; Operations</div>
-            <div class="tpl-desc">BI Visuals, Top Files, and X-Ray Flow Map for inventory &amp; systems.</div>
-          </button>
-          <button class="tpl-card" data-apply-home-tpl="exec">
-            <div class="tpl-title">Executive Summary</div>
-            <div class="tpl-desc">Action Items, Numeric Totals, and Top Files in one calm scan.</div>
-          </button>
-        </div>
-      </section>
-    ` : ''}
-
     ${homePins.length
       ? renderHomePinsHtml()
-      : '<div class="tiny muted" style="padding:.2rem .1rem .65rem"><strong>★ Pinned on Home:</strong> Nothing pinned yet — open <button class="calm-link" data-tab="visuals" style="padding:0">Visuals</button> or any file and click <strong>☆ Show on Home</strong> to add live cards here.</div>'}
+      : '<div class="tiny muted" style="padding:.25rem .1rem .65rem"><strong>★ Pinned on Home:</strong> Nothing pinned yet — open <button class="calm-link" data-tab="visuals" style="padding:0">Visuals</button> or any file and click <strong>☆ Show on Home</strong>, or pick a layout in <button class="calm-link" data-open-customize-home="1" style="padding:0">Customize ▾</button>.</div>'}
 
     ${homeWidgets.notes ? `
       <section class="cc-panel" style="margin-bottom:.8rem">
@@ -5611,17 +5594,19 @@ function renderFilesTreeHtml() {
 function renderFilesView() {
   const isTree = filesViewMode === 'tree';
   const toolbar = `
-    <div class="row" style="margin-bottom:.65rem;gap:.45rem">
+    <div class="row" style="margin-bottom:.7rem;gap:.45rem">
       <button class="chip ${isTree ? 'on' : ''}" data-files-view="tree">🌳 Folder Tree (${D.folders.length})</button>
       <button class="chip ${!isTree ? 'on' : ''}" data-files-view="table">☰ Flat Table (${D.files.length})</button>
+      <button class="icon-btn ${showFilesUrl ? 'on' : ''}" id="btnToggleFilesUrl" aria-expanded="${showFilesUrl ? 'true' : 'false'}" title="Snapshot a public HTTPS webpage as a read-only local source">+ Public URL</button>
       <div class="spacer"></div>
       ${isTree ? '<button class="calm-link" id="btnExpandAllTree">Expand all</button><button class="calm-link" id="btnCollapseAllTree">Collapse all</button>' : ''}
     </div>
   `;
+  const urlRow = showFilesUrl ? renderPublicUrlIntakeRow('filesUrlIn', true) : '';
   if (isTree) {
-    return renderKpis() + renderPublicUrlIntakeRow('filesUrlIn', true) + toolbar + renderFilesTreeHtml();
+    return toolbar + urlRow + renderFilesTreeHtml();
   }
-  return renderKpis() + renderPublicUrlIntakeRow('filesUrlIn', true) + toolbar + `
+  return toolbar + urlRow + `
     <div class="tbl-wrap">
       <table>
         <colgroup><col style="width:5.4rem"><col style="width:28%"><col style="width:16%"><col style="width:5.2rem"><col style="width:26%"><col style="width:6.2rem"></colgroup>
@@ -6236,6 +6221,11 @@ function renderChatPane() {
     if (resizer) resizer.hidden = true;
     return;
   }
+  const prevLog = document.getElementById('chatLog');
+  const prevScrollTop = prevLog ? prevLog.scrollTop : 0;
+  const wasAtBottom = !prevLog || (prevLog.scrollHeight - prevLog.clientHeight - prevLog.scrollTop) <= 44;
+  if (prevLog) chatPinnedBottom = wasAtBottom;
+
   pane.hidden = false;
   if (resizer) resizer.hidden = false;
   applyChatSplit(chatSplitPct, false);
@@ -6246,12 +6236,13 @@ function renderChatPane() {
     ? ['Build a 1-page summary for my manager', 'Draft a cleaned CSV of the main items', 'Draft a follow-up email or action checklist']
     : startersForLens(roleLens);
   const starters = dynamicFollowUps.length ? dynamicFollowUps : defaultStarters;
-  const selVal = liveState.selected ? (liveState.selected.provider + '::' + liveState.selected.model) : 'offline::offline';
+  const activeModelName = (liveState.selected && liveState.selected.model && liveState.selected.model !== 'offline')
+    ? liveState.selected.model
+    : 'your AI model';
 
-  let modelControl = '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Connect OpenCode, Open WebUI MCP, or a live proxy LLM">Connect AI / MCP ▾</button>';
+  let modelControl = '';
   if (isLive) {
-    modelControl = '<select class="ai-sel" id="liveModelSel" data-model-sel="1" aria-label="Select default AI model" title="Default model (sticks across sessions)">' + buildModelOptionsHtml('') + '</select>' +
-      '<button class="icon-btn ' + (showAiPanel ? 'on' : '') + '" id="btnAiPanel" title="Search models or configure proxy URL &amp; key">Proxy ▾</button>';
+    modelControl = '<select class="ai-sel" id="liveModelSel" data-model-sel="1" aria-label="Select default AI model" title="Default model (sticks across sessions)">' + buildModelOptionsHtml('') + '</select>';
   }
 
   let aiDrawerHtml = '';
@@ -6291,6 +6282,7 @@ node app/mcp.mjs --http</pre>
   const ctxPct = Math.min(100, Math.round((estTok / CHAT_CTX_LIMIT_TOKENS) * 100));
   const meterCls = ctxPct >= 85 ? 'high' : ctxPct >= 60 ? 'warn' : '';
   const tokLabel = estTok >= 1000 ? ('~' + (estTok / 1000).toFixed(1) + 'k') : ('~' + estTok);
+  const showInlineCtxBar = messages.length > 4 || ctxPct >= 60;
 
   pane.innerHTML = `
     <div class="chat-head">
@@ -6300,18 +6292,35 @@ node app/mcp.mjs --http</pre>
       </div>
       ${modelControl}
       <div class="spacer"></div>
+      <div class="chat-menu-wrap">
+        <button class="icon-btn ${showChatMenu || showAiPanel ? 'on' : ''}" id="btnChatMenu" aria-expanded="${showChatMenu ? 'true' : 'false'}" title="Model/Proxy, Context (${ctxPct}%), Compact, Export &amp; Clear">⋯</button>
+        ${showChatMenu ? `
+          <div class="chat-menu-pop" role="menu" aria-label="Chat options">
+            <div class="tiny muted" style="padding:.22rem .5rem .3rem;display:flex;align-items:center;justify-content:space-between;gap:.4rem">
+              <span>Context</span>
+              <span class="mono">${tokLabel} / 32k (${ctxPct}%)</span>
+            </div>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="btnAiPanel" role="menuitem"><span>${isLive ? 'Model &amp; Proxy…' : 'Connect AI / MCP…'}</span><span class="tiny muted">${showAiPanel ? 'open' : '›'}</span></button>
+            <button class="menu-item" id="btnCompactChat" role="menuitem" ${compactBusy || messages.length <= 4 ? 'disabled' : ''}><span>${compactBusy ? 'Compacting…' : 'Compact older turns'}</span><span class="tiny muted">${messages.length} msgs</span></button>
+            <button class="menu-item" id="btnExportSession" role="menuitem" ${messages.length <= 1 && !compactedSummary ? 'disabled' : ''}><span>Export Session (.md)</span></button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="btnClearChat" role="menuitem"><span>Clear chat</span></button>
+          </div>
+        ` : ''}
+      </div>
       <button class="nav-ic" id="btnCloseChat" title="Hide chat">×</button>
     </div>
-    <div class="chat-ctx-bar" aria-label="Chat context meter and session controls">
-      <div class="ctx-meter" title="Estimated active context usage (${estTok} / ${CHAT_CTX_LIMIT_TOKENS} tokens) across persistent chat history + grounded file evidence. Click Compact to summarize older turns.">
-        <span class="mono">${tokLabel} / 32k (${ctxPct}%)</span>
-        <span class="ctx-meter-track"><span class="ctx-meter-fill ${meterCls}" style="display:block;width:${Math.max(3, ctxPct)}%"></span></span>
+    ${showInlineCtxBar ? `
+      <div class="chat-ctx-bar" aria-label="Chat context meter">
+        <div class="ctx-meter" title="Estimated active context usage (${estTok} / ${CHAT_CTX_LIMIT_TOKENS} tokens) across persistent chat history + grounded file evidence.">
+          <span class="mono">${tokLabel} / 32k (${ctxPct}%)</span>
+          <span class="ctx-meter-track"><span class="ctx-meter-fill ${meterCls}" style="display:block;width:${Math.max(3, ctxPct)}%"></span></span>
+        </div>
+        <div class="spacer"></div>
+        <button class="icon-btn" data-chat-action="compact" ${compactBusy || messages.length <= 4 ? 'disabled' : ''} title="Summarize older turns into a tight memory block while keeping the last 4 messages intact">${compactBusy ? 'Compacting…' : 'Compact'}</button>
       </div>
-      <div class="spacer"></div>
-      <button class="icon-btn" id="btnCompactChat" ${compactBusy || messages.length <= 4 ? 'disabled' : ''} title="Summarize older turns into a tight memory block while keeping the last 4 messages intact">${compactBusy ? 'Compacting…' : 'Compact'}</button>
-      <button class="icon-btn" id="btnExportSession" ${messages.length <= 1 && !compactedSummary ? 'disabled' : ''} title="Save the complete conversation + totals as a Markdown dossier in outputs/">Export Session</button>
-      <button class="icon-btn" id="btnClearChat" title="Clear chat history and reset the context window to 0%">Clear</button>
-    </div>
+    ` : ''}
     ${aiDrawerHtml}
     <div class="chat-log" id="chatLog">
       ${compactedSummary ? `
@@ -6326,12 +6335,12 @@ node app/mcp.mjs --http</pre>
         </div>
       ` : ''}
       ${messages.map((m, idx) => `
-        <div class="msg ${m.role}">
+        <div class="msg ${m.role}${m.pending ? ' thinking' : ''}">
           ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + (m.mode === 'draft' ? ' · 🛠 Draft' : '') + '</div>' : ''}
-          ${m.statusNote ? '<div class="ai-note-pill"><span>' + h(m.statusNote) + '</span>' + (m.retryPrompt ? '<button class="msg-jump" data-retry-prompt="' + h(m.retryPrompt) + '" title="Retry this question with your AI model">↻ Retry AI</button>' : '') + '</div>' : ''}
+          ${m.statusNote ? '<div class="ai-note-pill"><span>' + h(m.statusNote) + '</span>' + (m.retryPrompt ? '<button class="msg-jump" data-retry-prompt="' + h(m.retryPrompt) + '" ' + (liveState.busy ? 'disabled' : '') + ' title="Retry this question with your AI model">↻ Retry AI</button>' : '') + '</div>' : ''}
           ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
           ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>' + (m.coverage ? ('Sampled ' + m.coverage.sampledFilesCount + ' of ' + m.coverage.totalFiles + ' files' + (m.coverage.directoryListedCount < m.coverage.totalFiles ? (' · index ' + m.coverage.directoryListedCount + '/' + m.coverage.totalFiles) : '')) : ('Searched ' + D.files.length + ' files')) + ' · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => '<span class="pill p-muted mono">' + h(rf.split('/').pop()) + '</span>').join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
-          ${(m.links && m.links.length) || (m.role === 'ai' && idx > 0) ? '<div class="msg-links">' +
+          ${!m.pending && ((m.links && m.links.length) || (m.role === 'ai' && idx > 0)) ? '<div class="msg-links">' +
             (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
             (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
             (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this single reply into outputs/ without touching source files">' + (m.mode === 'draft' || isDraftMode ? 'Save Draft to outputs/' : 'Save to outputs/') + '</button>' : '') +
@@ -6340,17 +6349,25 @@ node app/mcp.mjs --http</pre>
       `).join('')}
     </div>
     <div class="chat-starters">
-      ${starters.map(q => '<button class="starter" data-ask="' + h(q) + '">' + h(q) + '</button>').join('')}
+      ${starters.map(q => '<button class="starter" data-ask="' + h(q) + '" ' + (liveState.busy ? 'disabled' : '') + '>' + h(q) + '</button>').join('')}
     </div>
     <div class="chat-foot ${isDraftMode ? 'draft-mode' : ''}">
+      ${liveState.busy ? '<div class="chat-busy-line" role="status" aria-live="polite"><span>⟳ Thinking with ' + h(activeModelName) + '… — the chat box unlocks when the reply lands</span></div>' : ''}
       ${isDraftMode ? '<div class="tiny" style="color:var(--amber);margin-bottom:.34rem">🛠 Draft mode · outputs save only to <span class="mono">outputs/</span> (source files strictly read-only)</div>' : ''}
       ${activeCtx ? '<div class="ctx-pill"><span>Context: ' + h(activeCtx.label) + '</span><button class="ctx-x" id="btnClearCtx" title="Clear context">×</button></div>' : ''}
       <form class="chat-form" id="chatForm">
-        <textarea class="chat-in" id="chatInput" rows="1" placeholder="${isDraftMode ? 'Describe the CSV, memo, or checklist to draft... (Shift+Enter for new line)' : 'Ask about this data... (Shift+Enter for new line)'}" autocomplete="off" ${liveState.busy ? 'disabled' : ''}>${h(chatDraftText)}</textarea>
-        <button class="btn primary" type="submit" ${liveState.busy ? 'disabled' : ''}>${isDraftMode ? 'Draft' : 'Ask'}</button>
+        <textarea class="chat-in" id="chatInput" rows="1" placeholder="${liveState.busy ? 'Waiting for the AI reply…' : (isDraftMode ? 'Describe the CSV, memo, or checklist to draft... (Shift+Enter for new line)' : 'Ask about this data... (Shift+Enter for new line)')}" autocomplete="off" ${liveState.busy ? 'disabled' : ''}>${h(chatDraftText)}</textarea>
+        <button class="btn primary" type="submit" ${liveState.busy ? 'disabled' : ''}>${liveState.busy ? '…' : (isDraftMode ? 'Draft' : 'Ask')}</button>
       </form>
     </div>
   `;
+  const newLog = document.getElementById('chatLog');
+  if (newLog) {
+    newLog.scrollTop = (chatPinnedBottom || wasAtBottom) ? newLog.scrollHeight : prevScrollTop;
+    newLog.addEventListener('scroll', () => {
+      chatPinnedBottom = (newLog.scrollHeight - newLog.clientHeight - newLog.scrollTop) <= 44;
+    }, { passive: true });
+  }
   const ci = document.getElementById('chatInput');
   if (ci && chatDraftText) autoSizeChatInput(ci);
 }
@@ -6449,6 +6466,8 @@ function downloadOfflineCopy() {
 document.addEventListener('click', e => {
   const t = e.target;
   if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavRail(); }
+  if (showChatMenu && !t.closest('.chat-menu-wrap')) { showChatMenu = false; renderChatPane(); }
+  if (showBiExportMenu && !t.closest('.bi-export-wrap')) { showBiExportMenu = false; render(); }
 
   if (t.closest('#btnDlPortable')) { showDisplayPop = false; downloadOfflineCopy(); return; }
   if (t.closest('#btnSettingsLlm')) {
@@ -6535,12 +6554,17 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#btnPickerUrlToggle')) {
-    showDisplayPop = true;
-    renderNavRail();
-    setTimeout(() => { const el = document.getElementById('publicUrlIn'); if (el) el.focus(); }, 60);
+    stage = 'ready';
+    showFilesUrl = true;
+    hist = [{ screen: 'root', tab: 'files' }];
+    hIdx = 0;
+    if (!messages.length) seedChatWelcome(activeFocus);
+    chatOpen = true;
+    render();
+    setTimeout(() => { const el = document.getElementById('filesUrlIn'); if (el) el.focus(); }, 60);
     return;
   }
-  if (t.closest('#btnToggleLaunchLlm')) {
+  if (t.closest('#btnToggleLaunchLlm') || t.closest('[data-toggle-launch-llm]')) {
     showLaunchLlmForm = !showLaunchLlmForm;
     render();
     if (showLaunchLlmForm) setTimeout(() => { const el = document.getElementById('launchProxyUrlIn'); if (el) el.focus(); }, 50);
@@ -6691,22 +6715,31 @@ document.addEventListener('click', e => {
     renderChatPane();
     return;
   }
+  if (t.closest('#btnChatMenu')) { showChatMenu = !showChatMenu; renderChatPane(); return; }
+  if (t.closest('#btnBiExportMenu')) { showBiExportMenu = !showBiExportMenu; render(); return; }
+  if (t.closest('#btnToggleLandingUrl')) { showLandingUrl = !showLandingUrl; render(); if (showLandingUrl) setTimeout(() => { const el = document.getElementById('landingUrlIn'); if (el) el.focus(); }, 50); return; }
+  if (t.closest('#btnToggleFilesUrl')) { showFilesUrl = !showFilesUrl; render(); if (showFilesUrl) setTimeout(() => { const el = document.getElementById('filesUrlIn'); if (el) el.focus(); }, 50); return; }
   if (t.closest('#btnExportSession')) {
+    showChatMenu = false;
     const md = buildFullSessionExportMd();
     saveOutputToDisk('session-report.md', md);
+    renderChatPane();
     return;
   }
   if (t.closest('#btnClearChat')) {
+    showChatMenu = false;
     compactedSummary = '';
     showCompactedMem = false;
     dynamicFollowUps = [];
+    chatPinnedBottom = true;
     seedChatWelcome(activeFocus);
     persistChatSession();
     notify('Cleared chat context window (0% history).');
     renderChatPane();
     return;
   }
-  if (t.closest('#btnCompactChat')) {
+  if (t.closest('#btnCompactChat') || t.closest('[data-chat-action="compact"]')) {
+    showChatMenu = false;
     if (compactBusy || messages.length <= 4) return;
     if (INITIAL.liveToken) {
       compactBusy = true;
@@ -6771,7 +6804,7 @@ document.addEventListener('click', e => {
     render();
     return;
   }
-  if (t.closest('#btnCustomizeHome')) {
+  if (t.closest('#btnCustomizeHome') || t.closest('[data-open-customize-home]')) {
     showCustomizeHome = !showCustomizeHome;
     render();
     return;
@@ -6857,27 +6890,30 @@ document.addEventListener('click', e => {
     }
     return;
   }
-  if (t.closest('#btnToggleSafetyReceipt')) {
+  if (t.closest('#btnToggleSafetyReceipt') || t.closest('[data-toggle-safety-receipt]')) {
     showSafetyReceipt = !showSafetyReceipt;
     render();
     return;
   }
-  if (t.closest('#btnCopyBiBrief') && lastBiBrief) {
+  if ((t.closest('#btnCopyBiBrief') || t.closest('[data-bi-action="copy-brief"]')) && lastBiBrief) {
+    showBiExportMenu = false;
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(lastBiBrief).then(() => notify('Copied plain-code BI brief to clipboard.')).catch(() => notify('Could not access clipboard.'));
+      navigator.clipboard.writeText(lastBiBrief).then(() => { render(); notify('Copied plain-code BI brief to clipboard.'); }).catch(() => notify('Could not access clipboard.'));
     } else {
       notify('Clipboard unavailable — use Download CSV or Save to outputs/.');
     }
     return;
   }
-  if ((t.closest('#btnDlBiCsv') || t.closest('#btnSaveBiOut')) && lastBiExport) {
+  if ((t.closest('#btnDlBiCsv') || t.closest('#btnSaveBiOut') || t.closest('[data-bi-action="dl-csv"]') || t.closest('[data-bi-action="save-out"]')) && lastBiExport) {
+    showBiExportMenu = false;
+    const isSaveOut = Boolean(t.closest('#btnSaveBiOut') || t.closest('[data-bi-action="save-out"]'));
     const lines = [
       lastBiExport.headers.map(csvEscapeCell).join(','),
       ...lastBiExport.rows.map(r => r.map(csvEscapeCell).join(','))
     ];
     const csvText = lines.join('\n') + '\n';
-    if (t.closest('#btnSaveBiOut')) saveOutputToDisk(lastBiExport.filename, csvText);
-    else { triggerBlobDownload(lastBiExport.filename, 'text/csv;charset=utf-8', csvText); notify('Downloaded ' + lastBiExport.filename + '.'); }
+    if (isSaveOut) { render(); saveOutputToDisk(lastBiExport.filename, csvText); }
+    else { triggerBlobDownload(lastBiExport.filename, 'text/csv;charset=utf-8', csvText); render(); notify('Downloaded ' + lastBiExport.filename + '.'); }
     return;
   }
   const urlFetchBtn = t.closest('[data-url-fetch]') || t.closest('#btnFetchPublicUrl');
@@ -6958,8 +6994,8 @@ document.addEventListener('click', e => {
     if (showAiPanel) setTimeout(() => { const el = document.getElementById('proxyUrlIn'); if (el) el.focus(); }, 60);
     return;
   }
-  if (t.closest('#btnCloseChat')) { chatOpen = false; render(); requestAnimationFrame(() => drawWires()); return; }
-  if (t.closest('#btnAiPanel')) { showAiPanel = !showAiPanel; renderNavRail(); renderChatPane(); return; }
+  if (t.closest('#btnCloseChat')) { showChatMenu = false; chatOpen = false; render(); requestAnimationFrame(() => drawWires()); return; }
+  if (t.closest('#btnAiPanel')) { showChatMenu = false; showAiPanel = !showAiPanel; renderNavRail(); renderChatPane(); return; }
   const roleBtn = t.closest('[data-role-lens]');
   if (roleBtn) { enterFocus(roleBtn.dataset.roleLens); return; }
   if (t.closest('#btnRefreshModels')) { fetchLiveModels().then(() => notify('Refreshed available models.')); return; }
@@ -7046,9 +7082,9 @@ document.addEventListener('click', e => {
   if (fmBtn) { fileTabMode = fmBtn.dataset.fileMode; render(); return; }
 
   const askBtn = t.closest('[data-ask]');
-  if (askBtn) { submitChat(askBtn.dataset.ask); return; }
+  if (askBtn) { if (!liveState.busy) submitChat(askBtn.dataset.ask); return; }
   const retryBtn = t.closest('[data-retry-prompt]');
-  if (retryBtn) { submitChat(retryBtn.dataset.retryPrompt); return; }
+  if (retryBtn) { if (!liveState.busy) submitChat(retryBtn.dataset.retryPrompt); return; }
   if (t.closest('#btnToggleAllRailTools')) { showAllRailTools = !showAllRailTools; renderNavRail(); return; }
   const fvBtn = t.closest('[data-files-view]');
   if (fvBtn) { filesViewMode = fvBtn.dataset.filesView === 'tree' ? 'tree' : 'table'; render(); return; }
@@ -7205,6 +7241,7 @@ document.addEventListener('submit', e => {
   }
   if (e.target && e.target.id === 'chatForm') {
     e.preventDefault();
+    if (liveState.busy) return;
     const inp = document.getElementById('chatInput');
     if (inp && inp.value.trim()) {
       const q = inp.value;
@@ -7281,6 +7318,8 @@ document.addEventListener('keydown', e => {
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
   if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); goUp(); return; }
   if (e.key === 'Escape') {
+    if (showChatMenu) { showChatMenu = false; renderChatPane(); return; }
+    if (showBiExportMenu) { showBiExportMenu = false; render(); return; }
     if (showDisplayPop) { showDisplayPop = false; renderNavRail(); return; }
     if (cur().screen !== 'root') { goBack(); return; }
   }
