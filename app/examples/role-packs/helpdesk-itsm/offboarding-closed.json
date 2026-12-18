@@ -1,0 +1,16 @@
+[
+  {
+    "ticketId": "OFF-301",
+    "email": "cedar@example.invalid",
+    "status": "Closed",
+    "closedAt": "2026-11-15",
+    "hardwareReturned": false
+  },
+  {
+    "ticketId": "OFF-302",
+    "email": "larch@example.invalid",
+    "status": "Closed",
+    "closedAt": "2026-11-28",
+    "hardwareReturned": false
+  }
+]

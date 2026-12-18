@@ -1,0 +1,3 @@
+2026-12-16T08:12:04Z vpn-gw AUTH_OK user=alder@example.invalid ip=198.51.100.12 asset=AST-4002
+2026-12-16T22:41:19Z vpn-gw AUTH_OK user=cedar@example.invalid ip=198.51.100.44 asset=AST-4001
+2026-12-17T09:05:33Z vpn-gw AUTH_OK user=hazel@example.invalid ip=198.51.100.18 asset=AST-4004

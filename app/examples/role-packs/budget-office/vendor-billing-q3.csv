@@ -1,0 +1,9 @@
+Account,Cost Center,Service,Status,Monthly USD,Invoice ID
+alder@example.invalid,CC-1010,Analytics Pro,Active,$45.00,INV-9001
+birch@example.invalid,CC-1020,Analytics Pro,Active,$45.00,INV-9002
+cedar@example.invalid,CC-1020,Analytics Pro,Active,$45.00,INV-9003
+elm@example.invalid,CC-1030,Analytics Pro,Active,$45.00,INV-9004
+elm@example.invalid,CC-1030,Analytics Pro,Active,$45.00,INV-9004
+hazel@example.invalid,CC-1040,Analytics Pro,Active,$45.00,INV-9005
+rowan@example.invalid,CC-1010,Analytics Pro,Active,$45.00,INV-9006
+Total:,,,,$315.00,

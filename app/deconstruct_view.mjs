@@ -46,6 +46,8 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     initialStage,
     authRequired,
     isDemo: options.isDemo !== undefined ? Boolean(options.isDemo) : true,
+    activeRolePack: String(options.activeRolePack || ''),
+    rolePacks: Array.isArray(options.rolePacks) ? options.rolePacks : [],
     skippedFiles: Array.isArray(options.skippedFiles) ? options.skippedFiles : [],
     sourceStatuses: Array.isArray(options.sourceStatuses) ? options.sourceStatuses : [],
     workspaceFingerprint: String(options.workspaceFingerprint || ''),
@@ -834,6 +836,15 @@ function buildFullSessionExportMd() {
     lines.push(who, '', String(m.text || '').trim());
     if (Array.isArray(m.retrievedFiles) && m.retrievedFiles.length) {
       lines.push('', '_Files read on this turn: ' + m.retrievedFiles.join(', ') + '_');
+    }
+    if (Array.isArray(m.evidenceAudit) && m.evidenceAudit.length) {
+      lines.push('', '**Evidence & Column Coverage Audit:**');
+      for (const ea of m.evidenceAudit) {
+        const omitNote = Array.isArray(ea.omittedColumns) && ea.omittedColumns.length
+          ? (' · omitted/truncated cols: ' + ea.omittedColumns.join(', '))
+          : '';
+        lines.push('- `' + ea.rel + '` (' + ea.reason + ', ' + ea.shownRows + '/' + ea.totalRows + ' rows shown, visible cols: ' + ((ea.visibleColumns && ea.visibleColumns.join(', ')) || 'text/none') + omitNote + ')');
+      }
     }
     lines.push('');
   }
@@ -3374,6 +3385,7 @@ async function submitChat(text) {
           selectedModel: liveState.selected,
           roleLens,
           roleLensInfo: lensInfo,
+          rolePack: INITIAL.activeRolePack || '',
           workspaceFingerprint: D.workspaceFingerprint || INITIAL.workspaceFingerprint || '',
           userHomeState: homeSt,
           chatMode,
@@ -3386,7 +3398,7 @@ async function submitChat(text) {
       const j = await r.json();
       if (messages.length && messages[messages.length - 1].pending) messages.pop();
       if (r.ok && j.reply) {
-        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode, retrievedFiles: Array.isArray(j.retrievedFiles) ? j.retrievedFiles : undefined, retrievedMeta: Array.isArray(j.retrievedMeta) ? j.retrievedMeta : undefined, coverage: j.coverage || undefined });
+        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode, retrievedFiles: Array.isArray(j.retrievedFiles) ? j.retrievedFiles : undefined, retrievedMeta: Array.isArray(j.retrievedMeta) ? j.retrievedMeta : undefined, evidenceAudit: Array.isArray(j.evidenceAudit) ? j.evidenceAudit : undefined, coverage: j.coverage || undefined });
         const nextFu = (Array.isArray(j.followUps) && j.followUps.length) ? j.followUps : extractFollowUpsFromText(j.reply);
         if (nextFu.length) dynamicFollowUps = nextFu.slice(0, 3);
       } else {
@@ -4203,6 +4215,7 @@ function renderNavRail() {
         <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
         ${!INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted" title="Copies a sanitized schema &amp; plain-code totals brief (emails masked, 0 raw rows) for any external AI chat.">AI brief</span><button class="icon-btn" id="btnCopyOfflineBrief">Copy Context Brief</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Run offline</span><button class="icon-btn" id="btnDlPortable">Save .html copy</button></div>
+        ${INITIAL.liveToken && Array.isArray(INITIAL.rolePacks) && INITIAL.rolePacks.length ? '<div class="pop-row"><span class="tiny muted">Role sample</span><select class="ai-sel" id="settingsRolePackSel" data-role-pack-sel="1" style="max-width:9.5rem" aria-label="Load synthetic role sample"><option value="">My workspace</option>' + INITIAL.rolePacks.map(p => '<option value="' + h(p.id) + '"' + (INITIAL.activeRolePack === p.id ? ' selected' : '') + '>' + h(p.label) + '</option>').join('') + '</select></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Start over</span><button class="icon-btn" id="btnReplayLanding">Import screen</button></div>
         <div class="pop-row"><span class="tiny muted" title="Clears browser UI preferences (Home layout, pins, lens overrides, split width) and chat history to preview the clean first-run experience. Keeps your source files, outputs/, and saved proxy/model key intact.">Fresh start</span><button class="icon-btn" id="btnResetLocalUi">Reset UI &amp; chat</button></div>
       </div>
@@ -4651,6 +4664,7 @@ function renderLanding() {
         <div class="landing-sub-links">
           ${isLive ? '<button class="calm-link" id="btnToggleLaunchLlm">' + h(llmLinkLabel) + '</button>' : ''}
           <button class="calm-link" id="btnToggleLandingUrl">${showLandingUrl ? 'Hide public URL' : '🌐 Add public HTTPS URL'}</button>
+          ${isLive && Array.isArray(INITIAL.rolePacks) && INITIAL.rolePacks.length ? '<select class="ai-sel" id="rolePackSelect" data-role-pack-sel="1" style="max-width:13.5rem" aria-label="Load synthetic role sample"><option value="">Load Role Sample ▾</option>' + INITIAL.rolePacks.map(p => '<option value="' + h(p.id) + '"' + (INITIAL.activeRolePack === p.id ? ' selected' : '') + '>' + h(p.label) + '</option>').join('') + '</select>' : ''}
         </div>
         ${showLaunchLlmForm ? renderConnectLlmCard() : ''}
         <div class="tiny muted" style="margin-top:.65rem" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
@@ -5091,6 +5105,7 @@ function renderFocusPicker() {
       <div class="calm-sheet">
         <div class="row">
           <span class="pill p-sage" title="${isLive ? 'Source files stay strictly read-only. Exports and AI drafts save cleanly into outputs/.' : 'Read-only local breakdown.'}">Read-Only Breakdown · ${h(D.rootName)}</span>
+          ${INITIAL.activeRolePack ? '<button class="calm-link" id="btnExitRolePack" title="Return to your own workspace files">Exit sample</button>' : ''}
           <button class="icon-btn ${showSafetyReceipt ? 'on' : ''}" id="btnToggleSafetyReceipt" aria-expanded="${showSafetyReceipt ? 'true' : 'false'}" title="Inspect exact files read, skipped files, and local-only guarantees">Safety &amp; Scope ${showSafetyReceipt ? '▴' : '▾'}</button>
           <div class="spacer"></div>
           ${llmPill}
@@ -6361,6 +6376,40 @@ function renderExportView() {
   `;
 }
 
+function slugWordBounded(raw, maxLen) {
+  const limit = maxLen || 48;
+  const cleaned = String(raw || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!cleaned) return 'chat-draft';
+  if (cleaned.length <= limit) return cleaned;
+  const cut = cleaned.slice(0, limit);
+  const lastDash = cut.lastIndexOf('-');
+  return (lastDash >= 12 ? cut.slice(0, lastDash) : cut).replace(/-+$/g, '') || 'chat-draft';
+}
+
+function extractCsvSaveSpec(replyText, prevUserText, csvIdx) {
+  const txt = String(replyText || '');
+  const fences = [];
+  const re = /```csv\s*\r?\n([\s\S]*?)```/gi;
+  let match;
+  while ((match = re.exec(txt)) !== null) {
+    if (match[1] && match[1].trim()) {
+      const before = txt.slice(0, match.index);
+      const headingMatches = [...before.matchAll(/^\s*#{1,3}\s+([^\n]+)/gm)];
+      const nearestHeading = headingMatches.length ? headingMatches[headingMatches.length - 1][1].trim() : '';
+      fences.push({ content: match[1].trim() + '\n', heading: nearestHeading });
+    }
+  }
+  if (fences.length) {
+    const pickIdx = Math.max(0, Math.min(fences.length - 1, Number(csvIdx) || 0));
+    const chosen = fences[pickIdx];
+    const slug = slugWordBounded(chosen.heading || prevUserText || 'chat-draft', 48);
+    return { isCsv: true, content: chosen.content, filename: slug + '.csv', heading: chosen.heading, totalCsvBlocks: fences.length, pickIdx };
+  }
+  const firstHeading = (txt.match(/^\s*#{1,3}\s+([^\n]+)/m) || ['', ''])[1].trim();
+  const slug = slugWordBounded(firstHeading || prevUserText || 'chat-draft', 48);
+  return { isCsv: false, content: txt, filename: slug + '.md', heading: firstHeading, totalCsvBlocks: 0, pickIdx: 0 };
+}
+
 function renderChatPane() {
   const pane = document.getElementById('chatPane');
   const resizer = document.getElementById('paneResizer');
@@ -6489,14 +6538,33 @@ node app/mcp.mjs --http</pre>
           ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
           ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>' + (m.coverage ? ('Sampled ' + m.coverage.sampledFilesCount + ' of ' + m.coverage.totalFiles + ' files' + (m.coverage.directoryListedCount < m.coverage.totalFiles ? (' · index ' + m.coverage.directoryListedCount + '/' + m.coverage.totalFiles) : '')) : ('Searched ' + D.files.length + ' files')) + ' · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => {
             const meta = Array.isArray(m.retrievedMeta) ? m.retrievedMeta.find(x => x && x.rel === rf) : null;
-            const rTag = meta && meta.reason ? meta.reason : '';
+            const aud = Array.isArray(m.evidenceAudit) ? m.evidenceAudit.find(x => x && x.rel === rf) : null;
+            const rTag = (aud && aud.reason) || (meta && meta.reason) || '';
             const isPin = rTag.includes('user-pinned');
-            return '<span class="pill ' + (isPin ? 'p-sage' : 'p-muted') + ' mono"' + (rTag ? (' title="Retrieved via: ' + h(rTag) + '"') : '') + '>' + (isPin ? '★ ' : '') + h(rf.split('/').pop()) + '</span>';
+            const omittedN = (aud && Array.isArray(aud.omittedColumns)) ? aud.omittedColumns.length : 0;
+            const tipParts = [];
+            if (rTag) tipParts.push('Retrieved via: ' + rTag);
+            if (aud) {
+              tipParts.push(aud.shownRows + '/' + aud.totalRows + ' rows shown');
+              if (aud.visibleColumns && aud.visibleColumns.length) tipParts.push('Visible cols: ' + aud.visibleColumns.join(', '));
+              if (omittedN) tipParts.push('Omitted/truncated cols (NOT shown): ' + aud.omittedColumns.join(', '));
+            }
+            return '<span class="pill ' + (isPin ? 'p-sage' : (omittedN ? 'p-amber' : 'p-muted')) + ' mono"' + (tipParts.length ? (' title="' + h(tipParts.join(' · ')) + '"') : '') + '>' + (isPin ? '★ ' : '') + h(rf.split('/').pop()) + (omittedN ? (' · ' + omittedN + ' cols cut') : '') + '</span>';
           }).join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
           ${!m.pending && ((m.links && m.links.length) || (m.role === 'ai' && idx > 0)) ? '<div class="msg-links">' +
             (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
             (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
-            (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this single reply into outputs/ without touching source files">' + (m.mode === 'draft' || isDraftMode ? 'Save Draft to outputs/' : 'Save to outputs/') + '</button>' : '') +
+            (isLive && m.role === 'ai' && idx > 0 ? (() => {
+              const csvMatches = [...String(m.text || '').matchAll(/```csv\s*\r?\n([\s\S]*?)```/gi)].filter(x => x[1] && x[1].trim());
+              if (csvMatches.length > 1) {
+                return csvMatches.map((_, ci) => {
+                  const sp = extractCsvSaveSpec(m.text, '', ci);
+                  const lbl = sp.heading ? sp.heading.slice(0, 26) : ('CSV ' + (ci + 1));
+                  return '<button class="msg-jump" data-save-msg-idx="' + idx + '" data-save-csv-idx="' + ci + '" title="Save ' + h(sp.filename) + ' to outputs/">Save ' + h(lbl) + ' (.csv)</button>';
+                }).join('');
+              }
+              return '<button class="msg-jump" data-save-msg-idx="' + idx + '" title="Save this single reply into outputs/ without touching source files">' + (m.mode === 'draft' || isDraftMode ? 'Save Draft to outputs/' : 'Save to outputs/') + '</button>';
+            })() : '') +
             '</div>' : ''}
         </div>
       `).join('')}
@@ -7130,6 +7198,7 @@ document.addEventListener('click', e => {
     }).catch(err => notify(err.message));
     return;
   }
+  if (t.closest('#btnExitRolePack')) { window.location.href = '/deconstruct'; return; }
   if (t.closest('#btnReplayLanding')) { showDisplayPop = false; stage = 'import'; chatOpen = false; render(); return; }
   if (t.closest('#btnResetLocalUi')) {
     showDisplayPop = false;
@@ -7414,17 +7483,16 @@ document.addEventListener('click', e => {
   const saveMsgBtn = t.closest('[data-save-msg-idx]');
   if (saveMsgBtn) {
     const idx = Number(saveMsgBtn.dataset.saveMsgIdx);
+    const csvIdx = Number(saveMsgBtn.dataset.saveCsvIdx || 0);
     const m = messages[idx];
     if (m && m.text) {
       const prevUser = messages[idx - 1] && messages[idx - 1].role === 'user' ? messages[idx - 1].text : '';
-      const heading = (m.text.match(/^\s*#{1,3}\s+([^\n]+)/m) || ['', ''])[1];
-      const slugBase = String(heading || prevUser || 'chat-draft').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36) || 'chat-draft';
-      const csvBlock = m.text.match(/```csv\s*\r?\n([\s\S]*?)```/i);
-      if (csvBlock && csvBlock[1].trim()) {
-        saveOutputToDisk(slugBase + '.csv', csvBlock[1].trim() + '\n');
+      const spec = extractCsvSaveSpec(m.text, prevUser, csvIdx);
+      if (spec.isCsv) {
+        saveOutputToDisk(spec.filename, spec.content);
       } else {
         const md = '# Common Ground Draft' + (m.modelTag ? (' (' + m.modelTag + ')') : '') + '\n\n' + m.text + '\n';
-        saveOutputToDisk(slugBase + '.md', md);
+        saveOutputToDisk(spec.filename, md);
       }
     }
     return;
@@ -7614,6 +7682,11 @@ document.addEventListener('change', e => {
       biFilterCol = ''; biFilterVal = '';
     }
     render();
+    return;
+  }
+  if (e.target && e.target.dataset && e.target.dataset.rolePackSel) {
+    const pid = String(e.target.value || '').trim();
+    window.location.href = pid ? ('/deconstruct?pack=' + encodeURIComponent(pid)) : '/deconstruct';
     return;
   }
   if (e.target && (e.target.id === 'liveModelSel' || (e.target.dataset && e.target.dataset.modelSel)) && INITIAL.liveToken) {
