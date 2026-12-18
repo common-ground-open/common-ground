@@ -20,6 +20,7 @@ import {
   nowISO,
   safeSlug,
   resolveDefaultDirs,
+  parseCsv,
   summarizeCsvFiles,
   reconcileCsvPair,
   createWorkspaceStore,
@@ -190,20 +191,67 @@ function loadDropDirFiles(dropDir) {
   }
 }
 
-function readGrantedFilesSafe(mine) {
+function readGrantedFilesSafe(mine, maxFiles = 2000, maxTotalBytes = 120 * 1024 * 1024) {
   const loaded = [];
   const skipped = [];
   if (!mine.length) return { files: loaded, skipped };
-  const listed = listAllowedFiles(mine).filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext)).slice(0, 500);
+  const listed = listAllowedFiles(mine, '', { maxFilesPerSource: maxFiles, maxDepth: 10 })
+    .filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext));
+  let totalBytes = 0;
+  let capNoted = false;
   for (const f of listed) {
+    if (loaded.length >= maxFiles || totalBytes >= maxTotalBytes) {
+      if (!capNoted) {
+        capNoted = true;
+        skipped.push({ name: f.sourceLabel || 'granted-sources', ext: '', reason: 'folder-budget-cap' });
+      }
+      break;
+    }
     try {
       const r = readAllowedFile(mine, f.sourceId, f.rel);
-      if (typeof r.text === 'string' || Array.isArray(r.sheets)) loaded.push(r);
+      if (typeof r.text === 'string' || Array.isArray(r.sheets)) {
+        totalBytes += Number(r.size || 0);
+        loaded.push(r);
+      }
     } catch (err) {
       skipped.push({ name: f.rel || f.name, ext: f.ext, reason: err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable') });
     }
   }
   return { files: loaded, skipped };
+}
+
+function statFolderMeta(dir, prefixLabel, outLines, maxFiles = 2000, maxDepth = 10) {
+  if (!dir || !fs.existsSync(dir)) return;
+  let rootReal;
+  try { rootReal = fs.realpathSync(dir); } catch { return; }
+  let seen = 0;
+  function walk(cur, depth) {
+    if (depth > maxDepth || seen >= maxFiles) return;
+    let ents;
+    try { ents = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch { return; }
+    for (const ent of ents) {
+      if (seen >= maxFiles) break;
+      if (ent.name.startsWith('.') || ent.name.startsWith('~$') || ent.name === 'node_modules' || ent.name === '.git') continue;
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) { walk(full, depth + 1); continue; }
+      if (!ent.isFile()) continue;
+      try {
+        const st = fs.statSync(full);
+        const rel = path.relative(rootReal, full).replace(/\\/g, '/');
+        outLines.push(`${prefixLabel}:${rel}:${st.size}:${Math.round(st.mtimeMs)}`);
+        seen++;
+      } catch {}
+    }
+  }
+  walk(rootReal, 0);
+}
+
+function computeWorkspaceFingerprint(dropDir, connectors, includeDrop = true) {
+  const lines = [];
+  if (includeDrop && dropDir) statFolderMeta(dropDir, 'drop', lines);
+  for (const c of connectors || []) statFolderMeta(c.path, `src:${c.id}`, lines);
+  lines.sort();
+  return sha256(Buffer.from(lines.join('\n'), 'utf8')).toString('hex').slice(0, 24);
 }
 
 const CHAT_STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'what', 'which', 'where', 'when', 'how', 'why', 'are', 'was', 'were', 'have', 'has', 'had', 'about', 'into', 'your', 'our', 'can', 'you', 'give', 'show', 'tell', 'list', 'all', 'any', 'file', 'files', 'data', 'here', 'does', 'did', 'not', 'but', 'out', 'per', 'its', 'more', 'most', 'some', 'many', 'much']);
@@ -264,7 +312,7 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     invChars += ln.length + 1;
   }
 
-  // Build map of raw full records/text by rel for deep row-level retrieval
+  // Build map of raw full records/text by rel for deep row-level retrieval (past 200-row UI preview & past 6,000 rows)
   const rawByRel = new Map();
   for (const rf of loadedFiles || []) {
     const rRel = String(rf.rel || rf.name || '').replace(/\\/g, '/');
@@ -275,11 +323,13 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     } else if (rf.slides && Array.isArray(rf.slides.records)) {
       rawByRel.set(rRel, { headers: rf.slides.headers || [], records: rf.slides.records, text: rf.slides.text || rf.text || '' });
     } else {
-      rawByRel.set(rRel, { headers: [], records: [], text: String(rf.text || '') });
+      rawByRel.set(rRel, { headers: [], records: null, text: String(rf.text || ''), ext: String(rf.ext || path.extname(rRel)).toLowerCase() });
     }
   }
 
   // 2. Score every file against query tokens + pull matching rows/snippets
+  const MAX_SCAN_ROWS_PER_FILE = 100000;
+  let cappedRowFiles = 0;
   const scored = [];
   for (const fl of files) {
     const relLow = String(fl.rel || '').toLowerCase();
@@ -291,13 +341,26 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     }
 
     const rawEntry = rawByRel.get(fl.rel);
-    const fullRecs = (rawEntry && rawEntry.records && rawEntry.records.length)
+    if (rawEntry && rawEntry.records === null && rawEntry.text && (rawEntry.ext === '.csv' || rawEntry.ext === '.tsv')) {
+      // Only pay full CSV parse cost when query tokens appear somewhere in the raw text (fast pre-filter!)
+      const txtLowQuick = tokens.length ? rawEntry.text.toLowerCase() : '';
+      const maybeHits = !tokens.length || tokens.some(tk => txtLowQuick.includes(tk));
+      if (maybeHits) {
+        try { rawEntry.records = parseCsv(rawEntry.text).records || []; } catch { rawEntry.records = []; }
+      } else {
+        rawEntry.records = [];
+      }
+    }
+    const fullRecs = (rawEntry && Array.isArray(rawEntry.records) && rawEntry.records.length)
       ? rawEntry.records.map(r => ({ line: r.__row || r.line || 0, fields: r.fields || r }))
       : (fl.records || []);
 
     const matchedRows = [];
     if (tokens.length) {
-      for (const r of fullRecs.slice(0, 6000)) {
+      const scanLen = Math.min(fullRecs.length, MAX_SCAN_ROWS_PER_FILE);
+      if (fullRecs.length > MAX_SCAN_ROWS_PER_FILE) cappedRowFiles++;
+      for (let ri = 0; ri < scanLen; ri++) {
+        const r = fullRecs[ri];
         const flds = r.fields || {};
         const lineStr = Object.entries(flds)
           .filter(([k, v]) => k !== '__row' && v !== '' && v != null)
@@ -396,9 +459,10 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     totalFolders: folders.length,
     directoryListedCount,
     sampledFilesCount: retrievedFiles.length,
-    stratifiedOverview: Boolean(isOverview && folders.length > 2)
+    stratifiedOverview: Boolean(isOverview && folders.length > 2),
+    cappedRowFiles
   };
-  const coverageHeader = `Coverage: sampled ${coverage.sampledFilesCount} of ${coverage.totalFiles} parsed files for row-level detail (directory index lists ${coverage.directoryListedCount} of ${coverage.totalFiles} files across ${coverage.totalFolders} folders${coverage.stratifiedOverview ? ', folder-stratified overview sample' : ''}; all ${coverage.totalFiles} files remain searchable by keyword on follow-up questions).`;
+  const coverageHeader = `Coverage: sampled ${coverage.sampledFilesCount} of ${coverage.totalFiles} parsed files for row-level detail (directory index lists ${coverage.directoryListedCount} of ${coverage.totalFiles} files across ${coverage.totalFolders} folders${coverage.stratifiedOverview ? ', folder-stratified overview sample' : ''}${cappedRowFiles ? `; ${cappedRowFiles} huge file(s) capped at ${MAX_SCAN_ROWS_PER_FILE.toLocaleString('en-US')} rows` : `; all ${coverage.totalFiles} files searched up to ${MAX_SCAN_ROWS_PER_FILE.toLocaleString('en-US')} rows/file`}).`;
 
   const sections = [coverageHeader];
   if (folderMapLine) sections.push(folderMapLine);
@@ -690,6 +754,30 @@ export function createCommonGroundServer(options = {}) {
   const tokenBuf = Buffer.from(sessionToken, 'utf8');
   let boundPort = options.port ?? 4174;
 
+  // Fingerprint-keyed workspace model cache (shared across /deconstruct, /api/deconstruct, and /api/deconstruct-chat)
+  const wsCache = new Map();
+  function getCachedWorkspace(mine, sourceId = '') {
+    const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
+    const includeDrop = !sourceId;
+    const fp = computeWorkspaceFingerprint(dropDir, scoped, includeDrop);
+    const cacheKey = `${sourceId || '*'}::${fp}`;
+    const hit = wsCache.get(cacheKey);
+    if (hit) return { ...hit, cacheHit: true };
+    const dropRes = includeDrop ? loadDropDirFiles(dropDir) : { files: [], skipped: [] };
+    const grantedRes = readGrantedFilesSafe(scoped);
+    const combined = [...dropRes.files, ...grantedRes.files];
+    const skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 200);
+    const hasUserFiles = combined.length > 0;
+    const rootName = dropRes.files.length && !grantedRes.files.length
+      ? 'drop-files-here'
+      : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
+    const model = hasUserFiles ? deconstructFolder(combined, { rootName }) : null;
+    if (wsCache.size > 4) wsCache.clear();
+    const entry = { fingerprint: fp, combined, skippedFiles, hasUserFiles, rootName, model };
+    wsCache.set(cacheKey, entry);
+    return { ...entry, cacheHit: false };
+  }
+
   function allowedHosts() { return new Set([`127.0.0.1:${boundPort}`, `localhost:${boundPort}`]); }
   function checkHost(req) { return allowedHosts().has((req.headers.host || '').toLowerCase()); }
   function timingSafeTokenMatch(candidate) {
@@ -773,19 +861,14 @@ export function createCommonGroundServer(options = {}) {
         let model = null;
         let hasUserFiles = false;
         let skippedFiles = [];
+        let workspaceFingerprint = '';
         if (authed) {
-          const dropRes = loadDropDirFiles(dropDir);
           const mine = allowedConnectorsForMember(store, localKey.memberId);
-          const grantedRes = readGrantedFilesSafe(mine);
-          const combined = [...dropRes.files, ...grantedRes.files];
-          skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 200);
-          if (combined.length) {
-            hasUserFiles = true;
-            const label = dropRes.files.length && !grantedRes.files.length
-              ? 'drop-files-here'
-              : (mine.length === 1 && !dropRes.files.length ? mine[0].label : 'workspace-sources');
-            model = deconstructFolder(combined, { rootName: label });
-          }
+          const snap = getCachedWorkspace(mine, '');
+          hasUserFiles = snap.hasUserFiles;
+          skippedFiles = snap.skippedFiles;
+          workspaceFingerprint = snap.fingerprint;
+          model = snap.model;
           if (!model && fs.existsSync(DEMO_MULTI_DIR)) {
             const demoLoaded = loadFolderFiles(DEMO_MULTI_DIR);
             model = deconstructFolder(demoLoaded.files, { rootName: demoLoaded.rootName });
@@ -799,6 +882,7 @@ export function createCommonGroundServer(options = {}) {
           authRequired: !authed,
           isDemo: !hasUserFiles,
           skippedFiles,
+          workspaceFingerprint,
           liveToken: authed ? sessionToken : '',
           title: 'Common Ground — Deconstruction Studio'
         });
@@ -992,15 +1076,11 @@ export function createCommonGroundServer(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/deconstruct') {
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const sourceId = url.searchParams.get('sourceId') || '';
-        const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
-        const dropRes = sourceId ? { files: [], skipped: [] } : loadDropDirFiles(dropDir);
-        const grantedRes = readGrantedFilesSafe(scoped);
-        const combined = [...dropRes.files, ...grantedRes.files];
-        const rootName = dropRes.files.length && !grantedRes.files.length
-          ? 'drop-files-here'
-          : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
-        const out = deconstructFolder(combined, { rootName });
-        out.skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 200);
+        const snap = getCachedWorkspace(mine, sourceId);
+        const out = snap.model ? { ...snap.model } : deconstructFolder([], { rootName: snap.rootName });
+        out.skippedFiles = snap.skippedFiles;
+        out.workspaceFingerprint = snap.fingerprint;
+        out.cacheHit = snap.cacheHit;
         return sendJson(res, 200, out);
       }
 
@@ -1083,17 +1163,14 @@ export function createCommonGroundServer(options = {}) {
         const compactedSummary = String(b.compactedSummary || '').trim().slice(0, 6000);
         const activeCtxLabel = String(b.activeContextLabel || '').slice(0, 240);
 
-        // Full-folder server-side plain-code retrieval across ALL files in drop-files-here/ + granted sources
+        // Full-folder server-side plain-code retrieval using cached workspace model (zero redundant re-parse!)
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const dropRes = loadDropDirFiles(dropDir);
-        const grantedRes = readGrantedFilesSafe(mine);
-        const combined = [...dropRes.files, ...grantedRes.files];
+        const snap = getCachedWorkspace(mine, '');
         let retrievalText = '';
         let retrievedFiles = [];
         let coverage = null;
-        if (combined.length) {
-          const liveModel = deconstructFolder(combined, { rootName: dropRes.files.length && !grantedRes.files.length ? 'drop-files-here' : 'workspace-sources' });
-          const ret = buildFullFolderChatEvidence(combined, liveModel, text, activeCtxLabel, 22000);
+        if (snap.combined.length && snap.model) {
+          const ret = buildFullFolderChatEvidence(snap.combined, snap.model, text, activeCtxLabel, 22000);
           retrievalText = ret.text;
           retrievedFiles = ret.retrievedFiles;
           coverage = ret.coverage;
