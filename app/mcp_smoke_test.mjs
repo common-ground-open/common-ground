@@ -377,6 +377,7 @@ try {
   assert.ok(mh.includes('detectRoleLensWithReason') && mh.includes('cg_lens_override_v1::') && mh.includes('ccTableVisible') && mh.includes('CLIENT_FREE_TEXT_COL_RE'), 'portable map must include F1-F4 trust & accuracy guards');
   assert.ok(mh.includes('renderPublicUrlIntakeRow') && mh.includes('extractWebSnapshotMeta') && mh.includes('Public HTTPS webpage snapshots require the local launcher'), 'portable map must include public URL intake helper, Web badge, and offline connect-src notice');
   assert.ok(mh.includes('isExternalModelSelected') && mh.includes('renderAuthGate'), 'portable map must include dynamic external-model privacy badge and local session gate');
+  assert.ok(mh.includes('renderFilesTreeHtml') && mh.includes('humanizeLlmError') && mh.includes('Grouped Structure (Read-Only)'), 'portable map must include Folder->Format->File tree, humanized timeout fallback, and grouped overview');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
