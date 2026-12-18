@@ -47,6 +47,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     authRequired,
     isDemo: options.isDemo !== undefined ? Boolean(options.isDemo) : true,
     skippedFiles: Array.isArray(options.skippedFiles) ? options.skippedFiles : [],
+    sourceStatuses: Array.isArray(options.sourceStatuses) ? options.sourceStatuses : [],
     workspaceFingerprint: String(options.workspaceFingerprint || ''),
     liveToken,
     rootName: model.rootName || 'workspace',
@@ -669,6 +670,7 @@ let showChatMenu = false;
 let showBiExportMenu = false;
 let showLandingUrl = false;
 let showFilesUrl = false;
+let showFilesFolderAdd = false;
 let chatPinnedBottom = true;
 let filesViewMode = (D.files && D.files.length > 15) ? 'tree' : 'table';
 let expandedTreeFolders = new Set();
@@ -4202,6 +4204,7 @@ function renderNavRail() {
         ${!INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted" title="Copies a sanitized schema &amp; plain-code totals brief (emails masked, 0 raw rows) for any external AI chat.">AI brief</span><button class="icon-btn" id="btnCopyOfflineBrief">Copy Context Brief</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Run offline</span><button class="icon-btn" id="btnDlPortable">Save .html copy</button></div>
         <div class="pop-row"><span class="tiny muted">Start over</span><button class="icon-btn" id="btnReplayLanding">Import screen</button></div>
+        <div class="pop-row"><span class="tiny muted" title="Clears browser UI preferences (Home layout, pins, lens overrides, split width) and chat history to preview the clean first-run experience. Keeps your source files, outputs/, and saved proxy/model key intact.">Fresh start</span><button class="icon-btn" id="btnResetLocalUi">Reset UI &amp; chat</button></div>
       </div>
     ` : ''}
   `;
@@ -4529,6 +4532,70 @@ function isExternalModelSelected() {
     return !/^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(hostPart);
   }
   return true;
+}
+
+function renderSourceStatusBanner() {
+  const statuses = Array.isArray(D.sourceStatuses) ? D.sourceStatuses : (Array.isArray(INITIAL.sourceStatuses) ? INITIAL.sourceStatuses : []);
+  const offline = statuses.filter(s => s && s.online === false);
+  const skipped = D.skippedFiles || INITIAL.skippedFiles || [];
+  const cloudStubs = skipped.filter(sk => sk && sk.reason === 'cloud-placeholder');
+  if (!offline.length && !cloudStubs.length) return '';
+  const blocks = [];
+  for (const s of offline) {
+    blocks.push(
+      '<div class="panel" data-source-offline="' + h(s.id) + '" style="padding:.52rem .75rem;margin-bottom:.65rem;border-color:rgba(216,162,74,.45)">' +
+        '<div class="row" style="gap:.45rem">' +
+          '<span class="pill p-amber">⚠ Source offline</span>' +
+          '<strong>' + h(s.label) + '</strong>' +
+          '<span class="tiny muted">' + h(s.hint || 'Reconnect the network share or synced folder, then click Re-scan.') + '</span>' +
+          '<div class="spacer"></div>' +
+          (INITIAL.liveToken ? '<button class="icon-btn" id="btnRescanDrop">↻ Re-scan</button>' : '') +
+        '</div>' +
+      '</div>'
+    );
+  }
+  if (cloudStubs.length) {
+    blocks.push(
+      '<div class="panel" data-cloud-placeholders="' + cloudStubs.length + '" style="padding:.52rem .75rem;margin-bottom:.65rem;border-color:rgba(216,162,74,.38)">' +
+        '<div class="row" style="gap:.45rem">' +
+          '<span class="pill p-amber">☁ ' + cloudStubs.length + ' cloud-only file' + (cloudStubs.length === 1 ? '' : 's') + ' skipped</span>' +
+          '<span class="tiny muted">Skipped to avoid triggering surprise cloud downloads — right-click the synced folder and choose <strong>Always Keep on This Device</strong>, then click Re-scan.</span>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+  return blocks.join('');
+}
+
+function renderFilesFolderConnectorPanel() {
+  if (!INITIAL.liveToken) return '';
+  const statuses = Array.isArray(D.sourceStatuses) ? D.sourceStatuses : (Array.isArray(INITIAL.sourceStatuses) ? INITIAL.sourceStatuses : []);
+  const mountLabel = t => t === 'smb-volume' ? 'SMB / Volume' : (t === 'cloud-sync' ? 'Synced Folder' : 'Local Folder');
+  const existingRows = statuses.length
+    ? '<div style="display:flex;flex-direction:column;gap:.3rem;margin-bottom:.6rem">' + statuses.map(s =>
+        '<div class="row" style="padding:.28rem .45rem;border:1px solid var(--border);border-radius:8px;background:var(--surface)">' +
+          '<span class="pill ' + (s.online ? 'p-sage' : 'p-amber') + '">' + (s.online ? 'online' : 'offline') + '</span>' +
+          '<strong class="tiny">' + h(s.label) + '</strong>' +
+          '<span class="pill p-muted">' + h(mountLabel(s.mountType)) + '</span>' +
+          (!s.online && s.hint ? '<span class="tiny muted">' + h(s.hint) + '</span>' : '') +
+          '<div class="spacer"></div>' +
+          '<button class="calm-link" data-revoke-source="' + h(s.id) + '" title="Remove this read-only source pointer from this device">Remove</button>' +
+        '</div>'
+      ).join('') + '</div>'
+    : '<div class="tiny muted" style="margin-bottom:.55rem">No external folders or mounted shares granted yet (currently reading <span class="mono">drop-files-here/</span>).</div>';
+  return '<div class="panel" id="filesFolderPanel" style="padding:.68rem .8rem;margin-bottom:.75rem">' +
+    '<div class="row" style="margin-bottom:.42rem">' +
+      '<strong class="tiny">Read-Only Folders, Mounted SMB Shares &amp; OneDrive/SharePoint Sync Folders</strong>' +
+      '<span class="pill p-muted">device-local</span>' +
+    '</div>' +
+    existingRows +
+    '<div class="row" style="gap:.4rem;flex-wrap:wrap">' +
+      '<input class="ai-in mono" id="grantFolderPathIn" style="flex:2;min-width:15rem" placeholder="/Volumes/TeamShare/pilot  or  ~/Library/CloudStorage/OneDrive-Org/Pilot">' +
+      '<input class="ai-in" id="grantFolderLabelIn" style="flex:1;min-width:9rem" placeholder="Label (optional)">' +
+      '<button class="btn primary" id="btnGrantFolderSubmit">Connect Read-Only</button>' +
+    '</div>' +
+    '<div class="tiny muted" style="margin-top:.4rem">SMB auth is handled by macOS Finder (<strong>Cmd+K</strong>) or Windows Explorer. For OneDrive/SharePoint synced folders, choose <strong>Always Keep on This Device</strong> on the pilot subfolder. Paths stay strictly machine-local.</div>' +
+  '</div>';
 }
 
 function renderPublicUrlIntakeRow(inputId, compact) {
@@ -5010,6 +5077,9 @@ function renderFocusPicker() {
       ${sensitiveSkipped.length
         ? '<div class="row" style="margin-top:.45rem"><span class="pill p-sage">🔒 Protected: ' + sensitiveSkipped.length + ' sensitive key/cert file' + (sensitiveSkipped.length === 1 ? '' : 's') + ' intentionally never read (' + h([...new Set(sensitiveSkipped.map(x => x.ext || x.name))].join(', ')) + ')</span></div>'
         : ''}
+      ${skipped.filter(x => x && x.reason === 'cloud-placeholder').length
+        ? '<div class="row" style="margin-top:.4rem"><span class="pill p-amber">☁ ' + skipped.filter(x => x && x.reason === 'cloud-placeholder').length + ' cloud-only placeholder file(s) skipped — set folder to Always Keep on This Device</span></div>'
+        : ''}
       ${skipped.length
         ? '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped (' + skipped.length + '):</strong> ' + h(skipped.map(x => x.name + (x.reason ? (' (' + x.reason + ')') : '')).join(', ')) + '</div>'
         : '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped:</strong> 0 files</div>'}
@@ -5036,6 +5106,7 @@ function renderFocusPicker() {
         </div>
         ${s.linksCount === 0 && s.filesCount > 0 ? '<div class="tiny muted" style="margin:-.6rem 0 .85rem">0 cross-file links yet — drop a second sheet sharing an email, asset ID, or cost center to connect them.</div>' : ''}
         ${skipped.length && !showSafetyReceipt ? '<div class="tiny muted" style="margin:-.6rem 0 .85rem"><button class="calm-link" data-toggle-safety-receipt="1" style="padding:0">Skipped ' + skipped.length + ' file' + (skipped.length === 1 ? '' : 's') + (skipBreakdown ? (' (' + h(skipBreakdown) + ')') : '') + ' · inspect list ▾</button></div>' : ''}
+        ${renderSourceStatusBanner()}
         ${safetyReceiptHtml}
         ${inlineLlmForm}
         <div class="path-list">
@@ -5671,16 +5742,19 @@ function renderFilesView() {
     <div class="row" style="margin-bottom:.7rem;gap:.45rem">
       <button class="chip ${isTree ? 'on' : ''}" data-files-view="tree">🌳 Folder Tree (${D.folders.length})</button>
       <button class="chip ${!isTree ? 'on' : ''}" data-files-view="table">☰ Flat Table (${D.files.length})</button>
+      ${INITIAL.liveToken ? '<button class="icon-btn ' + (showFilesFolderAdd ? 'on' : '') + '" id="btnToggleFilesFolder" aria-expanded="' + (showFilesFolderAdd ? 'true' : 'false') + '" title="Connect a read-only local folder, mounted SMB share (/Volumes/...), or OneDrive/SharePoint synced folder">+ Folder / Share</button>' : ''}
       <button class="icon-btn ${showFilesUrl ? 'on' : ''}" id="btnToggleFilesUrl" aria-expanded="${showFilesUrl ? 'true' : 'false'}" title="Snapshot a public HTTPS webpage as a read-only local source">+ Public URL</button>
       <div class="spacer"></div>
       ${isTree ? '<button class="calm-link" id="btnExpandAllTree">Expand all</button><button class="calm-link" id="btnCollapseAllTree">Collapse all</button>' : ''}
     </div>
   `;
+  const statusBanner = renderSourceStatusBanner();
+  const folderRow = showFilesFolderAdd ? renderFilesFolderConnectorPanel() : '';
   const urlRow = showFilesUrl ? renderPublicUrlIntakeRow('filesUrlIn', true) : '';
   if (isTree) {
-    return toolbar + urlRow + renderFilesTreeHtml();
+    return statusBanner + toolbar + folderRow + urlRow + renderFilesTreeHtml();
   }
-  return toolbar + urlRow + `
+  return statusBanner + toolbar + folderRow + urlRow + `
     <div class="tbl-wrap">
       <table>
         <colgroup><col style="width:5.4rem"><col style="width:28%"><col style="width:16%"><col style="width:5.2rem"><col style="width:26%"><col style="width:6.2rem"></colgroup>
@@ -6798,6 +6872,40 @@ document.addEventListener('click', e => {
   if (t.closest('#btnBiExportMenu')) { showBiExportMenu = !showBiExportMenu; render(); return; }
   if (t.closest('#btnToggleLandingUrl')) { showLandingUrl = !showLandingUrl; render(); if (showLandingUrl) setTimeout(() => { const el = document.getElementById('landingUrlIn'); if (el) el.focus(); }, 50); return; }
   if (t.closest('#btnToggleFilesUrl')) { showFilesUrl = !showFilesUrl; render(); if (showFilesUrl) setTimeout(() => { const el = document.getElementById('filesUrlIn'); if (el) el.focus(); }, 50); return; }
+  if (t.closest('#btnToggleFilesFolder')) { showFilesFolderAdd = !showFilesFolderAdd; render(); if (showFilesFolderAdd) setTimeout(() => { const el = document.getElementById('grantFolderPathIn'); if (el) el.focus(); }, 50); return; }
+  if (t.closest('#btnGrantFolderSubmit')) {
+    if (!INITIAL.liveToken) return;
+    const pEl = document.getElementById('grantFolderPathIn');
+    const lEl = document.getElementById('grantFolderLabelIn');
+    const rawPath = pEl ? pEl.value.trim() : '';
+    const rawLabel = lEl ? lEl.value.trim() : '';
+    if (!rawPath) { notify('Enter a local folder, mounted /Volumes/... share, or synced OneDrive folder path.'); return; }
+    fetch('/api/sources/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ path: rawPath, label: rawLabel })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok) throw new Error((j && j.error) || 'Could not connect folder');
+      notify('Connected read-only source "' + ((j.connector && j.connector.label) || rawPath) + '" — refreshing…');
+      setTimeout(() => window.location.reload(), 400);
+    }).catch(err => notify(err.message));
+    return;
+  }
+  const revokeSrcBtn = t.closest('[data-revoke-source]');
+  if (revokeSrcBtn) {
+    if (!INITIAL.liveToken) return;
+    const sid = revokeSrcBtn.dataset.revokeSource;
+    fetch('/api/sources/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ sourceId: sid })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok) throw new Error((j && j.error) || 'Could not remove source');
+      notify('Removed source pointer from this device — refreshing…');
+      setTimeout(() => window.location.reload(), 350);
+    }).catch(err => notify(err.message));
+    return;
+  }
   if (t.closest('#btnExportSession')) {
     showChatMenu = false;
     const md = buildFullSessionExportMd();
@@ -7023,6 +7131,43 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#btnReplayLanding')) { showDisplayPop = false; stage = 'import'; chatOpen = false; render(); return; }
+  if (t.closest('#btnResetLocalUi')) {
+    showDisplayPop = false;
+    try {
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('cg_')) toRemove.push(k);
+      }
+      for (const k of toRemove) localStorage.removeItem(k);
+    } catch {}
+    homeWidgets = { ...DEFAULT_HOME_WIDGETS };
+    homePins = [];
+    homeNotesText = '';
+    homeTemplateDismissed = false;
+    chatMode = 'explore';
+    chatSplitPct = 50;
+    applyChatSplit(50, false);
+    compactedSummary = '';
+    showCompactedMem = false;
+    dynamicFollowUps = [];
+    messages = [];
+    activeCtx = null;
+    activeFocus = detectRoleLens(D);
+    roleLens = activeFocus;
+    chatOpen = false;
+    stage = 'import';
+    if (INITIAL.liveToken) {
+      fetch('/api/deconstruct-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+        body: JSON.stringify({ rootName: '', chatMode: 'explore', compactedSummary: '', messages: [] })
+      }).catch(() => {});
+    }
+    notify('Reset UI preferences & chat history for a fresh first-run view (files, outputs/, and model/proxy keys untouched).');
+    render();
+    return;
+  }
   if (t.closest('#btnResetDemo')) { runImportSequence(INITIAL, false); return; }
 
   const pickFocus = t.closest('[data-pick-focus]');

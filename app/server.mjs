@@ -28,6 +28,8 @@ import {
   approveAndSignProposal,
   verifyAllMemberReceipts,
   grantSourceFolder,
+  revokeSourceFolder,
+  inspectConnectorStatus,
   snapshotPublicUrl,
   allowedConnectorsForMember,
   listAllowedFiles,
@@ -214,7 +216,10 @@ function readGrantedFilesSafe(mine, maxFiles = 2000, maxTotalBytes = 120 * 1024 
         loaded.push(r);
       }
     } catch (err) {
-      skipped.push({ name: f.rel || f.name, ext: f.ext, reason: err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable') });
+      const reason = err && err.code === 'E_CLOUD_PLACEHOLDER'
+        ? 'cloud-placeholder'
+        : (err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable'));
+      skipped.push({ name: f.rel || f.name, ext: f.ext, reason });
     }
   }
   return { files: loaded, skipped };
@@ -811,17 +816,21 @@ export function createCommonGroundServer(options = {}) {
     const cacheKey = `${sourceId || '*'}::${fp}`;
     const hit = wsCache.get(cacheKey);
     if (hit) return { ...hit, cacheHit: true };
+    const sourceStatuses = inspectConnectorStatus(scoped);
+    const offlineSkipped = sourceStatuses
+      .filter(s => !s.online)
+      .map(s => ({ name: s.label, ext: '', reason: 'source-offline', hint: s.hint }));
     const dropRes = includeDrop ? loadDropDirFiles(dropDir) : { files: [], skipped: [] };
     const grantedRes = readGrantedFilesSafe(scoped);
     const combined = [...dropRes.files, ...grantedRes.files];
-    const skippedFiles = [...dropRes.skipped, ...grantedRes.skipped].slice(0, 200);
+    const skippedFiles = [...offlineSkipped, ...dropRes.skipped, ...grantedRes.skipped].slice(0, 200);
     const hasUserFiles = combined.length > 0;
     const rootName = dropRes.files.length && !grantedRes.files.length
       ? 'drop-files-here'
       : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
     const model = hasUserFiles ? deconstructFolder(combined, { rootName }) : null;
     if (wsCache.size > 4) wsCache.clear();
-    const entry = { fingerprint: fp, indexedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), combined, skippedFiles, hasUserFiles, rootName, model };
+    const entry = { fingerprint: fp, indexedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), combined, skippedFiles, sourceStatuses, hasUserFiles, rootName, model };
     wsCache.set(cacheKey, entry);
     return { ...entry, cacheHit: false };
   }
@@ -909,12 +918,14 @@ export function createCommonGroundServer(options = {}) {
         let model = null;
         let hasUserFiles = false;
         let skippedFiles = [];
+        let sourceStatuses = [];
         let workspaceFingerprint = '';
         if (authed) {
           const mine = allowedConnectorsForMember(store, localKey.memberId);
           const snap = getCachedWorkspace(mine, '');
           hasUserFiles = snap.hasUserFiles;
           skippedFiles = snap.skippedFiles;
+          sourceStatuses = snap.sourceStatuses || [];
           workspaceFingerprint = snap.fingerprint;
           model = snap.model;
           if (!model && fs.existsSync(DEMO_MULTI_DIR)) {
@@ -930,6 +941,7 @@ export function createCommonGroundServer(options = {}) {
           authRequired: !authed,
           isDemo: !hasUserFiles,
           skippedFiles,
+          sourceStatuses,
           workspaceFingerprint,
           liveToken: authed ? sessionToken : '',
           title: 'Common Ground — Deconstruction Studio'
@@ -983,6 +995,7 @@ export function createCommonGroundServer(options = {}) {
           },
           members,
           connectors: myConnectors,
+          sourceStatuses: inspectConnectorStatus(myConnectors),
           proposals: store.listProposals(),
           threads: store.listThreads(),
           verification: verifyAllMemberReceipts(store)
@@ -1035,10 +1048,19 @@ export function createCommonGroundServer(options = {}) {
       if (req.method === 'POST' && url.pathname === '/api/sources/add') {
         const b = await readBody(req);
         const { connector: conn } = grantSourceFolder(store, b.path, b.label);
+        wsCache.clear();
         const cfg = store.getLocalConfig();
         if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, { ok: true, connector: conn, connectors: mine, files: listAllowedFiles(mine) });
+        return sendJson(res, 200, { ok: true, connector: conn, connectors: mine, sourceStatuses: inspectConnectorStatus(mine), files: listAllowedFiles(mine) });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/sources/revoke') {
+        const b = await readBody(req);
+        const out = revokeSourceFolder(store, b.sourceId);
+        wsCache.clear();
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        return sendJson(res, 200, { ok: true, removedId: out.removedId, connectors: mine, sourceStatuses: inspectConnectorStatus(mine) });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/sources/fetch-url') {
@@ -1127,6 +1149,7 @@ export function createCommonGroundServer(options = {}) {
         const snap = getCachedWorkspace(mine, sourceId);
         const out = snap.model ? { ...snap.model } : deconstructFolder([], { rootName: snap.rootName });
         out.skippedFiles = snap.skippedFiles;
+        out.sourceStatuses = snap.sourceStatuses || [];
         out.workspaceFingerprint = snap.fingerprint;
         out.indexedAt = snap.indexedAt;
         out.cacheHit = snap.cacheHit;

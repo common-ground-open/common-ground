@@ -15,7 +15,8 @@ import { createCommonGroundServer, jcs } from './server.mjs';
 import {
   snapshotPublicUrl, deconstructFolder, loadFolderFiles,
   parseCsv, parseMoneyCents, listAllowedFiles,
-  createWorkspaceStore, grantSourceFolder, allowedConnectorsForMember,
+  createWorkspaceStore, grantSourceFolder, revokeSourceFolder, inspectConnectorStatus,
+  classifyConnectorPath, isCloudPlaceholderStat, allowedConnectorsForMember,
   readAllowedFile, stageDecisionProposal, approveAndSignProposal,
   signDecisionReceipt, verifyAllMemberReceipts
 } from './core.mjs';
@@ -1096,7 +1097,67 @@ try {
     await new Promise(r => mockH23.close(r));
   }
 
-  console.log('OK: app/smoke_test.mjs passed (24/24 v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 25. Mounted SMB Share & OneDrive/SharePoint Synced Folder Connectors (v0.4.26: cloud-placeholder guard, offline mount detection, POST /api/sources/revoke, UI status banner & + Folder/Share panel)
+  assert.equal(isCloudPlaceholderStat({ size: 4096, blocks: 0 }, '/Users/test/Library/CloudStorage/OneDrive-ExampleOrg/Pilot/a.xlsx', 'darwin'), true, 'v0.4.26: positive-size 0-block macOS cloud-sync dataless file must be flagged as cloud placeholder');
+  assert.equal(isCloudPlaceholderStat({ size: 4096, blocks: 8 }, '/Users/test/Library/CloudStorage/OneDrive-ExampleOrg/Pilot/a.xlsx', 'darwin'), false, 'v0.4.26: resident synced file with allocated blocks must not be flagged');
+  assert.equal(isCloudPlaceholderStat({ size: 4096, blocks: 0 }, '/tmp/local-file.csv', 'darwin'), false, 'v0.4.26: non-cloud local file must not be falsely flagged');
+  assert.equal(isCloudPlaceholderStat({ size: 0, blocks: 0 }, '/Users/test/Library/CloudStorage/OneDrive-ExampleOrg/Pilot/empty.csv', 'darwin'), false, 'v0.4.26: genuinely empty 0-byte file must not be flagged');
+  assert.equal(isCloudPlaceholderStat({ size: 512, blocks: 0 }, 'C:\\Users\\test\\OneDrive\\a.csv', 'win32'), false, 'v0.4.26: Windows NTFS MFT-resident small files must never false-positive');
+  assert.equal(classifyConnectorPath('/Volumes/TeamShare/pilot'), 'smb-volume');
+  assert.equal(classifyConnectorPath('\\\\fileserver.example.invalid\\share\\pilot'), 'smb-volume');
+  assert.equal(classifyConnectorPath('/Users/test/Library/CloudStorage/OneDrive-ExampleOrg/Pilot'), 'cloud-sync');
+  assert.equal(classifyConnectorPath('/tmp/plain-folder'), 'local');
+
+  const offlineStatuses = inspectConnectorStatus([
+    { id: 'smb-1', label: 'Team SMB', path: '/Volumes/NonExistentShare-99999/pilot' },
+    { id: 'od-1', label: 'OneDrive Pilot', path: '/Users/nonexistent-99999/Library/CloudStorage/OneDrive-ExampleOrg/Pilot' }
+  ]);
+  assert.equal(offlineStatuses.length, 2);
+  assert.equal(offlineStatuses[0].online, false);
+  assert.equal(offlineStatuses[0].mountType, 'smb-volume');
+  assert.ok(offlineStatuses[0].hint.includes('Cmd+K in Finder'), 'v0.4.26: offline SMB share must show Finder Cmd+K reconnect hint');
+  assert.equal(offlineStatuses[1].online, false);
+  assert.equal(offlineStatuses[1].mountType, 'cloud-sync');
+  assert.ok(offlineStatuses[1].hint.includes('OneDrive/SharePoint'), 'v0.4.26: offline synced folder must show OneDrive/SharePoint hint');
+  assert.equal('path' in offlineStatuses[0], false, 'v0.4.26: inspectConnectorStatus must not leak raw filesystem paths to UI');
+
+  // Test live grant -> offline detection -> revoke lifecycle via HTTP endpoints
+  const mntDir = path.join(tmpBase, 'mnt-live-source');
+  fs.mkdirSync(mntDir, { recursive: true });
+  fs.writeFileSync(path.join(mntDir, 'pilot.csv'), 'Dept,Cost\nOps,$150.00\n', 'utf8');
+  const mntApp = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'mnt-data'), localDir: path.join(tmpBase, 'mnt-local'),
+    dropDir: path.join(tmpBase, 'mnt-drop'), outputDir: path.join(tmpBase, 'mnt-out'),
+    skipModelProbes: true, skipOpenFolder: true
+  });
+  const mntInfo = await mntApp.start();
+  const mntAuth = { 'X-CG-Token': mntInfo.token, 'Content-Type': 'application/json' };
+  try {
+    const addRes = await (await fetch(`${mntInfo.url}/api/sources/add`, {
+      method: 'POST', headers: mntAuth, body: JSON.stringify({ path: mntDir, label: 'Pilot Mount' })
+    })).json();
+    assert.equal(addRes.ok, true);
+    assert.equal(addRes.sourceStatuses[0].online, true);
+    const sid = addRes.connector.id;
+
+    // Simulate unmounting the share by removing the directory
+    fs.rmSync(mntDir, { recursive: true, force: true });
+    const deconOff = await (await fetch(`${mntInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': mntInfo.token } })).json();
+    assert.equal(deconOff.sourceStatuses[0].online, false, 'v0.4.26: unmounted source must report online=false on /api/deconstruct');
+    assert.ok(deconOff.skippedFiles.some(sk => sk.reason === 'source-offline' && sk.name === 'Pilot Mount'), 'v0.4.26: unmounted source must be surfaced in skippedFiles');
+
+    const revRes = await (await fetch(`${mntInfo.url}/api/sources/revoke`, {
+      method: 'POST', headers: mntAuth, body: JSON.stringify({ sourceId: sid })
+    })).json();
+    assert.equal(revRes.ok, true);
+    assert.equal(revRes.removedId, sid);
+    assert.equal(revRes.sourceStatuses.length, 0);
+  } finally {
+    await mntApp.stop();
+  }
+  assert.ok(viewSrc.includes('renderSourceStatusBanner') && viewSrc.includes('renderFilesFolderConnectorPanel') && viewSrc.includes('btnToggleFilesFolder') && viewSrc.includes('Always Keep on This Device') && viewSrc.includes('btnResetLocalUi'), 'v0.4.26: offline source banner, cloud-stub notice, + Folder/Share panel, and Fresh Start UI reset must be present');
+
+  console.log('OK: app/smoke_test.mjs passed (25/25 v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
