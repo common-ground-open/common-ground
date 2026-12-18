@@ -1,0 +1,6 @@
+From: pine@example.invalid
+To: willow@example.invalid
+Date: Thu, 17 Dec 2026 15:10:00 +0000
+Subject: UAT Go/No-Go condition for R1
+
+Operations will sign off on R1 once Blocker DEF-502 (REQ-103) and High DEF-501 (REQ-102) are closed.

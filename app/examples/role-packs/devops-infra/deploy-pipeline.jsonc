@@ -1,0 +1,6 @@
+{
+  // Production release settings
+  "cluster": "infra-east-1",
+  "serverPort": 8443,
+  "maxReplicas": 6
+}

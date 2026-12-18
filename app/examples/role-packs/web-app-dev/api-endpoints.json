@@ -1,0 +1,20 @@
+[
+  {
+    "endpoint": "/api/v2/catalog",
+    "owner": "ivy@example.invalid",
+    "p95Ms": 118,
+    "status": "healthy"
+  },
+  {
+    "endpoint": "/api/v1/events",
+    "owner": "cedar@example.invalid",
+    "p95Ms": 840,
+    "status": "degraded"
+  },
+  {
+    "endpoint": "/api/v1/legacy-portal",
+    "owner": "unassigned",
+    "p95Ms": 1420,
+    "status": "deprecated"
+  }
+]

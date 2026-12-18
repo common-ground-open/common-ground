@@ -1,0 +1,7 @@
+Resource ID,Service,Environment,Owner,State,Monthly USD
+vm-prod-01,billing-api,prod,birch@example.invalid,Running,$420.00
+vm-dev-09,sandbox-runner,dev,cedar@example.invalid,Idle-30d,$185.00
+vol-orph-44,legacy-metrics,prod,,Unattached,$92.50
+vol-orph-45,legacy-metrics,staging,,Unattached,$64.00
+db-prod-01,billing-api,prod,birch@example.invalid,Running,$610.00
+Total:,,,,,$1371.50

@@ -1,0 +1,2 @@
+2026-12-17T11:02:11Z web-edge ERROR status=500 path=/api/v1/legacy-portal upstream=192.0.2.55
+2026-12-17T11:04:42Z web-edge ERROR status=502 path=/api/v1/events upstream=192.0.2.51

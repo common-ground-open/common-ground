@@ -1,0 +1,13 @@
+services:
+  - name: billing-api
+    owner: birch@example.invalid
+    host_ip: 203.0.113.10
+    tier: critical
+  - name: sandbox-runner
+    owner: cedar@example.invalid
+    host_ip: 203.0.113.19
+    tier: dev
+  - name: legacy-metrics
+    owner: unassigned
+    host_ip: 203.0.113.25
+    tier: deprecated

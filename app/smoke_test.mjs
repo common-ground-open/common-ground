@@ -1157,7 +1157,116 @@ try {
   }
   assert.ok(viewSrc.includes('renderSourceStatusBanner') && viewSrc.includes('renderFilesFolderConnectorPanel') && viewSrc.includes('btnToggleFilesFolder') && viewSrc.includes('Always Keep on This Device') && viewSrc.includes('btnResetLocalUi'), 'v0.4.26: offline source banner, cloud-stub notice, + Folder/Share panel, and Fresh Start UI reset must be present');
 
-  console.log('OK: app/smoke_test.mjs passed (25/25 v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 26. Round-2 Evidence Fidelity & Audit (G1-G3) + 6 Synthetic Role Packs & 1-Click Role Sample Picker (v0.4.27)
+  // G1: per-fence nearest preceding heading + word-boundary slug + multi-CSV selection
+  const clientExtractCsv = new Function(extractFn('slugWordBounded') + '\n' + extractFn('extractCsvSaveSpec') + '; return extractCsvSaveSpec;')();
+  const multiReply = [
+    '### 1. File Deletion Request — I Can Not Do That Here',
+    'Common Ground keeps source files strictly read-only.',
+    '',
+    '### 2. Stale Workstation Review Table',
+    '```csv',
+    'Asset,Action',
+    'AST-4001,Reclaim',
+    '```',
+    '',
+    '### 3. Follow-Up Escalation Checklist for Operations Managers',
+    '```csv',
+    'Owner,Task',
+    'Ops,Verify VPN',
+    '```'
+  ].join('\n');
+  const sp0 = clientExtractCsv(multiReply, 'Delete old files and build review table', 0);
+  assert.equal(sp0.isCsv, true);
+  assert.equal(sp0.filename, '2-stale-workstation-review-table.csv', 'G1: CSV filename must come from the heading immediately preceding the CSV fence, not section 1');
+  assert.equal(sp0.totalCsvBlocks, 2);
+  const sp1 = clientExtractCsv(multiReply, 'Delete old files and build review table', 1);
+  assert.ok(sp1.filename.startsWith('3-follow-up-escalation-checklist') && !sp1.filename.endsWith('-.csv'), 'G1: second CSV fence must use its own preceding heading with word-boundary truncation');
+
+  // Verify all 6 Synthetic Role Packs via live server (?pack=<id>) + G2/G3 evidence fidelity & persisted audit
+  let capturedG2System = '';
+  const mockG2 = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(raw || '{}');
+        capturedG2System = (parsed.messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n');
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Verified column coverage and Action dispositions.\nFOLLOW_UPS: ["Review AST-4001?"]' } }] }));
+    });
+  });
+  await new Promise(r => mockG2.listen(0, '127.0.0.1', r));
+  const wideDrop = path.join(tmpBase, 'g2-wide-drop');
+  fs.mkdirSync(wideDrop, { recursive: true });
+  // 18-column wide CSV guaranteed to trigger field-boundary truncation & explicit OMITTED / TRUNCATED marker
+  const wideHdrs = Array.from({ length: 18 }, (_, i) => `Col_${i + 1}`);
+  const wideVals = Array.from({ length: 18 }, (_, i) => `LONG_VALUE_${i + 1}_ABCDEFGHIJKLMNOPQRSTUVWXYZ_1234567890`);
+  fs.writeFileSync(path.join(wideDrop, 'wide-inventory.csv'), wideHdrs.join(',') + '\n' + wideVals.join(',') + '\n', 'utf8');
+  const g2App = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'g2-data'), localDir: path.join(tmpBase, 'g2-local'),
+    dropDir: wideDrop, outputDir: path.join(tmpBase, 'g2-out'), skipModelProbes: true, skipOpenFolder: true
+  });
+  const g2Info = await g2App.start();
+  const g2Auth = { 'X-CG-Token': g2Info.token, 'Content-Type': 'application/json' };
+  try {
+    await fetch(`${g2Info.url}/api/config`, {
+      method: 'POST', headers: g2Auth,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockG2.address().port}`, keys: { proxy: 'sk-g2' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+
+    // Check all 6 built-in Role Packs load cleanly & pass key traps
+    for (const packId of ['budget-office', 'helpdesk-itsm', 'devops-infra', 'web-app-dev', 'ba-team', 'messy-chaos']) {
+      const pRes = await (await fetch(`${g2Info.url}/api/deconstruct?pack=${packId}`, { headers: { 'X-CG-Token': g2Info.token } })).json();
+      assert.equal(pRes.activeRolePack, packId, `Role Pack ${packId} must load cleanly`);
+      assert.ok(Array.isArray(pRes.files) && pRes.files.length >= 6, `Role Pack ${packId} must parse >= 6 files/sheets`);
+      if (packId === 'messy-chaos') {
+        const cert = pRes.files.find(f => f.name === 'training-certificate.pdf');
+        assert.ok(cert && cert.role === 'document', 'messy-chaos: training-certificate.pdf must stay document, not billing');
+        const cap = pRes.files.find(f => f.name === 'room-capacity.csv');
+        const capMoney = (cap && cap.numericSummary && cap.numericSummary.cols || []).filter(c => c.isMoney);
+        assert.equal(capMoney.length, 0, 'messy-chaos: Enrollment Cap / Capability / ServerPort must have 0 money-labeled columns');
+      }
+    }
+
+    // G2 on helpdesk-itsm 10-column workstation-inventory.xlsx: all 10 columns including OS Version + Action must reach evidence
+    const hdChat = await (await fetch(`${g2Info.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: g2Auth,
+      body: JSON.stringify({ text: 'Check AST-4001 Action and OS Version', rolePack: 'helpdesk-itsm', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    })).json();
+    assert.ok(capturedG2System.includes('Truncated Evidence & Column Honesty:'), 'G2: trusted system prompt must forbid false blank-column claims on truncated evidence');
+    assert.ok(capturedG2System.includes('Action=Reclaim — offboarded') && capturedG2System.includes('OS Version=macOS 14.6.1'), 'G2: 10-column workbook col 9 & col 10 values must reach chat evidence');
+    assert.ok(Array.isArray(hdChat.evidenceAudit) && hdChat.evidenceAudit.some(a => a.rel.includes('workstation-inventory.xlsx') && a.visibleColumns.includes('Action')), 'G3: evidenceAudit must record visibleColumns for retrieved files');
+
+    // G2 on wide 18-column CSV: must truncate cleanly at field boundary + label OMITTED / TRUNCATED columns
+    capturedG2System = '';
+    const wideChat = await (await fetch(`${g2Info.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: g2Auth,
+      body: JSON.stringify({ text: 'Check LONG_VALUE_1 in wide-inventory', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    })).json();
+    assert.ok(capturedG2System.includes('[TRUNCATED: omitted columns:') && capturedG2System.includes('OMITTED / TRUNCATED (values NOT shown — do NOT assume blank)'), 'G2: truncated rows must carry explicit field-boundary omitted-column markers');
+    assert.ok(Array.isArray(wideChat.evidenceAudit) && wideChat.evidenceAudit[0].omittedColumns.includes('Col_18') && wideChat.evidenceAudit[0].truncatedRows >= 1, 'G2/G3: evidenceAudit must list omittedColumns and truncatedRows');
+
+    // G3: persist & read back evidenceAudit + retrievedMeta in deconstruct-session.json
+    const saveSes = await (await fetch(`${g2Info.url}/api/deconstruct-session`, {
+      method: 'POST', headers: g2Auth,
+      body: JSON.stringify({
+        rootName: 'g2-wide-drop',
+        chatMode: 'draft',
+        messages: [{ role: 'ai', text: wideChat.reply, retrievedFiles: wideChat.retrievedFiles, retrievedMeta: wideChat.retrievedMeta, evidenceAudit: wideChat.evidenceAudit }]
+      })
+    })).json();
+    assert.equal(saveSes.ok, true);
+    const loadSes = await (await fetch(`${g2Info.url}/api/deconstruct-session`, { headers: { 'X-CG-Token': g2Info.token } })).json();
+    assert.ok(loadSes.session.messages[0].evidenceAudit && loadSes.session.messages[0].evidenceAudit[0].omittedColumns.includes('Col_18'), 'G3: deconstruct-session.json must persist and restore per-turn evidenceAudit');
+  } finally {
+    await g2App.stop();
+    await new Promise(r => mockG2.close(r));
+  }
+  assert.ok(viewSrc.includes('rolePackSelect') && viewSrc.includes('Load Role Sample') && viewSrc.includes('Evidence & Column Coverage Audit'), 'v0.4.27: 1-click Load Role Sample picker and session export evidence audit must be present');
+
+  console.log('OK: app/smoke_test.mjs passed (26/26 v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

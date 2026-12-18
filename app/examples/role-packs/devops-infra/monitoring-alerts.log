@@ -1,0 +1,2 @@
+2026-12-17T03:11:02Z alertmgr WARN host=203.0.113.19 service=sandbox-runner msg="CPU < 1% for 30 days"
+2026-12-17T04:00:15Z alertmgr CRIT host=203.0.113.25 service=legacy-metrics msg="Unowned volumes vol-orph-44, vol-orph-45 unattached"

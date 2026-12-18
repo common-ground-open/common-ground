@@ -1,0 +1,5 @@
+Defect ID,Req ID,Severity,Status,Reported By,Summary
+DEF-501,REQ-102,High,Open,alder@example.invalid,CSV export includes Grand Total row in sum
+DEF-502,REQ-103,Blocker,Open,willow@example.invalid,Duplicate invoice check misses same-day reposts
+DEF-503,REQ-104,Low,Closed,ivy@example.invalid,Focus outline contrast in light theme
+DEF-504,REQ-101,Medium,Deferred,pine@example.invalid,Banner wording tweak requested

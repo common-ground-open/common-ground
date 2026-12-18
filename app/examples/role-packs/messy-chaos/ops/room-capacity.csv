@@ -1,0 +1,4 @@
+Room Code,Division,Enrollment Cap,Capability,ServerPort,Status
+RM-101,LAB-NORTH,32,64,8080,Active
+RM-102,LAB-SOUTH,28,62,8443,Active
+RM-204,STAFF-WEST,18,0,9000,Active

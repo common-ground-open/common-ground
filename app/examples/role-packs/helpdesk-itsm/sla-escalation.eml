@@ -1,0 +1,7 @@
+From: maple@example.invalid
+To: helpdesk-mgr@example.invalid
+Date: Thu, 17 Dec 2026 16:00:00 +0000
+Subject: Weekly SLA & offboarding audit reminder
+
+Flagging two items: AST-4001 (cedar@example.invalid) still appeared on VPN after offboarding ticket OFF-301 closed,
+and P1 ticket reopens need review before Monday standup.
