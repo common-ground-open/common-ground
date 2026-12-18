@@ -168,6 +168,77 @@ function safeSaveOutputFile(outputDir, rawName, content) {
   return { fileName, rel: 'outputs/' + fileName, bytes: buf.length, savedAt: nowISO() };
 }
 
+const CG_APP_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b0d0e"/><rect x="4" y="4" width="56" height="56" rx="11" fill="none" stroke="#5ea87e" stroke-opacity="0.45" stroke-width="2"/><circle cx="24" cy="32" r="11" fill="none" stroke="#5ea87e" stroke-width="3.5"/><circle cx="40" cy="32" r="11" fill="none" stroke="#d8a24a" stroke-width="3.5"/><circle cx="32" cy="32" r="3.5" fill="#eaeeec"/></svg>';
+
+export function detectStandaloneAppLauncher(targetUrl, localDir, opts = {}) {
+  const platform = opts.platform || process.platform;
+  const exists = typeof opts.existsSync === 'function' ? opts.existsSync : fs.existsSync;
+  const env = opts.env || process.env;
+  const home = opts.homedir || env.HOME || env.USERPROFILE || '';
+  const profileDir = localDir ? path.join(localDir, 'app-window-profile') : '';
+  const commonFlags = [
+    `--app=${targetUrl}`,
+    ...(profileDir ? [`--user-data-dir=${profileDir}`] : []),
+    '--window-size=1360,860',
+    '--no-first-run',
+    '--no-default-browser-check'
+  ];
+
+  if (platform === 'darwin') {
+    const appNames = ['Google Chrome', 'Microsoft Edge', 'Brave Browser', 'Chromium', 'Vivaldi'];
+    const roots = ['/Applications', ...(home ? [path.join(home, 'Applications')] : [])];
+    for (const appName of appNames) {
+      for (const root of roots) {
+        const bundlePath = path.join(root, `${appName}.app`);
+        if (exists(bundlePath)) {
+          return {
+            mode: 'app-window',
+            browser: appName,
+            command: 'open',
+            args: ['-na', bundlePath, '--args', ...commonFlags]
+          };
+        }
+      }
+    }
+    return { mode: 'browser-fallback', browser: 'default', command: 'open', args: [targetUrl] };
+  }
+
+  if (platform === 'win32') {
+    const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const pf = env.ProgramFiles || 'C:\\Program Files';
+    const lad = env.LOCALAPPDATA || (home ? path.join(home, 'AppData', 'Local') : '');
+    const candidates = [
+      ['Microsoft Edge', path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe')],
+      ['Microsoft Edge', path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe')],
+      ['Google Chrome', path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe')],
+      ['Google Chrome', path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe')],
+      ...(lad ? [['Google Chrome', path.join(lad, 'Google', 'Chrome', 'Application', 'chrome.exe')]] : []),
+      ['Brave Browser', path.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')],
+      ...(lad ? [['Brave Browser', path.join(lad, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe')]] : [])
+    ];
+    for (const [browser, exePath] of candidates) {
+      if (exists(exePath)) {
+        return { mode: 'app-window', browser, command: exePath, args: commonFlags };
+      }
+    }
+    return { mode: 'browser-fallback', browser: 'default', command: 'cmd', args: ['/c', 'start', '', targetUrl] };
+  }
+
+  const linuxBins = [
+    ['Chromium', '/usr/bin/chromium'],
+    ['Chromium', '/usr/bin/chromium-browser'],
+    ['Google Chrome', '/usr/bin/google-chrome'],
+    ['Microsoft Edge', '/usr/bin/microsoft-edge'],
+    ['Brave Browser', '/usr/bin/brave-browser']
+  ];
+  for (const [browser, binPath] of linuxBins) {
+    if (exists(binPath)) {
+      return { mode: 'app-window', browser, command: binPath, args: commonFlags };
+    }
+  }
+  return { mode: 'browser-fallback', browser: 'default', command: 'xdg-open', args: [targetUrl] };
+}
+
 function openInDefaultBrowser(targetUrl) {
   try {
     if (process.platform === 'darwin') {
@@ -178,6 +249,18 @@ function openInDefaultBrowser(targetUrl) {
       spawn('xdg-open', [targetUrl], { detached: true, stdio: 'ignore' }).unref();
     }
   } catch { /* ignore headless launch errors */ }
+}
+
+function openInStandaloneAppWindow(targetUrl, localDir) {
+  try {
+    if (localDir) fs.mkdirSync(path.join(localDir, 'app-window-profile'), { recursive: true });
+    const plan = detectStandaloneAppLauncher(targetUrl, localDir);
+    spawn(plan.command, plan.args, { detached: true, stdio: 'ignore' }).unref();
+    return plan;
+  } catch {
+    openInDefaultBrowser(targetUrl);
+    return { mode: 'browser-fallback', browser: 'default' };
+  }
 }
 
 function openFolderInFileManager(dirPath) {
@@ -1028,6 +1111,44 @@ export function createCommonGroundServer(options = {}) {
         return sendJson(res, 200, { ok: true, app: 'common-ground' });
       }
 
+      if (req.method === 'GET' && url.pathname === '/icon.svg') {
+        if (!checkHost(req)) return sendJson(res, 403, { error: 'Forbidden host' });
+        const buf = Buffer.from(CG_APP_ICON_SVG, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'image/svg+xml; charset=utf-8',
+          'Content-Length': buf.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Cross-Origin-Resource-Policy': 'same-origin'
+        });
+        res.end(buf);
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') {
+        if (!checkHost(req)) return sendJson(res, 403, { error: 'Forbidden host' });
+        const manifest = {
+          name: 'Common Ground',
+          short_name: 'Common Ground',
+          description: 'Local-first portable deconstruction interface for disjointed data',
+          start_url: '/deconstruct',
+          display: 'standalone',
+          background_color: '#0b0d0e',
+          theme_color: '#0b0d0e',
+          icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' }]
+        };
+        const buf = Buffer.from(JSON.stringify(manifest, null, 2), 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'application/manifest+json; charset=utf-8',
+          'Content-Length': buf.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Cross-Origin-Resource-Policy': 'same-origin'
+        });
+        res.end(buf);
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/') {
         if (!checkHost(req)) return sendJson(res, 403, { error: 'Forbidden host' });
         const authed = hasPageAuth(req);
@@ -1662,6 +1783,19 @@ export function createCommonGroundServer(options = {}) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 4174);
   const autoOpen = process.argv.includes('--open') || process.env.CG_OPEN_BROWSER === '1';
+  const forceBrowser = process.argv.includes('--browser') || process.env.CG_APP_WINDOW === '0';
+  const appWindowMode = !forceBrowser && (process.argv.includes('--app') || process.env.CG_APP_WINDOW === '1');
+  const launchUi = (targetUrl, localDir) => {
+    if (!autoOpen) return;
+    if (appWindowMode) {
+      const plan = openInStandaloneAppWindow(targetUrl, localDir);
+      if (plan && plan.mode === 'app-window') {
+        console.log(`  App Window Mode:       ${plan.browser} standalone window (Cmd+Tab / Alt+Tab ready)`);
+      }
+    } else {
+      openInDefaultBrowser(targetUrl);
+    }
+  };
   const app = createCommonGroundServer({ port });
   app.start().then(({ url, token }) => {
     const studioUrl = `${url}/deconstruct#cg_token=${token}`;
@@ -1672,7 +1806,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`  Shared data dir:       ${app.store.dataDir}`);
     console.log(`  Local private keys:    ${app.store.localDir} (never shared)`);
     console.log(`  Keep this window open while using Common Ground (Ctrl+C or close to stop).\n`);
-    if (autoOpen) openInDefaultBrowser(studioUrl);
+    launchUi(studioUrl, app.store.localDir);
   }).catch(async err => {
     if (err && err.code === 'EADDRINUSE' && autoOpen) {
       const healthUrl = `http://127.0.0.1:${port}/health`;
@@ -1682,7 +1816,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         const body = probe.ok ? await probe.json() : null;
         if (body && body.app === 'common-ground') {
           console.log(`Common Ground is already running — opening ${studioUrl}`);
-          openInDefaultBrowser(studioUrl);
+          launchUi(studioUrl, app.store.localDir);
           process.exit(0);
         }
       } catch { /* another service owns port — fall back to ephemeral port */ }
@@ -1691,7 +1825,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         const info = await fallback.start();
         const altUrl = `${info.url}/deconstruct#cg_token=${info.token}`;
         console.log(`Port ${port} is in use by another app — started Common Ground on ${altUrl}`);
-        openInDefaultBrowser(altUrl);
+        launchUi(altUrl, fallback.store.localDir);
         return;
       } catch (e2) {
         console.error('Failed to start Common Ground on fallback port:', e2.message);

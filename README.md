@@ -146,6 +146,10 @@ Common Ground connects to team file shares and Teams / OneDrive / SharePoint lib
 - **Mounted SMB shares (macOS / Windows):** Connect in Finder (`Cmd+K` → `smb://fileserver.example.invalid/team-share`) or map a network drive in Windows Explorer. Grant the mounted subfolder read-only via **Files → + Folder / Share** or `node app/mcp.mjs --grant /Volumes/team-share/pilot --label "Team Pilot"`. If the share is unmounted on launch, Common Ground reports an explicit offline reconnect notice instead of silently returning 0 files.
 - **OneDrive / SharePoint / Teams synced folders:** Use Microsoft's native sync client (**Sync** or **Add shortcut to OneDrive**) and choose **Always Keep on This Device** on the pilot subfolder, then grant that local folder (e.g., `~/Library/CloudStorage/OneDrive-ExampleOrg/Pilot`). Common Ground auto-detects file updates via its workspace fingerprint and safely skips cloud-only placeholder stubs without triggering surprise background downloads.
 
+### Standalone App Window (`Cmd+Tab` on macOS · `Alt+Tab` on Windows)
+
+`Start Common Ground.command` (macOS) and `Start Common Ground.bat` (Windows) launch with `--open --app` by default, opening Common Ground in a dedicated chromeless standalone app window (using Microsoft Edge, Chrome, Brave, or Chromium with an isolated local profile under `~/.common-ground/local/app-window-profile`) so you can **`Cmd+Tab`** (macOS) or **`Alt+Tab`** (Windows) straight to Common Ground without hunting through browser tabs. If no Chromium browser is installed, it falls back automatically to your default browser (and serves `/manifest.webmanifest` + `/icon.svg` for macOS Safari **File → Add to Dock**). Pass `--browser` or `CG_APP_WINDOW=0` if you prefer a regular browser tab.
+
 ---
 
 ## Architecture, Security & Wire Spec

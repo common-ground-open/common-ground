@@ -16,4 +16,4 @@ if ! command -v node >/dev/null 2>&1 || ! node -e "process.exit(parseInt(process
   exit 0
 fi
 
-exec node "$DIR/app/server.mjs" --open
+exec node "$DIR/app/server.mjs" --open --app
