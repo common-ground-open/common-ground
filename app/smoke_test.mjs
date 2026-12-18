@@ -1032,7 +1032,71 @@ try {
   assert.equal(clientIsPending({ role: 'ai', text: 'Thinking with qwen4-35b-a3b…' }), true, 'v0.4.24: stale Thinking placeholder must be filtered on restore');
   assert.equal(clientIsPending({ role: 'ai', text: '### Overview of workspace' }), false, 'v0.4.24: completed AI reply must be persisted');
 
-  console.log('OK: app/smoke_test.mjs passed (23/23 v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 24. Round-2 Field-Test Trust & Provenance Polish (v0.4.25: H1 literal blank slate + provenance tags, H2 lens reason/overridden + index fingerprint/timestamp in chat, H3 user Home state + retrieval-reason tags in chat, H4 unified per-workspace Home persistence)
+  assert.ok(viewSrc.includes('const DEFAULT_HOME_WIDGETS = { pulse: false, keyFiles: false, bi: false, actions: false, totals: false, files: false, flow: false, notes: false };'), 'H1: Pulse and Key Files must be toggleable Home widgets defaulting off');
+  assert.ok(viewSrc.includes('${homeWidgets.pulse ?') && viewSrc.includes('${homeWidgets.keyFiles && keyFiles.length ?') && viewSrc.includes('id="homeBlankState"'), 'H1: Blank slate must hide Pulse and Key Files and show a discoverable empty state');
+  assert.ok(viewSrc.includes('auto-suggested') && viewSrc.includes('user-selected'), 'H1/H2: auto-suggested and user-selected provenance tags must be present');
+  assert.ok(viewSrc.includes('cg_home_widgets_v3::') && viewSrc.includes('cg_home_pins_v2::') && viewSrc.includes('cg_home_notes_v2::') && viewSrc.includes('btnSaveHomeDefault'), 'H4: Home widgets, pins, and notes must persist per-workspace with browser-default save option');
+  assert.ok(viewSrc.includes('getUserHomeStateSummary') && viewSrc.includes('roleLensInfo: lensInfo') && viewSrc.includes('userHomeState: homeSt'), 'H2/H3: client chat request must send full lens provenance, fingerprint, and user Home state');
+
+  const h23Drop = path.join(tmpBase, 'h23-drop');
+  fs.mkdirSync(h23Drop, { recursive: true });
+  fs.writeFileSync(path.join(h23Drop, 'pinned-budget.csv'), 'Department,Budget\nOperations,$12000.00\n', 'utf8');
+  fs.writeFileSync(path.join(h23Drop, 'other-tickets.csv'), 'Ticket,Subject\nINC-101,Printer offline\n', 'utf8');
+  let capturedH23System = '';
+  const mockH23 = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(raw || '{}');
+        capturedH23System = (parsed.messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n');
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Lens is spend (user-selected) and pinned-budget.csv was retrieved via user-pinned.\nFOLLOW_UPS: ["Review Operations budget?"]' } }] }));
+    });
+  });
+  await new Promise(r => mockH23.listen(0, '127.0.0.1', r));
+  const h23App = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'h23-data'), localDir: path.join(tmpBase, 'h23-local'),
+    dropDir: h23Drop, outputDir: path.join(tmpBase, 'h23-out'), skipModelProbes: true, skipOpenFolder: true
+  });
+  const h23Info = await h23App.start();
+  const h23Auth = { 'X-CG-Token': h23Info.token, 'Content-Type': 'application/json' };
+  try {
+    await fetch(`${h23Info.url}/api/config`, {
+      method: 'POST', headers: h23Auth,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockH23.address().port}`, keys: { proxy: 'sk-h23' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    const h23Decon = await (await fetch(`${h23Info.url}/api/deconstruct`, { headers: { 'X-CG-Token': h23Info.token } })).json();
+    assert.ok(h23Decon.workspaceFingerprint && h23Decon.indexedAt, 'H2: /api/deconstruct must expose workspaceFingerprint and indexedAt');
+
+    const h23Chat = await (await fetch(`${h23Info.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: h23Auth,
+      body: JSON.stringify({
+        text: 'What lens are you seeing and why are these files here?',
+        roleLens: 'spend',
+        roleLensInfo: { lens: 'spend', reason: 'Saved manual lens preference', overridden: true },
+        workspaceFingerprint: h23Decon.workspaceFingerprint,
+        userHomeState: { scope: 'workspace:drop-files-here', activeWidgets: ['notes'], pinnedFiles: ['pinned-budget.csv'], pinnedVisuals: [] },
+        selectedModel: { provider: 'proxy', model: 'qwen4:3b' }
+      })
+    })).json();
+    assert.equal(h23Chat.mode, 'live');
+    assert.equal(h23Chat.roleLensInfo.overridden, true, 'H2: response must echo roleLensInfo.overridden');
+    assert.ok(h23Chat.indexMeta && h23Chat.indexMeta.fingerprint === h23Decon.workspaceFingerprint && h23Chat.indexMeta.indexedAt, 'H2: response must include indexMeta fingerprint and indexedAt');
+    assert.ok(Array.isArray(h23Chat.retrievedMeta) && h23Chat.retrievedMeta.some(m => m.rel === 'pinned-budget.csv' && m.reason.includes('user-pinned')), 'H3: user-pinned file must be retrieved and tagged user-pinned');
+    assert.ok(capturedH23System.includes('Active Role Lens: spend (user-selected).') && capturedH23System.includes('Provenance & Shared Visibility:'), 'H2/H3: trusted system rules must include lens provenance and visibility rule');
+    assert.ok(capturedH23System.includes('Workspace Index: 2 parsed files') && capturedH23System.includes('fingerprint: ' + h23Decon.workspaceFingerprint), 'H2: chat context must include Workspace Index fingerprint');
+    assert.ok(capturedH23System.includes('Role Lens Provenance: spend (user-selected — Saved manual lens preference)'), 'H2: chat context must include full lens provenance reason');
+    assert.ok(capturedH23System.includes('User Home State (workspace:drop-files-here): active widgets=[notes] · user-pinned files=[pinned-budget.csv]'), 'H3: chat context must include User Home State');
+    assert.ok(capturedH23System.includes('retrieved: user-pinned'), 'H3: retrieved file header must state why the file entered context');
+  } finally {
+    await h23App.stop();
+    await new Promise(r => mockH23.close(r));
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (24/24 v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

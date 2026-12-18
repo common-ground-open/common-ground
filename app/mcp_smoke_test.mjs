@@ -379,6 +379,7 @@ try {
   assert.ok(mh.includes('isExternalModelSelected') && mh.includes('renderAuthGate'), 'portable map must include dynamic external-model privacy badge and local session gate');
   assert.ok(mh.includes('renderFilesTreeHtml') && mh.includes('humanizeLlmError') && mh.includes('Grouped Structure (Read-Only)'), 'portable map must include Folder->Format->File tree, humanized timeout fallback, and grouped overview');
   assert.ok(mh.includes('chat-busy-line') && mh.includes('chatPinnedBottom') && mh.includes('btnChatMenu') && !mh.includes('var(--surface2)'), 'portable map must include v0.4.24 chat thinking/scroll polish, single-bar overflow menu, and clean CSS tokens');
+  assert.ok(mh.includes('homeBlankState') && mh.includes('getUserHomeStateSummary') && mh.includes('cg_home_widgets_v3::') && mh.includes('auto-suggested') && mh.includes('user-selected'), 'portable map must include v0.4.25 H1-H4 literal blank slate, provenance tags, Home state summary, and per-workspace Home scope');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');

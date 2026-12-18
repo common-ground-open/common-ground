@@ -625,28 +625,58 @@ function autoSizeChatInput(el) {
   const maxPx = Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize || '16') * 11.5);
   el.style.height = Math.min(el.scrollHeight, maxPx) + 'px';
 }
-const DEFAULT_HOME_WIDGETS = { bi: false, actions: false, totals: false, files: false, flow: false, notes: false };
+const DEFAULT_HOME_WIDGETS = { pulse: false, keyFiles: false, bi: false, actions: false, totals: false, files: false, flow: false, notes: false };
 let homeWidgets = { ...DEFAULT_HOME_WIDGETS };
 let homePins = [];
 let homeTemplateDismissed = false;
 let homeNotesText = '';
-try {
-  const savedW = JSON.parse(localStorage.getItem('cg_home_widgets_v2') || 'null');
-  if (savedW && typeof savedW === 'object') homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...savedW };
-} catch {}
-try {
-  const savedP = JSON.parse(localStorage.getItem('cg_home_pins_v1') || 'null');
-  if (Array.isArray(savedP)) homePins = savedP.slice(0, 24);
-} catch {}
-try {
-  homeTemplateDismissed = localStorage.getItem('cg_home_tpl_dismissed_v1') === '1';
-  homeNotesText = localStorage.getItem('cg_home_notes_v1') || '';
-} catch {}
+
+function homeScopeSuffix(rootName) {
+  return String(rootName || (D && D.rootName) || 'workspace').toLowerCase();
+}
+function homeWidgetsKey(rootName) { return 'cg_home_widgets_v3::' + homeScopeSuffix(rootName); }
+function homePinsKey(rootName) { return 'cg_home_pins_v2::' + homeScopeSuffix(rootName); }
+function homeNotesKey(rootName) { return 'cg_home_notes_v2::' + homeScopeSuffix(rootName); }
+
+function loadHomePrefsForWorkspace(rootName) {
+  homeWidgets = { ...DEFAULT_HOME_WIDGETS };
+  homePins = [];
+  homeNotesText = '';
+  try {
+    const rawW = localStorage.getItem(homeWidgetsKey(rootName));
+    if (rawW) {
+      const parsed = JSON.parse(rawW);
+      if (parsed && typeof parsed === 'object') homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...parsed };
+    } else {
+      const defRaw = localStorage.getItem('cg_home_widgets_default_v1') || localStorage.getItem('cg_home_widgets_v2');
+      if (defRaw) {
+        const parsed = JSON.parse(defRaw);
+        if (parsed && typeof parsed === 'object') homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...parsed };
+      }
+    }
+  } catch {}
+  try {
+    const rawP = localStorage.getItem(homePinsKey(rootName));
+    const fallbackP = rawP === null ? localStorage.getItem('cg_home_pins_v1') : rawP;
+    const parsedP = JSON.parse(fallbackP || 'null');
+    if (Array.isArray(parsedP)) homePins = parsedP.slice(0, 24);
+  } catch {}
+  try {
+    homeTemplateDismissed = localStorage.getItem('cg_home_tpl_dismissed_v1') === '1';
+    const rawN = localStorage.getItem(homeNotesKey(rootName));
+    homeNotesText = rawN !== null ? rawN : (localStorage.getItem('cg_home_notes_v1') || '');
+  } catch {}
+}
+loadHomePrefsForWorkspace(D && D.rootName);
+
 function saveHomeWidgets() {
-  try { localStorage.setItem('cg_home_widgets_v2', JSON.stringify(homeWidgets)); } catch {}
+  try { localStorage.setItem(homeWidgetsKey(D && D.rootName), JSON.stringify(homeWidgets)); } catch {}
+}
+function saveHomeWidgetsAsBrowserDefault() {
+  try { localStorage.setItem('cg_home_widgets_default_v1', JSON.stringify(homeWidgets)); } catch {}
 }
 function saveHomePins() {
-  try { localStorage.setItem('cg_home_pins_v1', JSON.stringify(homePins.slice(0, 24))); } catch {}
+  try { localStorage.setItem(homePinsKey(D && D.rootName), JSON.stringify(homePins.slice(0, 24))); } catch {}
 }
 function setHomeTemplateDismissed(val) {
   homeTemplateDismissed = Boolean(val);
@@ -654,7 +684,19 @@ function setHomeTemplateDismissed(val) {
 }
 function saveHomeNotes(val) {
   homeNotesText = String(val || '');
-  try { localStorage.setItem('cg_home_notes_v1', homeNotesText); } catch {}
+  try { localStorage.setItem(homeNotesKey(D && D.rootName), homeNotesText); } catch {}
+}
+
+function getUserHomeStateSummary() {
+  const activeWidgets = Object.keys(DEFAULT_HOME_WIDGETS).filter(k => Boolean(homeWidgets[k]));
+  const pinnedFiles = homePins.filter(p => p && p.kind === 'file').map(p => p.fileRel || p.fileName).filter(Boolean).slice(0, 24);
+  const pinnedVisuals = homePins.filter(p => p && p.kind === 'bi').map(p => ({ title: p.title || '', fileRel: p.fileRel || p.fileName || '' })).slice(0, 12);
+  return {
+    scope: 'workspace:' + homeScopeSuffix(D && D.rootName),
+    activeWidgets,
+    pinnedFiles,
+    pinnedVisuals
+  };
 }
 let currentBiPinSpec = null;
 let dismissLaunchLlm = false;
@@ -1459,6 +1501,7 @@ function runImportSequence(model, customFlag) {
   D = model;
   isCustomImport = customFlag;
   initResolutions(D);
+  loadHomePrefsForWorkspace(D && D.rootName);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
   treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; biFilterCol = ''; biFilterVal = ''; biExcluded = new Set(); lastBiExport = null; lastBiBrief = ''; showSafetyReceipt = false; dynamicFollowUps = []; chatDraftText = '';
   filesViewMode = (D.files && D.files.length > 15) ? 'tree' : 'table';
@@ -3191,6 +3234,12 @@ function buildWorkspaceChatContext() {
   const s = D.summary;
   const rolls = buildUniversalNumericRollup();
   const ccRows = buildCostCenterRollup();
+  const lensInfo = detectRoleLensWithReason(D);
+  const homeSt = getUserHomeStateSummary();
+  const wsFp = String(D.workspaceFingerprint || INITIAL.workspaceFingerprint || 'offline');
+  const homeDesc = (!homeSt.activeWidgets.length && !homeSt.pinnedFiles.length && !homeSt.pinnedVisuals.length)
+    ? 'blank slate (0 widgets enabled, 0 items pinned)'
+    : ('widgets=[' + (homeSt.activeWidgets.join(', ') || 'none') + '] · user-pinned files=[' + (homeSt.pinnedFiles.join(', ') || 'none') + '] · user-pinned visuals=[' + (homeSt.pinnedVisuals.map(v => v.title).join(', ') || 'none') + ']');
   const fileLines = (D.files || []).slice(0, 18).map(fl => {
     const hdrs = (fl.headers || []).slice(0, 10).join(', ');
     const r0 = fl.records && fl.records[0] && fl.records[0].fields;
@@ -3209,7 +3258,9 @@ function buildWorkspaceChatContext() {
     '- ' + r.costCenter + (r.department ? ' (' + r.department + ')' : '') + ': spend ' + fmtUsd(r.spendCents) + (r.budgetCents !== null ? (', budget ' + fmtUsd(r.budgetCents)) : '')
   );
   const lines = [
-    'Workspace: ' + D.rootName + ' (' + s.filesCount + ' items, ' + s.foldersCount + ' folders, formats: ' + s.formats.join(', ') + ', ' + s.recordsCount + ' total rows, ' + s.linksCount + ' inferred links)',
+    'Workspace: ' + D.rootName + ' (' + s.filesCount + ' items, ' + s.foldersCount + ' folders, formats: ' + s.formats.join(', ') + ', ' + s.recordsCount + ' total rows, ' + s.linksCount + ' inferred links) · index fingerprint: ' + wsFp,
+    'Role Lens Provenance: ' + lensInfo.lens + ' (' + (lensInfo.overridden ? 'user-selected' : 'auto-suggested') + ' — ' + lensInfo.reason + ')',
+    'User Home State (' + homeSt.scope + '): ' + homeDesc,
     s.costImpact ? ('Recoverable Spend (plain-code integer cents): ' + s.costImpact.monthlyFormatted + '/mo (' + s.costImpact.annualizedFormatted + '/yr)') : '',
     activeCtx ? ('Currently Focused Item: ' + activeCtx.label + ' (' + activeCtx.kind + ')') : '',
     fileLines.length ? ('Loaded Files (Read-Only):\n' + fileLines.join('\n')) : '',
@@ -3234,6 +3285,8 @@ async function submitChat(text) {
 
   if (INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline') {
     liveState.busy = true;
+    const lensInfo = detectRoleLensWithReason(D);
+    const homeSt = getUserHomeStateSummary();
     // For overview-class questions, show the verified plain-code overview IMMEDIATELY and enrich asynchronously
     const placeholderMsg = isOverviewQuery
       ? { role: 'ai', pending: true, text: localAns.text, links: localAns.links || [], mode: chatMode, statusNote: '✨ Adding AI summary with ' + liveState.selected.model + '…' }
@@ -3249,6 +3302,9 @@ async function submitChat(text) {
           text: clean,
           selectedModel: liveState.selected,
           roleLens,
+          roleLensInfo: lensInfo,
+          workspaceFingerprint: D.workspaceFingerprint || INITIAL.workspaceFingerprint || '',
+          userHomeState: homeSt,
           chatMode,
           compactedSummary,
           activeContextLabel: activeCtx ? activeCtx.label : '',
@@ -3259,7 +3315,7 @@ async function submitChat(text) {
       const j = await r.json();
       if (messages.length && messages[messages.length - 1].pending) messages.pop();
       if (r.ok && j.reply) {
-        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode, retrievedFiles: Array.isArray(j.retrievedFiles) ? j.retrievedFiles : undefined, coverage: j.coverage || undefined });
+        messages.push({ role: 'ai', text: j.reply, links: localAns.links || [], modelTag: j.model, mode: chatMode, retrievedFiles: Array.isArray(j.retrievedFiles) ? j.retrievedFiles : undefined, retrievedMeta: Array.isArray(j.retrievedMeta) ? j.retrievedMeta : undefined, coverage: j.coverage || undefined });
         const nextFu = (Array.isArray(j.followUps) && j.followUps.length) ? j.followUps : extractFollowUpsFromText(j.reply);
         if (nextFu.length) dynamicFollowUps = nextFu.slice(0, 3);
       } else {
@@ -4904,7 +4960,7 @@ function renderFocusPicker() {
         ${isAi && extrap.summary ? '<p class="calm-summary">' + h(extrap.summary) + '</p>' : ''}
         <div class="calm-stats" aria-label="Detected dataset summary">
           <span class="tiny muted">${s.filesCount} items · ${s.formats.length} formats · ${s.linksCount} links</span>
-          <span class="tiny muted" title="${h('Why this lens: ' + lensInfo.reason)}">· Lens: ${h(baseFm.label)}${lensInfo.overridden ? ' (saved)' : ''}</span>
+          <span class="tiny muted" title="${h('Why this lens: ' + lensInfo.reason)}">· Lens: ${h(baseFm.label)} <span class="pill ${lensInfo.overridden ? 'p-sage' : 'p-muted'}" style="margin-left:.15rem">${lensInfo.overridden ? 'user-selected' : 'auto-suggested'}</span></span>
           ${s.findingsCount ? '<span class="pill p-amber">' + s.findingsCount + ' to review</span>' : ''}
           ${s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo</span>' : ''}
           ${liveConnected && aiSuggest.status === 'loading' ? '<span class="tiny muted">· ✨ Reading schemas…</span>' : (isAi ? '<span class="tiny muted" title="Inferred from file and column schemas only (0 raw rows sent).">· ✨ ' + h(extrap.inferredRole) + '</span><button class="calm-link" id="btnResuggestViews" title="Re-run schema-only extrapolation">↻</button>' : '')}
@@ -5067,6 +5123,7 @@ function renderHomePinsHtml() {
   return `
     <div class="row" style="margin:0 0 .45rem">
       <span class="sec-lbl" style="margin:0">★ Pinned on Home (${homePins.length})</span>
+      <span class="pill p-sage">user-selected</span>
       <span class="tiny muted">Recalculates live whenever you drop fresh files</span>
     </div>
     <div class="pin-grid">${cards}</div>
@@ -5128,6 +5185,8 @@ function renderHomeView() {
   const vEdges = visibleEdges();
   const hasFindings = (D.findings || []).length > 0;
   const keyFiles = [...(D.files || [])].sort((a, b) => b.recordCount - a.recordCount).slice(0, 3);
+  const anyWidgetOn = Object.keys(DEFAULT_HOME_WIDGETS).some(k => Boolean(homeWidgets[k]));
+  const isLiteralBlank = !anyWidgetOn && !homePins.length;
 
   return `
     <section class="hero">
@@ -5145,10 +5204,13 @@ function renderHomeView() {
           <button class="chip" data-apply-home-tpl="itops">IT &amp; Operations</button>
           <button class="chip" data-apply-home-tpl="exec">Executive Summary</button>
           <div class="spacer"></div>
-          <button class="calm-link" id="btnResetHomeWidgets">Blank slate</button>
+          <button class="calm-link" id="btnSaveHomeDefault" title="Use this widget layout as the starting default for new workspaces in this browser">Save as default</button>
+          <button class="calm-link" id="btnResetHomeWidgets" title="Turn off all Home widgets for a literal blank slate (keeps your pinned cards)">Blank slate</button>
         </div>
         <div class="home-custom-bar" style="margin-top:.35rem" aria-label="Toggle individual Home widgets">
           <span class="bi-lbl">Widgets</span>
+          <button class="chip ${homeWidgets.pulse ? 'on' : ''}" data-home-widget="pulse">Workspace Pulse</button>
+          <button class="chip ${homeWidgets.keyFiles ? 'on' : ''}" data-home-widget="keyFiles">Key Files (top 3)</button>
           <button class="chip ${homeWidgets.bi ? 'on' : ''}" data-home-widget="bi">BI Visuals</button>
           <button class="chip ${homeWidgets.totals ? 'on' : ''}" data-home-widget="totals">Numeric Totals</button>
           <button class="chip ${homeWidgets.actions ? 'on' : ''}" data-home-widget="actions">Action Items (${D.findings.length})</button>
@@ -5156,43 +5218,55 @@ function renderHomeView() {
           <button class="chip ${homeWidgets.flow ? 'on' : ''}" data-home-widget="flow">Flow Map (${vEdges.length})</button>
           <button class="chip ${homeWidgets.notes ? 'on' : ''}" data-home-widget="notes">Quick Notes</button>
         </div>
+        <div class="tiny muted" style="margin-top:.35rem">Saved per workspace (<span class="mono">${h(D.rootName)}</span>) · overrides browser default</div>
       ` : ''}
     </section>
 
-    <div class="pulse-grid" aria-label="Workspace pulse">
-      <button class="pulse-card" data-tab="files">
-        <div class="pulse-k">Items Loaded</div>
-        <div class="pulse-v">${s.filesCount}</div>
-        <div class="pulse-s">${s.formats.length} format${s.formats.length === 1 ? '' : 's'} · ${s.recordsCount} rows</div>
-      </button>
-      <button class="pulse-card" data-tab="entities">
-        <div class="pulse-k">Cross-File Links</div>
-        <div class="pulse-v">${s.linksCount}</div>
-        <div class="pulse-s">${s.entitiesCount} shared match${s.entitiesCount === 1 ? '' : 'es'}</div>
-      </button>
-      <button class="pulse-card" data-tab="findings">
-        <div class="pulse-k">Items to Review</div>
-        <div class="pulse-v" style="color:${s.findingsCount ? 'var(--amber)' : 'var(--sage)'}">${s.findingsCount}</div>
-        <div class="pulse-s">${s.costImpact ? (h(s.costImpact.monthlyFormatted) + '/mo flagged') : (s.findingsCount ? 'Inspect findings' : '0 conflicts')}</div>
-      </button>
-      <button class="pulse-card" ${INITIAL.liveToken ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
-        <div class="pulse-k">Saved Outputs</div>
-        <div class="pulse-v" style="color:var(--sage)">${savedOutputs.length}</div>
-        <div class="pulse-s">${INITIAL.liveToken ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
-      </button>
-    </div>
+    ${homeWidgets.pulse ? `
+      <div class="row" style="margin:0 0 .35rem">
+        <span class="sec-lbl" style="margin:0">Workspace Pulse</span>
+        <span class="pill p-muted" title="Computed automatically from your parsed workspace files">auto-suggested</span>
+      </div>
+      <div class="pulse-grid" aria-label="Workspace pulse">
+        <button class="pulse-card" data-tab="files">
+          <div class="pulse-k">Items Loaded</div>
+          <div class="pulse-v">${s.filesCount}</div>
+          <div class="pulse-s">${s.formats.length} format${s.formats.length === 1 ? '' : 's'} · ${s.recordsCount} rows</div>
+        </button>
+        <button class="pulse-card" data-tab="entities">
+          <div class="pulse-k">Cross-File Links</div>
+          <div class="pulse-v">${s.linksCount}</div>
+          <div class="pulse-s">${s.entitiesCount} shared match${s.entitiesCount === 1 ? '' : 'es'}</div>
+        </button>
+        <button class="pulse-card" data-tab="findings">
+          <div class="pulse-k">Items to Review</div>
+          <div class="pulse-v" style="color:${s.findingsCount ? 'var(--amber)' : 'var(--sage)'}">${s.findingsCount}</div>
+          <div class="pulse-s">${s.costImpact ? (h(s.costImpact.monthlyFormatted) + '/mo flagged') : (s.findingsCount ? 'Inspect findings' : '0 conflicts')}</div>
+        </button>
+        <button class="pulse-card" ${INITIAL.liveToken ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
+          <div class="pulse-k">Saved Outputs</div>
+          <div class="pulse-v" style="color:var(--sage)">${savedOutputs.length}</div>
+          <div class="pulse-s">${INITIAL.liveToken ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
+        </button>
+      </div>
+    ` : ''}
 
-    ${keyFiles.length ? `
+    ${homeWidgets.keyFiles && keyFiles.length ? `
       <div class="key-files-strip" aria-label="Key files quick access">
         <span class="bi-lbl">Key Files</span>
+        <span class="pill p-muted" title="Auto-suggested by largest parsed row count (not user-pinned)">auto-suggested</span>
         ${keyFiles.map(fl => '<button class="key-file-pill" data-open-file="' + h(fl.id) + '" title="' + h(fl.rel) + ' (' + fl.recordCount + ' rows)"><span class="fmt fmt-' + h(fl.format) + '">' + h(fl.format) + '</span><span class="key-file-name">' + h(fl.name) + '</span><span class="tiny muted">' + fl.recordCount + 'r</span></button>').join('')}
         <button class="calm-link" data-tab="files">All ${D.files.length} →</button>
       </div>
     ` : ''}
 
-    ${homePins.length
-      ? renderHomePinsHtml()
-      : '<div class="tiny muted" style="padding:.25rem .1rem .65rem"><strong>★ Pinned on Home:</strong> Nothing pinned yet — open <button class="calm-link" data-tab="visuals" style="padding:0">Visuals</button> or any file and click <strong>☆ Show on Home</strong>, or pick a layout in <button class="calm-link" data-open-customize-home="1" style="padding:0">Customize ▾</button>.</div>'}
+    ${homePins.length ? renderHomePinsHtml() : ''}
+
+    ${isLiteralBlank ? `
+      <div class="tiny muted" id="homeBlankState" style="padding:1.4rem .2rem;border-bottom:1px solid var(--border)">
+        Home is blank — only widgets you turn on and cards you pin appear here. Open <button class="calm-link" data-open-customize-home="1" style="padding:0">Customize ▾</button> to add widgets, or click <strong>☆ Show on Home</strong> on any file or <button class="calm-link" data-tab="visuals" style="padding:0">Visual</button>.
+      </div>
+    ` : ''}
 
     ${homeWidgets.notes ? `
       <section class="cc-panel" style="margin-bottom:.8rem">
@@ -6270,7 +6344,12 @@ node app/mcp.mjs --http</pre>
           ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + (m.mode === 'draft' ? ' · 🛠 Draft' : '') + '</div>' : ''}
           ${m.statusNote ? '<div class="ai-note-pill"><span>' + h(m.statusNote) + '</span>' + (m.retryPrompt ? '<button class="msg-jump" data-retry-prompt="' + h(m.retryPrompt) + '" ' + (liveState.busy ? 'disabled' : '') + ' title="Retry this question with your AI model">↻ Retry AI</button>' : '') + '</div>' : ''}
           ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
-          ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>' + (m.coverage ? ('Sampled ' + m.coverage.sampledFilesCount + ' of ' + m.coverage.totalFiles + ' files' + (m.coverage.directoryListedCount < m.coverage.totalFiles ? (' · index ' + m.coverage.directoryListedCount + '/' + m.coverage.totalFiles) : '')) : ('Searched ' + D.files.length + ' files')) + ' · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => '<span class="pill p-muted mono">' + h(rf.split('/').pop()) + '</span>').join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
+          ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>' + (m.coverage ? ('Sampled ' + m.coverage.sampledFilesCount + ' of ' + m.coverage.totalFiles + ' files' + (m.coverage.directoryListedCount < m.coverage.totalFiles ? (' · index ' + m.coverage.directoryListedCount + '/' + m.coverage.totalFiles) : '')) : ('Searched ' + D.files.length + ' files')) + ' · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => {
+            const meta = Array.isArray(m.retrievedMeta) ? m.retrievedMeta.find(x => x && x.rel === rf) : null;
+            const rTag = meta && meta.reason ? meta.reason : '';
+            const isPin = rTag.includes('user-pinned');
+            return '<span class="pill ' + (isPin ? 'p-sage' : 'p-muted') + ' mono"' + (rTag ? (' title="Retrieved via: ' + h(rTag) + '"') : '') + '>' + (isPin ? '★ ' : '') + h(rf.split('/').pop()) + '</span>';
+          }).join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
           ${!m.pending && ((m.links && m.links.length) || (m.role === 'ai' && idx > 0)) ? '<div class="msg-links">' +
             (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
             (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
@@ -6715,19 +6794,24 @@ document.addEventListener('click', e => {
   if (tplBtn) {
     const tk = tplBtn.dataset.applyHomeTpl;
     if (tk === 'finops') {
-      homeWidgets = { ...DEFAULT_HOME_WIDGETS, totals: true, bi: true, actions: true };
+      homeWidgets = { ...DEFAULT_HOME_WIDGETS, pulse: true, totals: true, bi: true, actions: true };
       const bi = discoverBiOptions();
       if (bi.presets && bi.presets[0]) { treemapGroup = bi.presets[0].group; treemapMetric = bi.presets[0].metric; }
     } else if (tk === 'itops') {
-      homeWidgets = { ...DEFAULT_HOME_WIDGETS, bi: true, files: true, flow: true };
+      homeWidgets = { ...DEFAULT_HOME_WIDGETS, pulse: true, keyFiles: true, bi: true, files: true, flow: true };
     } else if (tk === 'exec') {
-      homeWidgets = { ...DEFAULT_HOME_WIDGETS, actions: true, totals: true, files: true };
+      homeWidgets = { ...DEFAULT_HOME_WIDGETS, pulse: true, actions: true, totals: true, files: true };
     }
     saveHomeWidgets();
     setHomeTemplateDismissed(true);
     showCustomizeHome = false;
     notify('Applied Home template — adjust anytime via Customize ▾.');
     render();
+    return;
+  }
+  if (t.closest('#btnSaveHomeDefault')) {
+    saveHomeWidgetsAsBrowserDefault();
+    notify('Saved current Home widget layout as the browser default for new workspaces.');
     return;
   }
   if (t.closest('#btnDismissHomeTpl')) {
@@ -6755,7 +6839,7 @@ document.addEventListener('click', e => {
     saveHomeWidgets();
     setHomeTemplateDismissed(false);
     showCustomizeHome = false;
-    notify('Reset Home to blank slate with templates.');
+    notify('Reset Home to a blank slate (all widgets off; pinned cards kept).');
     render();
     return;
   }

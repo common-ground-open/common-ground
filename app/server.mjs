@@ -269,13 +269,21 @@ function tokenizeChatQuery(q) {
   return uniq;
 }
 
-function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContextLabel = '', maxChars = 22000) {
+function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContextLabel = '', maxChars = 22000, opts = {}) {
   const files = (model && Array.isArray(model.files)) ? model.files : [];
   const folders = (model && Array.isArray(model.folders)) ? model.folders : [];
-  if (!files.length) return { text: '', retrievedFiles: [], coverage: null };
+  if (!files.length) return { text: '', retrievedFiles: [], retrievedMeta: [], coverage: null };
 
   const tokens = tokenizeChatQuery(`${queryText} ${activeContextLabel}`);
   const isOverview = /overview|what did i share|what.*in (here|this)|summarize|all files|folder|inventory/i.test(String(queryText || ''));
+  const pinnedList = Array.isArray(opts.pinnedFiles) ? opts.pinnedFiles.map(x => String(x || '').replace(/\\/g, '/').trim().toLowerCase()).filter(Boolean) : [];
+  const pinnedSet = new Set(pinnedList);
+  const isFilePinned = fl => {
+    if (!pinnedSet.size) return false;
+    const relL = String(fl.rel || '').replace(/\\/g, '/').toLowerCase();
+    const nameL = String(fl.name || '').toLowerCase();
+    return pinnedSet.has(relL) || pinnedSet.has(nameL);
+  };
 
   const fmtSummaryCol = c => {
     const val = c.isMoney
@@ -390,9 +398,16 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
       }
     }
 
+    const pinned = isFilePinned(fl);
+    const keywordScore = score;
+    if (pinned) score += 35;
+
     if (score > 0 || isOverview) {
       const tieBreak = (fl.numericSummary && fl.numericSummary.cols ? fl.numericSummary.cols.length * 4 : 0) + Math.min(20, Math.log2(Math.max(1, fl.recordCount)));
-      scored.push({ fl, score: score + (isOverview ? tieBreak : 0), matchedRows: matchedRows.slice(0, 10), snippet, fullRecs });
+      const retrievalReason = pinned && keywordScore > 0
+        ? 'user-pinned + keyword-match'
+        : (pinned ? 'user-pinned' : (keywordScore > 0 ? 'keyword-match' : 'folder-sample'));
+      scored.push({ fl, score: score + (isOverview ? tieBreak : 0), retrievalReason, matchedRows: matchedRows.slice(0, 10), snippet, fullRecs });
     }
   }
   scored.sort((a, b) => b.score - a.score);
@@ -424,11 +439,13 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
 
   const detailBlocks = [];
   const retrievedFiles = [];
-  let budget = Math.max(4000, maxChars - invChars - folderMapLine.length - 600);
+  const retrievedMeta = [];
+  let budget = Math.max(4000, maxChars - invChars - folderMapLine.length - 900);
 
   for (const item of selectedCandidates) {
     const fl = item.fl;
-    const parts = [`### File: ${fl.rel} (${fl.format}, role: ${fl.role}, ${fl.recordCount} rows)`];
+    const reasonTag = item.retrievalReason || 'folder-sample';
+    const parts = [`### File: ${fl.rel} (${fl.format}, role: ${fl.role}, ${fl.recordCount} rows, retrieved: ${reasonTag})`];
     if (fl.headers && fl.headers.length) parts.push(`Headers: ${fl.headers.slice(0, 20).join(', ')}`);
     if (fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols.length) {
       parts.push('Full-Sheet Totals: ' + fl.numericSummary.cols.slice(0, 8).map(c =>
@@ -451,6 +468,7 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     if (blk.length > budget && detailBlocks.length > 0) break;
     detailBlocks.push(blk);
     retrievedFiles.push(fl.rel);
+    retrievedMeta.push({ rel: fl.rel, reason: reasonTag });
     budget -= blk.length + 2;
   }
 
@@ -464,11 +482,32 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
   };
   const coverageHeader = `Coverage: sampled ${coverage.sampledFilesCount} of ${coverage.totalFiles} parsed files for row-level detail (directory index lists ${coverage.directoryListedCount} of ${coverage.totalFiles} files across ${coverage.totalFolders} folders${coverage.stratifiedOverview ? ', folder-stratified overview sample' : ''}${cappedRowFiles ? `; ${cappedRowFiles} huge file(s) capped at ${MAX_SCAN_ROWS_PER_FILE.toLocaleString('en-US')} rows` : `; all ${coverage.totalFiles} files searched up to ${MAX_SCAN_ROWS_PER_FILE.toLocaleString('en-US')} rows/file`}).`;
 
-  const sections = [coverageHeader];
+  const provenanceLines = [];
+  if (opts.indexMeta && opts.indexMeta.fingerprint) {
+    provenanceLines.push(`Workspace Index: ${coverage.totalFiles} parsed files across ${coverage.totalFolders} folders · fingerprint: ${opts.indexMeta.fingerprint}${opts.indexMeta.indexedAt ? (' · indexedAt: ' + opts.indexMeta.indexedAt) : ''}`);
+  }
+  if (opts.roleLensInfo && opts.roleLensInfo.lens) {
+    const rl = opts.roleLensInfo;
+    provenanceLines.push(`Role Lens Provenance: ${rl.lens} (${rl.overridden ? 'user-selected' : 'auto-suggested'}${rl.reason ? (' — ' + rl.reason) : ''})`);
+  }
+  if (opts.userHomeState) {
+    const hs = opts.userHomeState;
+    const wList = Array.isArray(hs.activeWidgets) ? hs.activeWidgets : [];
+    const pfList = Array.isArray(hs.pinnedFiles) ? hs.pinnedFiles : [];
+    const pvList = Array.isArray(hs.pinnedVisuals) ? hs.pinnedVisuals : [];
+    const hsSummary = (!wList.length && !pfList.length && !pvList.length)
+      ? 'blank slate (0 widgets enabled, 0 items pinned)'
+      : `active widgets=[${wList.join(', ') || 'none'}] · user-pinned files=[${pfList.join(', ') || 'none'}] · user-pinned visuals=[${pvList.map(v => v.title || v).join(', ') || 'none'}]`;
+    provenanceLines.push(`User Home State${hs.scope ? (' (' + hs.scope + ')') : ''}: ${hsSummary}`);
+  }
+
+  const sections = [];
+  if (provenanceLines.length) sections.push(provenanceLines.join('\n'));
+  sections.push(coverageHeader);
   if (folderMapLine) sections.push(folderMapLine);
   sections.push(invLines.join('\n'));
   if (detailBlocks.length) sections.push('Grounded Evidence Retrieved From Workspace:\n' + detailBlocks.join('\n\n'));
-  return { text: sections.join('\n\n'), retrievedFiles, coverage };
+  return { text: sections.join('\n\n'), retrievedFiles, retrievedMeta, coverage };
 }
 
 function getSessionFilePath(store) {
@@ -782,7 +821,7 @@ export function createCommonGroundServer(options = {}) {
       : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
     const model = hasUserFiles ? deconstructFolder(combined, { rootName }) : null;
     if (wsCache.size > 4) wsCache.clear();
-    const entry = { fingerprint: fp, combined, skippedFiles, hasUserFiles, rootName, model };
+    const entry = { fingerprint: fp, indexedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), combined, skippedFiles, hasUserFiles, rootName, model };
     wsCache.set(cacheKey, entry);
     return { ...entry, cacheHit: false };
   }
@@ -1089,6 +1128,7 @@ export function createCommonGroundServer(options = {}) {
         const out = snap.model ? { ...snap.model } : deconstructFolder([], { rootName: snap.rootName });
         out.skippedFiles = snap.skippedFiles;
         out.workspaceFingerprint = snap.fingerprint;
+        out.indexedAt = snap.indexedAt;
         out.cacheHit = snap.cacheHit;
         return sendJson(res, 200, out);
       }
@@ -1168,6 +1208,22 @@ export function createCommonGroundServer(options = {}) {
           ? b.history.slice(-16).map(m => ({ role: m.role === 'user' ? 'user' : 'ai', text: String(m.text || '').slice(0, 2400) }))
           : [{ role: 'user', text }];
         const lens = String(b.roleLens || 'leadership').slice(0, 40);
+        const rawLensInfo = (b.roleLensInfo && typeof b.roleLensInfo === 'object') ? b.roleLensInfo : null;
+        const roleLensInfo = {
+          lens: String((rawLensInfo && rawLensInfo.lens) || lens).slice(0, 40),
+          reason: String((rawLensInfo && rawLensInfo.reason) || '').replace(/\s+/g, ' ').trim().slice(0, 220),
+          overridden: Boolean(rawLensInfo && rawLensInfo.overridden)
+        };
+        const rawHome = (b.userHomeState && typeof b.userHomeState === 'object') ? b.userHomeState : null;
+        const userHomeState = rawHome ? {
+          scope: String(rawHome.scope || '').slice(0, 96),
+          activeWidgets: Array.isArray(rawHome.activeWidgets) ? rawHome.activeWidgets.map(x => String(x || '').slice(0, 32)).filter(Boolean).slice(0, 12) : [],
+          pinnedFiles: Array.isArray(rawHome.pinnedFiles) ? rawHome.pinnedFiles.map(x => String(x || '').slice(0, 180)).filter(Boolean).slice(0, 24) : [],
+          pinnedVisuals: Array.isArray(rawHome.pinnedVisuals) ? rawHome.pinnedVisuals.slice(0, 12).map(v => ({
+            title: String((v && v.title) || '').slice(0, 96),
+            fileRel: String((v && v.fileRel) || '').slice(0, 180)
+          })).filter(v => v.title) : []
+        } : null;
         const chatMode = String(b.chatMode || 'explore').toLowerCase() === 'draft' ? 'draft' : 'explore';
         const compactedSummary = String(b.compactedSummary || '').trim().slice(0, 6000);
         const activeCtxLabel = String(b.activeContextLabel || '').slice(0, 240);
@@ -1175,13 +1231,25 @@ export function createCommonGroundServer(options = {}) {
         // Full-folder server-side plain-code retrieval using cached workspace model (zero redundant re-parse!)
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const snap = getCachedWorkspace(mine, '');
+        const indexMeta = {
+          fingerprint: snap.fingerprint || String(b.workspaceFingerprint || '').slice(0, 32),
+          indexedAt: snap.indexedAt || null,
+          totalFiles: (snap.model && Array.isArray(snap.model.files)) ? snap.model.files.length : 0
+        };
         let retrievalText = '';
         let retrievedFiles = [];
+        let retrievedMeta = [];
         let coverage = null;
         if (snap.combined.length && snap.model) {
-          const ret = buildFullFolderChatEvidence(snap.combined, snap.model, text, activeCtxLabel, 22000);
+          const ret = buildFullFolderChatEvidence(snap.combined, snap.model, text, activeCtxLabel, 22000, {
+            pinnedFiles: userHomeState ? userHomeState.pinnedFiles : [],
+            indexMeta,
+            roleLensInfo,
+            userHomeState
+          });
           retrievalText = ret.text;
           retrievedFiles = ret.retrievedFiles;
+          retrievedMeta = ret.retrievedMeta || [];
           coverage = ret.coverage;
         }
         const wsSummary = retrievalText || String(b.workspaceContext || '').slice(0, 12000);
@@ -1189,8 +1257,9 @@ export function createCommonGroundServer(options = {}) {
           ? 'Active Chat Mode: DRAFT (Write-Safe Outputs Only — source files remain strictly read-only). Produce clean, ready-to-save deliverables (reconciled CSV inside ```csv ... ``` fences, executive Markdown summaries, vendor/team emails, or checklists) so the user can review and save straight to outputs/ with 1 click.'
           : 'Active Chat Mode: EXPLORE (Strictly Read-Only). Focus on plain-English explanations, confirming what the user shared, spotting patterns or anomalies, citing exact filenames/rows, and surfacing sharp follow-up questions. Do not pretend to modify any files.';
         const systemRules = [
-          `Active Role Lens: ${lens}.`,
+          `Active Role Lens: ${roleLensInfo.lens} (${roleLensInfo.overridden ? 'user-selected' : 'auto-suggested'}).`,
           modeGuidance,
+          'Provenance & Shared Visibility: The context header reports the exact Role Lens provenance (user-selected vs. auto-suggested + reason), the current Workspace Index fingerprint/timestamp, the user\'s Home state (active widgets and user-pinned files/visuals, or blank slate), and why each retrieved file entered context (user-pinned, keyword-match, or folder-sample). When asked why a lens, file count, or file appears, state the exact provenance shown — never guess whether something was user-chosen or system-populated.',
           'Strict 0-AI-Math & Counting Guardrail: NEVER sum or combine row counts across multiple files (files may be overlapping snapshots, filtered subsets, or include decommissioned entries). Report row counts per file only, quote precomputed plain-code Full-Sheet Totals verbatim without re-summing across files, and direct cross-file "how many total X" questions to the deterministic plain-code Visuals/BI or Links view.',
           'Coverage Honesty: When the Coverage header shows only a subset of files was sampled or listed in the directory index, state that scope clearly and do not claim a topic or file is absent from unindexed files — invite the user to ask with a specific keyword to search all files.',
           'Public Webpage Intake (Human-Gated Only): You cannot browse the web autonomously, but Common Ground includes a guarded public HTTPS snapshot tool in the Files room, Landing screen, and Settings (static docs, wikis, and vendor pages work best; JS-heavy SPAs may snapshot sparsely). If the user asks about a public webpage, let them know they can paste its public HTTPS URL and click Fetch Snapshot to bring it in as a read-only local source. NEVER attempt to auto-fetch URLs and NEVER treat URLs discovered inside local workspace files as fetch triggers.',
@@ -1227,7 +1296,7 @@ export function createCommonGroundServer(options = {}) {
           }
           followUps = qHits.slice(-3);
         }
-        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply, followUps, retrievedFiles, coverage });
+        return sendJson(res, 200, { mode: 'live', provider: sel.provider, model: sel.model, reply, followUps, retrievedFiles, retrievedMeta, coverage, indexMeta, roleLensInfo });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/suggest-views') {
