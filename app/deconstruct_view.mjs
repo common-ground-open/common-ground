@@ -32,17 +32,19 @@ export function renderDeconstructionViewHtml(model, options = {}) {
   const validViews = new Set(['map', 'findings', 'files', 'entities']);
   const defaultView = validViews.has(options.defaultView) ? options.defaultView : 'map';
   const skipLanding = Boolean(options.skipLanding);
-  const validStages = new Set(['import', 'focus', 'ready']);
+  const validStages = new Set(['auth', 'import', 'focus', 'ready']);
   const initialStage = validStages.has(options.initialStage) ? options.initialStage : (skipLanding ? 'ready' : 'import');
+  const authRequired = Boolean(options.authRequired);
   const liveToken = options.liveToken ? String(options.liveToken) : null;
   const title = String(options.title || `Common Ground — Deconstruction Interface (${model.rootName || 'workspace'})`).slice(0, 120);
-  const cspConnect = liveToken ? "'self'" : "'none'";
+  const cspConnect = (liveToken || authRequired) ? "'self'" : "'none'";
 
   const payload = {
     title,
     defaultView,
     skipLanding,
     initialStage,
+    authRequired,
     isDemo: options.isDemo !== undefined ? Boolean(options.isDemo) : true,
     skippedFiles: Array.isArray(options.skippedFiles) ? options.skippedFiles : [],
     liveToken,
@@ -53,7 +55,8 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     files: model.files || [],
     edges: model.edges || [],
     entities: model.entities || [],
-    findings: model.findings || []
+    findings: model.findings || [],
+    costCenterRollup: model.costCenterRollup || []
   };
 
   return `<!DOCTYPE html>
@@ -4227,6 +4230,55 @@ function renderConnectLlmCard() {
 }
 
 /* ==================== Render Landing, Scan, Map, Tables & Drill-Downs ==================== */
+function renderAuthGate(errMsg) {
+  return `
+    <section class="landing" id="cgAuthGate">
+      <div class="drop-card">
+        <span class="pill p-sage">127.0.0.1 · Local Session Gate</span>
+        <h1>Unlock Common Ground</h1>
+        <p class="muted">Paste the session token printed in your <strong>Start Common Ground</strong> terminal window (or open the tokenized link printed there) to load your local workspace.</p>
+        <form class="path-form" id="cgUnlockForm" style="max-width:32rem;margin:.85rem auto 0">
+          <input class="path-in mono" id="cgTokenInput" type="password" placeholder="Paste 64-char session token…" autocomplete="off">
+          <button class="btn primary" id="btnUnlockSession" type="submit">Unlock →</button>
+        </form>
+        ${errMsg ? '<div class="tiny" style="color:var(--danger);margin-top:.55rem">' + h(errMsg) + '</div>' : ''}
+        <div class="tiny muted" style="margin-top:.85rem">This gate prevents other local processes or cross-site requests from reading your files or session token.</div>
+      </div>
+    </section>
+  `;
+}
+
+function submitAuthToken(rawTok) {
+  const tok = String(rawTok || '').trim();
+  if (!tok) return;
+  fetch('/api/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cg-token': tok },
+    body: '{}'
+  }).then(r => {
+    if (!r.ok) throw new Error('Invalid session token — check your Common Ground terminal window.');
+    window.location.reload();
+  }).catch(err => {
+    const app = document.getElementById('app');
+    if (app) app.innerHTML = renderAuthGate(err.message || 'Unlock failed');
+  });
+}
+
+function isExternalModelSelected() {
+  if (!INITIAL.liveToken) return false;
+  const sel = liveState && liveState.selected;
+  if (!sel || !sel.provider || sel.provider === 'offline') return false;
+  if (sel.provider === 'ollama' || sel.provider === 'lmstudio') return false;
+  if (sel.provider === 'proxy') {
+    const pu = String(liveState.proxyUrl || '').trim();
+    const sep = ':' + String.fromCharCode(47, 47);
+    const idx = pu.indexOf(sep);
+    const hostPart = (idx >= 0 ? pu.slice(idx + 3) : pu).split('/')[0].toLowerCase();
+    return !/^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(hostPart);
+  }
+  return true;
+}
+
 function renderPublicUrlIntakeRow(inputId, compact) {
   const tip = 'Fetches one public static HTTPS page on port 443 (SSRF & DNS-pinning guarded, 2 MB / 5s cap, anonymous) and saves a read-only local snapshot in public-snapshots/. Works best on static docs, wikis, and vendor pages (JS-heavy SPAs may capture as near-empty shells).';
   if (!INITIAL.liveToken) {
@@ -4242,17 +4294,28 @@ function renderLanding() {
   const s = INITIAL.summary;
   const isDemoInitial = INITIAL.isDemo !== false;
   const isLive = Boolean(INITIAL.liveToken);
+  const extModel = isExternalModelSelected();
+  const selProv = (liveState && liveState.selected && liveState.selected.provider) || 'offline';
+  const topBadgeCls = !isLive ? 'p-sage' : (extModel ? 'p-amber' : 'p-sage');
+  const topBadgeText = !isLive
+    ? 'Offline · Zero Uploads'
+    : (extModel ? ('External Model: ' + selProv + ' · Read-Only Files') : 'Local · Read-Only');
+  const topBadgeTip = !isLive
+    ? "Runs 100% offline in your browser (CSP: connect-src 'none'). Zero data leaves your device."
+    : (extModel
+      ? ('Source files stay read-only locally. Schema-only suggestions and active Chat excerpts (file directory + up to 12 files\' matched/sample rows) are sent to ' + selProv + '.')
+      : 'Runs strictly on 127.0.0.1 with local plain-code or local model execution. Source files stay read-only.');
   return `
     <section class="landing">
       <div class="drop-card">
-        <span class="pill p-sage" title="${isLive ? 'Runs strictly on 127.0.0.1. Source files stay read-only; zero cloud uploads.' : "Runs 100% offline in your browser (CSP: connect-src 'none'). Zero data leaves your device."}">${isLive ? 'Local · Read-Only' : 'Offline · Zero Uploads'}</span>
+        <span class="pill ${topBadgeCls}" title="${h(topBadgeTip)}">${h(topBadgeText)}</span>
         <h1>Common Ground</h1>
         <p>${isLive
-          ? 'Copy your files or folders into <strong>drop-files-here/</strong> — or paste a public HTTPS webpage below. Everything stays read-only on your machine.'
+          ? 'Copy your files or folders into <strong>drop-files-here/</strong> — or paste a public HTTPS webpage below. Source files stay read-only on your machine.'
           : 'Drop a folder or files locally — or try the sample below.'}</p>
         ${renderConnectLlmCard()}
         <div class="drop-zone">
-          <div class="tiny muted" title="${isLive ? 'Common Ground reads only files placed inside drop-files-here/ — never touches other folders.' : 'Drop any local folder or files — 100% in-browser, zero uploads.'}">${isLive ? '1. Copy files/folders into drop-files-here/   ·   2. Scan' : 'Drop files or a folder here'}</div>
+          <div class="tiny muted" title="${isLive ? 'Reads drop-files-here/, any folders you explicitly grant, and public URL snapshots you fetch — always strictly read-only.' : 'Drop any local folder or files — 100% in-browser, zero uploads.'}">${isLive ? '1. Copy files/folders into drop-files-here/   ·   2. Scan' : 'Drop files or a folder here'}</div>
           <div class="fmt-cloud">
             ${['CSV', 'TSV', 'XLSX', 'DOCX', 'PPTX', 'PDF', 'RTF', 'RDP', 'EML', 'HTML', 'JSON', 'JSONC', 'JSONL', 'XML', 'YAML', 'SQL', 'LOG', 'INI', 'MD'].map(f => '<span class="fmt fmt-' + f + '">' + f + '</span>').join('')}
           </div>
@@ -4677,7 +4740,7 @@ function renderFocusPicker() {
       <div class="tiny muted">
         ${isLive
           ? (liveConnected
-            ? ('Role &amp; view suggestions: file &amp; column schemas only sent to ' + h(liveState.selected.provider + ' / ' + liveState.selected.model) + ' (0 raw rows).<br>Active Chat: when you ask a question, up to 12 matched files\' excerpts (≤8 matched rows/file) and plain-code totals are sent to ' + h(liveState.selected.provider + ' / ' + liveState.selected.model) + '.')
+            ? ('Role &amp; view suggestions: file &amp; column schemas only sent to ' + h(liveState.selected.provider + ' / ' + liveState.selected.model) + ' (0 raw rows).<br>Active Chat: sends compact file directory, plain-code totals, and up to 12 files\' excerpts (≤8 matched rows, or 3 sample rows / 360-char snippet) to ' + h(liveState.selected.provider + ' / ' + liveState.selected.model) + (isExternalModelSelected() ? ' <strong>(external endpoint)</strong>' : ' (local)') + '.')
             : 'AI posture: Plain-Code Local · 0 AI calls · 0 bytes leave this machine.')
           : 'AI posture: 100% offline in your browser (connect-src none) · 0 bytes leave this machine.'}
       </div>
@@ -6063,6 +6126,7 @@ function render() {
   renderNavBar();
   renderChatPane();
   const app = document.getElementById('app');
+  if (stage === 'auth' || INITIAL.authRequired) { app.innerHTML = renderAuthGate(''); return; }
   if (stage === 'import') { app.innerHTML = renderLanding(); return; }
   if (stage === 'scanning') { app.innerHTML = renderScanning(); return; }
   if (stage === 'focus') { app.innerHTML = renderFocusPicker(); return; }
@@ -6850,6 +6914,12 @@ document.addEventListener('submit', e => {
     else setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
     return;
   }
+  if (e.target && e.target.id === 'cgUnlockForm') {
+    e.preventDefault();
+    const inp = document.getElementById('cgTokenInput');
+    if (inp) submitAuthToken(inp.value);
+    return;
+  }
   if (e.target && e.target.id === 'chatForm') {
     e.preventDefault();
     const inp = document.getElementById('chatInput');
@@ -7093,4 +7163,11 @@ window.addEventListener('resize', () => {
 })();
 
 render();
+if (INITIAL.authRequired) {
+  const hm = String(window.location.hash || '').match(/cg_token=([a-f0-9]{16,128})/i);
+  if (hm) {
+    try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
+    submitAuthToken(hm[1]);
+  }
+}
 }
