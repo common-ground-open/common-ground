@@ -139,6 +139,15 @@ Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs 
 
 ---
 
+### Mounted SMB Shares & Synced OneDrive / SharePoint Folders
+
+Common Ground connects to team file shares and Teams / OneDrive / SharePoint libraries through your OS's native mount or sync client — **zero OAuth app registration and zero SMB credentials stored in Common Ground**:
+
+- **Mounted SMB shares (macOS / Windows):** Connect in Finder (`Cmd+K` → `smb://fileserver.example.invalid/team-share`) or map a network drive in Windows Explorer. Grant the mounted subfolder read-only via **Files → + Folder / Share** or `node app/mcp.mjs --grant /Volumes/team-share/pilot --label "Team Pilot"`. If the share is unmounted on launch, Common Ground reports an explicit offline reconnect notice instead of silently returning 0 files.
+- **OneDrive / SharePoint / Teams synced folders:** Use Microsoft's native sync client (**Sync** or **Add shortcut to OneDrive**) and choose **Always Keep on This Device** on the pilot subfolder, then grant that local folder (e.g., `~/Library/CloudStorage/OneDrive-ExampleOrg/Pilot`). Common Ground auto-detects file updates via its workspace fingerprint and safely skips cloud-only placeholder stubs without triggering surprise background downloads.
+
+---
+
 ## Architecture, Security & Wire Spec
 
 - **Architecture & Solo → SMB → VM Storage Split:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)

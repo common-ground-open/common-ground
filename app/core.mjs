@@ -1768,8 +1768,66 @@ function hasHiddenOrTempSegment(relPath) {
 }
 
 /* ===================== Read-Only Shared Sources (Realpath Jail + Per-Member Access) ===================== */
+export function isCloudPlaceholderStat(st, filePath = '', platform = process.platform) {
+  if (!st || platform !== 'darwin') return false;
+  if (filePath && classifyConnectorPath(filePath) !== 'cloud-sync') return false;
+  return Number(st.size) > 0 && typeof st.blocks === 'number' && st.blocks === 0;
+}
+
+export function classifyConnectorPath(rawPath) {
+  const s = String(rawPath || '').trim();
+  const norm = s.replace(/\\/g, '/');
+  if (/^\/Volumes\//i.test(norm) || /^\/\/[^/]+\/[^/]+/.test(norm) || /^\/(?:mnt|media)\//i.test(norm)) {
+    return 'smb-volume';
+  }
+  if (/\/(?:CloudStorage|OneDrive[^/]*|SharePoint[^/]*|GoogleDrive[^/]*|Dropbox|Mobile Documents)\b/i.test(norm)) {
+    return 'cloud-sync';
+  }
+  return 'local';
+}
+
+export function inspectConnectorStatus(connectors) {
+  const out = [];
+  for (const c of connectors || []) {
+    if (!c || !c.id) continue;
+    const mountType = classifyConnectorPath(c.path);
+    let online = false;
+    try {
+      const real = fs.realpathSync(c.path);
+      online = fs.statSync(real).isDirectory();
+    } catch { online = false; }
+    let hint = '';
+    if (!online) {
+      if (mountType === 'smb-volume') {
+        hint = 'Network share appears unmounted — press Cmd+K in Finder (or reconnect your mapped drive), then click Re-scan.';
+      } else if (mountType === 'cloud-sync') {
+        hint = 'Synced folder is unreachable — check that OneDrive/SharePoint sync is running, then click Re-scan.';
+      } else {
+        hint = 'Folder is currently unreachable or moved — verify it exists on disk, then click Re-scan.';
+      }
+    }
+    out.push({ id: c.id, label: c.label || c.id, mountType, online, hint });
+  }
+  return out;
+}
+
+export function revokeSourceFolder(store, sourceId) {
+  const id = String(sourceId || '').trim();
+  if (!id) throw Object.assign(new Error('Source ID is required'), { status: 400 });
+  const list = store.getConnectors();
+  const next = list.filter(c => c.id !== id);
+  if (next.length === list.length) {
+    throw Object.assign(new Error(`Source not found: ${id}`), { status: 404 });
+  }
+  store.saveConnectors(next);
+  return { removedId: id, connectors: next };
+}
+
 export function grantSourceFolder(store, rawPath, label = '') {
-  const clean = String(rawPath || '').trim();
+  const rawClean = String(rawPath || '').trim();
+  const clean = (rawClean.startsWith('~/') || rawClean.startsWith('~\\'))
+    ? path.join(os.homedir(), rawClean.slice(2))
+    : rawClean;
   if (!clean) throw Object.assign(new Error('Folder path is required'), { status: 400 });
   let real;
   try { real = fs.realpathSync(clean); } catch { throw Object.assign(new Error(`Folder does not exist: ${clean}`), { status: 400 }); }
@@ -1888,6 +1946,9 @@ export function readAllowedFile(connectors, sourceId, relPath, opts = {}) {
   }
   const st = fs.statSync(realTarget);
   if (!st.isFile()) throw Object.assign(new Error('Not a regular file'), { status: 400 });
+  if (isCloudPlaceholderStat(st, realTarget)) {
+    throw Object.assign(new Error('Cloud-only placeholder file (not downloaded locally) — choose Always Keep on This Device'), { status: 409, code: 'E_CLOUD_PLACEHOLDER' });
+  }
   if (st.size > 5 * 1024 * 1024) throw Object.assign(new Error('File exceeds 5 MB read cap'), { status: 413 });
   const ext = path.extname(realTarget).toLowerCase();
   if (SENSITIVE_KEY_EXTS.has(ext)) {
@@ -2763,6 +2824,10 @@ export function loadFolderFiles(rootDir, maxFiles = 2000, maxDepth = 10, maxTota
       }
       if (st.size > 5 * 1024 * 1024) {
         skipped.push({ name: ent.name, ext, reason: 'over-5mb' });
+        continue;
+      }
+      if (isCloudPlaceholderStat(st, realFull)) {
+        skipped.push({ name: ent.name, ext, reason: 'cloud-placeholder' });
         continue;
       }
       if (totalReadBytes + st.size > maxTotalBytes) {
