@@ -535,6 +535,13 @@ async function fetchWithTimeout(url, opts = {}, ms = 1400) {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), ms);
   try { return await fetch(url, { ...opts, signal: ac.signal }); }
+  catch (err) {
+    if (err && (err.name === 'AbortError' || /aborted/i.test(String(err.message || '')))) {
+      const sec = Math.max(1, Math.round(ms / 1000));
+      throw Object.assign(new Error(`The AI model did not finish within ${sec} second${sec === 1 ? '' : 's'}.`), { status: 504, code: 'LLM_TIMEOUT' });
+    }
+    throw err;
+  }
   finally { clearTimeout(t); }
 }
 
@@ -658,8 +665,9 @@ function sanitizeUntrustedFence(raw) {
     .replace(/\[\s*(?:BEGIN|END)\s+UNTRUSTED\s+(?:CONTEXT|DATA|FILE\s+DATA)[^\]]*\]/gi, '[redacted-fence]');
 }
 
-async function callLLM(store, { provider, model, messages, systemRules, contextSummary }) {
+async function callLLM(store, { provider, model, messages, systemRules, contextSummary, timeoutMs }) {
   const cfg = store.getLocalConfig();
+  const llmTimeout = Number(timeoutMs) > 0 ? Number(timeoutMs) : Math.max(15000, Number(process.env.CG_LLM_TIMEOUT_MS) || 90000);
   const safeCtx = contextSummary ? sanitizeUntrustedFence(contextSummary) : '';
   const nonce = crypto.randomBytes(8).toString('hex');
   const rulesText = Array.isArray(systemRules) ? systemRules.filter(Boolean).join('\n\n') : String(systemRules || '').trim();
@@ -675,7 +683,7 @@ async function callLLM(store, { provider, model, messages, systemRules, contextS
     const r = await fetchWithTimeout(`${cfg.ollamaUrl || 'http://127.0.0.1:11434'}/api/chat`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, stream: false, messages: [{ role: 'system', content: sysPrompt }, ...chatMsgs] })
-    }, 60000);
+    }, llmTimeout);
     if (!r.ok) throw new Error(`Ollama error (${r.status})`);
     const j = await r.json();
     return (j.message && j.message.content) || '(empty Ollama response)';
@@ -690,7 +698,7 @@ async function callLLM(store, { provider, model, messages, systemRules, contextS
     const r = await fetchWithTimeout(proxyEndpoint(proxyUrl, '/chat/completions'), {
       method: 'POST', headers: hdrs,
       body: JSON.stringify({ model, messages: [{ role: 'system', content: sysPrompt }, ...chatMsgs] })
-    }, 60000);
+    }, llmTimeout);
     if (!r.ok) throw new Error(`Proxy error (${r.status})`);
     const j = await r.json();
     return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '(empty proxy response)';
@@ -708,7 +716,7 @@ async function callLLM(store, { provider, model, messages, systemRules, contextS
     const r = await fetchWithTimeout(endpoint, {
       method: 'POST', headers: hdrs,
       body: JSON.stringify({ model, messages: [{ role: 'system', content: sysPrompt }, ...chatMsgs] })
-    }, 60000);
+    }, llmTimeout);
     if (!r.ok) throw new Error(`${provider} error (${r.status})`);
     const j = await r.json();
     return (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '(empty response)';
@@ -719,7 +727,7 @@ async function callLLM(store, { provider, model, messages, systemRules, contextS
     const r = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({ model, max_tokens: 1024, system: sysPrompt, messages: chatMsgs })
-    }, 60000);
+    }, llmTimeout);
     if (!r.ok) throw new Error(`Anthropic error (${r.status})`);
     const j = await r.json();
     return (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n') || '(empty Anthropic response)';
@@ -732,7 +740,7 @@ async function callLLM(store, { provider, model, messages, systemRules, contextS
     const r = await fetchWithTimeout(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ systemInstruction: { parts: [{ text: sysPrompt }] }, contents })
-    }, 60000);
+    }, llmTimeout);
     if (!r.ok) throw new Error(`Gemini error (${r.status})`);
     const j = await r.json();
     return (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts || []).map(p => p.text || '').join('\n') || '(empty Gemini response)';
@@ -744,6 +752,7 @@ export function createCommonGroundServer(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
   const skipModelProbes = !!options.skipModelProbes;
   const skipOpenFolder = !!options.skipOpenFolder;
+  const llmTimeoutMs = Number(options.llmTimeoutMs) > 0 ? Number(options.llmTimeoutMs) : undefined;
   const dropDir = options.dropDir !== undefined ? options.dropDir : DEFAULT_DROP_DIR;
   const outputDir = options.outputDir !== undefined ? options.outputDir : DEFAULT_OUTPUT_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
@@ -1193,7 +1202,7 @@ export function createCommonGroundServer(options = {}) {
           compactedSummary ? ('Compacted Memory From Earlier In This Session:\n' + compactedSummary) : '',
           wsSummary
         ].filter(Boolean).join('\n\n');
-        const rawReply = await callLLM(store, { provider: sel.provider, model: sel.model, messages: history, systemRules, contextSummary: untrustedData });
+        const rawReply = await callLLM(store, { provider: sel.provider, model: sel.model, messages: history, systemRules, contextSummary: untrustedData, timeoutMs: llmTimeoutMs });
         let reply = String(rawReply || '');
         let followUps = [];
         const fuMatch = reply.match(/\n?\s*FOLLOW_UPS:\s*(\[[\s\S]*?\])\s*$/i);

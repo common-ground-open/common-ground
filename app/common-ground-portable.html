@@ -497,6 +497,17 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 .ctx-meter-fill.warn{background:var(--amber)}
 .ctx-meter-fill.high{background:var(--danger)}
 .compacted-box{background:var(--surface);border:1px solid rgba(94,168,126,.32);border-radius:10px;padding:.45rem .65rem;font-size:.76rem}
+.ftree{display:flex;flex-direction:column;gap:.45rem}
+.ftree-folder{background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.ftree-head{width:100%;display:flex;align-items:center;gap:.48rem;padding:.55rem .75rem;background:transparent;border:0;color:var(--text);font:inherit;font-size:.82rem;text-align:left;cursor:pointer}
+.ftree-head:hover{background:rgba(255,255,255,.03)}
+.ftree-body{padding:.25rem .75rem .6rem 1.35rem;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:.32rem}
+.ftree-fmt-head{width:100%;display:flex;align-items:center;gap:.42rem;padding:.34rem .45rem;background:transparent;border:0;border-radius:7px;color:var(--text);font:inherit;font-size:.78rem;text-align:left;cursor:pointer}
+.ftree-fmt-head:hover{background:rgba(255,255,255,.035)}
+.ftree-files{display:flex;flex-direction:column;gap:.2rem;padding:.15rem 0 .25rem 1.15rem}
+.ftree-file{display:flex;align-items:center;gap:.45rem;padding:.32rem .5rem;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text);font:inherit;font-size:.76rem;text-align:left;cursor:pointer;width:100%}
+.ftree-file:hover{background:var(--surface2);border-color:var(--border)}
+.ai-note-pill{display:inline-flex;align-items:center;gap:.35rem;font-size:.72rem;color:var(--muted);margin-bottom:.38rem}
 .msg-sources{margin-top:.38rem;font-size:.7rem;color:var(--muted);display:flex;align-items:center;gap:.28rem;flex-wrap:wrap}
 .notes-pad{width:100%;min-height:5.5rem;padding:.56rem .68rem;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.82rem;line-height:1.48;resize:vertical}
 .toast{position:fixed;bottom:1rem;left:1rem;z-index:85;background:var(--card);border:1px solid var(--sage);
@@ -588,6 +599,10 @@ let showAiPanel = false;
 let showLaunchLlmForm = false;
 let showSafetyReceipt = false;
 let showCustomizeHome = false;
+let showAllRailTools = false;
+let filesViewMode = (D.files && D.files.length > 15) ? 'tree' : 'table';
+let expandedTreeFolders = new Set();
+let expandedTreeGroups = new Set();
 let chatMode = 'explore';
 let chatDraftText = '';
 let dynamicFollowUps = [];
@@ -1438,6 +1453,8 @@ function runImportSequence(model, customFlag) {
   initResolutions(D);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
   treemapGroup = 'folder_file'; treemapMetric = 'records'; biGroupFilter = null; biFilterCol = ''; biFilterVal = ''; biExcluded = new Set(); lastBiExport = null; lastBiBrief = ''; showSafetyReceipt = false; dynamicFollowUps = []; chatDraftText = '';
+  filesViewMode = (D.files && D.files.length > 15) ? 'tree' : 'table';
+  expandedTreeFolders = new Set(); expandedTreeGroups = new Set();
   aiSuggest = { status: 'idle', key: '', model: '', data: null, error: '' };
   activeCtx = null;
   chatOpen = false;
@@ -2869,6 +2886,46 @@ async function handleImportedFiles(fileList) {
   runImportSequence(built, true);
 }
 
+const OVERVIEW_PII_HDR_RE = /(?:^|_)(user_?name|login|full_?name|first_?name|last_?name|ulid|dlid|ssn|sin|dob|birth|phone|mobile|cell|home_?addr|street|email|person|employee_?id|student_?id|netid|upn|samaccountname)(?:$|_)/i;
+const OVERVIEW_NON_TABULAR_FMT = new Set(['PDF', 'RTF', 'PPTX', 'INI', 'JSONC', 'LOG', 'EML']);
+
+function formatOverviewColumnsSummary(fl) {
+  const isDocPseudo = fl.format === 'PDF' || fl.format === 'RTF' || fl.format === 'PPTX' || fl.role === 'document' || /^(pdf|rtf|pptx)\./i.test(String(fl.structurePath || ''));
+  if (isDocPseudo) return ''; // Never present fabricated PDF/RTF/PPTX pseudo-table fields as real columns
+  const hdrs = (fl.headers || []).filter(Boolean);
+  if (!hdrs.length) return '';
+  const safeCols = [];
+  let hiddenPii = 0;
+  for (const hd of hdrs) {
+    const w = splitWordsClient(hd);
+    if (OVERVIEW_PII_HDR_RE.test(w) || (fl.fieldDims && fl.fieldDims[hd] === 'person')) {
+      hiddenPii++;
+    } else {
+      safeCols.push(hd);
+    }
+  }
+  const preview = safeCols.slice(0, 5).join(', ');
+  if (hiddenPii > 0) {
+    return ' — ' + hdrs.length + ' columns (' + (preview ? ('`' + preview + '`, ') : '') + '+' + hiddenPii + ' identity field' + (hiddenPii === 1 ? '' : 's') + ' masked in overview)';
+  }
+  return preview ? (' — columns: `' + preview + '`' + (safeCols.length > 5 ? (' (+' + (safeCols.length - 5) + ' more)') : '')) : '';
+}
+
+function humanizeLlmError(rawErr) {
+  const s = String(rawErr || '').trim();
+  if (!s) return "The AI model wasn't available — showing your exact plain-code breakdown below instead.";
+  if (/abort|timeout|timed out|504|did not finish within/i.test(s)) {
+    return "The AI summary didn't finish in time — showing your exact plain-code breakdown below instead.";
+  }
+  if (/failed to fetch|econnrefused|network|enotfound|502|503/i.test(s)) {
+    return "Couldn't reach the configured AI endpoint — showing your exact plain-code breakdown below instead.";
+  }
+  if (/401|403|missing api key|unauthorized/i.test(s)) {
+    return 'Your AI endpoint rejected the key or request — showing your exact plain-code breakdown below instead.';
+  }
+  return 'The AI endpoint returned an error — showing your exact plain-code breakdown below instead.';
+}
+
 /* ==================== Offline Local Chat Query Engine ==================== */
 function answerChatQuestion(rawQ) {
   const q = String(rawQ || '').trim();
@@ -2879,38 +2936,81 @@ function answerChatQuestion(rawQ) {
   if (/overview|what did i share|what.*in (here|this)|confirm.*shared|describe.*files|walk me through/.test(low)) {
     const s = D.summary;
     const rolls = buildUniversalNumericRollup();
+    const numRolls = rolls.filter(r => Array.isArray(r.cols) && r.cols.length > 0);
+    const totalBullets = [];
+    for (const r of numRolls.slice(0, 5)) {
+      const cStr = r.cols.slice(0, 3).map(c => c.header + ': **' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US')) + '**').join(' · ');
+      if (cStr) totalBullets.push('- **' + r.rel + '**: ' + cStr);
+    }
+
+    // Group formats with file counts + total rows so 100% of a large drop is visible at a glance
+    const fmtStats = new Map();
+    for (const fl of D.files || []) {
+      const curF = fmtStats.get(fl.format) || { format: fl.format, count: 0, rows: 0 };
+      curF.count++;
+      curF.rows += fl.recordCount || 0;
+      fmtStats.set(fl.format, curF);
+    }
+    const fmtSummary = [...fmtStats.values()]
+      .sort((a, b) => b.count - a.count || b.rows - a.rows)
+      .slice(0, 8)
+      .map(f => '**' + f.format + '** ×' + f.count + (f.rows > 0 ? (' (' + f.rows.toLocaleString('en-US') + ' rows)') : ''))
+      .join(' · ');
+
+    // Top folders breakdown when multi-folder
+    const topFolders = [...(D.folders || [])]
+      .sort((a, b) => (b.fileCount || 0) - (a.fileCount || 0))
+      .slice(0, 5)
+      .map(f => '`' + f.path + '` (' + f.fileCount + ')');
+
+    // Pick 3-5 representative tabular datasets (skip 0-row files, document pseudo-tables, and config files when datasets exist)
+    const numericFileIds = new Set(numRolls.map(r => r.fileId));
+    const tabularCandidates = (D.files || []).filter(fl =>
+      fl.recordCount > 0 && !OVERVIEW_NON_TABULAR_FMT.has(fl.format) && fl.role !== 'document' && fl.role !== 'policy'
+    );
+    const repPool = tabularCandidates.length
+      ? tabularCandidates
+      : (D.files || []).filter(fl => fl.recordCount > 0);
+    const repFiles = [...repPool]
+      .sort((a, b) => ((numericFileIds.has(b.id) ? 1 : 0) - (numericFileIds.has(a.id) ? 1 : 0)) || (b.recordCount - a.recordCount))
+      .slice(0, 5);
+
     const out = [
       '### Overview of `' + D.rootName + '`',
-      'You shared **' + s.filesCount + ' item' + (s.filesCount === 1 ? '' : 's') + '** across **' + s.formats.length + ' format' + (s.formats.length === 1 ? '' : 's') + '** (' + s.formats.join(', ') + '), totaling **' + s.recordsCount + ' rows** and **' + s.linksCount + ' inferred cross-file link' + (s.linksCount === 1 ? '' : 's') + '**.',
+      'You shared **' + s.filesCount.toLocaleString('en-US') + ' item' + (s.filesCount === 1 ? '' : 's') + '** across **' + s.foldersCount + ' folder' + (s.foldersCount === 1 ? '' : 's') + '** and **' + s.formats.length + ' format' + (s.formats.length === 1 ? '' : 's') + '**, totaling **' + s.recordsCount.toLocaleString('en-US') + ' rows** and **' + s.linksCount.toLocaleString('en-US') + ' inferred cross-file link' + (s.linksCount === 1 ? '' : 's') + '** (matching values across files that suggest they describe the same items).',
       '',
-      '### Files Loaded (Read-Only)',
-      ...D.files.slice(0, 10).map(fl => {
-        const hdrs = (fl.headers || []).slice(0, 6).join(', ');
-        return '- **' + fl.name + '** (`' + fl.format + '` · ' + fl.recordCount + ' rows)' + (hdrs ? ' — columns: `' + hdrs + '`' : '');
-      }),
-      ...(D.files.length > 10 ? ['- ...and **' + (D.files.length - 10) + ' more file(s)**'] : [])
+      '### Grouped Structure (Read-Only)',
+      '- **By format:** ' + (fmtSummary || 'No parsed files yet'),
+      ...(topFolders.length > 1 ? ['- **Top folders:** ' + topFolders.join(' · ') + (D.folders.length > 5 ? (' · +' + (D.folders.length - 5) + ' more in the File Tree') : '')] : [])
     ];
-    if (rolls.length) {
-      out.push('', '### Plain-Code Numeric Totals');
-      for (const r of rolls.slice(0, 5)) {
-        const cStr = r.cols.slice(0, 3).map(c => c.header + ': **' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100)) + '**').join(' · ');
-        if (cStr) out.push('- **' + r.rel + '**: ' + cStr);
+    if (repFiles.length) {
+      out.push('', '### Representative Datasets (' + repFiles.length + ' of ' + s.filesCount + ')');
+      for (const fl of repFiles) {
+        out.push('- **' + fl.name + '** (`' + fl.format + '` · ' + fl.recordCount.toLocaleString('en-US') + ' rows)' + formatOverviewColumnsSummary(fl));
       }
+      if (s.filesCount > repFiles.length) {
+        out.push('- Browse all **' + s.filesCount.toLocaleString('en-US') + ' files** grouped by folder and format in **Files → Tree**.');
+      }
+    }
+    if (totalBullets.length) {
+      out.push('', '### Plain-Code Numeric Totals (verified math — no AI guesswork)', ...totalBullets);
     }
     if (D.findings.length) {
       out.push('', '### Items Flagged for Review');
       out.push('- **' + s.findingsCount + ' open item(s)**' + (s.costImpact ? (' totaling **' + s.costImpact.monthlyFormatted + '/mo** (**' + s.costImpact.annualizedFormatted + '/yr**)') : '') + (s.exceptionsCount ? (' · ' + s.exceptionsCount + ' documented exception(s) honored') : '') + '.');
     }
-    out.push('', 'Ask a follow-up about any file, column, or total — or slice visually in **BI Visuals**.');
+    out.push('', 'Ask a follow-up about any file, column, or total — or explore **BI Visuals** (interactive charts & breakdowns) or the **File Tree**.');
     return {
       text: out.join('\n'),
       links: [
-        ...D.files.slice(0, 2).map(f => ({ kind: 'file', id: f.id, label: f.format + ' · ' + f.name })),
-        ...(D.findings.length ? [{ kind: 'export', id: 'brief', label: 'Exec Brief →' }] : [])
+        { kind: 'tab', id: 'files', label: 'Browse File Tree' },
+        ...(numRolls.length ? [{ kind: 'tab', id: 'visuals', label: 'Slice in BI Visuals' }] : []),
+        ...repFiles.slice(0, 2).map(f => ({ kind: 'file', id: f.id, label: f.format + ' · ' + f.name })),
+        ...(D.findings.length ? [{ kind: 'export', id: 'brief', label: 'Exec Brief' }] : [])
       ],
       followUps: [
-        rolls.length ? 'Summarize numeric totals across files' : 'What formats are linked?',
-        D.summary.costImpact ? 'What is costing us money?' : (D.files[0] ? ('Walk me through ' + D.files[0].name) : 'What questions does this folder raise?'),
+        totalBullets.length ? 'Summarize numeric totals across files' : 'What formats are linked?',
+        D.summary.costImpact ? 'What is costing us money?' : (repFiles[0] ? ('Walk me through ' + repFiles[0].name) : 'What questions does this folder raise?'),
         D.edges.some(e => e.dimension === 'value_overlap') ? 'Show value-match links' : 'What questions does this folder raise?'
       ].slice(0, 3)
     };
@@ -3120,10 +3220,16 @@ async function submitChat(text) {
   if (!clean) return;
   messages.push({ role: 'user', text: clean });
   const localAns = answerChatQuestion(clean);
+  const isOverviewQuery = /overview|what did i share|what.*in (here|this)|confirm.*shared|describe.*files/.test(clean.toLowerCase());
 
   if (INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline') {
     liveState.busy = true;
-    messages.push({ role: 'ai', text: 'Thinking with ' + liveState.selected.model + '…', links: [] });
+    // For overview-class questions, show the verified plain-code overview IMMEDIATELY and enrich asynchronously
+    const placeholderMsg = isOverviewQuery
+      ? { role: 'ai', text: localAns.text, links: localAns.links || [], mode: chatMode, statusNote: '✨ Adding AI summary with ' + liveState.selected.model + '…' }
+      : { role: 'ai', text: 'Thinking with ' + liveState.selected.model + '…', links: [] };
+    messages.push(placeholderMsg);
+    if (isOverviewQuery && Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
     renderChatPane();
     const log0 = document.getElementById('chatLog');
     if (log0) log0.scrollTop = log0.scrollHeight;
@@ -3149,13 +3255,13 @@ async function submitChat(text) {
         const nextFu = (Array.isArray(j.followUps) && j.followUps.length) ? j.followUps : extractFollowUpsFromText(j.reply);
         if (nextFu.length) dynamicFollowUps = nextFu.slice(0, 3);
       } else {
-        messages.push({ role: 'ai', text: (j.error ? ('Proxy/LLM note: ' + j.error + ' — ') : '') + localAns.text, links: localAns.links || [], mode: chatMode });
+        messages.push({ role: 'ai', text: localAns.text, links: localAns.links || [], mode: chatMode, statusNote: humanizeLlmError(j && j.error), retryPrompt: clean });
         if (Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
       }
       persistChatSession();
     } catch (err) {
       messages.pop();
-      messages.push({ role: 'ai', text: 'Fallback to plain code (' + err.message + '): ' + localAns.text, links: localAns.links || [] });
+      messages.push({ role: 'ai', text: localAns.text, links: localAns.links || [], mode: chatMode, statusNote: humanizeLlmError(err && err.message), retryPrompt: clean });
       if (Array.isArray(localAns.followUps) && localAns.followUps.length) dynamicFollowUps = localAns.followUps.slice(0, 3);
       persistChatSession();
     } finally {
@@ -3913,23 +4019,28 @@ function renderNavRail() {
   const onLinks = stage === 'ready' && st.screen === 'root' && st.tab === 'entities';
   const onOutputs = stage === 'ready' && st.screen === 'export';
 
+  const hasNumericOrTabular = (D.files || []).some(fl => (fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols.length > 0) || (fl.recordCount > 0 && !OVERVIEW_NON_TABULAR_FMT.has(fl.format)));
+  const showVisualsBtn = showAllRailTools || onVisuals || hasNumericOrTabular;
+  const showLinksBtn = showAllRailTools || onLinks || (D.summary && D.summary.linksCount > 0);
+  const showOutputsBtn = showAllRailTools || onOutputs || (D.findings && D.findings.length > 0) || resN > 0 || savedOutputs.length > 0 || chatMode === 'draft';
+
   rail.innerHTML = `
     <button class="r-btn ${onHome ? 'on' : ''}" data-tab="home" title="Customizable Home workbench (${h(D.rootName)})">
       <span class="r-ic">⌂</span><span class="r-lbl">Home</span>
     </button>
-    <button class="r-btn ${onVisuals ? 'on' : ''}" data-tab="visuals" title="Plain-English BI Sentence, Treemap, Bars, What-If Sandbox &amp; Show on Home">
-      <span class="r-ic">◫</span><span class="r-lbl">Visuals</span>
-    </button>
-    <button class="r-btn ${onFiles ? 'on' : ''}" data-tab="files" title="Browse all ${D.files.length} parsed files &amp; tables">
+    <button class="r-btn ${onFiles ? 'on' : ''}" data-tab="files" title="Browse all ${D.files.length} parsed files in a collapsible Folder → Format → File tree or table">
       <span class="r-ic">▤</span><span class="r-lbl">Files</span>
     </button>
-    <button class="r-btn ${onLinks ? 'on' : ''}" data-tab="entities" title="People, assets, cost centers &amp; IDs matched across files (${D.summary.linksCount} links)">
+    ${showVisualsBtn ? `<button class="r-btn ${onVisuals ? 'on' : ''}" data-tab="visuals" title="Interactive charts &amp; breakdowns (BI Visuals, Treemap, Bars, What-If Sandbox)">
+      <span class="r-ic">◫</span><span class="r-lbl">Visuals</span>
+    </button>` : ''}
+    ${showLinksBtn ? `<button class="r-btn ${onLinks ? 'on' : ''}" data-tab="entities" title="Matching values across files (${D.summary.linksCount} links)">
       <span class="r-ic">◎</span><span class="r-lbl">Links</span>
-    </button>
-    <button class="r-btn ${onOutputs ? 'on' : ''}" id="btnExport" title="Saved outputs/ drafts &amp; Action Pack (emails, tickets, clean CSV patches, receipts)">
+    </button>` : ''}
+    ${showOutputsBtn ? `<button class="r-btn ${onOutputs ? 'on' : ''}" id="btnExport" title="Saved outputs/ drafts &amp; Action Pack (emails, tickets, clean CSV patches, receipts)">
       ${resN || savedOutputs.length ? '<span class="r-dot" title="' + (resN ? (resN + ' decided') : (savedOutputs.length + ' saved output(s)')) + '"></span>' : ''}
       <span class="r-ic">✓</span><span class="r-lbl">Outputs</span>
-    </button>
+    </button>` : ''}
     <div class="r-sep"></div>
     <button class="r-btn ${stage === 'ready' && chatOpen ? 'on' : ''}" id="btnToggleChat" title="${liveConnected ? ('Toggle Chat (' + h(liveState.selected.model) + ')') : 'Toggle left chat pane'}">
       ${liveConnected ? '<span class="r-dot" title="Connected: ' + h(liveState.selected.model) + '"></span>' : ''}
@@ -3948,6 +4059,7 @@ function renderNavRail() {
         ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">AI model</span><button class="icon-btn" id="btnSettingsLlm">Model &amp; Proxy…</button></div>' : ''}
         ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">Outputs</span><button class="icon-btn" id="btnOpenOutputsDir">Open outputs/ (' + savedOutputs.length + ')</button></div>' : ''}
         ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
+        <div class="pop-row"><span class="tiny muted">Sidebar tools</span><button class="icon-btn" id="btnToggleAllRailTools">${showAllRailTools ? 'Auto (calm)' : 'Show all tools'}</button></div>
         ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
         <div class="pop-row"><span class="tiny muted">Text size (${scale}%)</span><div class="row"><button class="icon-btn" id="scaleDown">A−</button><button class="icon-btn" id="scaleUp">A+</button></div></div>
@@ -5375,8 +5487,72 @@ function extractWebSnapshotMeta(fl) {
   return { tip: tipParts.join(' · ') };
 }
 
+function renderFilesTreeHtml() {
+  const byFolder = new Map();
+  for (const fl of D.files || []) {
+    const fKey = fl.folder || '(root)';
+    if (!byFolder.has(fKey)) byFolder.set(fKey, { folder: fKey, totalRows: 0, fileCount: 0, byFmt: new Map() });
+    const fObj = byFolder.get(fKey);
+    fObj.fileCount++;
+    fObj.totalRows += fl.recordCount || 0;
+    if (!fObj.byFmt.has(fl.format)) fObj.byFmt.set(fl.format, []);
+    fObj.byFmt.get(fl.format).push(fl);
+  }
+  const folders = [...byFolder.values()].sort((a, b) => b.fileCount - a.fileCount || a.folder.localeCompare(b.folder));
+  if (!folders.length) return '<div class="panel tiny muted">No parsed files in this workspace yet.</div>';
+  return '<div class="ftree" id="fileTreePane">' + folders.map(fObj => {
+    const fOpen = expandedTreeFolders.has(fObj.folder);
+    const fmts = [...fObj.byFmt.entries()].sort((a, b) => b[1].length - a[1].length);
+    return '<div class="ftree-folder">' +
+      '<button class="ftree-head" data-tree-folder="' + h(fObj.folder) + '" aria-expanded="' + (fOpen ? 'true' : 'false') + '">' +
+        '<span class="mono muted">' + (fOpen ? '▾' : '▸') + '</span>' +
+        '<strong class="mono">' + h(fObj.folder) + '/</strong>' +
+        '<span class="pill p-muted">' + fObj.fileCount + ' file' + (fObj.fileCount === 1 ? '' : 's') + '</span>' +
+        '<span class="tiny muted">' + fObj.totalRows.toLocaleString('en-US') + ' rows</span>' +
+        '<div class="spacer"></div>' +
+        '<div class="row" style="gap:.22rem">' + fmts.slice(0, 4).map(([ft, list]) => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + ' ×' + list.length + '</span>').join('') + (fmts.length > 4 ? ('<span class="tiny muted">+' + (fmts.length - 4) + '</span>') : '') + '</div>' +
+      '</button>' +
+      (fOpen ? ('<div class="ftree-body">' + fmts.map(([ft, list]) => {
+        const gKey = fObj.folder + '::' + ft;
+        const gOpen = expandedTreeGroups.has(gKey) || list.length <= 5;
+        const gRows = list.reduce((acc, x) => acc + (x.recordCount || 0), 0);
+        return '<div>' +
+          '<button class="ftree-fmt-head" data-tree-group="' + h(gKey) + '" aria-expanded="' + (gOpen ? 'true' : 'false') + '">' +
+            '<span class="mono muted">' + (gOpen ? '▾' : '▸') + '</span>' +
+            '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>' +
+            '<span>' + list.length + ' item' + (list.length === 1 ? '' : 's') + '</span>' +
+            '<span class="tiny muted">· ' + gRows.toLocaleString('en-US') + ' rows</span>' +
+          '</button>' +
+          (gOpen ? ('<div class="ftree-files">' + list.map(fl => {
+            const webMeta = extractWebSnapshotMeta(fl);
+            return '<button class="ftree-file" data-open-file="' + h(fl.id) + '">' +
+              '<span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fl.name) + '</span>' +
+              (webMeta ? '<span class="pill p-sky" title="' + h(webMeta.tip) + '">🌐 Web</span>' : '') +
+              '<div class="spacer"></div>' +
+              '<span class="tiny muted">' + fl.recordCount.toLocaleString('en-US') + ' rows</span>' +
+              '<span class="cta">→</span>' +
+            '</button>';
+          }).join('') + '</div>') : '') +
+        '</div>';
+      }).join('') + '</div>') : '') +
+    '</div>';
+  }).join('') + '</div>';
+}
+
 function renderFilesView() {
-  return renderKpis() + renderPublicUrlIntakeRow('filesUrlIn', true) + `
+  const isTree = filesViewMode === 'tree';
+  const toolbar = `
+    <div class="row" style="margin-bottom:.65rem;gap:.45rem">
+      <button class="chip ${isTree ? 'on' : ''}" data-files-view="tree">🌳 Folder Tree (${D.folders.length})</button>
+      <button class="chip ${!isTree ? 'on' : ''}" data-files-view="table">☰ Flat Table (${D.files.length})</button>
+      <div class="spacer"></div>
+      ${isTree ? '<button class="calm-link" id="btnExpandAllTree">Expand all</button><button class="calm-link" id="btnCollapseAllTree">Collapse all</button>' : ''}
+    </div>
+  `;
+  if (isTree) {
+    return renderKpis() + renderPublicUrlIntakeRow('filesUrlIn', true) + toolbar + renderFilesTreeHtml();
+  }
+  return renderKpis() + renderPublicUrlIntakeRow('filesUrlIn', true) + toolbar + `
     <div class="tbl-wrap">
       <table>
         <colgroup><col style="width:5.4rem"><col style="width:28%"><col style="width:16%"><col style="width:5.2rem"><col style="width:26%"><col style="width:6.2rem"></colgroup>
@@ -6083,6 +6259,7 @@ node app/mcp.mjs --http</pre>
       ${messages.map((m, idx) => `
         <div class="msg ${m.role}">
           ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + (m.mode === 'draft' ? ' · 🛠 Draft' : '') + '</div>' : ''}
+          ${m.statusNote ? '<div class="ai-note-pill"><span>' + h(m.statusNote) + '</span>' + (m.retryPrompt ? '<button class="msg-jump" data-retry-prompt="' + h(m.retryPrompt) + '" title="Retry this question with your AI model">↻ Retry AI</button>' : '') + '</div>' : ''}
           ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
           ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>' + (m.coverage ? ('Sampled ' + m.coverage.sampledFilesCount + ' of ' + m.coverage.totalFiles + ' files' + (m.coverage.directoryListedCount < m.coverage.totalFiles ? (' · index ' + m.coverage.directoryListedCount + '/' + m.coverage.totalFiles) : '')) : ('Searched ' + D.files.length + ' files')) + ' · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => '<span class="pill p-muted mono">' + h(rf.split('/').pop()) + '</span>').join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
           ${(m.links && m.links.length) || (m.role === 'ai' && idx > 0) ? '<div class="msg-links">' +
@@ -6354,7 +6531,9 @@ document.addEventListener('click', e => {
   if (askJump) {
     const q = askJump.dataset.askJump;
     stage = 'ready';
-    hist = [{ screen: 'root', tab: 'home' }];
+    const openTree = /overview/i.test(q) && (D.files || []).length > 15;
+    if (openTree) filesViewMode = 'tree';
+    hist = [{ screen: 'root', tab: openTree ? 'files' : 'home' }];
     hIdx = 0;
     if (!messages.length) seedChatWelcome(activeFocus);
     chatOpen = true;
@@ -6799,11 +6978,41 @@ document.addEventListener('click', e => {
 
   const askBtn = t.closest('[data-ask]');
   if (askBtn) { submitChat(askBtn.dataset.ask); return; }
+  const retryBtn = t.closest('[data-retry-prompt]');
+  if (retryBtn) { submitChat(retryBtn.dataset.retryPrompt); return; }
+  if (t.closest('#btnToggleAllRailTools')) { showAllRailTools = !showAllRailTools; renderNavRail(); return; }
+  const fvBtn = t.closest('[data-files-view]');
+  if (fvBtn) { filesViewMode = fvBtn.dataset.filesView === 'tree' ? 'tree' : 'table'; render(); return; }
+  const tfBtn = t.closest('[data-tree-folder]');
+  if (tfBtn) {
+    const fKey = tfBtn.dataset.treeFolder;
+    if (expandedTreeFolders.has(fKey)) expandedTreeFolders.delete(fKey);
+    else expandedTreeFolders.add(fKey);
+    render(); return;
+  }
+  const tgBtn = t.closest('[data-tree-group]');
+  if (tgBtn) {
+    const gKey = tgBtn.dataset.treeGroup;
+    if (expandedTreeGroups.has(gKey)) expandedTreeGroups.delete(gKey);
+    else expandedTreeGroups.add(gKey);
+    render(); return;
+  }
+  if (t.closest('#btnExpandAllTree')) {
+    for (const fl of D.files || []) expandedTreeFolders.add(fl.folder || '(root)');
+    render(); return;
+  }
+  if (t.closest('#btnCollapseAllTree')) {
+    expandedTreeFolders.clear();
+    expandedTreeGroups.clear();
+    render(); return;
+  }
   const jumpBtn = t.closest('[data-jump-kind]');
   if (jumpBtn) {
     if (jumpBtn.dataset.jumpKind === 'export') {
       actionTab = jumpBtn.dataset.jumpId || 'email';
       go({ screen: 'export' });
+    } else if (jumpBtn.dataset.jumpKind === 'tab') {
+      go({ screen: 'root', tab: jumpBtn.dataset.jumpId || 'home' });
     } else {
       go({ screen: jumpBtn.dataset.jumpKind, id: jumpBtn.dataset.jumpId });
     }

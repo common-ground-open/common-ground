@@ -969,7 +969,56 @@ try {
     assert.equal(clientParseMoney(sample), parseMoneyCents(sample), `M8: server/browser money parity mismatch on ${sample}`);
   }
 
-  console.log('OK: app/smoke_test.mjs passed (21/21 H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 22. First-run UX & Chat-First Overhaul (v0.4.23: Issue 1 humanized timeout + Retry AI + instant overview, Issue 2 non-empty totals guard, Issue 3 grouped overview + no PDF pseudo-cols + masked PII headers, Issue 4 Folder->Format->File tree + progressive rail, Issue 5 plain-English glosses)
+  const slowProxy = http.createServer((req, res) => {
+    setTimeout(() => { try { res.writeHead(200); res.end('{}'); } catch {} }, 2000);
+  });
+  await new Promise(r => slowProxy.listen(0, '127.0.0.1', r));
+  const toApp = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'to-data'), localDir: path.join(tmpBase, 'to-local'),
+    dropDir: path.join(tmpBase, 'to-drop'), outputDir: path.join(tmpBase, 'to-out'),
+    skipModelProbes: true, skipOpenFolder: true, llmTimeoutMs: 120
+  });
+  const toInfo = await toApp.start();
+  const toAuth = { 'X-CG-Token': toInfo.token, 'Content-Type': 'application/json' };
+  try {
+    await fetch(`${toInfo.url}/api/config`, {
+      method: 'POST', headers: toAuth,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${slowProxy.address().port}`, keys: { proxy: 'sk-to' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    const toRes = await fetch(`${toInfo.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: toAuth,
+      body: JSON.stringify({ text: 'Give me an overview', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    assert.equal(toRes.status, 504, 'Issue 1: LLM timeout must return 504');
+    const toJson = await toRes.json();
+    assert.ok(toJson.error && /did not finish within/i.test(toJson.error), 'Issue 1: timeout error must be plain English');
+    assert.ok(!/this operation was aborted/i.test(toJson.error), 'Issue 1: raw AbortController DOMException must never leak');
+  } finally {
+    await toApp.stop();
+    await new Promise(r => slowProxy.close(r));
+  }
+
+  // Verify client helpers & UI surfaces for Issues 1-5 directly
+  assert.ok(!viewSrc.includes("'Proxy/LLM note: ' + j.error"), 'Issue 1: raw Proxy/LLM note exception prefix must be removed');
+  assert.ok(viewSrc.includes('data-retry-prompt') && viewSrc.includes('Adding AI summary with'), 'Issue 1: instant overview + Retry AI affordance must be present');
+  assert.ok(viewSrc.includes('if (totalBullets.length)') && viewSrc.includes('Grouped Structure (Read-Only)') && viewSrc.includes('Representative Datasets'), 'Issues 2 & 3: non-empty numeric totals guard and grouped overview must be present');
+  assert.ok(viewSrc.includes('renderFilesTreeHtml') && viewSrc.includes('data-tree-folder') && viewSrc.includes('btnToggleAllRailTools'), 'Issue 4: collapsible Folder->Format->File tree and progressive rail must be present');
+  assert.ok(viewSrc.includes('matching values across files that suggest they describe the same items') && viewSrc.includes('verified math — no AI guesswork'), 'Issue 5: plain-English jargon glosses must be present');
+
+  const clientHumanize = new Function(extractFn('humanizeLlmError') + '; return humanizeLlmError;')();
+  const hMsg = clientHumanize('This operation was aborted');
+  assert.ok(/didn't finish in time/i.test(hMsg) && !/aborted/i.test(hMsg), 'Issue 1: humanizeLlmError must translate abort text cleanly');
+
+  const clientOverviewCols = new Function(
+    'const OVERVIEW_PII_HDR_RE = /(?:^|_)(user_?name|login|full_?name|first_?name|last_?name|ulid|dlid|ssn|sin|dob|birth|phone|mobile|cell|home_?addr|street|email|person|employee_?id|student_?id|netid|upn|samaccountname)(?:$|_)/i;\n' +
+    extractFn('splitWordsClient') + '\n' + extractFn('formatOverviewColumnsSummary') + '; return formatOverviewColumnsSummary;'
+  )();
+  assert.equal(clientOverviewCols({ format: 'PDF', role: 'document', structurePath: 'pdf.text[]', headers: ['Section', 'Text', 'Email', 'Amount'] }), '', 'Issue 3: PDF pseudo-table must never show fabricated columns in overview');
+  const maskedOverview = clientOverviewCols({ format: 'CSV', role: 'inventory', headers: ['Username', 'Full Name', 'ULID', 'Department', 'Cost'], fieldDims: { Department: 'cost_center', Cost: 'money' } });
+  assert.ok(maskedOverview.includes('+3 identity fields masked') && !maskedOverview.includes('ULID') && !maskedOverview.includes('Username'), 'Issue 3: identity-level columns must be masked in overview summary');
+
+  console.log('OK: app/smoke_test.mjs passed (22/22 Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
