@@ -39,6 +39,9 @@ import {
   buildWorkspaceSnapshot,
   computeWorkspaceChangeDigest,
   createSnapshotStore,
+  BUILTIN_PLAYBOOKS,
+  createPlaybookStore,
+  runPlaybook,
   snapshotPublicUrl,
   allowedConnectorsForMember,
   listAllowedFiles,
@@ -1357,6 +1360,7 @@ export function createCommonGroundServer(options = {}) {
   const store = createWorkspaceStore(dataDir, localDir);
   const teamUsers = createTeamUserStore(localDir);
   const snapshots = createSnapshotStore(localDir);
+  const playbooks = createPlaybookStore(dataDir);
   const localKey = store.ensureDeviceKey();
   store.ensureWorkspace(localKey);
 
@@ -1730,6 +1734,7 @@ export function createCommonGroundServer(options = {}) {
           teamDecisions,
           changeDigest,
           snapshotHistory,
+          playbooks: authed ? playbooks.listPlaybooks() : [],
           liveToken: pageActor ? pageActor.clientToken : '',
           title: activeRolePack ? `Common Ground — Role Sample (${activeRolePack})` : 'Common Ground — Deconstruction Studio'
         });
@@ -2099,6 +2104,7 @@ export function createCommonGroundServer(options = {}) {
         out.teamDecisions = td;
         out.changeDigest = ci.changeDigest;
         out.snapshotHistory = ci.snapshotHistory;
+        out.playbooks = playbooks.listPlaybooks();
         out.currentUser = { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode };
         out.cacheHit = snap.cacheHit;
         return sendJson(res, 200, out);
@@ -2140,6 +2146,39 @@ export function createCommonGroundServer(options = {}) {
         }
         const changeDigest = computeWorkspaceChangeDigest(st.activeBaseline, curSnap, td);
         return sendJson(res, 200, { ok: true, changeDigest, snapshotHistory: snapshots.listHistory(rootKey) });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/playbooks') {
+        return sendJson(res, 200, { ok: true, playbooks: playbooks.listPlaybooks() });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/playbooks') {
+        if (!requireAdmin(actor, res)) return;
+        const b = await readBody(req, 128 * 1024);
+        const saved = playbooks.savePlaybook(b || {}, actor);
+        return sendJson(res, 200, { ok: true, playbook: saved, playbooks: playbooks.listPlaybooks() });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/playbooks/delete') {
+        if (!requireAdmin(actor, res)) return;
+        const b = await readBody(req);
+        const out = playbooks.deletePlaybook(b && b.playbookId);
+        return sendJson(res, 200, { ok: true, ...out, playbooks: playbooks.listPlaybooks() });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/playbooks/run') {
+        const b = await readBody(req);
+        const pb = playbooks.getPlaybook(b && b.playbookId);
+        if (!pb) return sendJson(res, 404, { error: 'Playbook not found' });
+        const reqPack = String((b && b.rolePack) || '').trim();
+        const packSnap = reqPack ? getRolePackWorkspace(reqPack) : null;
+        const mine = packSnap ? [] : allowedConnectorsForMember(store, localKey.memberId);
+        const snap = packSnap || getCachedWorkspace(mine, '');
+        const model = (snap && snap.model) || getDemoSnapshot().model;
+        const td = loadTeamDecisionOverlays(store, model);
+        const ci = packSnap ? { changeDigest: null } : computeWorkspaceChangeInfo(snap, td, true);
+        const run = runPlaybook(pb, model, { teamDecisions: td, changeDigest: ci.changeDigest });
+        return sendJson(res, 200, { ok: true, run });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/user-prefs') {
@@ -2511,6 +2550,7 @@ export function createCommonGroundServer(options = {}) {
     store,
     teamUsers,
     snapshots,
+    playbooks,
     localKey,
     start() {
       return new Promise((resolve, reject) => {

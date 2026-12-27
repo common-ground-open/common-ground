@@ -1835,12 +1835,82 @@ try {
     })).json();
     assert.equal(switchOld.ok, true);
     assert.equal(switchOld.changeDigest.hasChanges, true, 'v0.5.1: selecting an earlier historical baseline must immediately restore the diff');
+
+    // 30. v0.5.2 Team Playbooks (Declarative Plain-Code Checklists, Shared CG_DATA_DIR/playbooks, RBAC, Built-In Immutability)
+    const pbListInit = await (await fetch(`${chgInfo.url}/api/playbooks`, { headers: { 'X-CG-Token': chgMember.token } })).json();
+    assert.equal(pbListInit.ok, true, 'v0.5.2: non-admin member must be able to list playbooks');
+    assert.equal(pbListInit.playbooks.length, 4, 'v0.5.2: 4 built-in playbooks must ship by default');
+
+    // Run built-in Monthly Renewal Check as non-admin member -> catches open offboarded seats + baseline changes!
+    const runBuiltIn = await (await fetch(`${chgInfo.url}/api/playbooks/run`, {
+      method: 'POST', headers: chgMemberHdr,
+      body: JSON.stringify({ playbookId: 'builtin-monthly-renewal' })
+    })).json();
+    assert.equal(runBuiltIn.ok, true, 'v0.5.2: non-admin member must be able to run playbooks');
+    assert.equal(runBuiltIn.run.overallStatus, 'fail', 'v0.5.2: open offboarded seats must fail no_open_conflicts check');
+    assert.ok(runBuiltIn.run.results.some(r => r.kind === 'no_open_conflicts' && r.status === 'fail' && r.detail.includes('$125.00/mo')), 'v0.5.2: playbook must report exact integer-cents open spend');
+    assert.ok(runBuiltIn.run.results.some(r => r.kind === 'baseline_changes' && r.status === 'warn'), 'v0.5.2: playbook must integrate v0.5.1 baseline_changes check');
+
+    // RBAC: non-admin member blocked from creating or deleting playbooks (403); built-ins cannot be overwritten/deleted (400)
+    assert.equal((await fetch(`${chgInfo.url}/api/playbooks`, {
+      method: 'POST', headers: chgMemberHdr,
+      body: JSON.stringify({ title: 'Unauthorized PB', checks: [{ kind: 'no_open_conflicts', label: 'Check' }] })
+    })).status, 403, 'v0.5.2: non-admin member must get 403 on POST /api/playbooks');
+    assert.equal((await fetch(`${chgInfo.url}/api/playbooks`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ id: 'builtin-monthly-renewal', title: 'Hijack', checks: [{ kind: 'no_open_conflicts', label: 'Check' }] })
+    })).status, 400, 'v0.5.2: built-in playbooks must be immutable');
+    assert.equal((await fetch(`${chgInfo.url}/api/playbooks/delete`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ playbookId: 'builtin-monthly-renewal' })
+    })).status, 400, 'v0.5.2: built-in playbooks must not be deletable');
+
+    // Admin creates custom team playbook with file_present, column_fill_rate, spend_under_cap, and prompt_step
+    const createdPb = await (await fetch(`${chgInfo.url}/api/playbooks`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({
+        title: 'Q4\x1b[31m Vendor Gate',
+        description: 'Confirm billing export, fill rates, and cap.',
+        checks: [
+          { kind: 'file_present', label: 'Billing export present', pattern: 'vendor-billing', minRows: 2 },
+          { kind: 'column_fill_rate', label: 'Email 100% populated', filePattern: 'vendor-billing', column: 'Email', minFillPct: 100 },
+          { kind: 'spend_under_cap', label: 'Flagged spend under $50/mo', maxCents: 5000 },
+          { kind: 'prompt_step', label: 'Summarize findings', prompt: 'Summarize Q4 vendor issues.' }
+        ]
+      })
+    })).json();
+    assert.equal(createdPb.ok, true);
+    assert.ok(!createdPb.playbook.title.includes('\x1b'), 'v0.5.2: playbook title must strip ANSI control characters');
+    assert.ok(createdPb.playbook.id.startsWith('pb-'));
+
+    // Non-admin member sees & runs custom playbook saved in shared CG_DATA_DIR/playbooks/
+    const runCustom = await (await fetch(`${chgInfo.url}/api/playbooks/run`, {
+      method: 'POST', headers: chgMemberHdr,
+      body: JSON.stringify({ playbookId: createdPb.playbook.id })
+    })).json();
+    assert.equal(runCustom.ok, true);
+    assert.equal(runCustom.run.results[0].status, 'pass', 'v0.5.2: file_present must pass when vendor-billing has >=2 rows');
+    assert.equal(runCustom.run.results[1].status, 'pass', 'v0.5.2: column_fill_rate must pass when Email is 100% filled');
+    assert.equal(runCustom.run.results[2].status, 'fail', 'v0.5.2: spend_under_cap must fail when flagged spend ($125) > cap ($50)');
+    assert.equal(runCustom.run.results[3].status, 'info', 'v0.5.2: prompt_step must emit info with prompt text');
+
+    // Non-admin cannot delete custom playbook (403); admin deletes it cleanly (200)
+    assert.equal((await fetch(`${chgInfo.url}/api/playbooks/delete`, {
+      method: 'POST', headers: chgMemberHdr, body: JSON.stringify({ playbookId: createdPb.playbook.id })
+    })).status, 403);
+    const delPb = await (await fetch(`${chgInfo.url}/api/playbooks/delete`, {
+      method: 'POST', headers: chgOwnerHdr, body: JSON.stringify({ playbookId: createdPb.playbook.id })
+    })).json();
+    assert.equal(delPb.ok, true);
+    assert.equal(delPb.playbooks.length, 4);
   } finally {
     await chgApp.stop();
     await new Promise(r => mockChgLlm.close(r));
   }
 
-  console.log('OK: app/smoke_test.mjs passed (29/29 v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  assert.ok(viewSrc.includes('renderPlaybooksPanel') && viewSrc.includes('btnTogglePlaybooks') && viewSrc.includes('runPlaybookClient') && viewSrc.includes('playbookCreateForm'), 'v0.5.2: UI must include Team Playbooks panel, offline runner, and admin create form');
+
+  console.log('OK: app/smoke_test.mjs passed (30/30 v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

@@ -4883,3 +4883,465 @@ export function createSnapshotStore(localDir) {
 
   return { snapsDir, readState, listHistory, ensureAutoBaseline, setBaseline, selectBaseline };
 }
+
+/* ===================== v0.5.2 Team Playbooks (Declarative Plain-Code Checklists) ===================== */
+
+export const VALID_PLAYBOOK_CHECK_KINDS = new Set([
+  'no_open_conflicts',
+  'no_stale_decisions',
+  'baseline_changes',
+  'file_present',
+  'column_fill_rate',
+  'no_duplicate_keys',
+  'spend_under_cap',
+  'prompt_step'
+]);
+
+const VALID_PLAYBOOK_LENSES = new Set(['', 'spend', 'access', 'assets', 'architecture', 'executive']);
+
+export const BUILTIN_PLAYBOOKS = Object.freeze([
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-monthly-renewal',
+    title: 'Monthly Renewal Check',
+    description: 'Verify billing vs. directory seat leaks, fresh team decisions, and baseline spend changes before renewing.',
+    lens: 'spend',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'no_open_conflicts', label: 'No undecided billing or seat conflicts', findingKinds: ['offboarded_billed', 'duplicate_seat', 'ghost_seat'] },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'All prior team decisions still match source hashes' },
+      { id: 'chk-3', kind: 'baseline_changes', label: 'Review files and spend totals changed since baseline' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Draft renewal summary with row citations', prompt: 'List every open renewal seat leak with [row N · file] citations and exact monthly and annualized reclaimable spend.' }
+    ]
+  },
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-offboarding-sweep',
+    title: 'Offboarding & Access Sweep',
+    description: 'Catch offboarded accounts still active in billing, unreturned hardware inventories, or public web pages.',
+    lens: 'access',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'no_open_conflicts', label: 'No open offboarding, hardware, or stale public listing items', findingKinds: ['offboarded_billed', 'hardware_drift', 'stale_public_contact'] },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'Prior access decisions still fresh' },
+      { id: 'chk-3', kind: 'baseline_changes', label: 'Check for new or modified directory/inventory exports' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Summarize offboarded accounts across all sources', prompt: 'Summarize every offboarded or suspended account that still appears active in billing, hardware inventory, or public pages with [row N · file] citations.' }
+    ]
+  },
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-change-review',
+    title: 'Weekly Change & Hygiene Check',
+    description: 'Spot files added, modified, or removed since your last baseline plus duplicate key rows.',
+    lens: '',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'baseline_changes', label: 'Diff current folder against saved baseline snapshot' },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'Re-check any decisions invalidated by edited files' },
+      { id: 'chk-3', kind: 'no_duplicate_keys', label: 'Zero duplicate keys in parsed tables', filePattern: '' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Explain what shifted since last review', prompt: 'What changed since our last baseline snapshot, and which modified files or new findings need attention first?' }
+    ]
+  },
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-data-quality',
+    title: 'Data Quality & Completeness Gate',
+    description: 'Verify full-sheet column fill rates (>=80%), duplicate keys, and cross-file contradictions before reporting.',
+    lens: 'architecture',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'column_fill_rate', label: 'Full-sheet column completeness >= 80%', filePattern: '', column: '', minFillPct: 80 },
+      { id: 'chk-2', kind: 'no_duplicate_keys', label: 'Zero duplicate key rows across tables', filePattern: '' },
+      { id: 'chk-3', kind: 'no_open_conflicts', label: 'No unresolved cross-file contradictions' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Flag tables needing cleanup', prompt: 'Which spreadsheets have low fill rates, missing columns, or duplicate keys that should be cleaned up before sharing a report?' }
+    ]
+  }
+]);
+
+const BUILTIN_PLAYBOOK_IDS = new Set(BUILTIN_PLAYBOOKS.map(p => p.id));
+
+function sanitizePlaybookCheck(raw, idx) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = String(raw.kind || '').trim();
+  if (!VALID_PLAYBOOK_CHECK_KINDS.has(kind)) return null;
+  const label = sanitizeDecisionText(raw.label || kind.replace(/_/g, ' '), 120) || kind.replace(/_/g, ' ');
+  const out = { id: `chk-${idx + 1}`, kind, label };
+  if (kind === 'no_open_conflicts' && Array.isArray(raw.findingKinds)) {
+    const allowed = raw.findingKinds.map(x => String(x || '').trim()).filter(x => /^[a-z0-9_]{2,40}$/.test(x)).slice(0, 10);
+    if (allowed.length) out.findingKinds = allowed;
+  }
+  if (kind === 'file_present') {
+    out.pattern = sanitizeDecisionText(raw.pattern || '', 80);
+    out.minRows = Math.max(0, Math.min(1000000, Math.floor(Number(raw.minRows) || 0)));
+  }
+  if (kind === 'column_fill_rate') {
+    out.filePattern = sanitizeDecisionText(raw.filePattern || '', 80);
+    out.column = sanitizeDecisionText(raw.column || '', 80);
+    out.minFillPct = Math.max(1, Math.min(100, Math.round(Number(raw.minFillPct) || 80)));
+  }
+  if (kind === 'no_duplicate_keys') {
+    out.filePattern = sanitizeDecisionText(raw.filePattern || '', 80);
+  }
+  if (kind === 'spend_under_cap') {
+    out.maxCents = Math.max(0, Math.min(100000000000, Math.round(Number(raw.maxCents) || 0)));
+  }
+  if (kind === 'prompt_step') {
+    out.prompt = sanitizeDecisionText(raw.prompt || '', 400);
+    if (!out.prompt) return null;
+  }
+  return out;
+}
+
+export function createPlaybookStore(dataDir) {
+  const pbDir = path.join(dataDir, 'playbooks');
+
+  function ensureSafeDir() {
+    if (fs.existsSync(pbDir) && fs.lstatSync(pbDir).isSymbolicLink()) {
+      throw Object.assign(new Error('Refusing symlinked playbooks directory'), { status: 403 });
+    }
+    fs.mkdirSync(pbDir, { recursive: true, mode: 0o700 });
+    const dataReal = fs.realpathSync(dataDir);
+    const pbReal = fs.realpathSync(pbDir);
+    if (!isPathInsideDir(pbReal, dataReal)) {
+      throw Object.assign(new Error('Playbooks directory escaped dataDir'), { status: 403 });
+    }
+    return pbReal;
+  }
+
+  function listCustomPlaybooks() {
+    const out = [];
+    try {
+      if (!fs.existsSync(pbDir) || fs.lstatSync(pbDir).isSymbolicLink()) return out;
+      const dataReal = fs.realpathSync(dataDir);
+      const pbReal = fs.realpathSync(pbDir);
+      if (!isPathInsideDir(pbReal, dataReal)) return out;
+      const files = fs.readdirSync(pbReal).sort().slice(0, 60);
+      for (const fn of files) {
+        if (!fn.endsWith('.json') || fn.startsWith('.')) continue;
+        const full = path.join(pbReal, fn);
+        try {
+          if (fs.lstatSync(full).isSymbolicLink()) continue;
+          const st = fs.statSync(full);
+          if (st.size > 65536) continue;
+          const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
+          if (!parsed || parsed.schema !== 'cg-playbook.v1' || !parsed.id || BUILTIN_PLAYBOOK_IDS.has(parsed.id)) continue;
+          if (path.basename(fn, '.json') !== parsed.id) continue;
+          const checks = Array.isArray(parsed.checks)
+            ? parsed.checks.map((c, idx) => sanitizePlaybookCheck(c, idx)).filter(Boolean).slice(0, 12)
+            : [];
+          if (!checks.length) continue;
+          out.push({
+            schema: 'cg-playbook.v1',
+            id: parsed.id,
+            title: sanitizeDecisionText(parsed.title || parsed.id, 80),
+            description: sanitizeDecisionText(parsed.description || '', 220),
+            lens: VALID_PLAYBOOK_LENSES.has(String(parsed.lens || '')) ? String(parsed.lens || '') : '',
+            builtIn: false,
+            createdBy: sanitizeDecisionText(parsed.createdBy || 'Team', 80),
+            createdById: String(parsed.createdById || '').slice(0, 64),
+            updatedAt: String(parsed.updatedAt || ''),
+            checks
+          });
+        } catch { /* ignore malformed playbook */ }
+      }
+    } catch {}
+    return out;
+  }
+
+  function listPlaybooks() {
+    return [...BUILTIN_PLAYBOOKS.map(p => ({ ...p, checks: p.checks.map(c => ({ ...c })) })), ...listCustomPlaybooks()];
+  }
+
+  function getPlaybook(id) {
+    const want = String(id || '').trim();
+    if (!want) return null;
+    return listPlaybooks().find(p => p.id === want) || null;
+  }
+
+  function savePlaybook(raw, actor = {}) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw Object.assign(new Error('Valid playbook payload is required'), { status: 400 });
+    }
+    const title = sanitizeDecisionText(raw.title || '', 80);
+    if (!title) throw Object.assign(new Error('Playbook title is required'), { status: 400 });
+    const description = sanitizeDecisionText(raw.description || '', 220);
+    const lens = VALID_PLAYBOOK_LENSES.has(String(raw.lens || '').trim()) ? String(raw.lens || '').trim() : '';
+    const checks = Array.isArray(raw.checks)
+      ? raw.checks.map((c, idx) => sanitizePlaybookCheck(c, idx)).filter(Boolean).slice(0, 12)
+      : [];
+    if (!checks.length) throw Object.assign(new Error('At least one valid playbook check is required'), { status: 400 });
+
+    const reqId = String(raw.id || '').trim();
+    if (reqId && BUILTIN_PLAYBOOK_IDS.has(reqId)) {
+      throw Object.assign(new Error('Built-in playbooks are read-only and cannot be overwritten'), { status: 400 });
+    }
+    const existing = listCustomPlaybooks();
+    let id = reqId ? `pb-${safeSlug(reqId.replace(/^pb-/, '')).slice(0, 32) || 'custom'}` : `pb-${safeSlug(title).slice(0, 32) || 'custom'}`;
+    if (!reqId) {
+      let n = 2;
+      const base = id;
+      while (existing.some(p => p.id === id)) id = `${base}-${n++}`;
+    }
+    if (!existing.some(p => p.id === id) && existing.length >= 40) {
+      throw Object.assign(new Error('Custom playbook limit reached (40 max)'), { status: 400 });
+    }
+
+    const pbReal = ensureSafeDir();
+    const record = {
+      schema: 'cg-playbook.v1',
+      id,
+      title,
+      description,
+      lens,
+      builtIn: false,
+      createdBy: sanitizeDecisionText((actor && actor.displayName) || 'Local Owner', 80) || 'Local Owner',
+      createdById: String((actor && actor.id) || 'local').slice(0, 64),
+      updatedAt: nowISO(),
+      checks
+    };
+    const serialized = JSON.stringify(record, null, 2) + '\n';
+    if (Buffer.byteLength(serialized, 'utf8') > 65536) {
+      throw Object.assign(new Error('Playbook exceeds 64 KB size limit'), { status: 413 });
+    }
+    const target = path.join(pbReal, `${id}.json`);
+    if (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink()) {
+      throw Object.assign(new Error('Refusing symlinked playbook file'), { status: 403 });
+    }
+    const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, serialized, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, target);
+    return record;
+  }
+
+  function deletePlaybook(playbookId) {
+    const id = String(playbookId || '').trim();
+    if (!id || BUILTIN_PLAYBOOK_IDS.has(id)) {
+      throw Object.assign(new Error('Built-in playbooks cannot be deleted'), { status: 400 });
+    }
+    if (!/^pb-[a-z0-9-]+$/.test(id)) {
+      throw Object.assign(new Error('Invalid playbook ID'), { status: 400 });
+    }
+    const pbReal = ensureSafeDir();
+    const target = path.join(pbReal, `${id}.json`);
+    if (!fs.existsSync(target)) throw Object.assign(new Error(`Playbook not found: ${id}`), { status: 404 });
+    if (fs.lstatSync(target).isSymbolicLink()) throw Object.assign(new Error('Refusing symlinked playbook file'), { status: 403 });
+    fs.unlinkSync(target);
+    return { deletedId: id };
+  }
+
+  return { pbDir, listPlaybooks, getPlaybook, savePlaybook, deletePlaybook };
+}
+
+export function runPlaybook(playbook, model, opts = {}) {
+  if (!playbook || !Array.isArray(playbook.checks)) {
+    throw Object.assign(new Error('Valid playbook is required'), { status: 400 });
+  }
+  const m = model || {};
+  const files = Array.isArray(m.files) ? m.files : [];
+  const findings = Array.isArray(m.findings) ? m.findings : [];
+  const td = (opts.teamDecisions && opts.teamDecisions.byFindingId) ? opts.teamDecisions.byFindingId : {};
+  const cd = opts.changeDigest || null;
+  const executedAt = nowISO();
+
+  const matchesLiteral = (haystack, needle) => {
+    const n = String(needle || '').trim().toLowerCase();
+    if (!n) return true;
+    return String(haystack || '').toLowerCase().includes(n);
+  };
+
+  const results = [];
+  for (const chk of playbook.checks) {
+    if (chk.kind === 'no_open_conflicts') {
+      const kindSet = Array.isArray(chk.findingKinds) && chk.findingKinds.length ? new Set(chk.findingKinds) : null;
+      const scoped = findings.filter(f => f.severity !== 'exception' && (!kindSet || kindSet.has(f.kind)));
+      const open = scoped.filter(f => {
+        const ov = td[f.id];
+        return !(ov && !ov.stale && ['a', 'b', 'c'].includes(ov.chosen));
+      });
+      const openCents = open.reduce((acc, f) => acc + (Number(f.costCents) || 0), 0);
+      const status = open.length === 0 ? 'pass' : 'fail';
+      const detail = open.length === 0
+        ? (scoped.length ? `All ${scoped.length} matched item(s) have fresh team decisions.` : '0 open conflicts detected in plain code.')
+        : `${open.length} open item(s) remaining${openCents ? ` (${fmtUsd(openCents)}/mo · ${fmtUsd(openCents * 12)}/yr)` : ''}: ${open.slice(0, 3).map(f => `${f.label} (${f.entityKey})`).join('; ')}${open.length > 3 ? ` +${open.length - 3} more` : ''}.`;
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status,
+        detail,
+        links: open.slice(0, 4).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+      });
+    } else if (chk.kind === 'no_stale_decisions') {
+      const stale = Object.entries(td).filter(([, ov]) => ov && ov.stale);
+      const status = stale.length === 0 ? 'pass' : 'warn';
+      const detail = stale.length === 0
+        ? 'All recorded team decisions match current source file hashes.'
+        : `${stale.length} prior team decision(s) are stale because underlying source files changed.`;
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status,
+        detail,
+        links: stale.slice(0, 4).map(([fid, ov]) => ({ kind: 'finding', id: fid, label: ov.entityKey || fid }))
+      });
+    } else if (chk.kind === 'baseline_changes') {
+      if (!cd || !cd.hasBaseline) {
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'info',
+          detail: 'No baseline snapshot active for this view.',
+          links: []
+        });
+      } else if (!cd.hasChanges) {
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'pass',
+          detail: cd.headline,
+          links: []
+        });
+      } else {
+        const modLinks = (cd.files.modified || []).slice(0, 3).map(mf => {
+          const fl = files.find(x => x.rel === mf.rel);
+          return fl ? { kind: 'file', id: fl.id, label: fl.name } : null;
+        }).filter(Boolean);
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'warn',
+          detail: cd.headline,
+          links: modLinks
+        });
+      }
+    } else if (chk.kind === 'file_present') {
+      const matched = files.filter(f => matchesLiteral(f.rel, chk.pattern) || matchesLiteral(f.name, chk.pattern) || matchesLiteral(f.role, chk.pattern));
+      const minRows = Number(chk.minRows) || 0;
+      const enoughRows = matched.filter(f => (Number(f.recordCount) || 0) >= minRows);
+      const ok = enoughRows.length > 0;
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status: ok ? 'pass' : 'fail',
+        detail: ok
+          ? `Found ${enoughRows.length} matching file(s): ${enoughRows.slice(0, 3).map(f => `${f.rel} (${f.recordCount} rows)`).join(', ')}.`
+          : (matched.length
+            ? `Found ${matched.length} file(s) matching "${chk.pattern}", but none met >= ${minRows} rows.`
+            : `No file matching "${chk.pattern}" found in current workspace drop.`),
+        links: enoughRows.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.name }))
+      });
+    } else if (chk.kind === 'column_fill_rate') {
+      const minPct = Number(chk.minFillPct) || 80;
+      const colWant = String(chk.column || '').trim().toLowerCase();
+      const scopedFiles = files.filter(f => Array.isArray(f.columnProfiles) && f.columnProfiles.length && (matchesLiteral(f.rel, chk.filePattern) || matchesLiteral(f.name, chk.filePattern)));
+      const below = [];
+      let checkedCols = 0;
+      for (const fl of scopedFiles) {
+        for (const cp of fl.columnProfiles) {
+          if (colWant && String(cp.header || '').trim().toLowerCase() !== colWant) continue;
+          checkedCols++;
+          if ((Number(cp.fillPct) || 0) < minPct) {
+            below.push({ fl, header: cp.header, fillPct: cp.fillPct });
+          }
+        }
+      }
+      if (!checkedCols) {
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: colWant ? 'fail' : 'info',
+          detail: colWant ? `No matching column "${chk.column}" found in profiled tables.` : 'No profiled tabular columns in current drop.',
+          links: []
+        });
+      } else if (!below.length) {
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'pass',
+          detail: `All ${checkedCols} checked column(s) across ${scopedFiles.length} table(s) meet >= ${minPct}% completeness.`,
+          links: []
+        });
+      } else {
+        below.sort((a, b) => a.fillPct - b.fillPct);
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'warn',
+          detail: `${below.length} of ${checkedCols} column(s) are below ${minPct}% filled: ${below.slice(0, 4).map(b => `${b.fl.name}.${b.header} (${b.fillPct}%)`).join(', ')}${below.length > 4 ? ` +${below.length - 4} more` : ''}.`,
+          links: [...new Map(below.slice(0, 3).map(b => [b.fl.id, { kind: 'file', id: b.fl.id, label: b.fl.name }])).values()]
+        });
+      }
+    } else if (chk.kind === 'no_duplicate_keys') {
+      const scopedFiles = files.filter(f => matchesLiteral(f.rel, chk.filePattern) || matchesLiteral(f.name, chk.filePattern));
+      const dups = scopedFiles.filter(f => f.numericSummary && (Number(f.numericSummary.dupCount) || 0) > 0);
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status: dups.length === 0 ? 'pass' : 'warn',
+        detail: dups.length === 0
+          ? `0 duplicate key rows across ${scopedFiles.length} scanned file(s).`
+          : `${dups.length} file(s) contain duplicate key values: ${dups.slice(0, 4).map(f => `${f.name} (${f.numericSummary.dupCount} dup in ${f.numericSummary.dupCol})`).join(', ')}.`,
+        links: dups.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.name }))
+      });
+    } else if (chk.kind === 'spend_under_cap') {
+      const capCents = Number(chk.maxCents) || 0;
+      const curCents = Number(m.summary && m.summary.costImpact && m.summary.costImpact.monthlyCents) || 0;
+      const ok = curCents <= capCents;
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status: ok ? 'pass' : 'fail',
+        detail: ok
+          ? `Flagged recoverable spend (${fmtUsd(curCents)}/mo) is within cap (${fmtUsd(capCents)}/mo).`
+          : `Flagged recoverable spend (${fmtUsd(curCents)}/mo) exceeds cap (${fmtUsd(capCents)}/mo) by ${fmtUsd(curCents - capCents)}/mo.`,
+        links: []
+      });
+    } else if (chk.kind === 'prompt_step') {
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status: 'info',
+        detail: chk.prompt,
+        prompt: chk.prompt,
+        links: []
+      });
+    }
+  }
+
+  const counts = {
+    pass: results.filter(r => r.status === 'pass').length,
+    warn: results.filter(r => r.status === 'warn').length,
+    fail: results.filter(r => r.status === 'fail').length,
+    info: results.filter(r => r.status === 'info').length
+  };
+  const overallStatus = counts.fail > 0 ? 'fail' : (counts.warn > 0 ? 'warn' : 'pass');
+  const mdLines = [
+    `### Playbook Run — ${playbook.title} (${overallStatus.toUpperCase()})`,
+    `- **Executed (UTC):** ${executedAt} · **Workspace:** ${m.rootName || 'workspace'} (${files.length} files)`,
+    `- **Score:** ${counts.pass} pass · ${counts.warn} warn · ${counts.fail} fail · ${counts.info} review prompt(s)`,
+    '',
+    ...results.map(r => `- [${r.status.toUpperCase()}] **${r.label}** — ${r.detail}`)
+  ];
+
+  return {
+    playbookId: playbook.id,
+    title: playbook.title,
+    lens: playbook.lens || '',
+    executedAt,
+    overallStatus,
+    counts,
+    results,
+    markdown: mdLines.join('\n')
+  };
+}

@@ -55,6 +55,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     teamDecisions: options.teamDecisions || { overlays: [], byFindingId: {} },
     changeDigest: options.changeDigest || null,
     snapshotHistory: Array.isArray(options.snapshotHistory) ? options.snapshotHistory : [],
+    playbooks: Array.isArray(options.playbooks) ? options.playbooks : [],
     liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
@@ -154,6 +155,15 @@ button{cursor:pointer}
 .chg-row:first-of-type{border-top:0}
 .chg-link{background:none;border:0;color:var(--text);font:inherit;cursor:pointer;padding:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
 .chg-link:hover{color:var(--sage);text-decoration:underline}
+.pb-panel{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.78rem .88rem;margin-bottom:.85rem}
+.pb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15.5rem,1fr));gap:.55rem;margin-top:.55rem}
+.pb-card{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:.6rem .68rem;display:flex;flex-direction:column;gap:.35rem;min-width:0}
+.pb-card.active{border-color:color-mix(in srgb,var(--sage) 55%,var(--border))}
+.pb-form{margin-top:.6rem;padding:.65rem .72rem;background:var(--bg);border:1px solid var(--border);border-radius:9px;display:flex;flex-direction:column;gap:.48rem}
+.pb-run{margin-top:.65rem;padding:.68rem .76rem;background:var(--bg);border:1px solid var(--border-strong);border-radius:9px}
+.pb-chk-row{display:flex;align-items:flex-start;gap:.48rem;padding:.4rem 0;border-top:1px solid var(--border);font-size:.8rem}
+.pb-chk-row:first-of-type{border-top:0}
+.pb-chk-pill{flex-shrink:0;min-width:3.2rem;text-align:center}
 
 .ctx-col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .chrome{flex:none;z-index:25;background:var(--rail);border-bottom:1px solid var(--border);padding:.4rem .8rem}
@@ -427,7 +437,8 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
 .msg{max-width:96%;padding:.7rem .88rem;border-radius:12px;font-size:.85rem;line-height:1.55;word-wrap:break-word}
 .msg.ai{align-self:flex-start;background:var(--card);border:1px solid var(--border);width:min(100%,46rem)}
 .msg.ai.thinking{opacity:.82;animation:cgPulse 1.4s ease-in-out infinite}
-.msg.user{align-self:flex-end;background:var(--sage-soft);border:1px solid rgba(94,168,126,.35);white-space:pre-wrap}
+.msg.user{align-self:flex-end;background:var(--sage-soft);border:1px solid rgba(94,168,126,.35)}
+.msg.user > div{white-space:pre-wrap}
 @keyframes cgPulse{0%,100%{opacity:.58}50%{opacity:1}}
 .chat-busy-line{display:flex;align-items:center;gap:.38rem;font-size:.73rem;color:var(--sage);margin-bottom:.36rem;animation:cgPulse 1.4s ease-in-out infinite}
 .chat-menu-wrap,.bi-export-wrap{position:relative;display:inline-flex}
@@ -741,6 +752,65 @@ let snapshotHistory = Array.isArray(INITIAL.snapshotHistory) ? INITIAL.snapshotH
 let showChangeDetails = true;
 let dismissChangeBanner = false;
 let baselineSaveBusy = false;
+const BUILTIN_CLIENT_PLAYBOOKS = [
+  {
+    id: 'builtin-monthly-renewal',
+    title: 'Monthly Renewal Check',
+    description: 'Verify billing vs. directory seat leaks, fresh team decisions, and baseline spend changes before renewing.',
+    lens: 'spend',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'no_open_conflicts', label: 'No undecided billing or seat conflicts', findingKinds: ['offboarded_billed', 'duplicate_seat', 'ghost_seat'] },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'All prior team decisions still match source hashes' },
+      { id: 'chk-3', kind: 'baseline_changes', label: 'Review files and spend totals changed since baseline' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Draft renewal summary with row citations', prompt: 'List every open renewal seat leak with [row N · file] citations and exact monthly and annualized reclaimable spend.' }
+    ]
+  },
+  {
+    id: 'builtin-offboarding-sweep',
+    title: 'Offboarding & Access Sweep',
+    description: 'Catch offboarded accounts still active in billing, unreturned hardware inventories, or public web pages.',
+    lens: 'access',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'no_open_conflicts', label: 'No open offboarding, hardware, or stale public listing items', findingKinds: ['offboarded_billed', 'hardware_drift', 'stale_public_contact'] },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'Prior access decisions still fresh' },
+      { id: 'chk-3', kind: 'baseline_changes', label: 'Check for new or modified directory/inventory exports' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Summarize offboarded accounts across all sources', prompt: 'Summarize every offboarded or suspended account that still appears active in billing, hardware inventory, or public pages with [row N · file] citations.' }
+    ]
+  },
+  {
+    id: 'builtin-change-review',
+    title: 'Weekly Change & Hygiene Check',
+    description: 'Spot files added, modified, or removed since your last baseline plus duplicate key rows.',
+    lens: '',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'baseline_changes', label: 'Diff current folder against saved baseline snapshot' },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'Re-check any decisions invalidated by edited files' },
+      { id: 'chk-3', kind: 'no_duplicate_keys', label: 'Zero duplicate keys in parsed tables', filePattern: '' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Explain what shifted since last review', prompt: 'What changed since our last baseline snapshot, and which modified files or new findings need attention first?' }
+    ]
+  },
+  {
+    id: 'builtin-data-quality',
+    title: 'Data Quality & Completeness Gate',
+    description: 'Verify full-sheet column fill rates (>=80%), duplicate keys, and cross-file contradictions before reporting.',
+    lens: 'architecture',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'column_fill_rate', label: 'Full-sheet column completeness >= 80%', filePattern: '', column: '', minFillPct: 80 },
+      { id: 'chk-2', kind: 'no_duplicate_keys', label: 'Zero duplicate key rows across tables', filePattern: '' },
+      { id: 'chk-3', kind: 'no_open_conflicts', label: 'No unresolved cross-file contradictions' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Flag tables needing cleanup', prompt: 'Which spreadsheets have low fill rates, missing columns, or duplicate keys that should be cleaned up before sharing a report?' }
+    ]
+  }
+];
+let playbooksList = (Array.isArray(INITIAL.playbooks) && INITIAL.playbooks.length) ? INITIAL.playbooks : BUILTIN_CLIENT_PLAYBOOKS;
+let showPlaybooksPanel = false;
+let showPlaybookForm = false;
+let playbookRunBusyId = '';
+let lastPlaybookRun = null;
 let showColProfiles = false;
 let briefViewMode = 'living';
 let highlightedRow = null;
@@ -1048,7 +1118,13 @@ function startersForLens(lens) {
   const baseOverview = 'Give me an overview';
   if (aiSuggest && aiSuggest.data && Array.isArray(aiSuggest.data.suggestedQuestions) && aiSuggest.data.suggestedQuestions.length) {
     const aiQs = aiSuggest.data.suggestedQuestions.filter(q => !/^give me an overview/i.test(String(q || '').trim()));
-    return [baseOverview, ...aiQs.slice(0, 2)];
+    const pbRunHtml = lastPlaybookRun ? (
+    '<h2>Playbook Verification Run — ' + h(lastPlaybookRun.title) + '</h2>' +
+    '<table><colgroup><col style="width:14%"><col style="width:30%"><col style="width:56%"></colgroup><thead><tr><th>Status</th><th>Check</th><th>Plain-Code Result</th></tr></thead><tbody>' +
+    (lastPlaybookRun.results || []).map(r => '<tr><td><span class="pill ' + (r.status === 'pass' ? 'sage' : 'amber') + '">' + h(r.status.toUpperCase()) + '</span></td><td>' + h(r.label) + '</td><td>' + h(r.detail) + '</td></tr>').join('') +
+    '</tbody></table>'
+  ) : '';
+  return [baseOverview, ...aiQs.slice(0, 2)];
   }
   const firstPerson = (D.entities || []).find(e => e.dimension === 'person');
   const firstFile = (D.files || [])[0];
@@ -1059,7 +1135,13 @@ function startersForLens(lens) {
   }
   if (lens === 'access') {
     const pubHits = (D.findings || []).some(f => f.kind === 'stale_public_contact' || f.kind === 'unowned_public_service');
-    return [
+    const pbRunHtml = lastPlaybookRun ? (
+    '<h2>Playbook Verification Run — ' + h(lastPlaybookRun.title) + '</h2>' +
+    '<table><colgroup><col style="width:14%"><col style="width:30%"><col style="width:56%"></colgroup><thead><tr><th>Status</th><th>Check</th><th>Plain-Code Result</th></tr></thead><tbody>' +
+    (lastPlaybookRun.results || []).map(r => '<tr><td><span class="pill ' + (r.status === 'pass' ? 'sage' : 'amber') + '">' + h(r.status.toUpperCase()) + '</span></td><td>' + h(r.label) + '</td><td>' + h(r.detail) + '</td></tr>').join('') +
+    '</tbody></table>'
+  ) : '';
+  return [
       baseOverview,
       pubHits ? 'What is stale or unowned on our public site?' : 'Which offboardings left access behind?',
       firstPerson ? ('Trace ' + firstPerson.key) : 'What questions does this folder raise?'
@@ -1067,6 +1149,12 @@ function startersForLens(lens) {
   }
   if (lens === 'assets') return [baseOverview, 'Unreturned hardware', 'Open ITSM tickets'];
   if (lens === 'architecture') return [baseOverview, 'Show value-match links', firstFile ? ('Summarize ' + firstFile.name) : 'What formats are linked?'];
+  const pbRunHtml = lastPlaybookRun ? (
+    '<h2>Playbook Verification Run — ' + h(lastPlaybookRun.title) + '</h2>' +
+    '<table><colgroup><col style="width:14%"><col style="width:30%"><col style="width:56%"></colgroup><thead><tr><th>Status</th><th>Check</th><th>Plain-Code Result</th></tr></thead><tbody>' +
+    (lastPlaybookRun.results || []).map(r => '<tr><td><span class="pill ' + (r.status === 'pass' ? 'sage' : 'amber') + '">' + h(r.status.toUpperCase()) + '</span></td><td>' + h(r.label) + '</td><td>' + h(r.detail) + '</td></tr>').join('') +
+    '</tbody></table>'
+  ) : '';
   return [baseOverview, 'What questions does this folder raise?', D.findings.length ? 'Build Action Pack' : 'What formats are linked?'];
 }
 
@@ -4142,7 +4230,13 @@ function buildTreemapHtml(vFiles) {
         headers: [gCol, 'Status', 'Items', mCol || 'Record Count', 'Before Share %', 'After Share %', 'Filter', 'Source File'],
         rows: allGroups.map(g => {
           const isEx = biExcluded.has(g.name);
-          return [
+          const pbRunHtml = lastPlaybookRun ? (
+    '<h2>Playbook Verification Run — ' + h(lastPlaybookRun.title) + '</h2>' +
+    '<table><colgroup><col style="width:14%"><col style="width:30%"><col style="width:56%"></colgroup><thead><tr><th>Status</th><th>Check</th><th>Plain-Code Result</th></tr></thead><tbody>' +
+    (lastPlaybookRun.results || []).map(r => '<tr><td><span class="pill ' + (r.status === 'pass' ? 'sage' : 'amber') + '">' + h(r.status.toUpperCase()) + '</span></td><td>' + h(r.label) + '</td><td>' + h(r.detail) + '</td></tr>').join('') +
+    '</tbody></table>'
+  ) : '';
+  return [
             g.name,
             isEx ? 'Excluded (What-If)' : 'Included',
             g.count,
@@ -5223,6 +5317,12 @@ function buildCostCenterRollup() {
     }
   }
 
+  const pbRunHtml = lastPlaybookRun ? (
+    '<h2>Playbook Verification Run — ' + h(lastPlaybookRun.title) + '</h2>' +
+    '<table><colgroup><col style="width:14%"><col style="width:30%"><col style="width:56%"></colgroup><thead><tr><th>Status</th><th>Check</th><th>Plain-Code Result</th></tr></thead><tbody>' +
+    (lastPlaybookRun.results || []).map(r => '<tr><td><span class="pill ' + (r.status === 'pass' ? 'sage' : 'amber') + '">' + h(r.status.toUpperCase()) + '</span></td><td>' + h(r.label) + '</td><td>' + h(r.detail) + '</td></tr>').join('') +
+    '</tbody></table>'
+  ) : '';
   return [...map.values()].sort((a, b) => a.costCenter.localeCompare(b.costCenter)).map(r => {
     const threshold = r.signThresholdCents ?? globalSignCents;
     const spendCents = r.billedSeats > 0 ? r.billedCents : (r.hasActual ? r.actualCents : 0);
@@ -5815,6 +5915,198 @@ function renderChangeDigestCard(alwaysShowQuiet) {
   `;
 }
 
+function runPlaybookClient(pb) {
+  const files = Array.isArray(D.files) ? D.files : [];
+  const findings = Array.isArray(D.findings) ? D.findings : [];
+  const matchesLit = (hay, needle) => {
+    const n = String(needle || '').trim().toLowerCase();
+    return !n || String(hay || '').toLowerCase().includes(n);
+  };
+  const results = [];
+  for (const chk of (pb && pb.checks) || []) {
+    if (chk.kind === 'no_open_conflicts') {
+      const kSet = Array.isArray(chk.findingKinds) && chk.findingKinds.length ? new Set(chk.findingKinds) : null;
+      const scoped = findings.filter(f => f.severity !== 'exception' && (!kSet || kSet.has(f.kind)));
+      const open = scoped.filter(f => { const ed = effectiveDecision(f); return !ed || ed.status !== 'resolved'; });
+      const openCents = open.reduce((a, f) => a + (Number(f.costCents) || 0), 0);
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: open.length === 0 ? 'pass' : 'fail',
+        detail: open.length === 0
+          ? (scoped.length ? ('All ' + scoped.length + ' matched item(s) decided.') : '0 open conflicts detected in plain code.')
+          : (open.length + ' open item(s) remaining' + (openCents ? (' (' + fmtUsd(openCents) + '/mo)') : '') + ': ' + open.slice(0, 3).map(f => f.label + ' (' + f.entityKey + ')').join('; ') + '.'),
+        links: open.slice(0, 4).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+      });
+    } else if (chk.kind === 'no_stale_decisions') {
+      const stale = findings.filter(f => { const ed = effectiveDecision(f); return ed && ed.status === 'stale'; });
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: stale.length === 0 ? 'pass' : 'warn',
+        detail: stale.length === 0 ? 'All recorded decisions match current source hashes.' : (stale.length + ' prior team decision(s) are stale after source edits.'),
+        links: stale.slice(0, 4).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+      });
+    } else if (chk.kind === 'baseline_changes') {
+      if (!changeDigest || !changeDigest.hasBaseline) {
+        results.push({ id: chk.id, kind: chk.kind, label: chk.label, status: 'info', detail: 'No baseline snapshot active in offline preview.', links: [] });
+      } else {
+        results.push({ id: chk.id, kind: chk.kind, label: chk.label, status: changeDigest.hasChanges ? 'warn' : 'pass', detail: changeDigest.headline, links: [] });
+      }
+    } else if (chk.kind === 'file_present') {
+      const matched = files.filter(f => matchesLit(f.rel, chk.pattern) || matchesLit(f.name, chk.pattern) || matchesLit(f.role, chk.pattern));
+      const okFiles = matched.filter(f => (Number(f.recordCount) || 0) >= (Number(chk.minRows) || 0));
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: okFiles.length ? 'pass' : 'fail',
+        detail: okFiles.length ? ('Found ' + okFiles.length + ' matching file(s): ' + okFiles.slice(0, 3).map(f => f.rel).join(', ') + '.') : ('No file matching "' + (chk.pattern || '') + '" found.'),
+        links: okFiles.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.name }))
+      });
+    } else if (chk.kind === 'column_fill_rate') {
+      const minPct = Number(chk.minFillPct) || 80;
+      const colWant = String(chk.column || '').trim().toLowerCase();
+      const scoped = files.filter(f => (matchesLit(f.rel, chk.filePattern) || matchesLit(f.name, chk.filePattern)));
+      const below = [];
+      let checkedCols = 0;
+      for (const fl of scoped) {
+        const profs = computeClientColumnProfiles(fl);
+        for (const cp of profs) {
+          if (colWant && String(cp.header || '').trim().toLowerCase() !== colWant) continue;
+          checkedCols++;
+          if ((Number(cp.fillPct) || 0) < minPct) below.push({ fl, header: cp.header, fillPct: cp.fillPct });
+        }
+      }
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: !checkedCols ? (colWant ? 'fail' : 'info') : (below.length ? 'warn' : 'pass'),
+        detail: !checkedCols ? 'No profiled columns matched.' : (!below.length ? ('All ' + checkedCols + ' checked column(s) meet >= ' + minPct + '% completeness.') : (below.length + ' of ' + checkedCols + ' column(s) below ' + minPct + '%: ' + below.slice(0, 4).map(b => b.fl.name + '.' + b.header + ' (' + b.fillPct + '%)').join(', ') + '.')),
+        links: below.slice(0, 3).map(b => ({ kind: 'file', id: b.fl.id, label: b.fl.name }))
+      });
+    } else if (chk.kind === 'no_duplicate_keys') {
+      const scoped = files.filter(f => matchesLit(f.rel, chk.filePattern) || matchesLit(f.name, chk.filePattern));
+      const dups = scoped.filter(f => f.numericSummary && (Number(f.numericSummary.dupCount) || 0) > 0);
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: dups.length === 0 ? 'pass' : 'warn',
+        detail: dups.length === 0 ? ('0 duplicate key rows across ' + scoped.length + ' file(s).') : (dups.length + ' file(s) have duplicate keys: ' + dups.slice(0, 3).map(f => f.name + ' (' + f.numericSummary.dupCount + ')').join(', ') + '.'),
+        links: dups.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.name }))
+      });
+    } else if (chk.kind === 'spend_under_cap') {
+      const cap = Number(chk.maxCents) || 0;
+      const curC = Number(D.summary && D.summary.costImpact && D.summary.costImpact.monthlyCents) || 0;
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: curC <= cap ? 'pass' : 'fail',
+        detail: 'Flagged spend ' + fmtUsd(curC) + '/mo vs. cap ' + fmtUsd(cap) + '/mo.',
+        links: []
+      });
+    } else if (chk.kind === 'prompt_step') {
+      results.push({ id: chk.id, kind: chk.kind, label: chk.label, status: 'info', detail: chk.prompt, prompt: chk.prompt, links: [] });
+    }
+  }
+  const counts = {
+    pass: results.filter(r => r.status === 'pass').length,
+    warn: results.filter(r => r.status === 'warn').length,
+    fail: results.filter(r => r.status === 'fail').length,
+    info: results.filter(r => r.status === 'info').length
+  };
+  const overallStatus = counts.fail > 0 ? 'fail' : (counts.warn > 0 ? 'warn' : 'pass');
+  const executedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const markdown = [
+    '### Playbook Run — ' + pb.title + ' (' + overallStatus.toUpperCase() + ')',
+    '- **Executed (UTC):** ' + executedAt + ' · **Workspace:** ' + D.rootName + ' (' + files.length + ' files)',
+    '- **Score:** ' + counts.pass + ' pass · ' + counts.warn + ' warn · ' + counts.fail + ' fail · ' + counts.info + ' review prompt(s)',
+    '',
+    ...results.map(r => '- [' + r.status.toUpperCase() + '] **' + r.label + '** — ' + r.detail)
+  ].join('\n');
+  return { playbookId: pb.id, title: pb.title, lens: pb.lens || '', executedAt, overallStatus, counts, results, markdown };
+}
+
+function renderPlaybooksPanel() {
+  if (!showPlaybooksPanel) return '';
+  const canEdit = Boolean(INITIAL.liveToken && !isNonAdminMember());
+  const statusPillCls = st => st === 'pass' ? 'p-sage' : (st === 'fail' ? 'p-danger' : (st === 'warn' ? 'p-amber' : 'p-muted'));
+  return `
+    <section class="pb-panel" id="playbooksPanel" aria-label="Team Playbooks">
+      <div class="row" style="gap:.45rem;flex-wrap:wrap">
+        <span class="sec-lbl" style="margin:0">Team Playbooks (${playbooksList.length})</span>
+        <span class="tiny muted">Repeatable plain-code checklists (0 AI math · 1-click verification on every drop)</span>
+        <div class="spacer"></div>
+        ${canEdit ? '<button class="icon-btn ' + (showPlaybookForm ? 'on' : '') + '" id="btnTogglePlaybookForm">' + (showPlaybookForm ? 'Cancel' : '+ New Playbook') + '</button>' : ''}
+        <button class="icon-btn" id="btnClosePlaybooksPanel" title="Close Playbooks panel">×</button>
+      </div>
+      ${canEdit && showPlaybookForm ? `
+        <form class="pb-form" id="playbookCreateForm">
+          <div class="row" style="gap:.4rem;flex-wrap:wrap">
+            <input class="ai-in" id="pbTitleIn" placeholder="Playbook title (e.g. Q4 Renewal Gate)" maxlength="80" style="flex:1;min-width:12rem" required aria-label="Playbook title">
+            <input class="ai-in" id="pbDescIn" placeholder="Short description (optional)" maxlength="200" style="flex:1.4;min-width:14rem" aria-label="Playbook description">
+          </div>
+          <div class="row" style="gap:.65rem;flex-wrap:wrap;font-size:.79rem">
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkConflicts" checked> No open conflicts</label>
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkStale" checked> Fresh team decisions</label>
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkBaseline" checked> Baseline diff</label>
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkDups"> Zero duplicate keys</label>
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkFill"> Fill rate &ge; 80%</label>
+          </div>
+          <div class="row" style="gap:.4rem;flex-wrap:wrap">
+            <input class="ai-in mono" id="pbFilePatIn" placeholder="Optional required filename substring (e.g. billing)" maxlength="80" style="flex:1;min-width:12rem" aria-label="Required filename substring">
+            <input class="ai-in" id="pbPromptIn" placeholder="Optional 1-click Chat review prompt" maxlength="380" style="flex:1.4;min-width:14rem" aria-label="Optional Chat review prompt">
+            <button type="submit" class="btn primary" id="btnSavePlaybook">Save Playbook</button>
+          </div>
+        </form>
+      ` : ''}
+      <div class="pb-grid">
+        ${playbooksList.map(pb => {
+          const isRunning = playbookRunBusyId === pb.id;
+          const isLast = lastPlaybookRun && lastPlaybookRun.playbookId === pb.id;
+          return `
+            <div class="pb-card ${isLast ? 'active' : ''}">
+              <div class="row" style="gap:.35rem">
+                <strong style="font-size:.84rem;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${h(pb.title)}">${h(pb.title)}</strong>
+                <span class="pill ${pb.builtIn ? 'p-muted' : 'p-sage'}">${pb.builtIn ? 'Built-in' : 'Team'}</span>
+              </div>
+              <div class="tiny muted" style="flex:1">${h(pb.description || (pb.checks.length + ' declarative check(s)'))}</div>
+              <div class="row" style="margin-top:.2rem;gap:.35rem">
+                <span class="tiny muted">${pb.checks.length} checks</span>
+                <div class="spacer"></div>
+                ${canEdit && !pb.builtIn ? '<button type="button" class="icon-btn" data-delete-playbook="' + h(pb.id) + '" title="Delete custom team playbook">Delete</button>' : ''}
+                <button type="button" class="btn primary" data-run-playbook="${h(pb.id)}" ${isRunning ? 'disabled' : ''}>${isRunning ? 'Running…' : 'Run Check'}</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      ${lastPlaybookRun ? `
+        <div class="pb-run" id="playbookRunResult">
+          <div class="row" style="gap:.45rem;flex-wrap:wrap;margin-bottom:.45rem">
+            <span class="pill ${statusPillCls(lastPlaybookRun.overallStatus)}">${h(lastPlaybookRun.overallStatus.toUpperCase())}</span>
+            <strong style="font-size:.86rem">${h(lastPlaybookRun.title)}</strong>
+            <span class="tiny muted">${lastPlaybookRun.counts.pass} pass · ${lastPlaybookRun.counts.warn} warn · ${lastPlaybookRun.counts.fail} fail</span>
+            <div class="spacer"></div>
+            <button type="button" class="icon-btn" id="btnCopyPlaybookRun">Copy Report</button>
+            ${INITIAL.liveToken ? '<button type="button" class="icon-btn" id="btnSavePlaybookRun">Save to outputs/</button>' : ''}
+            <button type="button" class="icon-btn" id="btnClosePlaybookRun" title="Clear run output">×</button>
+          </div>
+          ${lastPlaybookRun.results.map(r => `
+            <div class="pb-chk-row">
+              <span class="pill ${statusPillCls(r.status)} pb-chk-pill">${h(r.status.toUpperCase())}</span>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600">${h(r.label)}</div>
+                <div class="tiny muted" style="margin-top:.12rem">${h(r.detail)}</div>
+                ${(r.links && r.links.length) || r.prompt ? '<div class="row" style="margin-top:.32rem;gap:.3rem;flex-wrap:wrap">' +
+                  (r.links || []).map(l => l.kind === 'finding'
+                    ? ('<button type="button" class="chip" data-open-finding="' + h(l.id) + '">' + h(l.label) + ' →</button>')
+                    : ('<button type="button" class="chip" data-open-file="' + h(l.id) + '">' + h(l.label) + ' →</button>')
+                  ).join('') +
+                  (r.prompt ? ('<button type="button" class="btn primary" data-ask-playbook-prompt="' + h(r.prompt) + '">Ask Chat →</button>') : '') +
+                '</div>' : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+    </section>
+  `;
+}
+
 function renderHomeView() {
   const s = D.summary;
   const vFiles = visibleFiles();
@@ -5831,6 +6123,7 @@ function renderHomeView() {
         <span class="pill p-muted" title="Read-only source folder: ${h(D.rootName)}">${h(D.rootName)}</span>
         ${currentUser && currentUser.authMode !== 'local-token' ? '<span class="pill p-sage" title="Your private Home layout, pins, and chat history are isolated per user">' + h(currentUser.displayName) + '</span>' : ''}
         <div class="spacer"></div>
+        <button class="icon-btn ${showPlaybooksPanel ? 'on' : ''}" id="btnTogglePlaybooks" aria-expanded="${showPlaybooksPanel ? 'true' : 'false'}" title="Run repeatable plain-code Team Playbook checklists">Playbooks</button>
         <button class="icon-btn" id="btnOpenLivingBrief" title="Export a Living Reproducible Brief (Markdown or offline HTML) from live pins, team decisions &amp; plain-code totals">Living Brief</button>
         <button class="icon-btn ${showCustomizeHome ? 'on' : ''}" id="btnCustomizeHome" aria-expanded="${showCustomizeHome ? 'true' : 'false'}" title="Pick a starter template or toggle Home widgets">Customize ${showCustomizeHome ? '▴' : '▾'}</button>
         <button class="icon-btn" id="btnSwitchFocus" title="Return to the 1 / 2 / 3 Start Sheet">Start Sheet</button>
@@ -5860,6 +6153,7 @@ function renderHomeView() {
       ` : ''}
     </section>
 
+    ${renderPlaybooksPanel()}
     ${renderChangeDigestCard(false)}
 
     ${homeWidgets.pulse ? `
@@ -6022,10 +6316,12 @@ function renderFocusView() {
         <span class="pill p-muted">${list.length} focused item${list.length === 1 ? '' : 's'}</span>
         ${activeFocus === 'spend' && s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo (' + h(s.costImpact.annualizedFormatted) + '/yr)</span>' : ''}
         <div class="spacer"></div>
+        <button class="icon-btn ${showPlaybooksPanel ? 'on' : ''}" id="btnTogglePlaybooks" aria-expanded="${showPlaybooksPanel ? 'true' : 'false'}" title="Run repeatable plain-code Team Playbook checklists">Playbooks</button>
         ${D.findings.length ? '<button class="btn primary" data-jump-kind="export" data-jump-id="' + (activeFocus === 'assets' ? 'tickets' : 'email') + '">' + (activeFocus === 'assets' ? 'ITSM Tickets →' : 'Action Pack →') + '</button>' : ''}
       </div>
       <h2>${h(fm.label)}<span class="tip-i" tabindex="0" title="${h(fm.desc)}${list.length ? ' Click any item to inspect raw records and resolve with a / b / c.' : ''}">?</span></h2>
     </section>
+    ${renderPlaybooksPanel()}
     ${activeFocus === 'spend' ? (renderCostCenterTable() + renderUniversalRollupPanel()) : ''}
     ${renderFindingCards(list)}
     ${(activeFocus !== 'spend' && !list.length) ? renderUniversalRollupPanel() : ''}
@@ -7275,6 +7571,14 @@ function buildLivingBriefMd() {
     }
     lines.push('');
   }
+  if (lastPlaybookRun) {
+    lines.push('## Playbook Verification Run', '');
+    lines.push('- **Playbook:** ' + lastPlaybookRun.title + ' — **' + lastPlaybookRun.overallStatus.toUpperCase() + '** (' + lastPlaybookRun.counts.pass + ' pass · ' + lastPlaybookRun.counts.warn + ' warn · ' + lastPlaybookRun.counts.fail + ' fail)');
+    for (const r of lastPlaybookRun.results || []) {
+      lines.push('- [' + r.status.toUpperCase() + '] **' + oneLine(r.label) + '**: ' + oneLine(r.detail));
+    }
+    lines.push('');
+  }
   if (homeNotesText && homeNotesText.trim()) {
     lines.push('## Review Notes', '', homeNotesText.trim(), '');
   }
@@ -7323,6 +7627,12 @@ function buildLivingBriefHtml() {
     return '<h2>Changes Since Baseline</h2><div class="meta">' + h(cd.headline) + ' · Baseline: ' + h(baseInfo) + '</div>' +
       (rows.length ? ('<table><colgroup><col style="width:16%"><col style="width:44%"><col style="width:40%"></colgroup><thead><tr><th>Type</th><th>File / Column</th><th>Delta (Plain Code)</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>') : '');
   })() : '';
+  const pbRunHtml = lastPlaybookRun ? (
+    '<h2>Playbook Verification Run — ' + h(lastPlaybookRun.title) + '</h2>' +
+    '<table><colgroup><col style="width:14%"><col style="width:30%"><col style="width:56%"></colgroup><thead><tr><th>Status</th><th>Check</th><th>Plain-Code Result</th></tr></thead><tbody>' +
+    (lastPlaybookRun.results || []).map(r => '<tr><td><span class="pill ' + (r.status === 'pass' ? 'sage' : 'amber') + '">' + h(r.status.toUpperCase()) + '</span></td><td>' + h(r.label) + '</td><td>' + h(r.detail) + '</td></tr>').join('') +
+    '</tbody></table>'
+  ) : '';
   return [
     '<!DOCTYPE html>',
     '<html lang="en" data-theme="' + curTheme + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -7352,6 +7662,7 @@ function buildLivingBriefHtml() {
     pinsRows ? ('<h2>Live Pinned Cards</h2><div class="grid">' + pinsRows + '</div>') : '',
     decRows ? ('<h2>Attributed Decisions &amp; Freshness</h2><table><colgroup><col style="width:12%"><col style="width:18%"><col style="width:18%"><col style="width:34%"><col style="width:18%"></colgroup><thead><tr><th>Status</th><th>Item</th><th>Entity</th><th>Decision</th><th>Author</th></tr></thead><tbody>' + decRows + '</tbody></table>') : '',
     rollRows ? ('<h2>Plain-Code Full-Sheet Numeric Totals</h2><table><colgroup><col style="width:34%"><col style="width:12%"><col style="width:54%"></colgroup><thead><tr><th>File</th><th>Rows</th><th>Column Totals</th></tr></thead><tbody>' + rollRows + '</tbody></table>') : '',
+    pbRunHtml,
     homeNotesText && homeNotesText.trim() ? ('<h2>Review Notes</h2><div class="card">' + h(homeNotesText.trim()).replace(/\n/g, '<br>') + '</div>') : '',
     '</body></html>'
   ].filter(Boolean).join('\n');
@@ -7785,6 +8096,7 @@ function downloadOfflineCopy() {
     parsed.teamDecisions = { overlays: [], byFindingId: {}, allByFindingId: {} };
     parsed.changeDigest = null;
     parsed.snapshotHistory = [];
+    parsed.playbooks = [];
     parsed.sourceStatuses = [];
     safePayloadText = JSON.stringify(parsed)
       .replace(/</g, '\\u003c')
@@ -8594,6 +8906,77 @@ document.addEventListener('click', e => {
     jumpToCitedRow(citeBtn.dataset.citeFile, Number(citeBtn.dataset.citeLine || 1));
     return;
   }
+  if (t.closest('#btnTogglePlaybooks')) { showPlaybooksPanel = !showPlaybooksPanel; render(); return; }
+  if (t.closest('#btnClosePlaybooksPanel')) { showPlaybooksPanel = false; showPlaybookForm = false; render(); return; }
+  if (t.closest('#btnTogglePlaybookForm')) { showPlaybookForm = !showPlaybookForm; render(); return; }
+  if (t.closest('#btnClosePlaybookRun')) { lastPlaybookRun = null; render(); return; }
+  if (t.closest('#btnCopyPlaybookRun') && lastPlaybookRun) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lastPlaybookRun.markdown).then(() => notify('Copied Playbook report to clipboard.')).catch(() => notify('Could not access clipboard.'));
+    }
+    return;
+  }
+  if (t.closest('#btnSavePlaybookRun') && lastPlaybookRun) {
+    const slug = slugWordBounded('playbook-' + lastPlaybookRun.title, 44) + '.md';
+    saveOutputToDisk(slug, lastPlaybookRun.markdown + '\n');
+    return;
+  }
+  const askPbBtn = t.closest('[data-ask-playbook-prompt]');
+  if (askPbBtn) {
+    const q = askPbBtn.dataset.askPlaybookPrompt;
+    if (q && !liveState.busy) {
+      stage = 'ready';
+      if (!messages.length) seedChatWelcome(activeFocus);
+      chatOpen = true;
+      render();
+      submitChat(q);
+    }
+    return;
+  }
+  const runPbBtn = t.closest('[data-run-playbook]');
+  if (runPbBtn) {
+    const pbId = runPbBtn.dataset.runPlaybook;
+    const pb = playbooksList.find(p => p.id === pbId);
+    if (!pb || playbookRunBusyId) return;
+    if (INITIAL.liveToken) {
+      playbookRunBusyId = pbId;
+      render();
+      fetch('/api/playbooks/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+        body: JSON.stringify({ playbookId: pbId, rolePack: INITIAL.activeRolePack || '' })
+      }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+        if (!ok || !j || !j.run) throw new Error((j && j.error) || 'Could not run playbook');
+        lastPlaybookRun = j.run;
+        notify('Playbook "' + j.run.title + '" finished (' + j.run.overallStatus.toUpperCase() + ').');
+      }).catch(err => notify((err && err.message) || 'Could not run playbook')).finally(() => {
+        playbookRunBusyId = '';
+        render();
+      });
+    } else {
+      lastPlaybookRun = runPlaybookClient(pb);
+      notify('Playbook "' + pb.title + '" finished (' + lastPlaybookRun.overallStatus.toUpperCase() + ').');
+      render();
+    }
+    return;
+  }
+  const delPbBtn = t.closest('[data-delete-playbook]');
+  if (delPbBtn) {
+    if (!INITIAL.liveToken || isNonAdminMember()) return;
+    const pbId = delPbBtn.dataset.deletePlaybook;
+    fetch('/api/playbooks/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ playbookId: pbId })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not delete playbook');
+      if (Array.isArray(j.playbooks)) playbooksList = j.playbooks;
+      if (lastPlaybookRun && lastPlaybookRun.playbookId === pbId) lastPlaybookRun = null;
+      notify('Deleted custom playbook.');
+      render();
+    }).catch(err => notify((err && err.message) || 'Could not delete playbook'));
+    return;
+  }
   if (t.closest('#btnToggleChangeDetails')) { showChangeDetails = !showChangeDetails; render(); return; }
   if (t.closest('#btnDismissChangeBanner')) { dismissChangeBanner = true; render(); return; }
   if (t.closest('#btnSetBaseline')) {
@@ -9028,6 +9411,44 @@ document.addEventListener('submit', e => {
     render();
     if (q) submitChat(q);
     else setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
+    return;
+  }
+  if (e.target && e.target.id === 'playbookCreateForm') {
+    e.preventDefault();
+    if (!INITIAL.liveToken || isNonAdminMember()) return;
+    const titleEl = document.getElementById('pbTitleIn');
+    const descEl = document.getElementById('pbDescIn');
+    const filePatEl = document.getElementById('pbFilePatIn');
+    const promptEl = document.getElementById('pbPromptIn');
+    const title = titleEl ? titleEl.value.trim() : '';
+    if (!title) { notify('Enter a playbook title.'); return; }
+    const checks = [];
+    if (document.getElementById('pbChkConflicts')?.checked) checks.push({ kind: 'no_open_conflicts', label: 'No undecided cross-file conflicts' });
+    if (document.getElementById('pbChkStale')?.checked) checks.push({ kind: 'no_stale_decisions', label: 'Prior team decisions still fresh' });
+    if (document.getElementById('pbChkBaseline')?.checked) checks.push({ kind: 'baseline_changes', label: 'Check delta since saved baseline' });
+    if (document.getElementById('pbChkDups')?.checked) checks.push({ kind: 'no_duplicate_keys', label: 'Zero duplicate key rows', filePattern: '' });
+    if (document.getElementById('pbChkFill')?.checked) checks.push({ kind: 'column_fill_rate', label: 'Full-sheet column completeness >= 80%', filePattern: '', column: '', minFillPct: 80 });
+    const reqPat = filePatEl ? filePatEl.value.trim() : '';
+    if (reqPat) checks.push({ kind: 'file_present', label: 'Required source matching "' + reqPat + '" present', pattern: reqPat, minRows: 1 });
+    const customPrompt = promptEl ? promptEl.value.trim() : '';
+    if (customPrompt) checks.push({ kind: 'prompt_step', label: 'Team review prompt', prompt: customPrompt });
+    if (!checks.length) { notify('Select at least one check or add a required file / review prompt.'); return; }
+    const btnEl = document.getElementById('btnSavePlaybook');
+    if (btnEl) btnEl.disabled = true;
+    fetch('/api/playbooks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ title, description: descEl ? descEl.value.trim() : '', checks })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not save playbook');
+      if (Array.isArray(j.playbooks)) playbooksList = j.playbooks;
+      showPlaybookForm = false;
+      notify('Saved team playbook "' + j.playbook.title + '".');
+      render();
+    }).catch(err => {
+      if (btnEl) btnEl.disabled = false;
+      notify((err && err.message) || 'Could not save playbook');
+    });
     return;
   }
   if (e.target && e.target.id === 'teamAddUserForm') {

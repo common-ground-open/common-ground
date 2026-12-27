@@ -101,9 +101,9 @@ try {
   client.notify('notifications/initialized');
 
   const tools = await client.request('tools/list');
-  assert.equal(tools.result.tools.length, 11);
+  assert.equal(tools.result.tools.length, 12);
   const toolNames = new Set(tools.result.tools.map(t => t.name));
-  assert.ok(toolNames.has('cg_deconstruct_folder') && toolNames.has('cg_render_deconstruction_view') && toolNames.has('cg_change_digest'));
+  assert.ok(toolNames.has('cg_deconstruct_folder') && toolNames.has('cg_render_deconstruction_view') && toolNames.has('cg_change_digest') && toolNames.has('cg_run_playbook'));
   const resources = await client.request('resources/list');
   assert.equal(resources.result.resources.length, 3);
   const prompts = await client.request('prompts/list');
@@ -411,7 +411,19 @@ try {
   assert.equal(chgCli.status, 0, chgCli.stderr);
   assert.ok(chgCli.stdout.includes('sample.csv') && chgCli.stdout.includes('+1'), 'v0.5.1 CLI: --change-digest must print deterministic file delta');
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (12/12 stdio + Streamable HTTP MCP, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
+  // 13. v0.5.2 cg_run_playbook (read-only list & deterministic plain-code execution)
+  const pbListMcp = await client.request('tools/call', { name: 'cg_run_playbook', arguments: {} });
+  assert.equal(pbListMcp.result.structuredContent.playbooks.length, 4, 'v0.5.2 MCP: cg_run_playbook without id must list 4 built-in playbooks');
+  const pbRunMcp = await client.request('tools/call', {
+    name: 'cg_run_playbook',
+    arguments: { playbookId: 'builtin-monthly-renewal', sourceId: 'multi-format-demo' }
+  });
+  const mcpRun = pbRunMcp.result.structuredContent.run;
+  assert.equal(mcpRun.playbookId, 'builtin-monthly-renewal');
+  assert.equal(mcpRun.overallStatus, 'fail', 'v0.5.2 MCP: monthly renewal check on multi-format-demo must flag open seat leaks');
+  assert.ok(pbRunMcp.result.content[0].text.includes('$225.00/mo'), 'v0.5.2 MCP: playbook markdown must cite exact plain-code monthly reclaimable spend');
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (13/13 stdio + Streamable HTTP MCP, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();

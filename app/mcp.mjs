@@ -37,7 +37,9 @@ import {
   loadTeamDecisionOverlays,
   buildWorkspaceSnapshot,
   computeWorkspaceChangeDigest,
-  createSnapshotStore
+  createSnapshotStore,
+  createPlaybookStore,
+  runPlaybook
 } from './core.mjs';
 import { renderReconcileViewHtml, renderDeconstructionViewHtml } from './view.mjs';
 
@@ -207,6 +209,19 @@ const TOOLS = [
       },
       additionalProperties: false
     }
+  },
+  {
+    name: 'cg_run_playbook',
+    description: 'Read-only deterministic Team Playbook runner (0 AI math). Omit playbookId to list built-in and saved team playbooks in CG_DATA_DIR/playbooks/; supply playbookId to execute its declarative plain-code checks (open conflicts, stale decisions, baseline diff, required files, full-sheet column fill rates, duplicate keys, spend cap) against granted sources.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        playbookId: { type: 'string', description: 'Optional playbook ID to execute. Omit to list all available playbooks.' },
+        sourceId: { type: 'string', description: 'Optional granted source ID to scope execution.' },
+        rootName: { type: 'string', description: 'Optional baseline root name for baseline_changes checks.' }
+      },
+      additionalProperties: false
+    }
   }
 ];
 
@@ -235,6 +250,7 @@ export function createCommonGroundMcpHandler(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
   const store = createWorkspaceStore(dataDir, localDir);
   const snapshots = createSnapshotStore(localDir);
+  const playbooks = createPlaybookStore(dataDir);
   const localKey = store.ensureDeviceKey();
   store.ensureWorkspace(localKey);
 
@@ -404,6 +420,34 @@ export function createCommonGroundMcpHandler(options = {}) {
         ? digest.markdown
         : `${digest.markdown}\n\nTo establish a human-owned baseline snapshot for \`${rootName}\`, run:\n\`\`\`sh\nnode app/mcp.mjs --set-baseline --label "Initial review"\n\`\`\``;
       return { content: [{ type: 'text', text: textOut }], structuredContent: { changeDigest: digest, history } };
+    }
+
+    if (name === 'cg_run_playbook') {
+      const allPbs = playbooks.listPlaybooks();
+      const pbId = String(args.playbookId || '').trim();
+      if (!pbId) {
+        const lines = [
+          `### Available Team Playbooks (${allPbs.length})`,
+          ...allPbs.map(p => `- \`${p.id}\` — **${p.title}** (${p.builtIn ? 'built-in' : 'team'}, ${p.checks.length} checks): ${p.description}`)
+        ];
+        return { content: [{ type: 'text', text: lines.join('\n') }], structuredContent: { playbooks: allPbs } };
+      }
+      const pb = playbooks.getPlaybook(pbId);
+      if (!pb) throw Object.assign(new Error(`Playbook not found: ${pbId}`), { status: 404 });
+      const scoped = args.sourceId ? mine.filter(c => c.id === String(args.sourceId)) : mine;
+      if (!scoped.length) {
+        throw Object.assign(new Error('No granted source folders available. Grant a folder via `node app/mcp.mjs --grant <folder>`.'), { status: 400 });
+      }
+      const listed = listAllowedFiles(scoped).filter(f => f.ext !== '.png' && f.ext !== '.jpg' && f.ext !== '.jpeg' && f.ext !== '.webp').slice(0, 200);
+      const loadedFiles = listed.map(f => readAllowedFile(scoped, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
+      const rootName = String(args.rootName || '').trim() || (scoped.length === 1 ? scoped[0].label : 'granted-sources');
+      const model = deconstructFolder(loadedFiles, { rootName });
+      const td = loadTeamDecisionOverlays(store, model);
+      const curSnap = buildWorkspaceSnapshot(model, { rootName });
+      const st = snapshots.readState(rootName);
+      const cd = computeWorkspaceChangeDigest(st.activeBaseline, curSnap, td);
+      const run = runPlaybook(pb, model, { teamDecisions: td, changeDigest: cd });
+      return { content: [{ type: 'text', text: run.markdown }], structuredContent: { run } };
     }
 
     if (name === 'cg_list_members') {
