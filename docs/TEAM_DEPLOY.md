@@ -30,7 +30,7 @@ Best when a colleague just wants to click an HTTPS link in Chrome or Edge withou
    node app/server.mjs --add-user "Finance Lead"
    node app/server.mjs --add-user "IT Admin" --admin
    node app/server.mjs --list-users
-   node app/server.mjs --revoke-user finance-lead
+   node app/server.mjs --revoke-user inv-finance-lead
    ```
 3. Run Common Ground bound strictly to loopback (`127.0.0.1:4174`) behind your reverse proxy (Caddy / Nginx / IIS) handling TLS:
    ```sh
@@ -38,9 +38,10 @@ Best when a colleague just wants to click an HTTPS link in Chrome or Edge withou
    CG_DROP_DIR="/mnt/team-share/corpus" \
    node app/server.mjs
    ```
+   *(Pass `X-Forwarded-Proto: https` from your TLS proxy so `cg_sid` cookies carry the `Secure` attribute. Note: `CG_ALLOWED_HOSTS` trusts `https://` origins by default; if you test over plain HTTP, pass `CG_ALLOWED_ORIGINS` explicitly.)*
 4. Send each teammate their one-time link: `https://cg.internal.example/deconstruct#cg_token=<their-token>`.
-   - **Per-user isolation:** Each user gets their own private chat session (`CG_LOCAL_DIR/sessions/<userId>.json`), Home layout/pins (`CG_LOCAL_DIR/prefs/<userId>.json`), and lens preference.
-   - **Least privilege:** Non-admin `member` accounts can explore, filter/export tables, chat, save attributed drafts to `outputs/`, and share attributed team decisions — but **cannot** view/change proxy API keys, grant host folders, or run server-side OS folder actions.
+   - **Per-user isolation:** Each user gets their own private chat session (`CG_LOCAL_DIR/sessions/<userId>.json`), Home layout/pins (`CG_LOCAL_DIR/prefs/<userId>.json`), and lens preference. Invite tokens stay in `HttpOnly` cookies and are never embedded verbatim in HTML pages.
+   - **Least privilege:** Non-admin `member` accounts can explore, filter/export tables, chat, save attributed drafts to `outputs/`, and share attributed team decisions — but **cannot** view/change proxy API keys, grant host folders, read legacy admin endpoints, or run server-side OS folder actions. Ed25519 signing with the host device key stays strictly restricted to local-owner sessions.
 
 ---
 
@@ -55,4 +56,4 @@ CG_ALLOWED_HOSTS="cg.internal.example" \
 node app/server.mjs
 ```
 
-**Security invariant:** Common Ground **only** trusts `CG_TRUST_PROXY_HEADER` when the incoming TCP socket is strictly loopback (`127.0.0.1` / `::1`), and still derives a per-user HMAC `X-CG-Token` for every API call to preserve CSRF protection. Never expose port `4174` directly on `0.0.0.0` when `CG_TRUST_PROXY_HEADER` is enabled.
+**Critical reverse-proxy rule:** Your reverse proxy **must** strip or unconditionally overwrite any client-supplied `X-Forwarded-User` / `Remote-User` header on **every** route before forwarding (e.g., Nginx `proxy_set_header X-Forwarded-User $remote_user;` or Caddy `header_up X-Forwarded-User {http.auth.user.id}` — never pass through untrusted client headers). Common Ground refuses to start if `CG_TRUST_PROXY_HEADER` is paired with a non-loopback bind host, **only** trusts the header from loopback TCP sockets (`127.0.0.1` / `::1`), matches `CG_ADMIN_USERS` strictly against exact normalized identity strings, and derives a collision-free per-user HMAC `X-CG-Token` for every API call.

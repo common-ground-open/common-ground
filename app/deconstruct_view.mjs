@@ -476,22 +476,28 @@ tbody tr.click-row{cursor:pointer}
 tbody tr.click-row:hover td{background:var(--raise)}
 tbody tr.row-cited-hl td{background:var(--sage-soft)!important;color:var(--text)}
 tbody tr.row-cited-hl td:first-child{box-shadow:inset 3px 0 0 var(--sage);color:var(--sage);font-weight:700}
-th.sort-col{cursor:pointer;user-select:none}
-th.sort-col:hover{color:var(--text);background:var(--raise)}
-.col-prof-wrap{margin-bottom:.72rem;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.58rem .72rem}
-.col-prof-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(12.2rem,1fr));gap:.45rem;margin-top:.45rem}
-.col-prof-card{background:var(--card);border:1px solid var(--border);border-radius:9px;padding:.45rem .56rem;display:flex;flex-direction:column;gap:.24rem}
+table.wide-grid{width:max-content;min-width:100%;table-layout:fixed}
+th.sort-col{padding:0}
+.th-sort-btn{width:100%;height:100%;padding:.52rem .68rem;border:0;background:transparent;color:inherit;font:inherit;text-transform:inherit;letter-spacing:inherit;text-align:left;display:flex;align-items:center;gap:.25rem;overflow:hidden}
+.th-sort-btn:hover{color:var(--text);background:var(--raise)}
+.th-sort-btn.active{color:var(--sage)}
+.th-sort-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.col-prof-wrap{margin-bottom:.65rem;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.5rem .7rem}
+.col-prof-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:.42rem;margin-top:.45rem}
+.col-prof-card{background:var(--card);border:1px solid var(--border);border-radius:9px;padding:.45rem .56rem;display:flex;flex-direction:column;gap:.22rem}
 .col-prof-head{display:flex;align-items:center;justify-content:space-between;gap:.3rem;font-size:.74rem;font-weight:650}
 .col-prof-head span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .col-prof-bar{height:.28rem;background:var(--canvas);border-radius:999px;overflow:hidden;border:1px solid var(--border)}
-.col-prof-fill{height:100%;background:var(--sage);border-radius:999px}
+.col-prof-fill{height:100%;background:var(--slate);border-radius:999px}
+.col-prof-fill.sparse{background:var(--amber)}
 .col-prof-chips{display:flex;flex-wrap:wrap;gap:.22rem;margin-top:.08rem}
 .col-prof-chip{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:6px;
   padding:.08rem .34rem;font-size:.69rem;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .col-prof-chip:hover,.col-prof-chip.on{border-color:var(--sage);color:var(--sage);background:var(--sage-soft)}
-.grid-bar{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin-bottom:.55rem;padding:.48rem .62rem;
+.grid-bar{display:flex;align-items:center;gap:.38rem;flex-wrap:wrap;margin-bottom:.55rem;padding:.44rem .6rem;
   background:var(--surface);border:1px solid var(--border);border-radius:10px}
-.grid-bar .ai-in{width:auto;min-width:10.5rem;flex:1;max-width:18rem}
+.grid-bar .ai-in{height:1.82rem;padding:0 .5rem;width:auto;min-width:10rem;flex:1;max-width:17rem}
+.grid-bar .btn{height:1.82rem;padding:0 .58rem;font-size:.75rem;display:inline-flex;align-items:center;gap:.25rem}
 
 .hero{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:.15rem 0 .75rem;margin-bottom:.95rem}
 .hero h2{margin:.15rem 0 .2rem;font-size:1.18rem;font-weight:700;letter-spacing:-.015em;line-height:1.3}
@@ -516,8 +522,8 @@ th.sort-col:hover{color:var(--text);background:var(--raise)}
 .opt-k{width:1.68rem;height:1.68rem;border-radius:7px;border:1px solid var(--border-strong);background:var(--card);
   color:var(--text);font-weight:700;font-size:.79rem;display:grid;place-items:center;flex:none;pointer-events:none}
 .opt.chosen .opt-k{background:var(--sage);border-color:var(--sage);color:var(--on-accent)}
-.opt-in{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font-size:.84rem;padding:.14rem .18rem}
-.opt-in:focus{outline:none}
+.opt-in{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font-size:.84rem;padding:.14rem .18rem;border-radius:5px}
+.opt-in:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .rat{width:100%;min-height:3rem;padding:.48rem .62rem;border:1px solid var(--border);border-radius:9px;
   background:var(--surface);color:var(--text);resize:vertical;margin-top:.28rem}
 .btn{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:8px;padding:.44rem .8rem;font-size:.82rem;font-weight:600}
@@ -637,7 +643,7 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
     <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>
   </div>
 </div>
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script id="cg-deconstruct-data" type="application/json">${safeJsonForScript(payload)}</script>
 <script>
@@ -707,11 +713,15 @@ let chatMode = 'explore';
 let chatDraftText = '';
 let dynamicFollowUps = [];
 let currentUser = INITIAL.currentUser || null;
-let teamDecisions = (INITIAL.teamDecisions && typeof INITIAL.teamDecisions === 'object') ? INITIAL.teamDecisions : { overlays: [], byFindingId: {} };
-let showColProfiles = true;
+let teamDecisions = (INITIAL.teamDecisions && typeof INITIAL.teamDecisions === 'object') ? INITIAL.teamDecisions : { overlays: [], byFindingId: {}, allByFindingId: {} };
+let showColProfiles = false;
+let briefViewMode = 'living';
 let highlightedRow = null;
-let fileGridState = { fileId: '', query: '', filterCol: '', filterVal: '', sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
+let fileGridState = { fileId: '', query: '', filterCol: '', filterVal: '', filterPrefix: false, sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
 let fileSearchTimer = null;
+let fileGridReqSeq = 0;
+let fileGridAbortCtrl = null;
+const prefsDirty = { widgets: false, pins: false, notes: false, lens: false };
 function isNonAdminMember() {
   return Boolean(currentUser && currentUser.isAdmin === false);
 }
@@ -791,14 +801,17 @@ function loadHomePrefsForWorkspace(rootName) {
 loadHomePrefsForWorkspace(D && D.rootName);
 
 function saveHomeWidgets() {
+  prefsDirty.widgets = true;
   try { localStorage.setItem(homeWidgetsKey(D && D.rootName), JSON.stringify(homeWidgets)); } catch {}
   syncUserPrefsToServer({ homeWidgets });
 }
 function saveHomeWidgetsAsBrowserDefault() {
+  prefsDirty.widgets = true;
   try { localStorage.setItem('cg_home_widgets_default_v1', JSON.stringify(homeWidgets)); } catch {}
   syncUserPrefsToServer({ defaultWidgets: homeWidgets });
 }
 function saveHomePins() {
+  prefsDirty.pins = true;
   const sliced = homePins.slice(0, 24);
   try { localStorage.setItem(homePinsKey(D && D.rootName), JSON.stringify(sliced)); } catch {}
   syncUserPrefsToServer({ homePins: sliced });
@@ -808,6 +821,7 @@ function setHomeTemplateDismissed(val) {
   try { localStorage.setItem('cg_home_tpl_dismissed_v1', homeTemplateDismissed ? '1' : '0'); } catch {}
 }
 function saveHomeNotes(val) {
+  prefsDirty.notes = true;
   homeNotesText = String(val || '');
   try { localStorage.setItem(homeNotesKey(D && D.rootName), homeNotesText); } catch {}
   clearTimeout(saveHomeNotes._t);
@@ -949,6 +963,7 @@ function getSavedLensOverride(rootName) {
 }
 
 function saveLensOverride(rootName, lensId) {
+  prefsDirty.lens = true;
   try {
     if (lensId && ROLE_LENSES.some(x => x.id === lensId)) localStorage.setItem(lensOverrideKey(rootName), lensId);
     else localStorage.removeItem(lensOverrideKey(rootName));
@@ -1074,24 +1089,23 @@ function persistSelectedModel(rawVal) {
   }).catch(() => notify('Could not persist default model.'));
 }
 
-async function fetchLiveModels() {
+async function hydrateSessionAndPrefsOnce() {
   if (!INITIAL.liveToken) return;
   try {
     const hdrs = { 'x-cg-token': INITIAL.liveToken };
-    const [sr, mr, or, sesr, prefr] = await Promise.all([
-      fetch('/api/state', { headers: hdrs }),
-      fetch('/api/models', { headers: hdrs }),
-      fetch('/api/outputs', { headers: hdrs }).catch(() => null),
+    const [sesr, prefr, or] = await Promise.all([
       fetch('/api/deconstruct-session', { headers: hdrs }).catch(() => null),
-      fetch('/api/user-prefs', { headers: hdrs }).catch(() => null)
+      fetch('/api/user-prefs', { headers: hdrs }).catch(() => null),
+      fetch('/api/outputs', { headers: hdrs }).catch(() => null)
     ]);
+    let changed = false;
     if (sesr && sesr.ok) {
       const sesj = await sesr.json();
       const s0 = sesj && sesj.session;
       if (s0 && !messages.length) {
-        if (Array.isArray(s0.messages) && s0.messages.length) messages = s0.messages.filter(m => !isPendingPlaceholderMsg(m)).slice(-200);
-        if (s0.compactedSummary) compactedSummary = String(s0.compactedSummary);
-        if (s0.chatMode === 'draft') chatMode = 'draft';
+        if (Array.isArray(s0.messages) && s0.messages.length) { messages = s0.messages.filter(m => !isPendingPlaceholderMsg(m)).slice(-200); changed = true; }
+        if (s0.compactedSummary) { compactedSummary = String(s0.compactedSummary); changed = true; }
+        if (s0.chatMode === 'draft') { chatMode = 'draft'; changed = true; }
       }
     }
     if (prefr && prefr.ok) {
@@ -1101,32 +1115,54 @@ async function fetchLiveModels() {
         const rk = String((D && D.rootName) || 'workspace').toLowerCase();
         const ws = prefs.workspaces && prefs.workspaces[rk];
         if (ws && typeof ws === 'object') {
-          if (ws.homeWidgets && typeof ws.homeWidgets === 'object') {
+          if (!prefsDirty.widgets && ws.homeWidgets && typeof ws.homeWidgets === 'object') {
             homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...ws.homeWidgets };
             try { localStorage.setItem(homeWidgetsKey(D && D.rootName), JSON.stringify(homeWidgets)); } catch {}
+            changed = true;
           }
-          if (Array.isArray(ws.homePins)) {
+          if (!prefsDirty.pins && Array.isArray(ws.homePins)) {
             homePins = ws.homePins.slice(0, 24);
             try { localStorage.setItem(homePinsKey(D && D.rootName), JSON.stringify(homePins)); } catch {}
+            changed = true;
           }
-          if (typeof ws.homeNotes === 'string') {
+          if (!prefsDirty.notes && typeof ws.homeNotes === 'string' && document.activeElement?.id !== 'homeNotesPad') {
             homeNotesText = ws.homeNotes;
             try { localStorage.setItem(homeNotesKey(D && D.rootName), homeNotesText); } catch {}
+            changed = true;
           }
-          if (ws.roleLens && ROLE_LENSES.some(x => x.id === ws.roleLens)) {
+          if (!prefsDirty.lens && ws.roleLens && ROLE_LENSES.some(x => x.id === ws.roleLens)) {
             try { localStorage.setItem(lensOverrideKey(D && D.rootName), ws.roleLens); } catch {}
             activeFocus = ws.roleLens;
             roleLens = ws.roleLens;
+            changed = true;
           }
-        } else if (prefs.defaultWidgets && typeof prefs.defaultWidgets === 'object') {
-          homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...prefs.defaultWidgets };
+        } else if (!prefsDirty.widgets && prefs.defaultWidgets && typeof prefs.defaultWidgets === 'object') {
+          let hasLocalWs = false;
+          try { hasLocalWs = localStorage.getItem(homeWidgetsKey(D && D.rootName)) !== null; } catch {}
+          if (!hasLocalWs) {
+            homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...prefs.defaultWidgets };
+            changed = true;
+          }
         }
       }
     }
     if (or && or.ok) {
       const oj = await or.json();
       savedOutputs = Array.isArray(oj.outputs) ? oj.outputs : [];
+      changed = true;
     }
+    if (changed) render();
+  } catch {}
+}
+
+async function fetchLiveModels() {
+  if (!INITIAL.liveToken) return;
+  try {
+    const hdrs = { 'x-cg-token': INITIAL.liveToken };
+    const [sr, mr] = await Promise.all([
+      fetch('/api/state', { headers: hdrs }),
+      fetch('/api/models', { headers: hdrs })
+    ]);
     if (sr.ok) {
       const sj = await sr.json();
       if (sj.currentUser && typeof sj.currentUser === 'object') currentUser = sj.currentUser;
@@ -1141,10 +1177,15 @@ async function fetchLiveModels() {
       liveState.loaded = true;
       render();
       if ((stage === 'focus' || stage === 'ready') && liveState.selected.provider !== 'offline') maybeRunAiSuggest(false);
+    } else if (sr.ok) {
+      render();
     }
   } catch {}
 }
-if (INITIAL.liveToken) fetchLiveModels();
+if (INITIAL.liveToken) {
+  hydrateSessionAndPrefsOnce();
+  fetchLiveModels();
+}
 
 async function openLocalFolder(which) {
   if (!INITIAL.liveToken) return;
@@ -1385,16 +1426,57 @@ function renderExtrapolationCard() {
 }
 
 let R = {};
-function initResolutions(model) {
+function teamOverlayForFinding(fn) {
+  if (!fn || !teamDecisions || !teamDecisions.byFindingId) return null;
+  return teamDecisions.byFindingId[fn.id] || null;
+}
+
+function effectiveDecision(fn) {
+  if (!fn) return null;
+  const ov = teamOverlayForFinding(fn);
+  const res = R[fn.id];
+  if (res && res.reopenedLocal) {
+    return { status: 'open', chosen: '', chosenText: '', decidedBy: '', decidedAt: '', stale: false, changedFiles: [], hasConflict: false, conflictChoices: [], source: 'none' };
+  }
+  if (res && res.status === 'resolved' && res.chosen) {
+    if (ov && !ov.stale && ov.chosen === res.chosen) {
+      return { status: 'resolved', chosen: ov.chosen, chosenText: ov.chosenText || res.opts[res.chosen], decidedBy: ov.decidedBy, decidedAt: ov.decidedAt, stale: false, changedFiles: [], hasConflict: Boolean(ov.hasConflict), conflictChoices: ov.conflictChoices || [], source: 'team' };
+    }
+    return { status: 'resolved', chosen: res.chosen, chosenText: res.opts[res.chosen] || '', decidedBy: (currentUser && currentUser.displayName) || 'Local', decidedAt: '', stale: false, changedFiles: [], hasConflict: false, conflictChoices: [], source: 'local' };
+  }
+  if (ov) {
+    if (ov.stale) {
+      return { status: 'stale', chosen: ov.chosen, chosenText: ov.chosenText || '', decidedBy: ov.decidedBy, decidedAt: ov.decidedAt, stale: true, changedFiles: ov.changedFiles || [], hasConflict: false, conflictChoices: [], source: 'team' };
+    }
+    return { status: 'resolved', chosen: ov.chosen, chosenText: ov.chosenText || '', decidedBy: ov.decidedBy, decidedAt: ov.decidedAt, stale: false, changedFiles: [], hasConflict: Boolean(ov.hasConflict), conflictChoices: ov.conflictChoices || [], source: 'team' };
+  }
+  return { status: 'open', chosen: '', chosenText: '', decidedBy: '', decidedAt: '', stale: false, changedFiles: [], hasConflict: false, conflictChoices: [], source: 'none' };
+}
+
+function syncTeamDecisionsIntoResolutions(model) {
+  for (const f of (model && model.findings) || []) {
+    if (!R[f.id]) continue;
+    const ov = teamOverlayForFinding(f);
+    if (ov && !ov.stale && ['a', 'b', 'c'].includes(ov.chosen) && R[f.id].status !== 'resolved' && !R[f.id].reopenedLocal) {
+      R[f.id].chosen = ov.chosen;
+      if (ov.chosenText) R[f.id].opts[ov.chosen] = ov.chosenText;
+      R[f.id].status = 'resolved';
+    }
+  }
+}
+
+function initResolutions(model, skipTeamHydrate) {
   R = {};
   for (const f of model.findings || []) {
     R[f.id] = {
       chosen: '',
       opts: { a: f.defaultOpts.a, b: f.defaultOpts.b, c: f.defaultOpts.c },
       rationale: '',
-      status: 'open'
+      status: 'open',
+      reopenedLocal: Boolean(skipTeamHydrate)
     };
   }
+  if (!skipTeamHydrate) syncTeamDecisionsIntoResolutions(model);
 }
 
 function describeDecisionImpact(fn, chosen) {
@@ -1432,7 +1514,7 @@ const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
 const fmtUsd = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function resolveFileByRef(fileRef) {
-  const want = String(fileRef || '').trim().replace(/^['"`(]+|['"`),.;:]+$/g, '').replace(/\\/g, '/').toLowerCase();
+  const want = String(fileRef || '').trim().replace(/^['"`(*_\s]+|['"`)*_,.;:\s]+$/g, '').replace(/\\/g, '/').toLowerCase();
   if (!want || !Array.isArray(D.files)) return null;
   return D.files.find(f => String(f.rel || '').toLowerCase() === want)
     || D.files.find(f => String(f.name || '').toLowerCase() === want)
@@ -1442,10 +1524,14 @@ function resolveFileByRef(fileRef) {
 }
 
 function makeCiteSlotHtml(label, fileRef, lineNum) {
-  const cleanFile = String(fileRef || '').trim().replace(/^['"`]+|['"`]+$/g, '');
+  const cleanFile = String(fileRef || '').trim().replace(/^['"`(*_\s]+|['"`)*_,.;:\s]+$/g, '');
   const ln = Number(lineNum) || 0;
-  if (!cleanFile || ln <= 0) return '<span class="md-cite">' + h(label) + '</span>';
-  return '<button type="button" class="md-cite-btn" data-cite-file="' + h(cleanFile) + '" data-cite-line="' + ln + '" title="Jump to ' + h(cleanFile) + ' row ' + ln + '">↗ ' + h(label) + '</button>';
+  if (!cleanFile || ln <= 0 || cleanFile.includes('\u0000')) return '<span class="md-cite">' + h(label) + '</span>';
+  if (typeof D !== 'undefined' && Array.isArray(D.files) && D.files.length && !resolveFileByRef(cleanFile)) {
+    return '<span class="md-cite">' + h(label) + '</span>';
+  }
+  const cleanLbl = String(label || '').replace(/[`*]/g, '');
+  return '<button type="button" class="md-cite-btn" data-cite-file="' + h(cleanFile) + '" data-cite-line="' + ln + '" title="Jump to ' + h(cleanFile) + ' row ' + ln + '">↗ ' + h(cleanLbl) + '</button>';
 }
 
 function formatMdInline(raw, fallbackRel) {
@@ -1457,14 +1543,14 @@ function formatMdInline(raw, fallbackRel) {
     return '\u0000SLOT' + idx + '\u0000';
   };
   let work = srcRaw;
-  // 1. Stash inline code spans first
-  work = work.replace(/`([^`]+)`/g, (_, inner) => stash('<code class="md-code">' + h(inner) + '</code>'));
-  // 2. Stash clickable inline row citations before markdown/money passes
-  work = work.replace(/\[(?:row|line)\s+(\d+)\s*[·|\-,]\s*([^\]\n]{1,90})\]/gi, (full, ln, fRef) => stash(makeCiteSlotHtml(full, fRef, ln)));
-  work = work.replace(/\[([A-Za-z0-9_./#-]+\.[A-Za-z0-9]{2,6})(?::|\s*,\s*(?:row|line)\s+|\s*[·|-]\s*(?:row|line)\s+)(\d+)\]/gi, (full, fRef, ln) => stash(makeCiteSlotHtml(full, fRef, ln)));
+  // 1. Match clickable inline row citations BEFORE inline-code backticks so [row N · `file.csv`] works cleanly
+  work = work.replace(/\[(?:row|line)\s+(\d+)\s*[·|\-,]\s*([^\]\n\u0000]{1,180})\]/gi, (full, ln, fRef) => stash(makeCiteSlotHtml(full, fRef, ln)));
+  work = work.replace(/\[([^\]\n:·,|\u0000]{1,160}\.[A-Za-z0-9]{2,6}(?:#[^\]\n:·,|\u0000]{1,64})?)(?::|\s*,\s*(?:row|line)\s+|\s*[·|-]\s*(?:row|line)\s+)(\d+)\]/gi, (full, fRef, ln) => stash(makeCiteSlotHtml(full, fRef, ln)));
   if (fallbackRel) {
     work = work.replace(/\[(?:row|line)\s+(\d+)\]/gi, (full, ln) => stash(makeCiteSlotHtml(full, fallbackRel, ln)));
   }
+  // 2. Stash inline code spans
+  work = work.replace(/`([^`]+)`/g, (_, inner) => stash('<code class="md-code">' + h(inner) + '</code>'));
   let s = h(work);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
@@ -1693,7 +1779,10 @@ function goHome() {
 }
 
 function resolvedCount() {
-  return Object.values(R).filter(x => x.status === 'resolved').length;
+  return (D.findings || []).filter(fn => {
+    const ed = effectiveDecision(fn);
+    return ed && ed.status === 'resolved';
+  }).length;
 }
 
 /* ==================== Progressive Deconstruction Import Animation ==================== */
@@ -2909,7 +2998,41 @@ function deconstructClientFiles(fileObjs, rootName) {
       });
     });
   }
-  files.forEach(pf => { delete pf._allRecords; });
+  files.forEach(pf => {
+    const isDocP = pf.format === 'PDF' || pf.format === 'RTF' || pf.format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(pf.structurePath || ''));
+    if (!isDocP && Array.isArray(pf.headers) && pf.headers.length && Array.isArray(pf._allRecords) && pf._allRecords.length) {
+      const dataR = pf._allRecords.filter(r => !isSumRow(r.fields, pf.headers));
+      const tRows = dataR.length;
+      const profs = [];
+      if (tRows > 0) {
+        for (const hd of pf.headers.slice(0, 24)) {
+          const cnts = new Map();
+          let fillN = 0, cap = false;
+          for (const r of dataR) {
+            const raw = String((r.fields && r.fields[hd]) ?? '').replace(/\s+/g, ' ').trim();
+            if (!raw) continue;
+            fillN++;
+            const k = raw.length > 160 ? raw.slice(0, 160) : raw;
+            if (cnts.has(k)) cnts.set(k, cnts.get(k) + 1);
+            else if (cnts.size < 2500) cnts.set(k, 1);
+            else cap = true;
+          }
+          const topV = [...cnts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([rawV, c]) => ({
+            value: rawV,
+            label: rawV.length > 48 ? (rawV.slice(0, 47) + '…') : rawV,
+            truncated: rawV.length >= 160,
+            count: c,
+            pct: fillN ? Math.round((c / fillN) * 100) : 0
+          }));
+          profs.push({ header: hd, totalRows: tRows, filledCount: fillN, nonEmpty: fillN, fillPct: Math.round((fillN / tRows) * 100), distinctCount: cnts.size, distinctCapped: cap, topValues: topV });
+        }
+      }
+      pf.columnProfiles = profs;
+    } else {
+      pf.columnProfiles = [];
+    }
+    delete pf._allRecords;
+  });
 
   const formats = [...new Set(files.map(f => f.format))];
   return {
@@ -3182,6 +3305,27 @@ function answerChatQuestion(rawQ) {
   const q = String(rawQ || '').trim();
   const low = q.toLowerCase();
   const scopedText = activeCtx ? (low + ' ' + activeCtx.label.toLowerCase()) : low;
+
+  // 0. Active filtered File Detail subset (plain-code local summary when scoped to filtered rows)
+  if (activeCtx && activeCtx.kind === 'file-filter' && activeCtx.filter && !/overview|what did i share/.test(low)) {
+    const af = activeCtx.filter;
+    const fl = D.files.find(x => x.id === af.fileId || x.rel === af.rel);
+    if (fl) {
+      const g = getDisplayedFileRows(fl);
+      const rowsSrc = g.allFiltered || g.rows || [];
+      const predBits = [];
+      if (af.filterCol && af.filterVal) predBits.push('`' + af.filterCol + ' = ' + af.filterVal + '`');
+      if (af.query) predBits.push('search `' + af.query + '`');
+      const sampleLines = rowsSrc.slice(0, 6).map(r => {
+        const vals = (fl.headers || []).slice(0, 5).map(hd => hd + '=' + String((r.fields && r.fields[hd]) ?? '').trim().slice(0, 40)).filter(x => !x.endsWith('=')).join(' · ');
+        return '- [row ' + r.line + ' · ' + fl.rel + '] ' + vals;
+      });
+      return {
+        text: '### Filtered Subset: `' + fl.rel + '`\n\n- **Matched:** **' + g.matchedRows.toLocaleString('en-US') + '** of ' + g.totalRows.toLocaleString('en-US') + ' rows' + (predBits.length ? (' (' + predBits.join(' and ') + ')') : '') + '\n' + (sampleLines.length ? ('\n' + sampleLines.join('\n')) : ''),
+        links: [{ kind: 'file', id: fl.id, label: 'Open ' + fl.name + ' →' }]
+      };
+    }
+  }
 
   // 0a. Plain-English Overview confirming what the user shared
   if (/overview|what did i share|what.*in (here|this)|confirm.*shared|describe.*files|walk me through/.test(low)) {
@@ -3509,6 +3653,7 @@ async function submitChat(text) {
           chatMode,
           compactedSummary,
           activeContextLabel: activeCtx ? activeCtx.label : '',
+          activeFilter: (activeCtx && activeCtx.kind === 'file-filter' && activeCtx.filter) ? activeCtx.filter : null,
           history: messages.slice(0, -1).filter(m => !isPendingPlaceholderMsg(m)).slice(-16),
           workspaceContext: buildWorkspaceChatContext()
         })
@@ -4625,10 +4770,10 @@ function renderAuthGate(errMsg) {
         <h1>Unlock Common Ground</h1>
         <p class="muted">Paste your session or personal invite token (or open your tokenized link) to unlock your private workspace session.</p>
         <form class="path-form" id="cgUnlockForm" style="max-width:32rem;margin:.85rem auto 0">
-          <input class="path-in mono" id="cgTokenInput" type="password" placeholder="Paste session or personal invite token…" autocomplete="off">
+          <input class="path-in mono" id="cgTokenInput" type="password" aria-label="Session or personal invite token" placeholder="Paste session or personal invite token…" autocomplete="off">
           <button class="btn primary" id="btnUnlockSession" type="submit">Unlock →</button>
         </form>
-        ${errMsg ? '<div class="tiny" style="color:var(--danger);margin-top:.55rem">' + h(errMsg) + '</div>' : ''}
+        ${errMsg ? '<div class="tiny" role="alert" style="color:var(--danger);margin-top:.55rem">' + h(errMsg) + '</div>' : ''}
         <div class="tiny muted" style="margin-top:.85rem">This gate prevents unauthorized processes or cross-site requests from reading workspace files or your private session.</div>
       </div>
     </section>
@@ -4643,11 +4788,12 @@ function submitAuthToken(rawTok) {
     headers: { 'Content-Type': 'application/json', 'x-cg-token': tok },
     body: '{}'
   }).then(r => {
-    if (!r.ok) throw new Error('Invalid session token — check your Common Ground terminal window.');
+    if (!r.ok) throw new Error('Invalid or revoked token — check your invite link or ask your workspace admin.');
     window.location.reload();
   }).catch(err => {
     const app = document.getElementById('app');
     if (app) app.innerHTML = renderAuthGate(err.message || 'Unlock failed');
+    setTimeout(() => { const el = document.getElementById('cgTokenInput'); if (el) el.focus(); }, 20);
   });
 }
 
@@ -4774,18 +4920,18 @@ function renderLanding() {
           <div class="drop-actions">
             ${isLive
               ? (isDemoInitial
-                ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button><button class="btn" id="btnRescanDrop">↻ Scan</button><button class="calm-link" id="btnRunDemoImport" style="padding:.4rem .5rem">Try ' + s.formats.length + '-format demo</button>'
-                : '<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button><button class="btn" id="btnOpenDropDir">Open drop-files-here/</button><button class="calm-link" id="btnRescanDrop" style="padding:.4rem .5rem">↻ Re-scan</button>')
+                ? ((!isNonAdminMember() ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="btn" id="btnRescanDrop">↻ Scan</button><button class="calm-link" id="btnRunDemoImport" style="padding:.4rem .5rem">Try ' + s.formats.length + '-format demo</button>')
+                : ('<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button>' + (!isNonAdminMember() ? '<button class="btn" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="calm-link" id="btnRescanDrop" style="padding:.4rem .5rem">↻ Re-scan</button>'))
               : '<button class="btn primary" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button><button class="btn" id="btnLandingFiles">Choose Files…</button><button class="calm-link" id="btnDlPortable" style="padding:.4rem .5rem">Save offline copy</button>'}
           </div>
-          ${showLandingUrl ? renderPublicUrlIntakeRow('landingUrlIn', false) : ''}
+          ${showLandingUrl && !isNonAdminMember() ? renderPublicUrlIntakeRow('landingUrlIn', false) : ''}
         </div>
         <div class="landing-sub-links">
-          ${isLive ? '<button class="calm-link" id="btnToggleLaunchLlm">' + h(llmLinkLabel) + '</button>' : ''}
-          <button class="calm-link" id="btnToggleLandingUrl">${showLandingUrl ? 'Hide public URL' : '🌐 Add public HTTPS URL'}</button>
+          ${isLive && !isNonAdminMember() ? '<button class="calm-link" id="btnToggleLaunchLlm">' + h(llmLinkLabel) + '</button>' : ''}
+          ${!isNonAdminMember() ? '<button class="calm-link" id="btnToggleLandingUrl">' + (showLandingUrl ? 'Hide public URL' : '🌐 Add public HTTPS URL') + '</button>' : ''}
           ${isLive && Array.isArray(INITIAL.rolePacks) && INITIAL.rolePacks.length ? '<select class="ai-sel" id="rolePackSelect" data-role-pack-sel="1" style="max-width:13.5rem" aria-label="Load synthetic role sample"><option value="">Load Role Sample ▾</option>' + INITIAL.rolePacks.map(p => '<option value="' + h(p.id) + '"' + (INITIAL.activeRolePack === p.id ? ' selected' : '') + '>' + h(p.label) + '</option>').join('') + '</select>' : ''}
         </div>
-        ${showLaunchLlmForm ? renderConnectLlmCard() : ''}
+        ${showLaunchLlmForm && !isNonAdminMember() ? renderConnectLlmCard() : ''}
         <div class="tiny muted" style="margin-top:.65rem" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
       </div>
     </section>
@@ -4813,7 +4959,11 @@ function renderScanning() {
 
 function renderKpis() {
   const s = D.summary;
-  const openCount = D.findings.filter(f => f.severity !== 'exception' && R[f.id] && R[f.id].status !== 'resolved').length;
+  const openCount = D.findings.filter(f => {
+    if (f.severity === 'exception') return false;
+    const ed = effectiveDecision(f);
+    return !ed || ed.status !== 'resolved';
+  }).length;
   return `
     <section class="kpis">
       <div class="kpi sage">
@@ -4949,8 +5099,8 @@ function buildCostCenterRollup() {
 
   for (const fn of D.findings) {
     if (!fn.costCents) continue;
-    const res = R[fn.id];
-    const willReclaim = !res || res.status !== 'resolved' ? true : res.chosen === 'a';
+    const ed = effectiveDecision(fn);
+    const willReclaim = !ed || ed.status !== 'resolved' ? true : ed.chosen === 'a';
     if (!willReclaim) continue;
     const srcWithCc = (fn.sources || []).find(s => s.fields && (s.fields['Cost Center'] || s.fields.cost_center));
     if (!srcWithCc) continue;
@@ -5148,10 +5298,10 @@ function renderFocusPicker() {
   const llmPill = isLive
     ? (liveConnected || totalModels > 0
       ? '<div class="row" style="gap:.3rem">' +
-          '<select class="ai-sel" id="startModelSel" data-model-sel="1" style="max-width:13.5rem" aria-label="Default AI model" title="Default model (sticks between sessions)">' + buildModelOptionsHtml('') + '</select>' +
-          '<button class="icon-btn ' + (showLaunchLlmForm ? 'on' : '') + '" id="btnToggleLaunchLlm" title="Search models or edit Proxy URL &amp; key">⚙</button>' +
+          '<select class="ai-sel" id="startModelSel" data-model-sel="1" style="max-width:13.5rem" aria-label="AI model" title="' + (isNonAdminMember() ? 'Session chat model (resets on reload)' : 'Default model (sticks between sessions)') + '">' + buildModelOptionsHtml('') + '</select>' +
+          (!isNonAdminMember() ? '<button class="icon-btn ' + (showLaunchLlmForm ? 'on' : '') + '" id="btnToggleLaunchLlm" title="Search models or edit Proxy URL &amp; key">⚙</button>' : '') +
         '</div>'
-      : '<button class="icon-btn" id="btnToggleLaunchLlm" title="Connect your LLM or proxy (optional). Plain-code mapping runs with 0 AI calls.">⚡ Connect LLM</button>')
+      : (!isNonAdminMember() ? '<button class="icon-btn" id="btnToggleLaunchLlm" title="Connect your LLM or proxy (optional). Plain-code mapping runs with 0 AI calls.">⚡ Connect LLM</button>' : ''))
     : '';
 
   const inlineLlmForm = isLive && showLaunchLlmForm ? `
@@ -5282,7 +5432,7 @@ function renderFocusPicker() {
           <button class="calm-link" data-pick-focus="executive">Exec Brief</button>
           <span>·</span>
           ${isLive
-            ? '<button class="calm-link" id="btnOpenDropDir">Open drop-files-here/</button><button class="calm-link" id="btnRescanDrop">↻ Re-scan</button><button class="calm-link" id="btnPickerUrlToggle">+ URL</button>'
+            ? ((!isNonAdminMember() ? '<button class="calm-link" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="calm-link" id="btnRescanDrop">↻ Re-scan</button>' + (!isNonAdminMember() ? '<button class="calm-link" id="btnPickerUrlToggle">+ URL</button>' : ''))
             : '<button class="calm-link" id="btnLandingFiles">Files…</button>'}
         </div>
       </div>
@@ -5290,26 +5440,21 @@ function renderFocusPicker() {
   `;
 }
 
-function teamOverlayForFinding(fn) {
-  if (!fn || !teamDecisions) return null;
-  if (teamDecisions.byFindingId && teamDecisions.byFindingId[fn.id]) return teamDecisions.byFindingId[fn.id];
-  if (Array.isArray(teamDecisions.overlays)) {
-    return teamDecisions.overlays.find(o => o && o.kind === fn.kind && o.entityKey === fn.entityKey) || null;
-  }
-  return null;
-}
-
 function renderTeamDecisionPill(fn, fallbackHtml) {
-  const ov = teamOverlayForFinding(fn);
-  if (ov) {
-    if (ov.stale) {
-      const chg = Array.isArray(ov.changedFiles) && ov.changedFiles.length ? (' · changed: ' + ov.changedFiles.join(', ')) : '';
-      return '<span class="pill p-amber" title="Underlying file(s) changed since ' + h(ov.decidedBy) + ' chose Option ' + h(ov.chosen) + h(chg) + '">⚠ Stale · ' + h(ov.decidedBy) + ' (' + h(ov.chosen) + ')</span>';
-    }
-    return '<span class="pill p-sage" title="Decided by ' + h(ov.decidedBy) + ' at ' + h(ov.decidedAt || '') + '">✓ ' + h(ov.decidedBy) + ' (' + h(ov.chosen) + ')</span>';
+  const ed = effectiveDecision(fn);
+  if (ed && ed.status === 'stale') {
+    const chg = Array.isArray(ed.changedFiles) && ed.changedFiles.length ? (' · changed: ' + ed.changedFiles.join(', ')) : '';
+    return '<span class="pill p-amber" title="Underlying file(s) changed since ' + h(ed.decidedBy) + ' chose Option ' + h(ed.chosen) + h(chg) + '">⚠ Stale · ' + h(ed.decidedBy) + ' (' + h(ed.chosen) + ')</span>';
   }
-  const res = R[fn.id];
-  if (res && res.status === 'resolved') return '<span class="pill p-sage">✓ Option ' + h(res.chosen) + '</span>';
+  if (ed && ed.status === 'resolved') {
+    if (ed.hasConflict) {
+      return '<span class="pill p-amber" title="Teammates recorded differing choices (' + h((ed.conflictChoices || []).join(' vs ')) + ') · latest by ' + h(ed.decidedBy) + '">⚠ Split · ' + h(ed.decidedBy) + ' (' + h(ed.chosen) + ')</span>';
+    }
+    if (ed.source === 'team') {
+      return '<span class="pill p-sage" title="Decided by ' + h(ed.decidedBy) + ' at ' + h(ed.decidedAt || '') + '">✓ ' + h(ed.decidedBy) + ' (' + h(ed.chosen) + ')</span>';
+    }
+    return '<span class="pill p-sage">✓ Option ' + h(ed.chosen) + '</span>';
+  }
   return fallbackHtml || '<span class="cta">Inspect →</span>';
 }
 
@@ -5540,10 +5685,10 @@ function renderHomeView() {
           <div class="pulse-v" style="color:${s.findingsCount ? 'var(--amber)' : 'var(--sage)'}">${s.findingsCount}</div>
           <div class="pulse-s">${s.costImpact ? (h(s.costImpact.monthlyFormatted) + '/mo flagged') : (s.findingsCount ? 'Inspect findings' : '0 conflicts')}</div>
         </button>
-        <button class="pulse-card" ${INITIAL.liveToken ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
+        <button class="pulse-card" ${INITIAL.liveToken && !isNonAdminMember() ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
           <div class="pulse-k">Saved Outputs</div>
           <div class="pulse-v" style="color:var(--sage)">${savedOutputs.length}</div>
-          <div class="pulse-s">${INITIAL.liveToken ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
+          <div class="pulse-s">${INITIAL.liveToken && !isNonAdminMember() ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
         </button>
       </div>
     ` : ''}
@@ -5642,8 +5787,6 @@ function renderFocusView() {
           <thead><tr><th>Category</th><th>Entity</th><th>Formats</th><th>Cross-Format Evidence</th><th>Status</th></tr></thead>
           <tbody>
             ${list.length ? list.map(fn => {
-              const res = R[fn.id];
-              const isDone = res && res.status === 'resolved';
               const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
               return `
                 <tr class="click-row" data-open-finding="${h(fn.id)}">
@@ -5651,7 +5794,7 @@ function renderFocusView() {
                   <td class="mono">${h(fn.entityKey)}</td>
                   <td><div class="row">${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
                   <td>${h(fn.summary)}</td>
-                  <td>${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : '<span class="cta">Inspect →</span>'}</td>
+                  <td>${renderTeamDecisionPill(fn, '<span class="cta">Inspect →</span>')}</td>
                 </tr>
               `;
             }).join('') : '<tr><td colspan="5" class="muted tiny">No cross-system contradictions flagged in this view — see numeric totals below or click Files in the toolbar to inspect parsed tables.</td></tr>'}
@@ -5756,7 +5899,7 @@ function renderMapView() {
                   <div class="node-title">
                     <span class="pill ${badgeCls}">${h(fn.label)}</span>
                     ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : ''}
-                    ${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : ''}
+                    ${renderTeamDecisionPill(fn, '')}
                   </div>
                   <div class="node-sub mono">${h(fn.entityKey)}</div>
                   <div class="node-meta">
@@ -6006,9 +6149,9 @@ function renderFindingDetail(id) {
       <p class="muted" style="margin:.15rem 0 0">${h(fn.summary)}</p>
     </section>
     ${ov ? `
-      <div class="panel" style="margin-bottom:.75rem;padding:.58rem .78rem;border-color:${ov.stale ? 'rgba(216,162,74,.48)' : 'rgba(94,168,126,.42)'}">
+      <div class="panel" style="margin-bottom:.75rem;padding:.58rem .78rem;border-color:${ov.stale || ov.hasConflict ? 'rgba(216,162,74,.48)' : 'rgba(94,168,126,.42)'}">
         <div class="row" style="gap:.45rem">
-          <span class="pill ${ov.stale ? 'p-amber' : 'p-sage'}">${ov.stale ? '⚠ Source Changed Since Decision' : '✓ Shared Team Decision'}</span>
+          <span class="pill ${ov.stale || ov.hasConflict ? 'p-amber' : 'p-sage'}">${ov.stale ? '⚠ Source Changed Since Decision' : (ov.hasConflict ? '⚠ Differing Team Choices (' + h((ov.conflictChoices || []).join(' vs ')) + ')' : '✓ Shared Team Decision')}</span>
           <span class="tiny"><strong>${h(ov.decidedBy)}</strong> chose Option <strong>${h(ov.chosen)}</strong>${ov.chosenText ? (': ' + h(ov.chosenText)) : ''}</span>
           <div class="spacer"></div>
           <span class="tiny mono muted">${h(ov.decidedAt || '')}</span>
@@ -6033,6 +6176,7 @@ function renderFindingDetail(id) {
       <div class="tiny muted" id="decisionImpactNote" style="margin-top:.5rem">${res.chosen ? ('Action Pack effect: ' + h(describeDecisionImpact(fn, res.chosen))) : 'Select option a, b, or c above to preview its effect in the Action Pack.'}</div>
       <div class="row" style="margin-top:.65rem">
         <button class="btn primary" id="btnMarkResolved" ${res.chosen ? '' : 'disabled'}>${res.status === 'resolved' ? ('Update Decision (' + h(res.chosen) + ')') : (res.chosen ? ('Confirm Decision (' + h(res.chosen) + ')') : 'Select a, b, or c to Confirm')}</button>
+        ${res.status === 'resolved' ? '<button class="btn" id="btnReopenFinding" title="Clear local confirmation for this item">Reopen</button>' : ''}
         ${openNext ? '<button class="btn" data-open-finding="' + h(openNext.id) + '">Next Open →</button>' : ''}
         <div class="spacer"></div>
         <span class="tiny mono muted">${h(fn.citations.slice(0, 2).join(' '))}</span>
@@ -6044,44 +6188,55 @@ function renderFindingDetail(id) {
 function computeClientColumnProfiles(fl) {
   if (!fl) return [];
   if (Array.isArray(fl.columnProfiles) && fl.columnProfiles.length) return fl.columnProfiles;
+  if (Array.isArray(fl._colProfilesCache)) return fl._colProfilesCache;
   const isDocPseudo = fl.format === 'PDF' || fl.format === 'RTF' || fl.format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(fl.structurePath || ''));
   if (isDocPseudo || !Array.isArray(fl.headers) || !fl.headers.length) return [];
   const srcRows = (fl.biData && Array.isArray(fl.biData.rows) && fl.biData.cols && fl.biData.cols.length >= fl.headers.length)
     ? getBiSourceRows(fl).rows
-    : (Array.isArray(fl.records) ? fl.records : []);
+    : (Array.isArray(fl.records) ? fl.records.filter(r => !isSummaryRowBi(r && r.fields, fl.headers)) : []);
   if (!srcRows.length) return [];
   const totalRows = srcRows.length;
   const out = [];
   for (const hd of fl.headers.slice(0, 24)) {
     const counts = new Map();
-    let nonEmpty = 0, capped = false;
+    let filledCount = 0, capped = false;
     for (const r of srcRows) {
       const raw = String((r.fields && r.fields[hd]) ?? '').replace(/\s+/g, ' ').trim();
       if (!raw) continue;
-      nonEmpty++;
-      const key = raw.slice(0, 80);
+      filledCount++;
+      const key = raw.length > 160 ? raw.slice(0, 160) : raw;
       if (counts.has(key)) counts.set(key, counts.get(key) + 1);
       else if (counts.size < 2500) counts.set(key, 1);
       else capped = true;
     }
-    const topValues = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([value, count]) => ({ value, count }));
+    const topValues = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([rawVal, count]) => ({
+      value: rawVal,
+      label: rawVal.length > 48 ? (rawVal.slice(0, 47) + '…') : rawVal,
+      truncated: rawVal.length >= 160,
+      count
+    }));
     out.push({
       header: hd,
       totalRows,
-      nonEmpty,
-      fillPct: totalRows ? Math.round((nonEmpty / totalRows) * 100) : 0,
+      filledCount,
+      nonEmpty: filledCount,
+      fillPct: totalRows ? Math.round((filledCount / totalRows) * 100) : 0,
       distinctCount: counts.size,
       distinctCapped: capped,
       topValues
     });
   }
+  fl._colProfilesCache = out;
   return out;
 }
 
 function ensureFileGridFor(fl) {
   if (!fl) return;
   if (fileGridState.fileId !== fl.id) {
-    fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
+    clearTimeout(fileSearchTimer);
+    if (fileGridAbortCtrl) { try { fileGridAbortCtrl.abort(); } catch {} fileGridAbortCtrl = null; }
+    fileGridReqSeq++;
+    fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', filterPrefix: false, sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
   }
 }
 
@@ -6096,12 +6251,132 @@ function scrollHighlightedRowIntoView() {
   });
 }
 
+function parseSortableNumberClient(raw, decComma) {
+  let s = String(raw ?? '').trim();
+  if (!s || /\d\s+\d/.test(s)) return null;
+  s = s.replace(/[\u2212\u2013]/g, '-');
+  let neg = false;
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = s;
+    s = s.trim();
+    if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
+    if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
+    if (s.endsWith('%')) { s = s.slice(0, -1).trim(); }
+    if (/^[-+]/.test(s)) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
+    if (/^[$€£]/.test(s)) { s = s.slice(1).trim(); }
+    if (/[$€£]$/.test(s)) { s = s.slice(0, -1).trim(); }
+    if (s === prev) break;
+  }
+  if (!s || !/^\d[\d.,]*$/.test(s)) return null;
+  let norm = s;
+  if (decComma === true) {
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(s)) norm = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d+,\d+$/.test(s)) norm = s.replace(',', '.');
+    else if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) norm = s.replace(/\./g, '');
+    else if (s.includes(',')) return null;
+  } else if (decComma === false) {
+    if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s)) norm = s.replace(/,/g, '');
+    else if (s.includes(',')) return null;
+  } else {
+    if (/^\d{1,3}(?:\.\d{3})+,\d+$/.test(s)) norm = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s)) norm = s.replace(/,/g, '');
+    else if (/^\d+,\d{1,2}$/.test(s)) norm = s.replace(',', '.');
+    else if (s.includes(',')) return null;
+  }
+  const n = Number(norm);
+  return Number.isFinite(n) ? (neg ? -n : n) : null;
+}
+
+function parseSortableDateMsClient(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s || s.length < 6 || s.length > 48) return null;
+  if (/^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(s)) {
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : null;
+  }
+  const mdy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (mdy) {
+    const mo = Number(mdy[1]), dy = Number(mdy[2]), yr = Number(mdy[3]);
+    if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) return Date.UTC(yr, mo - 1, dy);
+  }
+  if (/^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+)?(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+\d{1,4}/i.test(s)) {
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : null;
+  }
+  return null;
+}
+
+function buildFileGridTableHtml(fl, grid) {
+  const showStart = grid.matchedRows ? (grid.offset + 1) : 0;
+  const showEnd = Math.min(grid.matchedRows, grid.offset + grid.rows.length);
+  const sortArrow = col => fileGridState.sortCol === col ? (fileGridState.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
+  const ariaSort = col => fileGridState.sortCol === col ? (fileGridState.sortDir === 'desc' ? 'descending' : 'ascending') : 'none';
+  const useWideGrid = fl.headers.length >= 5;
+  const colTags = useWideGrid
+    ? ('<col style="width:4.6rem">' + fl.headers.map(() => '<col style="width:10.5rem">').join(''))
+    : ('<col style="width:4.6rem">' + fl.headers.map(() => '<col style="width:' + Math.max(16, Math.floor(90 / Math.max(1, fl.headers.length))) + '%">').join(''));
+  const pagerHtml = (grid.matchedRows > grid.limit) ? `
+    <div class="row" style="margin-top:.55rem;gap:.45rem">
+      <span class="tiny muted">Showing rows ${showStart}–${showEnd} of ${grid.matchedRows.toLocaleString('en-US')}</span>
+      <div class="spacer"></div>
+      <button class="btn" id="btnGridPrev" ${grid.offset <= 0 || fileGridState.loading ? 'disabled' : ''}>← Prev ${grid.limit}</button>
+      <button class="btn" id="btnGridNext" ${showEnd >= grid.matchedRows || fileGridState.loading ? 'disabled' : ''}>Next ${grid.limit} →</button>
+    </div>
+  ` : '';
+  return '<div class="tbl-wrap"><table class="' + (useWideGrid ? 'wide-grid' : '') + '"><colgroup>' + colTags + '</colgroup><thead><tr>' +
+    '<th class="sort-col" aria-sort="' + ariaSort('__line') + '"><button type="button" class="th-sort-btn ' + (fileGridState.sortCol === '__line' ? 'active' : '') + '" data-grid-sort="__line" title="Sort by source row number"><span class="th-sort-lbl">Line' + sortArrow('__line') + '</span></button></th>' +
+    fl.headers.map(hd => '<th class="sort-col" aria-sort="' + ariaSort(hd) + '"><button type="button" class="th-sort-btn ' + (fileGridState.sortCol === hd ? 'active' : '') + '" data-grid-sort="' + h(hd) + '" title="Sort by ' + h(hd) + '"><span class="th-sort-lbl">' + h(hd) + sortArrow(hd) + '</span></button></th>').join('') +
+    '</tr></thead><tbody>' + (grid.rows.length ? grid.rows.map(r => {
+      const isHl = Boolean(highlightedRow && highlightedRow.fileId === fl.id && Number(r.line) === Number(highlightedRow.line));
+      return '<tr data-row-line="' + Number(r.line) + '"' + (isHl ? ' class="row-cited-hl"' : '') + '><td class="mono muted">' + r.line + '</td>' + fl.headers.map(hd => '<td>' + h(r.fields ? r.fields[hd] : '') + '</td>').join('') + '</tr>';
+    }).join('') : '<tr><td colspan="' + (fl.headers.length + 1) + '" class="muted tiny">No rows match the current filter.</td></tr>') + '</tbody></table></div>' + pagerHtml;
+}
+
+function patchFileGridInPlace(fl) {
+  const resEl = document.getElementById('fileGridResults');
+  if (!resEl || !fl || cur().screen !== 'file' || cur().id !== fl.id) return false;
+  const grid = getDisplayedFileRows(fl);
+  resEl.innerHTML = buildFileGridTableHtml(fl, grid);
+  const pill = document.getElementById('fileGridCountPill');
+  if (pill) pill.textContent = fileGridState.loading ? 'Querying…' : (grid.matchedRows.toLocaleString('en-US') + ' of ' + grid.totalRows.toLocaleString('en-US') + ' rows');
+  const askBtn = document.getElementById('btnAskFilteredRows');
+  if (askBtn) {
+    askBtn.textContent = 'Ask Chat (' + grid.matchedRows + ')';
+    askBtn.title = 'Scope the Chat pane to these ' + grid.matchedRows + ' row(s)';
+  }
+  const hasAct = Boolean(fileGridState.query || (fileGridState.filterCol && fileGridState.filterVal) || fileGridState.sortCol || (highlightedRow && highlightedRow.fileId === fl.id));
+  const clrBtn = document.getElementById('btnClearFileGrid');
+  if (clrBtn) clrBtn.hidden = !hasAct;
+  if (fileGridState.filterCol && grid.distinctValues && Array.isArray(grid.distinctValues)) {
+    const valSel = document.getElementById('fileFilterValSel');
+    if (valSel) {
+      const choices = [...grid.distinctValues];
+      if (fileGridState.filterVal && !choices.includes(fileGridState.filterVal)) choices.unshift(fileGridState.filterVal);
+      valSel.innerHTML = '<option value="">All values (' + choices.length + ')</option>' +
+        choices.map(v => '<option value="' + h(v) + '"' + (fileGridState.filterVal === v ? ' selected' : '') + '>' + h(v) + '</option>').join('');
+    }
+  }
+  if (highlightedRow && highlightedRow.fileId === fl.id) scrollHighlightedRowIntoView();
+  return true;
+}
+
 async function fetchLiveFileRows(fl, extraOpts) {
   if (!INITIAL.liveToken || !fl) return;
   ensureFileGridFor(fl);
+  const inPlace = Boolean(extraOpts && extraOpts.inPlace);
+  const jumpToLine = extraOpts && extraOpts.jumpToLine ? Number(extraOpts.jumpToLine) : 0;
   const reqId = fl.id;
+  const mySeq = ++fileGridReqSeq;
+  if (fileGridAbortCtrl) { try { fileGridAbortCtrl.abort(); } catch {} }
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  fileGridAbortCtrl = ac;
   fileGridState.loading = true;
-  render();
+  if (inPlace) {
+    const pill = document.getElementById('fileGridCountPill');
+    if (pill) pill.textContent = 'Querying…';
+  } else {
+    render();
+  }
   try {
     const payload = {
       fileId: fl.id,
@@ -6109,32 +6384,42 @@ async function fetchLiveFileRows(fl, extraOpts) {
       query: fileGridState.query,
       filterCol: fileGridState.filterCol,
       filterVal: fileGridState.filterVal,
+      filterPrefix: Boolean(fileGridState.filterPrefix),
       sortCol: fileGridState.sortCol,
       sortDir: fileGridState.sortDir,
       offset: fileGridState.offset,
       limit: fileGridState.limit,
-      ...(extraOpts || {})
+      ...(jumpToLine ? { jumpToLine } : {})
     };
     const r = await fetch('/api/file-rows', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      ...(ac ? { signal: ac.signal } : {})
     });
     const j = await r.json();
-    if (fileGridState.fileId !== reqId) return;
+    if (mySeq !== fileGridReqSeq || fileGridState.fileId !== reqId) return;
     if (r.ok && j && j.ok) {
       fileGridState.liveResult = j;
       fileGridState.offset = Number(j.offset) || 0;
+      if (jumpToLine && j.jumpFound === false) {
+        highlightedRow = null;
+        notify('Row ' + jumpToLine + ' was not found in ' + fl.rel + '.');
+      }
     } else if (j && j.error) {
       notify(j.error);
     }
   } catch (err) {
-    notify((err && err.message) || 'Could not query rows');
+    if (err && err.name === 'AbortError') return;
+    if (mySeq === fileGridReqSeq) notify((err && err.message) || 'Could not query rows');
   } finally {
-    if (fileGridState.fileId === reqId) {
+    if (mySeq === fileGridReqSeq && fileGridState.fileId === reqId) {
       fileGridState.loading = false;
-      render();
-      if (highlightedRow && highlightedRow.fileId === fl.id) scrollHighlightedRowIntoView();
+      if (fileGridAbortCtrl === ac) fileGridAbortCtrl = null;
+      if (!inPlace || !patchFileGridInPlace(fl)) {
+        render();
+        if (highlightedRow && highlightedRow.fileId === fl.id) scrollHighlightedRowIntoView();
+      }
     }
   }
 }
@@ -6148,15 +6433,33 @@ function jumpToCitedRow(fileRef, lineNum) {
   const targetLine = Math.max(1, Number(lineNum) || 1);
   stage = 'ready';
   fileTabMode = 'table';
+  clearTimeout(fileSearchTimer);
+  if (fileGridAbortCtrl) { try { fileGridAbortCtrl.abort(); } catch {} fileGridAbortCtrl = null; }
+  fileGridReqSeq++;
   highlightedRow = { fileId: fl.id, line: targetLine };
-  fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
+  fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', filterPrefix: false, sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
   go({ screen: 'file', id: fl.id });
   const inPreview = Array.isArray(fl.records) && fl.records.some(r => Number(r.line) === targetLine);
   if (INITIAL.liveToken && (fl.truncated || !inPreview)) {
     fetchLiveFileRows(fl, { jumpToLine: targetLine });
   } else {
-    scrollHighlightedRowIntoView();
-    if (!inPreview && fl.truncated) notify('Row ' + targetLine + ' is beyond the 200-row offline preview window.');
+    const g = getDisplayedFileRows(fl);
+    const allSrc = g.allFiltered || g.rows || [];
+    const idx = allSrc.findIndex(r => Number(r.line) === targetLine);
+    if (idx >= 0) {
+      const targetOff = Math.floor(idx / fileGridState.limit) * fileGridState.limit;
+      if (targetOff !== fileGridState.offset) {
+        fileGridState.offset = targetOff;
+        render();
+      }
+      scrollHighlightedRowIntoView();
+    } else {
+      highlightedRow = null;
+      render();
+      notify(fl.truncated
+        ? ('Row ' + targetLine + ' is beyond the offline preview window for ' + fl.rel + '.')
+        : ('Row ' + targetLine + ' was not found in ' + fl.rel + '.'));
+    }
   }
 }
 
@@ -6169,6 +6472,7 @@ function getDisplayedFileRows(fl) {
       matchedRows: fileGridState.liveResult.matchedRows || 0,
       offset: fileGridState.liveResult.offset || 0,
       limit: fileGridState.liveResult.limit || 200,
+      distinctValues: fileGridState.liveResult.distinctValues,
       isFullServer: true
     };
   }
@@ -6176,10 +6480,13 @@ function getDisplayedFileRows(fl) {
   const baseRows = hasFullBi ? getBiSourceRows(fl).rows : (Array.isArray(fl.records) ? fl.records : []);
   let filtered = baseRows;
   const fCol = fileGridState.filterCol;
-  const fVal = String(fileGridState.filterVal || '').trim().toLowerCase();
+  const fVal = String(fileGridState.filterVal || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const q = String(fileGridState.query || '').trim().toLowerCase();
   if (fCol && fVal) {
-    filtered = filtered.filter(r => String((r.fields && r.fields[fCol]) ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === fVal);
+    filtered = filtered.filter(r => {
+      const cell = String((r.fields && r.fields[fCol]) ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+      return fileGridState.filterPrefix ? cell.startsWith(fVal) : (cell === fVal);
+    });
   }
   if (q) {
     filtered = filtered.filter(r => {
@@ -6193,25 +6500,41 @@ function getDisplayedFileRows(fl) {
   const sCol = fileGridState.sortCol;
   const sDir = fileGridState.sortDir === 'desc' ? -1 : 1;
   if (sCol && (sCol === '__line' || (fl.headers || []).includes(sCol))) {
-    filtered = [...filtered].sort((a, b) => {
-      if (sCol === '__line') return ((Number(a.line) || 0) - (Number(b.line) || 0)) * sDir;
-      const va = String((a.fields && a.fields[sCol]) ?? '').trim();
-      const vb = String((b.fields && b.fields[sCol]) ?? '').trim();
-      if (!va && !vb) return 0;
-      if (!va) return 1;
-      if (!vb) return -1;
-      const ma = parseMoneyClient(va), mb = parseMoneyClient(vb);
-      if (ma !== null && mb !== null) return (ma - mb) * sDir;
-      const na = Number(va.replace(/,/g, '')), nb = Number(vb.replace(/,/g, ''));
-      if (Number.isFinite(na) && Number.isFinite(nb)) return (na - nb) * sDir;
-      return va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' }) * sDir;
-    });
+    if (sCol === '__line') {
+      filtered = [...filtered].sort((a, b) => ((Number(a.line) || 0) - (Number(b.line) || 0)) * sDir);
+    } else {
+      const sampleVals = [];
+      for (let i = 0; i < filtered.length && sampleVals.length < 500; i++) {
+        const v = String((filtered[i].fields && filtered[i].fields[sCol]) ?? '').trim();
+        if (v) sampleVals.push(v);
+      }
+      const dc = detectColDecCommaClient(sampleVals);
+      const keyed = filtered.map((r, idx) => {
+        const raw = String((r.fields && r.fields[sCol]) ?? '').trim();
+        if (!raw) return { r, idx, kind: 3, num: 0, str: '' };
+        const num = parseSortableNumberClient(raw, dc);
+        if (num !== null) return { r, idx, kind: 0, num, str: raw };
+        const dt = parseSortableDateMsClient(raw);
+        if (dt !== null) return { r, idx, kind: 1, num: dt, str: raw };
+        return { r, idx, kind: 2, num: 0, str: raw };
+      });
+      keyed.sort((a, b) => {
+        if (a.kind === 3 && b.kind === 3) return a.idx - b.idx;
+        if (a.kind === 3) return 1;
+        if (b.kind === 3) return -1;
+        if (a.kind !== b.kind) return (a.kind - b.kind) * sDir;
+        if (a.kind <= 1 && a.num !== b.num) return (a.num - b.num) * sDir;
+        const cmp = a.str.localeCompare(b.str, undefined, { numeric: true, sensitivity: 'base' });
+        return cmp !== 0 ? (cmp * sDir) : (a.idx - b.idx);
+      });
+      filtered = keyed.map(x => x.r);
+    }
   }
   const off = Math.max(0, Math.min(fileGridState.offset || 0, Math.max(0, filtered.length - 1)));
   return {
     rows: filtered.slice(off, off + fileGridState.limit),
     allFiltered: filtered,
-    totalRows: hasFullBi ? baseRows.length : fl.recordCount,
+    totalRows: hasFullBi ? Math.max(baseRows.length, fl.recordCount) : fl.recordCount,
     matchedRows: filtered.length,
     offset: off,
     limit: fileGridState.limit,
@@ -6226,49 +6549,57 @@ function renderFileDetail(id) {
   const relEdges = D.edges.filter(e => e.fromId === fl.id || e.toId === fl.id);
   const profiles = computeClientColumnProfiles(fl);
   const grid = getDisplayedFileRows(fl);
-  const hasGridActive = Boolean(fileGridState.query || (fileGridState.filterCol && fileGridState.filterVal) || fileGridState.sortCol);
+  const hasGridActive = Boolean(fileGridState.query || (fileGridState.filterCol && fileGridState.filterVal) || fileGridState.sortCol || (highlightedRow && highlightedRow.fileId === fl.id));
   const activeProf = fileGridState.filterCol ? profiles.find(p => p.header === fileGridState.filterCol) : null;
   const valChoices = [];
   if (fileGridState.filterCol) {
     const seenV = new Set();
-    if (activeProf && Array.isArray(activeProf.topValues)) {
-      for (const tv of activeProf.topValues) { if (tv.value && !seenV.has(tv.value)) { seenV.add(tv.value); valChoices.push(tv.value); } }
-    }
-    for (const r of (fl.records || [])) {
-      const v = String((r.fields && r.fields[fileGridState.filterCol]) ?? '').replace(/\s+/g, ' ').trim();
-      if (v && !seenV.has(v)) { seenV.add(v); valChoices.push(v); if (valChoices.length >= 40) break; }
+    if (Array.isArray(grid.distinctValues) && grid.distinctValues.length) {
+      for (const v of grid.distinctValues) { if (v && !seenV.has(v)) { seenV.add(v); valChoices.push(v); } }
+    } else {
+      if (activeProf && Array.isArray(activeProf.topValues)) {
+        for (const tv of activeProf.topValues) { if (tv.value && !seenV.has(tv.value)) { seenV.add(tv.value); valChoices.push(tv.value); } }
+      }
+      const scanSrc = (fl.biData && Array.isArray(fl.biData.cols) && fl.biData.cols.includes(fileGridState.filterCol)) ? getBiSourceRows(fl).rows : (fl.records || []);
+      for (const r of scanSrc) {
+        const v = String((r.fields && r.fields[fileGridState.filterCol]) ?? '').replace(/\s+/g, ' ').trim();
+        if (v && !seenV.has(v)) { seenV.add(v); valChoices.push(v); if (valChoices.length >= 60) break; }
+      }
     }
     if (fileGridState.filterVal && !seenV.has(fileGridState.filterVal)) valChoices.unshift(fileGridState.filterVal);
   }
-  const showStart = grid.matchedRows ? (grid.offset + 1) : 0;
-  const showEnd = Math.min(grid.matchedRows, grid.offset + grid.rows.length);
-  const sortArrow = col => fileGridState.sortCol === col ? (fileGridState.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
 
+  const shownProfN = Math.min(12, profiles.length);
   const colProfilesHtml = (fileTabMode === 'table' && profiles.length) ? `
     <section class="col-prof-wrap" id="colProfilesPanel">
       <div class="row">
-        <span class="sec-lbl" style="margin:0">Plain-Code Column Profiles (${profiles.length} col${profiles.length === 1 ? '' : 's'} · ${fl.recordCount.toLocaleString('en-US')} rows · 0 AI)</span>
-        <span class="tiny muted">Click any top value to filter the grid</span>
+        <span class="sec-lbl" style="margin:0">Plain-Code Column Profiles (${profiles.length > 12 ? (shownProfN + ' of ' + profiles.length) : profiles.length} col${profiles.length === 1 ? '' : 's'} · ${fl.recordCount.toLocaleString('en-US')} rows · 0 AI)</span>
+        <span class="tiny muted">${showColProfiles ? 'Click any top value to filter the grid' : 'Fill rates, distinct counts & top values'}</span>
         <div class="spacer"></div>
-        <button class="calm-link" id="btnToggleColProfiles">${showColProfiles ? 'Hide ▴' : 'Show ▾'}</button>
+        <button class="calm-link" id="btnToggleColProfiles" aria-expanded="${showColProfiles ? 'true' : 'false'}">${showColProfiles ? 'Hide ▴' : 'Show ▾'}</button>
       </div>
       ${showColProfiles ? `
         <div class="col-prof-grid">
-          ${profiles.slice(0, 12).map(p => `
+          ${profiles.slice(0, 12).map(p => {
+            const filledN = p.filledCount ?? p.nonEmpty ?? 0;
+            const barW = p.fillPct > 0 ? Math.max(2, p.fillPct) : 0;
+            return `
             <div class="col-prof-card">
               <div class="col-prof-head"><span title="${h(p.header)}">${h(p.header)}</span><span class="tiny mono muted">${p.fillPct}%</span></div>
-              <div class="col-prof-bar"><div class="col-prof-fill" style="width:${Math.max(2, p.fillPct)}%"></div></div>
-              <div class="tiny muted">${p.distinctCount}${p.distinctCapped ? '+' : ''} distinct · ${p.nonEmpty}/${p.totalRows} filled</div>
+              <div class="col-prof-bar"><div class="col-prof-fill ${p.fillPct > 0 && p.fillPct < 70 ? 'sparse' : ''}" style="width:${barW}%"></div></div>
+              <div class="tiny muted">${p.distinctCount}${p.distinctCapped ? '+' : ''} distinct · ${filledN}/${p.totalRows} filled</div>
               ${Array.isArray(p.topValues) && p.topValues.length ? `
                 <div class="col-prof-chips">
                   ${p.topValues.slice(0, 2).map(tv => {
-                    const isAct = fileGridState.filterCol === p.header && fileGridState.filterVal.toLowerCase() === String(tv.value).toLowerCase();
-                    return '<button type="button" class="col-prof-chip ' + (isAct ? 'on' : '') + '" data-grid-quick-col="' + h(p.header) + '" data-grid-quick-val="' + h(tv.value) + '" title="Filter where ' + h(p.header) + ' = ' + h(tv.value) + ' (' + tv.count + ' rows)">' + h(tv.value) + ' (' + tv.count + ')</button>';
+                    const rawV = String(tv.value ?? '');
+                    const dispLbl = String(tv.label || rawV);
+                    const isAct = fileGridState.filterCol === p.header && fileGridState.filterVal.toLowerCase() === rawV.toLowerCase();
+                    return '<button type="button" class="col-prof-chip ' + (isAct ? 'on' : '') + '" data-grid-quick-col="' + h(p.header) + '" data-grid-quick-val="' + h(rawV) + '"' + (tv.truncated ? ' data-grid-quick-prefix="1"' : '') + ' title="Filter where ' + h(p.header) + ' = ' + h(rawV) + ' (' + tv.count + ' rows)">' + h(dispLbl) + ' (' + tv.count + ')</button>';
                   }).join('')}
                 </div>
               ` : ''}
             </div>
-          `).join('')}
+          `; }).join('')}
         </div>
       ` : ''}
     </section>
@@ -6276,7 +6607,7 @@ function renderFileDetail(id) {
 
   const gridToolbarHtml = (fileTabMode === 'table' && fl.headers.length) ? `
     <div class="grid-bar" aria-label="Search, filter and sort table">
-      <input class="ai-in" id="fileSearchIn" value="${h(fileGridState.query)}" placeholder="Search all ${fl.recordCount.toLocaleString('en-US')} rows…" autocomplete="off">
+      <input class="ai-in" id="fileSearchIn" aria-label="Search rows in ${h(fl.name)}" value="${h(fileGridState.query)}" placeholder="Search all ${fl.recordCount.toLocaleString('en-US')} rows…" autocomplete="off">
       <select class="bi-sel" id="fileFilterColSel" aria-label="Filter column">
         <option value="">Filter column…</option>
         ${fl.headers.map(hd => '<option value="' + h(hd) + '"' + (fileGridState.filterCol === hd ? ' selected' : '') + '>' + h(hd) + '</option>').join('')}
@@ -6288,19 +6619,10 @@ function renderFileDetail(id) {
         </select>
       ` : ''}
       <span class="pill p-muted" id="fileGridCountPill">${fileGridState.loading ? 'Querying…' : (grid.matchedRows.toLocaleString('en-US') + ' of ' + grid.totalRows.toLocaleString('en-US') + ' rows')}</span>
-      ${hasGridActive ? '<button class="calm-link" id="btnClearFileGrid">Clear</button>' : ''}
+      <button class="calm-link" id="btnClearFileGrid" ${hasGridActive ? '' : 'hidden'}>Clear</button>
       <div class="spacer"></div>
       <button class="btn" id="btnAskFilteredRows" title="Scope the Chat pane to these ${grid.matchedRows} row(s)">Ask Chat (${grid.matchedRows})</button>
       <button class="btn" id="btnSaveFilteredCsv" title="${INITIAL.liveToken ? 'Save all matching rows as CSV into outputs/ (source untouched)' : 'Download matching rows as CSV'}">${INITIAL.liveToken ? 'Save Filtered CSV' : 'Download Filtered CSV'}</button>
-    </div>
-  ` : '';
-
-  const pagerHtml = (fileTabMode === 'table' && grid.matchedRows > grid.limit) ? `
-    <div class="row" style="margin-top:.55rem;gap:.45rem">
-      <span class="tiny muted">Showing rows ${showStart}–${showEnd} of ${grid.matchedRows.toLocaleString('en-US')}</span>
-      <div class="spacer"></div>
-      <button class="btn" id="btnGridPrev" ${grid.offset <= 0 || fileGridState.loading ? 'disabled' : ''}>← Prev ${grid.limit}</button>
-      <button class="btn" id="btnGridNext" ${showEnd >= grid.matchedRows || fileGridState.loading ? 'disabled' : ''}>Next ${grid.limit} →</button>
     </div>
   ` : '';
 
@@ -6344,10 +6666,7 @@ function renderFileDetail(id) {
     ${gridToolbarHtml}
     ${fileTabMode === 'raw'
       ? '<div class="panel"><div class="sec-lbl">Raw File Preview</div><pre class="code mono">' + h(fl.rawPreview) + '</pre></div>'
-      : '<div class="tbl-wrap"><table><colgroup><col style="width:4.4rem">' + fl.headers.map(() => '<col style="width:' + Math.max(12, Math.floor(92 / Math.max(1, fl.headers.length))) + '%">').join('') + '</colgroup><thead><tr><th class="sort-col" data-grid-sort="__line" title="Sort by source row number">Line' + sortArrow('__line') + '</th>' + fl.headers.map(hd => '<th class="sort-col" data-grid-sort="' + h(hd) + '" title="Sort by ' + h(hd) + '">' + h(hd) + sortArrow(hd) + '</th>').join('') + '</tr></thead><tbody>' + (grid.rows.length ? grid.rows.map(r => {
-          const isHl = Boolean(highlightedRow && highlightedRow.fileId === fl.id && Number(r.line) === Number(highlightedRow.line));
-          return '<tr data-row-line="' + Number(r.line) + '"' + (isHl ? ' class="row-cited-hl"' : '') + '><td class="mono muted">' + r.line + '</td>' + fl.headers.map(hd => '<td>' + h(r.fields ? r.fields[hd] : '') + '</td>').join('') + '</tr>';
-        }).join('') : '<tr><td colspan="' + (fl.headers.length + 1) + '" class="muted tiny">No rows match the current filter.</td></tr>') + '</tbody></table></div>' + pagerHtml
+      : '<div id="fileGridResults">' + buildFileGridTableHtml(fl, grid) + '</div>'
     }
   `;
 }
@@ -6422,7 +6741,9 @@ function buildOwnerIndex() {
 
 function csvEscapeCell(v) {
   let s = String(v == null ? '' : v);
-  if (/^[\t\r]/.test(s) || (/^[\t\r]*[=+\-@]/.test(s) && !/^-\d+(\.\d+)?$/.test(s))) s = "'" + s;
+  const trimmed = s.trimStart();
+  const isSafeNegNum = /^-\s*[$€£]?\s*\d[\d,]*(?:\.\d+)?$/.test(trimmed);
+  if (/^[\t\r\n]/.test(s) || /^[=+@]/.test(trimmed) || (/^-/.test(trimmed) && !isSafeNegNum)) s = "'" + s;
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
@@ -6439,16 +6760,30 @@ function triggerBlobDownload(filename, mime, text) {
 
 function buildActionPack() {
   const owners = buildOwnerIndex();
-  const activeFinds = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved');
-  const previewMode = activeFinds.length === 0;
+  const resolvedEntries = [];
+  let staleCount = 0;
+  for (const f of D.findings) {
+    const ed = effectiveDecision(f);
+    if (ed && ed.status === 'resolved' && ed.chosen) {
+      resolvedEntries.push({ finding: f, chosen: ed.chosen, chosenText: ed.chosenText || (R[f.id] && R[f.id].opts[ed.chosen]) || f.defaultOpts[ed.chosen], decidedBy: ed.decidedBy, decidedAt: ed.decidedAt, isPreview: false });
+    } else if (ed && ed.status === 'stale') {
+      staleCount++;
+    }
+  }
+  const activeFinds = resolvedEntries.map(x => x.finding);
+  const previewMode = resolvedEntries.length === 0;
   const working = previewMode
-    ? D.findings.map(f => ({ finding: f, chosen: 'a', chosenText: f.defaultOpts.a, isPreview: true }))
-    : activeFinds.map(f => ({ finding: f, chosen: R[f.id].chosen, chosenText: R[f.id].opts[R[f.id].chosen], isPreview: false }));
+    ? D.findings.map(f => ({ finding: f, chosen: 'a', chosenText: f.defaultOpts.a, decidedBy: '', decidedAt: '', isPreview: true }))
+    : resolvedEntries;
 
   const seatReclaims = working.filter(w =>
     (w.finding.kind === 'offboarded_billed' || w.finding.kind === 'ghost_seat' || w.finding.kind === 'duplicate_seat') && w.chosen === 'a'
   );
-  const keptExceptions = D.findings.filter(f => f.kind === 'verified_exception' && (!R[f.id] || R[f.id].chosen !== 'b'));
+  const keptExceptions = D.findings.filter(f => {
+    if (f.kind !== 'verified_exception') return false;
+    const ed = effectiveDecision(f);
+    return !ed || ed.status !== 'resolved' || ed.chosen !== 'b';
+  });
   const hwActions = working.filter(w => w.finding.kind === 'hardware_drift' && w.chosen !== 'c');
   const pubActions = working.filter(w => (w.finding.kind === 'stale_public_contact' || w.finding.kind === 'unowned_public_service') && w.chosen !== 'c');
 
@@ -6642,10 +6977,32 @@ function buildActionPack() {
   ).join('\n');
 
   return {
-    previewMode, activeCount: activeFinds.length, totalCount: D.findings.length,
+    previewMode, activeCount: activeFinds.length, staleCount, totalCount: D.findings.length,
     monthlySavedCents, annualSavedCents, seatReclaims, tickets, keptExceptions,
     vendorEmail, billingFile, diffLines, cleanCsvText, execBrief, bundleJson, cliCmds
   };
+}
+
+function collectScopedBriefDecisions() {
+  const out = [];
+  for (const fn of D.findings || []) {
+    const ed = effectiveDecision(fn);
+    if (!ed || ed.status === 'open') continue;
+    out.push({
+      label: fn.label || fn.id,
+      entityKey: fn.entityKey || '',
+      chosen: ed.chosen,
+      chosenText: ed.chosenText || (R[fn.id] && R[fn.id].opts[ed.chosen]) || '',
+      decidedBy: ed.decidedBy || ((currentUser && currentUser.displayName) || 'Local'),
+      decidedAt: ed.decidedAt || '',
+      stale: ed.status === 'stale',
+      changedFiles: Array.isArray(ed.changedFiles) ? ed.changedFiles : [],
+      hasConflict: Boolean(ed.hasConflict),
+      conflictChoices: Array.isArray(ed.conflictChoices) ? ed.conflictChoices : [],
+      source: ed.source
+    });
+  }
+  return out;
 }
 
 function buildLivingBriefMd() {
@@ -6683,20 +7040,14 @@ function buildLivingBriefMd() {
     }
     lines.push('');
   }
-  const ovs = (teamDecisions && Array.isArray(teamDecisions.overlays)) ? teamDecisions.overlays : [];
-  const localDecs = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved');
-  if (ovs.length || localDecs.length) {
+  const scopedDecs = collectScopedBriefDecisions();
+  if (scopedDecs.length) {
     lines.push('## Attributed Decisions & Freshness', '');
-    const seenIds = new Set();
-    for (const ov of ovs) {
-      seenIds.add(ov.findingId);
-      const tag = ov.stale ? '[STALE — source changed: ' + ((ov.changedFiles || []).join(', ') || 'modified') + ']' : '[VERIFIED]';
-      lines.push('- ' + tag + ' **' + oneLine(ov.label || ov.findingId) + '** (`' + oneLine(ov.entityKey) + '`) → Option **' + ov.chosen + '** by **' + oneLine(ov.decidedBy) + '** (' + (ov.decidedAt || '') + '): ' + oneLine(ov.chosenText));
-    }
-    for (const fn of localDecs) {
-      if (seenIds.has(fn.id)) continue;
-      const r = R[fn.id];
-      lines.push('- [LOCAL] **' + oneLine(fn.label) + '** (`' + oneLine(fn.entityKey) + '`) → Option **' + r.chosen + '**: ' + oneLine(r.opts[r.chosen]));
+    for (const d of scopedDecs) {
+      const tag = d.stale
+        ? '[STALE — source changed: ' + (d.changedFiles.join(', ') || 'modified') + ']'
+        : (d.hasConflict ? '[SPLIT VOTE: ' + d.conflictChoices.join(' vs ') + ']' : (d.source === 'team' ? '[VERIFIED]' : '[LOCAL]'));
+      lines.push('- ' + tag + ' **' + oneLine(d.label) + '** (`' + oneLine(d.entityKey) + '`) → Option **' + d.chosen + '** by **' + oneLine(d.decidedBy) + '**' + (d.decidedAt ? (' (' + d.decidedAt + ')') : '') + ': ' + oneLine(d.chosenText));
     }
     lines.push('');
   }
@@ -6720,8 +7071,9 @@ function buildLivingBriefHtml() {
   const fp = D.workspaceFingerprint || INITIAL.workspaceFingerprint || 'local-snapshot';
   const generatedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const author = currentUser && currentUser.displayName ? currentUser.displayName : 'Local Workspace';
+  const curTheme = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset.theme === 'light') ? 'light' : 'dark';
   const rolls = buildUniversalNumericRollup().filter(r => Array.isArray(r.cols) && r.cols.length > 0);
-  const ovs = (teamDecisions && Array.isArray(teamDecisions.overlays)) ? teamDecisions.overlays : [];
+  const scopedDecs = collectScopedBriefDecisions();
   const pinsRows = homePins.map(pin => {
     if (pin.kind === 'file') {
       const fl = (D.files || []).find(f => f.rel === pin.fileRel) || (D.files || []).find(f => f.name === pin.fileName);
@@ -6732,37 +7084,43 @@ function buildLivingBriefHtml() {
     if (!ev) return '';
     return '<div class="card"><div class="k">' + h(pin.title) + '</div><div class="v">' + h(ev.totalText) + '</div><div class="m">' + h(ev.fl.rel) + ' · ' + ev.used + ' rows</div></div>';
   }).filter(Boolean).join('');
-  const decRows = ovs.map(ov =>
-    '<tr><td><span class="pill ' + (ov.stale ? 'amber' : 'sage') + '">' + (ov.stale ? 'STALE' : 'VERIFIED') + '</span></td><td>' + h(ov.label || ov.findingId) + '</td><td class="mono">' + h(ov.entityKey) + '</td><td><strong>' + h(ov.chosen) + '</strong> · ' + h(ov.chosenText) + '</td><td>' + h(ov.decidedBy) + '<div class="m">' + h(ov.decidedAt || '') + '</div></td></tr>'
-  ).join('');
+  const decRows = scopedDecs.map(d => {
+    const cls = d.stale || d.hasConflict ? 'amber' : 'sage';
+    const statusTxt = d.stale ? 'STALE' : (d.hasConflict ? 'SPLIT' : (d.source === 'team' ? 'VERIFIED' : 'LOCAL'));
+    const chgNote = d.stale && d.changedFiles.length ? '<div class="m">Changed: ' + h(d.changedFiles.join(', ')) + '</div>' : '';
+    return '<tr><td><span class="pill ' + cls + '">' + statusTxt + '</span></td><td>' + h(d.label) + '</td><td class="mono">' + h(d.entityKey) + '</td><td><strong>' + h(d.chosen) + '</strong> · ' + h(d.chosenText) + chgNote + '</td><td>' + h(d.decidedBy) + (d.decidedAt ? '<div class="m">' + h(d.decidedAt) + '</div>' : '') + '</td></tr>';
+  }).join('');
   const rollRows = rolls.slice(0, 18).map(r => {
-    const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100).toLocaleString('en-US'))).join(' · ');
+    const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' [doc]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]'))).join(' · ');
     return '<tr><td class="mono">' + h(r.rel) + '</td><td>' + r.recordCount + '</td><td class="mono">' + h(cStr) + '</td></tr>';
   }).join('');
   return [
     '<!DOCTYPE html>',
-    '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; font-src \'none\'">',
+    '<html lang="en" data-theme="' + curTheme + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; font-src \'none\'; base-uri \'none\'; form-action \'none\'">',
     '<title>Common Ground — Living Brief (' + h(D.rootName) + ')</title>',
     '<style>',
-    'html{scrollbar-gutter:stable;background:#0b0d0e;color:#eaeeec;font:400 15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}',
+    ':root{--bg:#0b0d0e;--surface:#141718;--head:#1a1d1f;--border:rgba(255,255,255,.11);--text:#eaeeec;--muted:#98a29d;--sage:#5ea87e;--sage-bg:rgba(94,168,126,.18);--amber:#d8a24a;--amber-bg:rgba(216,162,74,.2)}',
+    'html[data-theme="light"]{--bg:#f6f5f0;--surface:#ffffff;--head:#eeede6;--border:rgba(0,0,0,.12);--text:#1b2320;--muted:#4f5a55;--sage:#215b3b;--sage-bg:rgba(33,91,59,.12);--amber:#7a4d0e;--amber-bg:rgba(122,77,14,.12)}',
+    '@media (prefers-color-scheme:light){html:not([data-theme="dark"]){--bg:#f6f5f0;--surface:#ffffff;--head:#eeede6;--border:rgba(0,0,0,.12);--text:#1b2320;--muted:#4f5a55;--sage:#215b3b;--sage-bg:rgba(33,91,59,.12);--amber:#7a4d0e;--amber-bg:rgba(122,77,14,.12)}}',
+    'html{scrollbar-gutter:stable;background:var(--bg);color:var(--text);font:400 .9375rem/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}',
     'body{margin:0;padding:2rem 1.2rem;max-width:60rem;margin-inline:auto}',
-    'h1{margin:0 0 .3rem;font-size:1.45rem}h2{margin:1.4rem 0 .5rem;font-size:1.02rem;border-bottom:1px solid rgba(255,255,255,.12);padding-bottom:.25rem}',
-    '.meta{color:#98a29d;font-size:.82rem;margin-bottom:1.1rem}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem}',
+    'h1{margin:0 0 .3rem;font-size:1.45rem}h2{margin:1.4rem 0 .5rem;font-size:1.02rem;border-bottom:1px solid var(--border);padding-bottom:.25rem}',
+    '.meta{color:var(--muted);font-size:.82rem;margin-bottom:1.1rem}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem}',
     '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.65rem}',
-    '.card{background:#141718;border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:.75rem .85rem}',
-    '.k{font-size:.72rem;text-transform:uppercase;color:#98a29d}.v{font-size:1.08rem;font-weight:700;color:#5ea87e;margin:.18rem 0}.m{font-size:.75rem;color:#98a29d}',
-    'table{width:100%;border-collapse:collapse;table-layout:fixed;background:#141718;border:1px solid rgba(255,255,255,.1);border-radius:10px;overflow:hidden}',
-    'th,td{padding:.48rem .6rem;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;vertical-align:top;font-size:.82rem;word-wrap:break-word}',
-    'th{background:#1a1d1f;font-size:.7rem;text-transform:uppercase;color:#98a29d}',
+    '.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:.75rem .85rem}',
+    '.k{font-size:.72rem;text-transform:uppercase;color:var(--muted)}.v{font-size:1.08rem;font-weight:700;color:var(--text);margin:.18rem 0}.m{font-size:.75rem;color:var(--muted)}',
+    'table{width:100%;border-collapse:collapse;table-layout:fixed;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}',
+    'th,td{padding:.48rem .6rem;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;font-size:.82rem;word-wrap:break-word}',
+    'th{background:var(--head);font-size:.7rem;text-transform:uppercase;color:var(--muted)}',
     '.pill{display:inline-block;padding:.08rem .4rem;border-radius:999px;font-size:.7rem;font-weight:700}',
-    '.sage{background:rgba(94,168,126,.18);color:#5ea87e}.amber{background:rgba(216,162,74,.2);color:#d8a24a}',
-    '@media print{html,body{background:#fff;color:#111}.card,table,th{background:#fff;border-color:#ccc;color:#111}.v{color:#1f5d3c}}',
+    '.sage{background:var(--sage-bg);color:var(--sage)}.amber{background:var(--amber-bg);color:var(--amber)}',
+    '@media print{html,body{background:#fff!important;color:#111!important}.card,table,th{background:#fff!important;border-color:#ccc!important;color:#111!important}.meta,.k,.m,th{color:#3f4844!important}.v{color:#111!important}.sage{background:#e7f3ec!important;color:#174c2f!important}.amber{background:#fdf2dc!important;color:#6b4108!important}}',
     '</style></head><body>',
     '<h1>Common Ground — Living Brief (' + h(D.rootName) + ')</h1>',
     '<div class="meta">Generated ' + h(generatedAt) + ' · Prepared by ' + h(author) + ' · Fingerprint <span class="mono">' + h(fp) + '</span> · ' + s.filesCount + ' items · ' + s.recordsCount + ' rows · Plain-code math (0 AI math)</div>',
     pinsRows ? ('<h2>Live Pinned Cards</h2><div class="grid">' + pinsRows + '</div>') : '',
-    decRows ? ('<h2>Attributed Team Decisions</h2><table><colgroup><col style="width:12%"><col style="width:18%"><col style="width:18%"><col style="width:34%"><col style="width:18%"></colgroup><thead><tr><th>Status</th><th>Item</th><th>Entity</th><th>Decision</th><th>Author</th></tr></thead><tbody>' + decRows + '</tbody></table>') : '',
+    decRows ? ('<h2>Attributed Decisions &amp; Freshness</h2><table><colgroup><col style="width:12%"><col style="width:18%"><col style="width:18%"><col style="width:34%"><col style="width:18%"></colgroup><thead><tr><th>Status</th><th>Item</th><th>Entity</th><th>Decision</th><th>Author</th></tr></thead><tbody>' + decRows + '</tbody></table>') : '',
     rollRows ? ('<h2>Plain-Code Full-Sheet Numeric Totals</h2><table><colgroup><col style="width:34%"><col style="width:12%"><col style="width:54%"></colgroup><thead><tr><th>File</th><th>Rows</th><th>Column Totals</th></tr></thead><tbody>' + rollRows + '</tbody></table>') : '',
     homeNotesText && homeNotesText.trim() ? ('<h2>Review Notes</h2><div class="card">' + h(homeNotesText.trim()).replace(/\n/g, '<br>') + '</div>') : '',
     '</body></html>'
@@ -6843,28 +7201,24 @@ function renderExportView() {
       </div>
     `;
   } else if (actionTab === 'brief') {
-    const livingMd = buildLivingBriefMd();
+    const isLiving = briefViewMode !== 'action';
+    const briefText = isLiving ? buildLivingBriefMd() : pk.execBrief;
+    const outKey = isLiving ? 'livingBrief' : 'execBrief';
+    const dlName = isLiving ? 'common-ground-living-brief.md' : 'common-ground-exec-brief.md';
     bodyHtml = `
-      <div class="panel" style="margin-bottom:.75rem">
-        <div class="row" style="margin-bottom:.55rem">
-          <span class="sec-lbl" style="margin:0">Living Reproducible Brief (Live Pins + Team Decisions + Plain-Code Totals)</span>
-          <div class="spacer"></div>
-          <button class="btn primary" data-copy-text="livingBrief">Copy Living Brief</button>
-          <button class="btn" id="btnDlLivingBriefHtml">Download Offline .html</button>
-          <button class="btn" data-dl-text="livingBrief" data-dl-name="common-ground-living-brief.md">Download .md</button>
-          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="livingBrief" data-save-out-name="common-ground-living-brief.md">Save to outputs/</button>' : ''}
-        </div>
-        <pre class="code mono" id="out-livingBrief">${h(livingMd)}</pre>
-      </div>
       <div class="panel">
         <div class="row" style="margin-bottom:.55rem">
-          <span class="sec-lbl" style="margin:0">Executive Action Brief (Markdown · Slack / Teams / Slide Ready)</span>
+          <div class="seg" role="tablist" aria-label="Brief format">
+            <button class="${isLiving ? 'on' : ''}" data-brief-mode="living">Living Brief</button>
+            <button class="${!isLiving ? 'on' : ''}" data-brief-mode="action">Action Summary</button>
+          </div>
           <div class="spacer"></div>
-          <button class="btn" data-copy-text="execBrief">Copy Action Brief</button>
-          <button class="btn" data-dl-text="execBrief" data-dl-name="common-ground-exec-brief.md">Download .md</button>
-          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="execBrief" data-save-out-name="common-ground-exec-brief.md">Save to outputs/</button>' : ''}
+          <button class="btn primary" data-copy-text="${outKey}">Copy Brief</button>
+          ${isLiving ? '<button class="btn" id="btnDlLivingBriefHtml">Download Offline .html</button>' : ''}
+          <button class="btn" data-dl-text="${outKey}" data-dl-name="${dlName}">Download .md</button>
+          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="' + outKey + '" data-save-out-name="' + dlName + '">Save to outputs/</button>' : ''}
         </div>
-        <pre class="code mono" id="out-execBrief">${h(pk.execBrief)}</pre>
+        <pre class="code mono" id="out-${outKey}">${h(briefText)}</pre>
       </div>
     `;
   } else {
@@ -6888,14 +7242,14 @@ function renderExportView() {
     `;
   }
 
-  const firstOpen = D.findings.find(f => R[f.id] && R[f.id].status !== 'resolved');
+  const firstOpen = D.findings.find(f => { const ed = effectiveDecision(f); return !ed || ed.status !== 'resolved'; });
   const savedOutputsPanel = INITIAL.liveToken ? `
     <section class="panel" style="margin-bottom:.8rem">
       <div class="row" style="margin-bottom:.4rem">
         <span class="sec-lbl" style="margin:0">Saved Drafts in outputs/ (${savedOutputs.length})</span>
         <span class="tiny muted">Write-safe · source files untouched</span>
         <div class="spacer"></div>
-        <button class="btn" id="btnOpenOutputsDir">Open outputs/ folder</button>
+        ${!isNonAdminMember() ? '<button class="btn" id="btnOpenOutputsDir">Open outputs/ folder</button>' : ''}
       </div>
       ${savedOutputs.length
         ? '<div class="threads-list">' + savedOutputs.slice(0, 12).map(o => '<span class="thread-pill mono">' + h(o.name || o.fileName || o) + '</span>').join('') + '</div>'
@@ -6909,6 +7263,7 @@ function renderExportView() {
         ${pk.previewMode
           ? '<span class="pill p-amber">Draft Preview (Option a) · Review items to lock</span>'
           : '<span class="pill p-sage">' + pk.activeCount + ' / ' + pk.totalCount + ' Decisions Confirmed</span>'}
+        ${pk.staleCount ? '<span class="pill p-amber">⚠ ' + pk.staleCount + ' Stale — re-verify</span>' : ''}
         <div class="spacer"></div>
         ${firstOpen ? '<button class="btn primary" data-open-finding="' + h(firstOpen.id) + '">Review Open Items →</button>' : ''}
         ${firstOpen ? '<button class="btn" id="btnApplyAllOptA" title="Apply option (a) across all remaining open items in one step">Apply Option (a) to All Open</button>' : ''}
@@ -6987,7 +7342,7 @@ function renderChatPane() {
 
   let modelControl = '';
   if (isLive) {
-    modelControl = '<select class="ai-sel" id="liveModelSel" data-model-sel="1" aria-label="Select default AI model" title="Default model (sticks across sessions)">' + buildModelOptionsHtml('') + '</select>';
+    modelControl = '<select class="ai-sel" id="liveModelSel" data-model-sel="1" aria-label="Select AI model" title="' + (isNonAdminMember() ? 'Session chat model (resets on reload)' : 'Default model (sticks across sessions)') + '">' + buildModelOptionsHtml('') + '</select>';
   }
 
   let aiDrawerHtml = '';
@@ -7083,7 +7438,7 @@ node app/mcp.mjs --http</pre>
         <div class="msg ${m.role}${m.pending ? ' thinking' : ''}">
           ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + (m.mode === 'draft' ? ' · 🛠 Draft' : '') + '</div>' : ''}
           ${m.statusNote ? '<div class="ai-note-pill"><span>' + h(m.statusNote) + '</span>' + (m.retryPrompt ? '<button class="msg-jump" data-retry-prompt="' + h(m.retryPrompt) + '" ' + (liveState.busy ? 'disabled' : '') + ' title="Retry this question with your AI model">↻ Retry AI</button>' : '') + '</div>' : ''}
-          ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text, (Array.isArray(m.retrievedFiles) && m.retrievedFiles[0]) || '') + '</div>' : '<div>' + h(m.text) + '</div>'}
+          ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text, (Array.isArray(m.retrievedFiles) && m.retrievedFiles.length === 1) ? m.retrievedFiles[0] : '') + '</div>' : '<div>' + h(m.text) + '</div>'}
           ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>' + (m.coverage ? ('Sampled ' + m.coverage.sampledFilesCount + ' of ' + m.coverage.totalFiles + ' files' + (m.coverage.directoryListedCount < m.coverage.totalFiles ? (' · index ' + m.coverage.directoryListedCount + '/' + m.coverage.totalFiles) : '')) : ('Searched ' + D.files.length + ' files')) + ' · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => {
             const meta = Array.isArray(m.retrievedMeta) ? m.retrievedMeta.find(x => x && x.rel === rf) : null;
             const aud = Array.isArray(m.evidenceAudit) ? m.evidenceAudit.find(x => x && x.rel === rf) : null;
@@ -7197,6 +7552,8 @@ function downloadOfflineCopy() {
     const parsed = JSON.parse(dataEl.textContent);
     parsed.liveToken = null;
     parsed.currentUser = null;
+    parsed.teamDecisions = { overlays: [], byFindingId: {}, allByFindingId: {} };
+    parsed.sourceStatuses = [];
     safePayloadText = JSON.stringify(parsed)
       .replace(/</g, '\\u003c')
       .replace(/>/g, '\\u003e')
@@ -7204,7 +7561,10 @@ function downloadOfflineCopy() {
       .replace(/\u2028/g, '\\u2028')
       .replace(/\u2029/g, '\\u2029');
   } catch {}
-  const cleanHead = document.head.innerHTML.replace(/connect-src\s+'self'/gi, "connect-src 'none'");
+  const cleanHead = document.head.innerHTML
+    .replace(/connect-src\s+'self'/gi, "connect-src 'none'")
+    .replace(/img-src\s+'self'\s+data:/gi, 'img-src data:')
+    .replace(/<link[^>]+rel=["'](?:manifest|icon)["'][^>]*>/gi, '');
   const html = [
     '<!DOCTYPE html>',
     '<html lang="en" data-theme="dark">',
@@ -7222,7 +7582,7 @@ function downloadOfflineCopy() {
     '    <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>',
     '  </div>',
     '</div>',
-    '<div class="toast" id="toast" hidden></div>',
+    '<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>',
     '<script id="cg-deconstruct-data" type="application/json">' + safePayloadText + '<' + '/script>',
     '<script>' + appScript.textContent + '<' + '/script>',
     '</body>',
@@ -7306,11 +7666,40 @@ document.addEventListener('click', e => {
     const fid = dlFileBtn.dataset.saveFileOut || dlFileBtn.dataset.dlFileCsv;
     const fl = D.files.find(x => x.id === fid);
     if (fl && fl.headers.length) {
-      const lines = [fl.headers.map(csvEscapeCell).join(','), ...fl.records.map(r => fl.headers.map(hd => csvEscapeCell(r.fields[hd])).join(','))];
-      const fn = (fl.name || 'table').replace(/[^a-z0-9._-]+/gi, '-') + '.csv';
-      const csvText = lines.join('\n') + '\n';
-      if (isSaveOut) saveOutputToDisk(fn, csvText);
-      else { triggerBlobDownload(fn, 'text/csv;charset=utf-8', csvText); notify('Downloaded ' + fn + '.'); }
+      const base = String(fl.name || 'table').replace(/[^a-z0-9._-]+/gi, '-');
+      const fn = base.toLowerCase().endsWith('.csv') ? base : (base + '.csv');
+      if (INITIAL.liveToken) {
+        fetch('/api/file-rows', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+          body: JSON.stringify({ fileId: fl.id, rolePack: INITIAL.activeRolePack || '', format: 'csv' })
+        }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+          if (!ok || !j || typeof j.csv !== 'string') throw new Error((j && j.error) || 'Could not export CSV');
+          if (isSaveOut) {
+            saveOutputToDisk(fn, j.csv);
+            if (j.truncatedExport) notify('Saved first 25,000 of ' + j.matchedRows.toLocaleString('en-US') + ' rows to outputs/.');
+          } else {
+            triggerBlobDownload(fn, 'text/csv;charset=utf-8', j.csv);
+            notify(j.truncatedExport
+              ? ('Downloaded ' + fn + ' (first 25,000 of ' + j.matchedRows.toLocaleString('en-US') + ' rows).')
+              : ('Downloaded ' + fn + ' (' + j.matchedRows.toLocaleString('en-US') + ' rows).'));
+          }
+        }).catch(err => notify((err && err.message) || 'Could not export CSV'));
+      } else {
+        const biHasAll = Boolean(fl.biData && Array.isArray(fl.biData.cols) && fl.headers.every(hd => fl.biData.cols.includes(hd)));
+        const biRows = biHasAll ? getBiSourceRows(fl).rows : null;
+        const srcRows = (biRows && biRows.length >= (fl.records || []).length) ? biRows : (fl.records || []);
+        const isPartial = (fl.recordCount || srcRows.length) > srcRows.length;
+        const lines = [fl.headers.map(csvEscapeCell).join(','), ...srcRows.map(r => fl.headers.map(hd => csvEscapeCell(r.fields ? r.fields[hd] : '')).join(','))];
+        const csvText = lines.join('\n') + '\n';
+        if (isSaveOut) saveOutputToDisk(fn, csvText);
+        else {
+          triggerBlobDownload(fn, 'text/csv;charset=utf-8', csvText);
+          notify(isPartial
+            ? ('Downloaded ' + fn + ' (' + srcRows.length + ' of ' + fl.recordCount + ' rows — open via live server for full export).')
+            : ('Downloaded ' + fn + ' (' + srcRows.length + ' rows).'));
+        }
+      }
     }
     return;
   }
@@ -7929,18 +8318,21 @@ document.addEventListener('click', e => {
     const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
     if (fl) {
       ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
       const c = quickColBtn.dataset.gridQuickCol;
       const v = quickColBtn.dataset.gridQuickVal;
+      const isPrefix = quickColBtn.dataset.gridQuickPrefix === '1';
       if (fileGridState.filterCol === c && fileGridState.filterVal.toLowerCase() === v.toLowerCase()) {
         fileGridState.filterCol = '';
         fileGridState.filterVal = '';
+        fileGridState.filterPrefix = false;
       } else {
         fileGridState.filterCol = c;
         fileGridState.filterVal = v;
+        fileGridState.filterPrefix = isPrefix;
       }
       fileGridState.offset = 0;
-      fileGridState.liveResult = null;
-      if (INITIAL.liveToken) fetchLiveFileRows(fl);
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: false });
       else render();
     }
     return;
@@ -7950,6 +8342,7 @@ document.addEventListener('click', e => {
     const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
     if (fl) {
       ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
       const col = sortTh.dataset.gridSort;
       if (fileGridState.sortCol === col) {
         if (fileGridState.sortDir === 'asc') fileGridState.sortDir = 'desc';
@@ -7959,16 +8352,18 @@ document.addEventListener('click', e => {
         fileGridState.sortDir = 'asc';
       }
       fileGridState.offset = 0;
-      fileGridState.liveResult = null;
-      if (INITIAL.liveToken) fetchLiveFileRows(fl);
-      else render();
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: true });
+      else if (!patchFileGridInPlace(fl)) render();
     }
     return;
   }
   if (t.closest('#btnClearFileGrid')) {
     const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
     if (fl) {
-      fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
+      clearTimeout(fileSearchTimer);
+      if (fileGridAbortCtrl) { try { fileGridAbortCtrl.abort(); } catch {} fileGridAbortCtrl = null; }
+      fileGridReqSeq++;
+      fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', filterPrefix: false, sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
       highlightedRow = null;
       render();
     }
@@ -7978,10 +8373,11 @@ document.addEventListener('click', e => {
     const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
     if (fl) {
       ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
       const dir = t.closest('#btnGridNext') ? 1 : -1;
       fileGridState.offset = Math.max(0, fileGridState.offset + dir * fileGridState.limit);
-      if (INITIAL.liveToken) fetchLiveFileRows(fl);
-      else render();
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: true });
+      else if (!patchFileGridInPlace(fl)) render();
     }
     return;
   }
@@ -8000,20 +8396,24 @@ document.addEventListener('click', e => {
             query: fileGridState.query,
             filterCol: fileGridState.filterCol,
             filterVal: fileGridState.filterVal,
+            filterPrefix: Boolean(fileGridState.filterPrefix),
             sortCol: fileGridState.sortCol,
             sortDir: fileGridState.sortDir,
             format: 'csv'
           })
         }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
-          if (!ok || !j || !j.csv) throw new Error((j && j.error) || 'Could not export filtered CSV');
+          if (!ok || !j || typeof j.csv !== 'string') throw new Error((j && j.error) || 'Could not export filtered CSV');
           saveOutputToDisk(slug, j.csv);
-        }).catch(err => notify(err.message));
+          if (j.truncatedExport) notify('Saved first 25,000 of ' + j.matchedRows.toLocaleString('en-US') + ' matching rows to outputs/.');
+        }).catch(err => notify((err && err.message) || 'Could not export filtered CSV'));
       } else {
         const g = getDisplayedFileRows(fl);
         const rowsSrc = g.allFiltered || g.rows || [];
         const lines = [fl.headers.map(csvEscapeCell).join(','), ...rowsSrc.map(r => fl.headers.map(hd => csvEscapeCell(r.fields ? r.fields[hd] : '')).join(','))];
         triggerBlobDownload(slug, 'text/csv;charset=utf-8', lines.join('\n') + '\n');
-        notify('Downloaded ' + slug + ' (' + rowsSrc.length + ' rows).');
+        notify(g.truncated
+          ? ('Downloaded ' + slug + ' (' + rowsSrc.length + ' rows from offline preview).')
+          : ('Downloaded ' + slug + ' (' + rowsSrc.length + ' rows).'));
       }
     }
     return;
@@ -8026,7 +8426,19 @@ document.addEventListener('click', e => {
       if (fileGridState.filterCol && fileGridState.filterVal) parts.push(fileGridState.filterCol + '=' + fileGridState.filterVal);
       if (fileGridState.query) parts.push('search:"' + fileGridState.query + '"');
       parts.push(g.matchedRows + ' matched rows');
-      activeCtx = { label: parts.join(' · '), kind: 'file-filter', id: fl.id };
+      activeCtx = {
+        label: parts.join(' · '),
+        kind: 'file-filter',
+        id: fl.id,
+        filter: {
+          fileId: fl.id,
+          rel: fl.rel,
+          filterCol: fileGridState.filterCol,
+          filterVal: fileGridState.filterVal,
+          filterPrefix: Boolean(fileGridState.filterPrefix),
+          query: fileGridState.query
+        }
+      };
       stage = 'ready';
       if (!messages.length) seedChatWelcome(activeFocus);
       chatOpen = true;
@@ -8038,8 +8450,15 @@ document.addEventListener('click', e => {
   if (t.closest('#btnOpenLivingBrief')) {
     stage = 'ready';
     actionTab = 'brief';
+    briefViewMode = 'living';
     if (!messages.length) seedChatWelcome(activeFocus);
     go({ screen: 'export' });
+    return;
+  }
+  const briefModeBtn = t.closest('[data-brief-mode]');
+  if (briefModeBtn) {
+    briefViewMode = briefModeBtn.dataset.briefMode === 'action' ? 'action' : 'living';
+    render();
     return;
   }
   if (t.closest('#btnDlLivingBriefHtml')) {
@@ -8106,18 +8525,64 @@ document.addEventListener('click', e => {
   const actTab = t.closest('[data-action-tab]');
   if (actTab) { actionTab = actTab.dataset.actionTab; render(); return; }
   if (t.closest('#btnApplyAllOptA')) {
-    let applied = 0;
+    const targets = [];
     for (const f of D.findings) {
-      if (R[f.id] && R[f.id].status !== 'resolved') { R[f.id].chosen = 'a'; R[f.id].status = 'resolved'; applied++; }
+      const ed = effectiveDecision(f);
+      if (R[f.id] && (!ed || ed.status !== 'resolved')) targets.push(f);
+    }
+    if (!targets.length) {
+      notify('All items already have a confirmed decision.');
+      return;
+    }
+    if (INITIAL.liveToken && !INITIAL.activeRolePack) {
+      const canSign = Boolean(!currentUser || currentUser.authMode === 'local-token');
+      notify('Saving option (a) for ' + targets.length + ' item' + (targets.length === 1 ? '' : 's') + '…');
+      Promise.allSettled(targets.map(f => fetch('/api/team-decisions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+        body: JSON.stringify({
+          findingId: f.id,
+          chosen: 'a',
+          chosenText: R[f.id].opts.a,
+          rationale: R[f.id].rationale || '',
+          signEd25519: canSign
+        })
+      }).then(r => r.json().then(j => ({ ok: r.ok, j, f }))))).then(results => {
+        let saved = 0;
+        let failed = 0;
+        for (const resItem of results) {
+          if (resItem.status === 'fulfilled' && resItem.value && resItem.value.ok && resItem.value.j && resItem.value.j.ok) {
+            const f = resItem.value.f;
+            R[f.id].chosen = 'a';
+            R[f.id].status = 'resolved';
+            R[f.id].reopenedLocal = false;
+            if (resItem.value.j.teamDecisions) teamDecisions = resItem.value.j.teamDecisions;
+            saved++;
+          } else {
+            failed++;
+          }
+        }
+        localReceiptDigest = null;
+        notify(failed
+          ? ('Saved option (a) on ' + saved + ' item(s); ' + failed + ' failed to persist.')
+          : ('Saved option (a) to ' + saved + ' open item' + (saved === 1 ? '' : 's') + '.'));
+        render();
+      });
+      return;
+    }
+    for (const f of targets) {
+      R[f.id].chosen = 'a';
+      R[f.id].status = 'resolved';
+      R[f.id].reopenedLocal = false;
     }
     localReceiptDigest = null;
-    notify('Applied option (a) to ' + applied + ' open item' + (applied === 1 ? '' : 's') + '.');
+    notify('Applied option (a) to ' + targets.length + ' open item' + (targets.length === 1 ? '' : 's') + (INITIAL.activeRolePack ? ' (Role Pack local preview).' : '.'));
     render(); return;
   }
   if (t.closest('#btnClearResolved')) {
-    initResolutions(D);
+    initResolutions(D, true);
     localReceiptDigest = null;
-    notify('Reset all decisions back to open.');
+    notify('Reset local decisions back to open.');
     render(); return;
   }
   if (t.closest('#btnHashBundle')) {
@@ -8181,34 +8646,64 @@ document.addEventListener('click', e => {
 
   const pickOpt = t.closest('[data-pick-opt]');
   if (pickOpt) { selectOptionInPlace(pickOpt.dataset.pickOpt); return; }
+  if (t.closest('#btnReopenFinding')) {
+    const st = cur();
+    if (st.screen === 'finding' && R[st.id]) {
+      R[st.id].status = 'open';
+      R[st.id].chosen = '';
+      R[st.id].reopenedLocal = true;
+      localReceiptDigest = null;
+      notify('Reopened locally — select a new choice to confirm.');
+      render();
+    }
+    return;
+  }
   if (t.closest('#btnMarkResolved')) {
     const st = cur();
     if (st.screen === 'finding' && R[st.id] && R[st.id].chosen) {
-      R[st.id].status = 'resolved';
-      localReceiptDigest = null;
       const fn = D.findings.find(x => x.id === st.id);
-      const doneN = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved').length;
-      const impact = describeDecisionImpact(fn, R[st.id].chosen);
-      notify('Decision (' + R[st.id].chosen + ') recorded · ' + impact + ' (' + doneN + '/' + D.findings.length + ' decided).');
-      if (INITIAL.liveToken && fn) {
+      const chosenKey = R[st.id].chosen;
+      const chosenTxt = R[st.id].opts[chosenKey];
+      const ratTxt = R[st.id].rationale || '';
+      if (INITIAL.liveToken && !INITIAL.activeRolePack && fn) {
+        const btnEl = document.getElementById('btnMarkResolved');
+        if (btnEl) btnEl.disabled = true;
+        const canSign = Boolean(!currentUser || currentUser.authMode === 'local-token');
         fetch('/api/team-decisions', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
           body: JSON.stringify({
             findingId: fn.id,
-            chosen: R[st.id].chosen,
-            chosenText: R[st.id].opts[R[st.id].chosen],
-            rationale: R[st.id].rationale || '',
-            rolePack: INITIAL.activeRolePack || '',
-            signEd25519: !isNonAdminMember()
+            chosen: chosenKey,
+            chosenText: chosenTxt,
+            rationale: ratTxt,
+            signEd25519: canSign
           })
-        }).then(r => r.ok ? r.json() : null).then(j => {
-          if (j && j.teamDecisions) {
-            teamDecisions = j.teamDecisions;
-            render();
+        }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+          if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not save team decision');
+          if (R[st.id]) {
+            R[st.id].chosen = chosenKey;
+            R[st.id].status = 'resolved';
+            R[st.id].reopenedLocal = false;
           }
-        }).catch(() => {});
+          if (j.teamDecisions) teamDecisions = j.teamDecisions;
+          localReceiptDigest = null;
+          const doneN = D.findings.filter(f => { const ed = effectiveDecision(f); return ed && ed.status === 'resolved'; }).length;
+          const impact = describeDecisionImpact(fn, chosenKey);
+          notify('Decision (' + chosenKey + ') saved · ' + impact + ' (' + doneN + '/' + D.findings.length + ' decided).');
+          render();
+        }).catch(err => {
+          if (btnEl) btnEl.disabled = false;
+          notify('Decision NOT saved: ' + ((err && err.message) || 'request failed'));
+        });
+        return;
       }
+      R[st.id].status = 'resolved';
+      R[st.id].reopenedLocal = false;
+      localReceiptDigest = null;
+      const doneN = D.findings.filter(f => { const ed = effectiveDecision(f); return ed && ed.status === 'resolved'; }).length;
+      const impact = describeDecisionImpact(fn, chosenKey);
+      notify('Decision (' + chosenKey + ') recorded' + (INITIAL.activeRolePack ? ' (local preview)' : '') + ' · ' + impact + ' (' + doneN + '/' + D.findings.length + ' decided).');
       render();
     }
     return;
@@ -8270,12 +8765,6 @@ document.addEventListener('mouseleave', () => {
   if (hoverTarget) { hoverTarget = null; applyHoverStyles(); }
 });
 
-document.addEventListener('focusin', e => {
-  if (stage === 'ready' && cur().screen === 'finding' && e.target.dataset && e.target.dataset.editOpt) {
-    selectOptionInPlace(e.target.dataset.editOpt);
-  }
-});
-
 document.addEventListener('input', e => {
   if (e.target && e.target.id === 'chatInput') {
     chatDraftText = e.target.value;
@@ -8288,16 +8777,15 @@ document.addEventListener('input', e => {
       ensureFileGridFor(fl);
       fileGridState.query = e.target.value;
       fileGridState.offset = 0;
-      fileGridState.liveResult = null;
       clearTimeout(fileSearchTimer);
+      const targetId = fl.id;
       fileSearchTimer = setTimeout(() => {
-        if (INITIAL.liveToken) fetchLiveFileRows(fl);
-        else render();
-        setTimeout(() => {
-          const el = document.getElementById('fileSearchIn');
-          if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
-        }, 15);
-      }, INITIAL.liveToken ? 220 : 120);
+        if (cur().screen !== 'file' || cur().id !== targetId) return;
+        const curFl = D.files.find(x => x.id === targetId);
+        if (!curFl) return;
+        if (INITIAL.liveToken) fetchLiveFileRows(curFl, { inPlace: true });
+        else patchFileGridInPlace(curFl);
+      }, INITIAL.liveToken ? 220 : 90);
     }
     return;
   }
@@ -8346,11 +8834,12 @@ document.addEventListener('change', e => {
     const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
     if (fl) {
       ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
       fileGridState.filterCol = e.target.value;
       fileGridState.filterVal = '';
+      fileGridState.filterPrefix = false;
       fileGridState.offset = 0;
-      fileGridState.liveResult = null;
-      if (INITIAL.liveToken && !fileGridState.filterCol) fetchLiveFileRows(fl);
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: false });
       else render();
     }
     return;
@@ -8359,11 +8848,12 @@ document.addEventListener('change', e => {
     const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
     if (fl) {
       ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
       fileGridState.filterVal = e.target.value;
+      fileGridState.filterPrefix = false;
       fileGridState.offset = 0;
-      fileGridState.liveResult = null;
-      if (INITIAL.liveToken) fetchLiveFileRows(fl);
-      else render();
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: true });
+      else if (!patchFileGridInPlace(fl)) render();
     }
     return;
   }
@@ -8469,15 +8959,26 @@ window.addEventListener('focus', () => {
   const forceCheck = watchDropOnFocus;
   watchDropOnFocus = false;
   if (!forceCheck && !INITIAL.workspaceFingerprint) return;
-  fetch('/api/deconstruct', { headers: { 'x-cg-token': INITIAL.liveToken } })
+  const metaUrl = '/api/deconstruct?metaOnly=1' + (INITIAL.activeRolePack ? ('&pack=' + encodeURIComponent(INITIAL.activeRolePack)) : '');
+  fetch(metaUrl, { headers: { 'x-cg-token': INITIAL.liveToken } })
     .then(r => r.ok ? r.json() : null)
     .then(j => {
-      if (!j || !Array.isArray(j.files)) return;
+      if (!j || typeof j.filesCount !== 'number') return;
       const fpChanged = Boolean(j.workspaceFingerprint && INITIAL.workspaceFingerprint && j.workspaceFingerprint !== INITIAL.workspaceFingerprint);
-      const countChanged = (INITIAL.isDemo !== false && j.files.length > 0) || (INITIAL.isDemo === false && j.files.length !== D.files.length);
+      const countChanged = (INITIAL.isDemo !== false && j.filesCount > 0) || (INITIAL.isDemo === false && j.filesCount !== D.files.length);
       if (fpChanged || countChanged) {
-        notify('Workspace files changed (' + j.files.length + ' file(s)) — refreshing…');
+        notify('Workspace files changed (' + j.filesCount + ' file(s)) — refreshing…');
         setTimeout(() => window.location.reload(), 350);
+        return;
+      }
+      if (j.teamDecisions) {
+        const prevSig = JSON.stringify((teamDecisions && teamDecisions.overlays) || []);
+        const nextSig = JSON.stringify(j.teamDecisions.overlays || []);
+        if (prevSig !== nextSig) {
+          teamDecisions = j.teamDecisions;
+          syncTeamDecisionsIntoResolutions(D);
+          render();
+        }
       }
     }).catch(() => {});
 });
@@ -8534,11 +9035,13 @@ window.addEventListener('resize', () => {
 })();
 
 render();
-if (INITIAL.authRequired) {
+{
   const hm = String(window.location.hash || '').match(/cg_token=([a-f0-9]{16,128})/i);
   if (hm) {
     try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
-    submitAuthToken(hm[1]);
+    if (INITIAL.authRequired || hm[1] !== INITIAL.liveToken) {
+      submitAuthToken(hm[1]);
+    }
   }
 }
 }

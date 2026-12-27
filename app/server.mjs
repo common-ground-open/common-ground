@@ -22,6 +22,7 @@ import {
   resolveDefaultDirs,
   parseCsv,
   parseMoneyCents,
+  detectColumnDecimalComma,
   summarizeCsvFiles,
   reconcileCsvPair,
   createWorkspaceStore,
@@ -68,8 +69,9 @@ function neutralizeCsvCellFormula(cell) {
   const s = String(cell ?? '');
   if (!s) return s;
   const trimmed = s.trimStart();
-  if (/^[=+@\t\r]/.test(trimmed)) return "'" + s;
-  if (/^-/.test(trimmed) && !/^-\s*[$€£]?\s*\d/.test(trimmed)) return "'" + s;
+  const isSafeNegativeNumber = /^-\s*[$€£]?\s*\d[\d,]*(?:\.\d+)?$/.test(trimmed);
+  if (/^[\t\r\n]/.test(s) || /^[=+@]/.test(trimmed)) return "'" + s;
+  if (/^-/.test(trimmed) && !isSafeNegativeNumber) return "'" + s;
   return s;
 }
 
@@ -157,20 +159,23 @@ function safeSaveOutputFile(outputDir, rawName, content) {
 
   let fileName = `${datedStem}${rawExt}`;
   let dest = path.join(dirReal, fileName);
-  let suffix = 2;
-  while (fs.existsSync(dest) && suffix < 1000) {
-    fileName = `${datedStem}-${suffix}${rawExt}`;
+  let written = false;
+  for (let suffix = 1; suffix < 1000; suffix++) {
+    fileName = suffix === 1 ? `${datedStem}${rawExt}` : `${datedStem}-${suffix}${rawExt}`;
     dest = path.join(dirReal, fileName);
-    suffix++;
+    if (path.dirname(path.resolve(dest)) !== dirReal) {
+      throw Object.assign(new Error('Invalid output path'), { status: 403 });
+    }
+    try {
+      fs.writeFileSync(dest, buf, { mode: 0o600, flag: 'wx' });
+      written = true;
+      break;
+    } catch (err) {
+      if (err && err.code === 'EEXIST') continue;
+      throw err;
+    }
   }
-  if (fs.existsSync(dest)) throw Object.assign(new Error('Too many output collisions for filename'), { status: 409 });
-  if (path.dirname(path.resolve(dest)) !== dirReal) {
-    throw Object.assign(new Error('Invalid output path'), { status: 403 });
-  }
-
-  const tmp = path.join(dirReal, `.cg-out-${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`);
-  fs.writeFileSync(tmp, buf, { mode: 0o600 });
-  fs.renameSync(tmp, dest);
+  if (!written) throw Object.assign(new Error('Too many output collisions for filename'), { status: 409 });
   return { fileName, rel: 'outputs/' + fileName, bytes: buf.length, savedAt: nowISO() };
 }
 
@@ -620,7 +625,7 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
       for (const mr of item.matchedRows.slice(0, 8)) {
         const fmt = formatEvidenceRowBounded(mr.fields, allHdrs, 640, 16, 80);
         if (fmt.text) {
-          rowLines.push(`  [row ${mr.line}] ${fmt.text}`);
+          rowLines.push(`  [row ${mr.line} · ${fl.rel}] ${fmt.text}`);
           shownRows++;
           for (const c of fmt.shownCols) visibleColSet.add(c);
           for (const c of fmt.omittedCols) omittedColSet.add(c);
@@ -634,7 +639,7 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
       for (const sr of item.fullRecs.slice(0, 3)) {
         const fmt = formatEvidenceRowBounded(sr.fields, allHdrs, 640, 16, 72);
         if (fmt.text) {
-          rowLines.push(`  [row ${sr.line || 0}] ${fmt.text}`);
+          rowLines.push(`  [row ${sr.line || 0} · ${fl.rel}] ${fmt.text}`);
           shownRows++;
           for (const c of fmt.shownCols) visibleColSet.add(c);
           for (const c of fmt.omittedCols) omittedColSet.add(c);
@@ -702,6 +707,7 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
 
   const sections = [];
   if (provenanceLines.length) sections.push(provenanceLines.join('\n'));
+  if (opts.activeFilterSection) sections.push(opts.activeFilterSection);
   sections.push(coverageHeader);
   if (folderMapLine) sections.push(folderMapLine);
   sections.push(invLines.join('\n'));
@@ -709,16 +715,26 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
   return { text: sections.join('\n\n'), retrievedFiles, retrievedMeta, evidenceAudit, coverage };
 }
 
-function getSessionFilePath(store, actorId = '', defaultMemberId = '') {
-  if (!actorId || actorId === defaultMemberId) {
+function sanitizeChatLinks(rawLinks) {
+  if (!Array.isArray(rawLinks)) return [];
+  return rawLinks.slice(0, 6).map(l => ({
+    kind: String((l && l.kind) || '').slice(0, 24),
+    id: String((l && l.id) || '').slice(0, 80),
+    label: String((l && l.label) || '').slice(0, 120)
+  })).filter(l => l.kind && l.label);
+}
+
+function getSessionFilePath(store, actor) {
+  const isLocalOwner = !actor || actor.authMode === 'local-token';
+  if (isLocalOwner) {
     return path.join(store.localDir, 'deconstruct-session.json');
   }
-  const safeId = safeSlug(actorId).slice(0, 48) || 'member';
+  const safeId = safeSlug(actor.id || 'member').slice(0, 48) || 'member';
   return path.join(store.localDir, 'sessions', `${safeId}.json`);
 }
 
-function readLocalDeconstructSession(store, actorId = '', defaultMemberId = '') {
-  const p = getSessionFilePath(store, actorId, defaultMemberId);
+function readLocalDeconstructSession(store, actor) {
+  const p = getSessionFilePath(store, actor);
   try {
     if (!fs.existsSync(p)) return { updatedAt: null, rootName: '', chatMode: 'explore', compactedSummary: '', messages: [] };
     const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -730,10 +746,10 @@ function readLocalDeconstructSession(store, actorId = '', defaultMemberId = '') 
       messages: Array.isArray(parsed.messages) ? parsed.messages.slice(-200).map(m => ({
         role: m && m.role === 'user' ? 'user' : 'ai',
         text: String((m && m.text) || '').slice(0, 16000),
-        links: Array.isArray(m && m.links) ? m.links.slice(0, 6) : [],
+        links: sanitizeChatLinks(m && m.links),
         modelTag: m && m.modelTag ? String(m.modelTag).slice(0, 80) : undefined,
         mode: m && m.mode === 'draft' ? 'draft' : 'explore',
-        retrievedFiles: Array.isArray(m && m.retrievedFiles) ? m.retrievedFiles.slice(0, 12) : undefined,
+        retrievedFiles: Array.isArray(m && m.retrievedFiles) ? m.retrievedFiles.slice(0, 12).map(x => String(x || '').slice(0, 180)) : undefined,
         retrievedMeta: Array.isArray(m && m.retrievedMeta) ? m.retrievedMeta.slice(0, 12).map(x => ({ rel: String((x && x.rel) || '').slice(0, 180), reason: String((x && x.reason) || '').slice(0, 48) })).filter(x => x.rel) : undefined,
         evidenceAudit: sanitizeEvidenceAudit(m && m.evidenceAudit)
       })) : []
@@ -743,9 +759,9 @@ function readLocalDeconstructSession(store, actorId = '', defaultMemberId = '') 
   }
 }
 
-function saveLocalDeconstructSession(store, data, actorId = '', defaultMemberId = '') {
-  const p = getSessionFilePath(store, actorId, defaultMemberId);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
+function saveLocalDeconstructSession(store, data, actor) {
+  const p = getSessionFilePath(store, actor);
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
   const clean = {
     updatedAt: nowISO(),
     rootName: String(data.rootName || '').slice(0, 120),
@@ -754,10 +770,10 @@ function saveLocalDeconstructSession(store, data, actorId = '', defaultMemberId 
     messages: Array.isArray(data.messages) ? data.messages.slice(-200).map(m => ({
       role: m && m.role === 'user' ? 'user' : 'ai',
       text: String((m && m.text) || '').slice(0, 16000),
-      links: Array.isArray(m && m.links) ? m.links.slice(0, 6) : [],
+      links: sanitizeChatLinks(m && m.links),
       modelTag: m && m.modelTag ? String(m.modelTag).slice(0, 80) : undefined,
       mode: m && m.mode === 'draft' ? 'draft' : 'explore',
-      retrievedFiles: Array.isArray(m && m.retrievedFiles) ? m.retrievedFiles.slice(0, 12) : undefined,
+      retrievedFiles: Array.isArray(m && m.retrievedFiles) ? m.retrievedFiles.slice(0, 12).map(x => String(x || '').slice(0, 180)) : undefined,
       retrievedMeta: Array.isArray(m && m.retrievedMeta) ? m.retrievedMeta.slice(0, 12).map(x => ({ rel: String((x && x.rel) || '').slice(0, 180), reason: String((x && x.reason) || '').slice(0, 48) })).filter(x => x.rel) : undefined,
       evidenceAudit: sanitizeEvidenceAudit(m && m.evidenceAudit)
     })) : []
@@ -768,6 +784,47 @@ function saveLocalDeconstructSession(store, data, actorId = '', defaultMemberId 
   return clean;
 }
 
+const KNOWN_WIDGET_KEYS = ['pulse', 'keyFiles', 'bi', 'actions', 'totals', 'files', 'flow', 'notes'];
+const ALLOWED_ROLE_LENSES = new Set(['spend', 'access', 'assets', 'architecture', 'executive']);
+const FORBIDDEN_OBJ_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeHomeWidgetsObj(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const k of KNOWN_WIDGET_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(raw, k)) out[k] = Boolean(raw[k]);
+  }
+  return out;
+}
+
+function sanitizeHomePinsList(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const p of raw.slice(0, 24)) {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+    const id = String(p.id || '').slice(0, 180);
+    const kind = p.kind === 'bi' ? 'bi' : (p.kind === 'file' ? 'file' : '');
+    if (!id || !kind) continue;
+    const clean = {
+      id,
+      kind,
+      title: String(p.title || '').slice(0, 120),
+      fileRel: String(p.fileRel || '').slice(0, 180),
+      fileName: String(p.fileName || '').slice(0, 120)
+    };
+    if (kind === 'bi') {
+      clean.gCol = String(p.gCol || '').slice(0, 64);
+      clean.mCol = p.mCol ? String(p.mCol).slice(0, 64) : null;
+      clean.isMoney = Boolean(p.isMoney);
+      clean.filterCol = String(p.filterCol || '').slice(0, 64);
+      clean.filterVal = String(p.filterVal || '').slice(0, 120);
+      clean.excluded = Array.isArray(p.excluded) ? p.excluded.slice(0, 40).map(x => String(x || '').slice(0, 80)) : [];
+    }
+    out.push(clean);
+  }
+  return out;
+}
+
 function getUserPrefsPath(store, actorId) {
   const safeId = safeSlug(actorId || 'owner').slice(0, 48) || 'owner';
   return path.join(store.localDir, 'prefs', `${safeId}.json`);
@@ -776,47 +833,133 @@ function getUserPrefsPath(store, actorId) {
 function readUserPrefs(store, actorId) {
   const p = getUserPrefsPath(store, actorId);
   try {
-    if (!fs.existsSync(p)) return { updatedAt: null, workspaces: {}, defaultWidgets: null };
+    if (!fs.existsSync(p)) return { updatedAt: null, workspaces: Object.create(null), defaultWidgets: null };
     const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+    const wsClean = Object.create(null);
+    if (parsed && parsed.workspaces && typeof parsed.workspaces === 'object' && !Array.isArray(parsed.workspaces)) {
+      for (const [k, v] of Object.entries(parsed.workspaces).slice(0, 24)) {
+        if (!FORBIDDEN_OBJ_KEYS.has(k) && v && typeof v === 'object') wsClean[k] = v;
+      }
+    }
     return {
       updatedAt: parsed.updatedAt || null,
-      workspaces: (parsed.workspaces && typeof parsed.workspaces === 'object') ? parsed.workspaces : {},
-      defaultWidgets: (parsed.defaultWidgets && typeof parsed.defaultWidgets === 'object') ? parsed.defaultWidgets : null
+      workspaces: wsClean,
+      defaultWidgets: sanitizeHomeWidgetsObj(parsed.defaultWidgets)
     };
   } catch {
-    return { updatedAt: null, workspaces: {}, defaultWidgets: null };
+    return { updatedAt: null, workspaces: Object.create(null), defaultWidgets: null };
   }
 }
 
 function saveUserPrefs(store, actorId, patch = {}) {
   const cur = readUserPrefs(store, actorId);
   const p = getUserPrefsPath(store, actorId);
-  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
   const rootKey = String(patch.rootName || patch.rootKey || '').trim().toLowerCase().slice(0, 120);
-  if (rootKey) {
+  if (rootKey && !FORBIDDEN_OBJ_KEYS.has(rootKey)) {
     const prevWs = (cur.workspaces && cur.workspaces[rootKey]) || {};
-    const nextWs = { ...prevWs };
-    if (patch.homeWidgets && typeof patch.homeWidgets === 'object') nextWs.homeWidgets = patch.homeWidgets;
-    if (Array.isArray(patch.homePins)) nextWs.homePins = patch.homePins.slice(0, 24);
-    if (typeof patch.homeNotes === 'string') nextWs.homeNotes = patch.homeNotes.slice(0, 12000);
-    if (typeof patch.roleLens === 'string') nextWs.roleLens = patch.roleLens.slice(0, 40);
+    const nextWs = { ...prevWs, updatedAt: nowISO() };
+    const cleanW = sanitizeHomeWidgetsObj(patch.homeWidgets);
+    if (cleanW) nextWs.homeWidgets = cleanW;
+    const cleanPins = sanitizeHomePinsList(patch.homePins);
+    if (cleanPins) nextWs.homePins = cleanPins;
+    if (typeof patch.homeNotes === 'string') nextWs.homeNotes = patch.homeNotes.slice(0, 8000);
+    if (typeof patch.roleLens === 'string') {
+      const rl = patch.roleLens.trim().toLowerCase();
+      nextWs.roleLens = ALLOWED_ROLE_LENSES.has(rl) ? rl : '';
+    }
     cur.workspaces[rootKey] = nextWs;
+    const wsKeys = Object.keys(cur.workspaces);
+    if (wsKeys.length > 24) {
+      wsKeys.sort((a, b) => String((cur.workspaces[a] && cur.workspaces[a].updatedAt) || '').localeCompare(String((cur.workspaces[b] && cur.workspaces[b].updatedAt) || '')));
+      while (wsKeys.length > 24) delete cur.workspaces[wsKeys.shift()];
+    }
   }
-  if (patch.defaultWidgets && typeof patch.defaultWidgets === 'object') {
-    cur.defaultWidgets = patch.defaultWidgets;
-  }
+  const cleanDef = sanitizeHomeWidgetsObj(patch.defaultWidgets);
+  if (cleanDef) cur.defaultWidgets = cleanDef;
   cur.updatedAt = nowISO();
+  const serialized = JSON.stringify(cur, null, 2) + '\n';
+  if (Buffer.byteLength(serialized, 'utf8') > 65536) {
+    throw Object.assign(new Error('User preferences exceed 64 KB limit'), { status: 413 });
+  }
   const tmp = `${p}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(cur, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(tmp, serialized, { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, p);
   return cur;
 }
 
-function extractFullRowsForFile(loadedFiles, fl) {
+function extractFullRowsForFile(snap, fl) {
   if (!fl) return [];
-  const parsed = extractAllFileRecords(loadedFiles || [], fl.rel);
-  if (Array.isArray(parsed)) return parsed;
-  return Array.isArray(fl.records) ? fl.records : [];
+  if (snap && snap.fullRowsCache && snap.fullRowsCache.has(fl.rel)) {
+    return snap.fullRowsCache.get(fl.rel);
+  }
+  const parsed = extractAllFileRecords((snap && snap.combined) || [], fl.rel);
+  const rows = Array.isArray(parsed) ? parsed : (Array.isArray(fl.records) ? fl.records : []);
+  if (snap) {
+    if (!snap.fullRowsCache) snap.fullRowsCache = new Map();
+    if (snap.fullRowsCache.size >= 8) {
+      const oldestKey = snap.fullRowsCache.keys().next().value;
+      if (oldestKey !== undefined) snap.fullRowsCache.delete(oldestKey);
+    }
+    snap.fullRowsCache.set(fl.rel, rows);
+  }
+  return rows;
+}
+
+function parseSortableNumber(raw, decComma) {
+  let s = String(raw ?? '').trim();
+  if (!s) return null;
+  if (/\d\s+\d/.test(s)) return null;
+  s = s.replace(/[\u2212\u2013]/g, '-');
+  let neg = false;
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = s;
+    s = s.trim();
+    if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
+    if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
+    if (s.endsWith('%')) { s = s.slice(0, -1).trim(); }
+    if (/^[-+]/.test(s)) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
+    if (/^[$€£]/.test(s)) { s = s.slice(1).trim(); }
+    if (/[$€£]$/.test(s)) { s = s.slice(0, -1).trim(); }
+    if (s === prev) break;
+  }
+  if (!s || !/^\d[\d.,]*$/.test(s)) return null;
+  let norm = s;
+  if (decComma === true) {
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(s)) norm = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d+,\d+$/.test(s)) norm = s.replace(',', '.');
+    else if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) norm = s.replace(/\./g, '');
+    else if (s.includes(',')) return null;
+  } else if (decComma === false) {
+    if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s)) norm = s.replace(/,/g, '');
+    else if (s.includes(',')) return null;
+  } else {
+    if (/^\d{1,3}(?:\.\d{3})+,\d+$/.test(s)) norm = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s)) norm = s.replace(/,/g, '');
+    else if (/^\d+,\d{1,2}$/.test(s)) norm = s.replace(',', '.');
+    else if (s.includes(',')) return null;
+  }
+  const n = Number(norm);
+  return Number.isFinite(n) ? (neg ? -n : n) : null;
+}
+
+function parseSortableDateMs(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s || s.length < 6 || s.length > 48) return null;
+  if (/^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(s)) {
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : null;
+  }
+  const mdy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (mdy) {
+    const mo = Number(mdy[1]), dy = Number(mdy[2]), yr = Number(mdy[3]);
+    if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) return Date.UTC(yr, mo - 1, dy);
+  }
+  if (/^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+)?(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+\d{1,4}/i.test(s)) {
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : null;
+  }
+  return null;
 }
 
 function queryWorkspaceFileRows(snap, opts = {}) {
@@ -827,16 +970,36 @@ function queryWorkspaceFileRows(snap, opts = {}) {
   if (!fl) throw Object.assign(new Error('File not found in workspace'), { status: 404 });
 
   const headers = Array.isArray(fl.headers) ? fl.headers : [];
-  const allRows = extractFullRowsForFile(snap.combined || [], fl);
+  const allRows = extractFullRowsForFile(snap, fl);
   const q = String(opts.query || '').trim().toLowerCase();
-  const filterCol = String(opts.filterCol || '').trim();
-  const filterVal = String(opts.filterVal || '').trim().toLowerCase();
+  const rawFilterCol = String(opts.filterCol || '').trim();
+  const filterCol = headers.includes(rawFilterCol) ? rawFilterCol : '';
+  const filterVal = String(opts.filterVal || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const filterPrefix = Boolean(opts.filterPrefix);
   const sortCol = String(opts.sortCol || '').trim();
   const sortDir = String(opts.sortDir || 'asc').toLowerCase() === 'desc' ? -1 : 1;
 
+  let distinctValues = undefined;
+  if (filterCol && opts.format !== 'csv') {
+    const valCounts = new Map();
+    for (const r of allRows) {
+      const v = String((r.fields && r.fields[filterCol]) ?? '').replace(/\s+/g, ' ').trim();
+      if (!v) continue;
+      if (valCounts.has(v)) valCounts.set(v, valCounts.get(v) + 1);
+      else if (valCounts.size < 400) valCounts.set(v, 1);
+    }
+    distinctValues = [...valCounts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 80)
+      .map(([v]) => v);
+  }
+
   let filtered = allRows;
   if (filterCol && filterVal) {
-    filtered = filtered.filter(r => String((r.fields && r.fields[filterCol]) ?? '').replace(/\s+/g, ' ').trim().toLowerCase() === filterVal);
+    filtered = filtered.filter(r => {
+      const cell = String((r.fields && r.fields[filterCol]) ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+      return filterPrefix ? cell.startsWith(filterVal) : (cell === filterVal);
+    });
   }
   if (q) {
     filtered = filtered.filter(r => {
@@ -848,21 +1011,35 @@ function queryWorkspaceFileRows(snap, opts = {}) {
     });
   }
   if (sortCol && (sortCol === '__line' || headers.includes(sortCol))) {
-    filtered = [...filtered].sort((a, b) => {
-      if (sortCol === '__line') return ((Number(a.line) || 0) - (Number(b.line) || 0)) * sortDir;
-      const va = String((a.fields && a.fields[sortCol]) ?? '').trim();
-      const vb = String((b.fields && b.fields[sortCol]) ?? '').trim();
-      if (!va && !vb) return 0;
-      if (!va) return 1;
-      if (!vb) return -1;
-      const ma = parseMoneyCents(va);
-      const mb = parseMoneyCents(vb);
-      if (ma !== null && mb !== null) return (ma - mb) * sortDir;
-      const na = Number(va.replace(/,/g, ''));
-      const nb = Number(vb.replace(/,/g, ''));
-      if (Number.isFinite(na) && Number.isFinite(nb)) return (na - nb) * sortDir;
-      return va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' }) * sortDir;
-    });
+    if (sortCol === '__line') {
+      filtered = [...filtered].sort((a, b) => ((Number(a.line) || 0) - (Number(b.line) || 0)) * sortDir);
+    } else {
+      const sampleVals = [];
+      for (let i = 0; i < filtered.length && sampleVals.length < 500; i++) {
+        const v = String((filtered[i].fields && filtered[i].fields[sortCol]) ?? '').trim();
+        if (v) sampleVals.push(v);
+      }
+      const decComma = detectColumnDecimalComma(sampleVals);
+      const keyed = filtered.map((r, idx) => {
+        const raw = String((r.fields && r.fields[sortCol]) ?? '').trim();
+        if (!raw) return { r, idx, kind: 3, num: 0, str: '' };
+        const num = parseSortableNumber(raw, decComma);
+        if (num !== null) return { r, idx, kind: 0, num, str: raw };
+        const dt = parseSortableDateMs(raw);
+        if (dt !== null) return { r, idx, kind: 1, num: dt, str: raw };
+        return { r, idx, kind: 2, num: 0, str: raw };
+      });
+      keyed.sort((a, b) => {
+        if (a.kind === 3 && b.kind === 3) return a.idx - b.idx;
+        if (a.kind === 3) return 1;
+        if (b.kind === 3) return -1;
+        if (a.kind !== b.kind) return (a.kind - b.kind) * sortDir;
+        if (a.kind <= 1 && a.num !== b.num) return (a.num - b.num) * sortDir;
+        const cmp = a.str.localeCompare(b.str, undefined, { numeric: true, sensitivity: 'base' });
+        return cmp !== 0 ? (cmp * sortDir) : (a.idx - b.idx);
+      });
+      filtered = keyed.map(x => x.r);
+    }
   }
 
   const limit = Math.max(1, Math.min(500, Number(opts.limit) || 200));
@@ -916,6 +1093,7 @@ function queryWorkspaceFileRows(snap, opts = {}) {
     offset,
     limit,
     jumpFound,
+    distinctValues,
     rows: cleanRows
   };
 }
@@ -1224,9 +1402,31 @@ export function createCommonGroundServer(options = {}) {
       : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
     const model = hasUserFiles ? deconstructFolder(combined, { rootName }) : null;
     if (wsCache.size > 4) wsCache.clear();
-    const entry = { fingerprint: fp, indexedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), combined, skippedFiles, sourceStatuses, hasUserFiles, rootName, model };
+    const entry = { fingerprint: fp, indexedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), combined, skippedFiles, sourceStatuses, hasUserFiles, rootName, model, fullRowsCache: new Map() };
     wsCache.set(cacheKey, entry);
     return { ...entry, cacheHit: false };
+  }
+
+  function getDemoSnapshot() {
+    const hit = wsCache.get('demo::multi');
+    if (hit) return hit;
+    if (!fs.existsSync(DEMO_MULTI_DIR)) return { combined: [], model: null, fullRowsCache: new Map() };
+    const demoLoaded = loadFolderFiles(DEMO_MULTI_DIR);
+    const entry = {
+      fingerprint: 'demo-multi',
+      indexedAt: nowISO(),
+      combined: demoLoaded.files,
+      model: deconstructFolder(demoLoaded.files, { rootName: demoLoaded.rootName }),
+      fullRowsCache: new Map()
+    };
+    wsCache.set('demo::multi', entry);
+    return entry;
+  }
+
+  function publicConnector(c, isAdmin) {
+    if (!c) return null;
+    if (!isAdmin) return { id: c.id, label: c.label };
+    return { id: c.id, label: c.label, path: c.path, addedAt: c.addedAt || null };
   }
 
   function allowedHosts() {
@@ -1238,7 +1438,6 @@ export function createCommonGroundServer(options = {}) {
     const s = new Set([`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`]);
     for (const h of extraAllowedHosts) {
       s.add(`https://${h}`);
-      s.add(`http://${h}`);
     }
     for (const o of extraAllowedOrigins) s.add(o);
     return s;
@@ -1255,6 +1454,9 @@ export function createCommonGroundServer(options = {}) {
   function ssoCsrfTokenFor(userId) {
     return crypto.createHmac('sha256', sessionToken).update(`sso:${userId}`).digest('hex');
   }
+  function inviteCsrfTokenFor(userId) {
+    return crypto.createHmac('sha256', sessionToken).update(`inv:${userId}`).digest('hex');
+  }
   function timingSafeHexEq(a, b) {
     const ba = Buffer.from(String(a || ''), 'utf8');
     const bb = Buffer.from(String(b || ''), 'utf8');
@@ -1265,7 +1467,10 @@ export function createCommonGroundServer(options = {}) {
     for (const part of raw.split(';')) {
       const idx = part.indexOf('=');
       if (idx < 0) continue;
-      if (part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim());
+      if (part.slice(0, idx).trim() === name) {
+        try { return decodeURIComponent(part.slice(idx + 1).trim()); }
+        catch { return ''; }
+      }
     }
     return '';
   }
@@ -1273,11 +1478,11 @@ export function createCommonGroundServer(options = {}) {
     const tok = String(candidate || '').trim();
     if (!tok) return null;
     if (timingSafeTokenMatch(tok)) {
-      return { id: localKey.memberId, displayName: 'Local Owner', role: 'founder', isAdmin: true, authMode: 'local-token', clientToken: sessionToken };
+      return { id: localKey.memberId, displayName: 'Local Owner', role: 'founder', isAdmin: true, authMode: 'local-token', clientToken: sessionToken, cookieToken: sessionToken };
     }
     const invited = teamUsers.verifyToken(tok);
     if (invited) {
-      return { ...invited, isAdmin: invited.role === 'admin', clientToken: tok };
+      return { ...invited, isAdmin: invited.role === 'admin', clientToken: inviteCsrfTokenFor(invited.id), cookieToken: tok };
     }
     return null;
   }
@@ -1285,17 +1490,19 @@ export function createCommonGroundServer(options = {}) {
     if (!trustProxyHeader || !isLoopbackRemote(req)) return null;
     const rawUser = String(req.headers[trustProxyHeader] || '').trim();
     if (!rawUser || rawUser.length > 120 || /[\r\n]/.test(rawUser)) return null;
-    const slug = safeSlug(rawUser).slice(0, 40);
-    if (!slug) return null;
-    const id = `sso-${slug}`;
-    const isAdmin = ssoAdminUsers.has(rawUser.toLowerCase()) || ssoAdminUsers.has(slug);
+    const normUser = rawUser.toLowerCase();
+    const slug = safeSlug(normUser).slice(0, 28) || 'user';
+    const h10 = sha256(Buffer.from(normUser, 'utf8')).toString('hex').slice(0, 10);
+    const id = `sso-${slug}-${h10}`;
+    const isAdmin = ssoAdminUsers.has(normUser);
     return {
       id,
       displayName: rawUser.slice(0, 64),
       role: isAdmin ? 'admin' : 'member',
       isAdmin,
       authMode: 'sso-proxy',
-      clientToken: ssoCsrfTokenFor(id)
+      clientToken: ssoCsrfTokenFor(id),
+      cookieToken: ''
     };
   }
   function resolvePageActor(req) {
@@ -1310,6 +1517,10 @@ export function createCommonGroundServer(options = {}) {
     const hdrTok = String(req.headers['x-cg-token'] || '').trim();
     const tokActor = resolveTokenActor(hdrTok);
     if (tokActor) return tokActor;
+    const cookieActor = resolveTokenActor(parseCookie(req, 'cg_sid'));
+    if (cookieActor && cookieActor.authMode === 'invite-token' && timingSafeHexEq(hdrTok, cookieActor.clientToken)) {
+      return cookieActor;
+    }
     const ssoActor = resolveSsoActor(req);
     if (ssoActor && timingSafeHexEq(hdrTok, ssoActor.clientToken)) return ssoActor;
     return null;
@@ -1317,6 +1528,11 @@ export function createCommonGroundServer(options = {}) {
   function requireAdmin(actor, res) {
     if (actor && actor.isAdmin) return true;
     sendJson(res, 403, { error: 'Admin privileges required for this action' });
+    return false;
+  }
+  function requireLocalOwner(actor, res) {
+    if (actor && actor.authMode === 'local-token') return true;
+    sendJson(res, 403, { error: 'Local host owner session required for this action' });
     return false;
   }
   function sendJson(res, status, obj, extraHeaders = {}) {
@@ -1394,6 +1610,11 @@ export function createCommonGroundServer(options = {}) {
       if (req.method === 'GET' && url.pathname === '/') {
         if (!checkHost(req)) return sendJson(res, 403, { error: 'Forbidden host' });
         const pageActor = resolvePageActor(req);
+        if (pageActor && !pageActor.isAdmin) {
+          res.writeHead(302, { Location: '/deconstruct', 'Cache-Control': 'no-store' });
+          res.end();
+          return;
+        }
         const html = fs.readFileSync(UI_PATH, 'utf8').replace('__CG_TOKEN__', pageActor ? pageActor.clientToken : '');
         const buf = Buffer.from(html, 'utf8');
         res.writeHead(200, {
@@ -1439,9 +1660,9 @@ export function createCommonGroundServer(options = {}) {
             sourceStatuses = snap.sourceStatuses || [];
             workspaceFingerprint = snap.fingerprint;
             model = snap.model;
-            if (!model && fs.existsSync(DEMO_MULTI_DIR)) {
-              const demoLoaded = loadFolderFiles(DEMO_MULTI_DIR);
-              model = deconstructFolder(demoLoaded.files, { rootName: demoLoaded.rootName });
+            if (!model) {
+              const demoSnap = getDemoSnapshot();
+              model = demoSnap.model;
             }
           }
           if (model) teamDecisions = loadTeamDecisionOverlays(store, model);
@@ -1483,8 +1704,12 @@ export function createCommonGroundServer(options = {}) {
       if (!actor) return sendJson(res, 403, { error: 'Unauthorized request' });
 
       if (req.method === 'POST' && url.pathname === '/api/auth/session') {
-        const cookieVal = actor.authMode === 'sso-proxy' ? '' : actor.clientToken;
-        const hdrs = cookieVal ? { 'Set-Cookie': `cg_sid=${encodeURIComponent(cookieVal)}; HttpOnly; SameSite=Strict; Path=/` } : {};
+        const cookieVal = actor.authMode === 'sso-proxy' ? '' : (actor.cookieToken || actor.clientToken);
+        const hostLow = String(req.headers.host || '').toLowerCase();
+        const isHttpsProxy = (isLoopbackRemote(req) && String(req.headers['x-forwarded-proto'] || '').toLowerCase() === 'https')
+          || extraAllowedHosts.includes(hostLow);
+        const secureAttr = isHttpsProxy ? '; Secure' : '';
+        const hdrs = cookieVal ? { 'Set-Cookie': `cg_sid=${encodeURIComponent(cookieVal)}; HttpOnly; SameSite=Strict; Path=/${secureAttr}` } : {};
         return sendJson(res, 200, { ok: true, user: { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode } }, hdrs);
       }
 
@@ -1497,8 +1722,8 @@ export function createCommonGroundServer(options = {}) {
           workspace,
           currentUser: { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode },
           dataDir: actor.isAdmin ? store.dataDir : '',
-          localMemberId: localKey.memberId,
-          pubKey: 'ed25519:' + localKey.pubB64u,
+          localMemberId: actor.isAdmin ? localKey.memberId : '',
+          pubKey: actor.isAdmin ? ('ed25519:' + localKey.pubB64u) : '',
           keyFingerprint: sha256(Buffer.from(localKey.pubB64u, 'utf8')).toString('hex').slice(0, 16),
           enabledAddons: cfg.enabledAddons,
           selectedModel: cfg.selectedModel,
@@ -1512,12 +1737,12 @@ export function createCommonGroundServer(options = {}) {
             openrouter: store.maskKey(store.effectiveKey(cfg, 'openrouter')),
             proxy: store.maskKey(store.effectiveKey(cfg, 'proxy'))
           } : {},
-          members,
+          members: actor.isAdmin ? members : [],
           teamUsers: actor.isAdmin ? teamUsers.listUsers() : [],
-          connectors: actor.isAdmin ? myConnectors : myConnectors.map(c => ({ id: c.id, label: c.label })),
+          connectors: myConnectors.map(c => publicConnector(c, actor.isAdmin)),
           sourceStatuses: inspectConnectorStatus(myConnectors),
-          proposals: store.listProposals(),
-          threads: store.listThreads(),
+          proposals: actor.isAdmin ? store.listProposals() : [],
+          threads: actor.isAdmin ? store.listThreads() : [],
           verification: verifyAllMemberReceipts(store)
         });
       }
@@ -1594,7 +1819,7 @@ export function createCommonGroundServer(options = {}) {
         const cfg = store.getLocalConfig();
         if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, { ok: true, connector: conn, connectors: mine, sourceStatuses: inspectConnectorStatus(mine), files: listAllowedFiles(mine) });
+        return sendJson(res, 200, { ok: true, connector: publicConnector(conn, true), connectors: mine.map(c => publicConnector(c, true)), sourceStatuses: inspectConnectorStatus(mine), files: listAllowedFiles(mine) });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/sources/revoke') {
@@ -1603,7 +1828,7 @@ export function createCommonGroundServer(options = {}) {
         const out = revokeSourceFolder(store, b.sourceId);
         wsCache.clear();
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, { ok: true, removedId: out.removedId, connectors: mine, sourceStatuses: inspectConnectorStatus(mine) });
+        return sendJson(res, 200, { ok: true, removedId: out.removedId, connectors: mine.map(c => publicConnector(c, true)), sourceStatuses: inspectConnectorStatus(mine) });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/sources/fetch-url') {
@@ -1614,7 +1839,7 @@ export function createCommonGroundServer(options = {}) {
         const cfg = store.getLocalConfig();
         if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, { ok: true, snapshot: out.snapshot, connector: out.connector, connectors: mine, files: listAllowedFiles(mine) });
+        return sendJson(res, 200, { ok: true, snapshot: out.snapshot, connector: publicConnector(out.connector, true), connectors: mine.map(c => publicConnector(c, true)), files: listAllowedFiles(mine) });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/outputs') {
@@ -1624,13 +1849,14 @@ export function createCommonGroundServer(options = {}) {
       if (req.method === 'POST' && url.pathname === '/api/outputs/save') {
         const b = await readBody(req, 6 * 1024 * 1024);
         const rawFn = String(b.filename || 'common-ground-output.txt');
-        const attributedFn = actor.authMode === 'local-token' ? rawFn : `${safeSlug(actor.displayName).slice(0, 18)}-${rawFn}`;
+        const cleanBase = path.basename(rawFn.replace(/\\/g, '/').trim()) || 'common-ground-output.txt';
+        const attributedFn = actor.authMode === 'local-token' ? cleanBase : `${safeSlug(actor.displayName).slice(0, 18)}-${cleanBase}`;
         const saved = safeSaveOutputFile(outputDir, attributedFn, b.content);
         return sendJson(res, 200, { ok: true, saved: { ...saved, savedBy: actor.displayName }, outputs: listOutputFiles(outputDir) });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/open-folder') {
-        if (!requireAdmin(actor, res)) return;
+        if (!requireLocalOwner(actor, res)) return;
         const b = await readBody(req);
         const which = String(b.which || '').trim();
         if (which !== 'drop' && which !== 'outputs') {
@@ -1648,17 +1874,22 @@ export function createCommonGroundServer(options = {}) {
       }
 
       if (req.method === 'GET' && url.pathname === '/api/files') {
+        if (!requireAdmin(actor, res)) return;
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, { connectors: mine, files: listAllowedFiles(mine, url.searchParams.get('q') || '') });
+        const files = listAllowedFiles(mine, url.searchParams.get('q') || '').map(({ root, ...rest }) => rest);
+        return sendJson(res, 200, { connectors: mine.map(c => publicConnector(c, true)), files });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/files/read') {
+        if (!requireAdmin(actor, res)) return;
         const b = await readBody(req);
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, readAllowedFile(mine, String(b.sourceId || ''), String(b.rel || '')));
+        const { rawBuf, ...cleanFile } = readAllowedFile(mine, String(b.sourceId || ''), String(b.rel || ''));
+        return sendJson(res, 200, cleanFile);
       }
 
       if (req.method === 'POST' && url.pathname === '/api/reconcile') {
+        if (!requireAdmin(actor, res)) return;
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const csvFiles = listAllowedFiles(mine).filter(f => f.ext === '.csv').slice(0, 12);
         const loaded = csvFiles.map(f => readAllowedFile(mine, f.sourceId, f.rel));
@@ -1672,7 +1903,7 @@ export function createCommonGroundServer(options = {}) {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/proposals/approve') {
-        if (!requireAdmin(actor, res)) return;
+        if (!requireLocalOwner(actor, res)) return;
         const b = await readBody(req);
         const out = approveAndSignProposal(store, localKey, {
           proposalId: String(b.proposalId || ''),
@@ -1684,7 +1915,7 @@ export function createCommonGroundServer(options = {}) {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/sign-decision') {
-        if (!requireAdmin(actor, res)) return;
+        if (!requireLocalOwner(actor, res)) return;
         const b = await readBody(req);
         if (!b.question || !['a', 'b', 'c'].includes(b.chosen)) {
           return sendJson(res, 400, { error: 'Question and chosen option (a, b, or c) are required' });
@@ -1701,10 +1932,7 @@ export function createCommonGroundServer(options = {}) {
         if (!snap) {
           const mine = allowedConnectorsForMember(store, localKey.memberId);
           snap = getCachedWorkspace(mine, '');
-          if (!snap.model && fs.existsSync(DEMO_MULTI_DIR)) {
-            const demoLoaded = loadFolderFiles(DEMO_MULTI_DIR);
-            snap = { combined: demoLoaded.files, model: deconstructFolder(demoLoaded.files, { rootName: demoLoaded.rootName }) };
-          }
+          if (!snap.model) snap = getDemoSnapshot();
         }
         return sendJson(res, 200, queryWorkspaceFileRows(snap, b || {}));
       }
@@ -1715,38 +1943,38 @@ export function createCommonGroundServer(options = {}) {
         const mine = packSnap ? [] : allowedConnectorsForMember(store, localKey.memberId);
         const snap = packSnap || getCachedWorkspace(mine, '');
         let model = snap && snap.model;
-        if (!model && fs.existsSync(DEMO_MULTI_DIR)) {
-          const demoLoaded = loadFolderFiles(DEMO_MULTI_DIR);
-          model = deconstructFolder(demoLoaded.files, { rootName: demoLoaded.rootName });
-        }
+        if (!model) model = getDemoSnapshot().model;
         return sendJson(res, 200, { ok: true, teamDecisions: loadTeamDecisionOverlays(store, model) });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/team-decisions') {
         const b = await readBody(req);
         const reqPack = String(b.rolePack || '').trim();
-        const packSnap = reqPack ? getRolePackWorkspace(reqPack) : null;
-        const mine = packSnap ? [] : allowedConnectorsForMember(store, localKey.memberId);
-        const snap = packSnap || getCachedWorkspace(mine, '');
-        let model = snap && snap.model;
-        if (!model && fs.existsSync(DEMO_MULTI_DIR)) {
-          const demoLoaded = loadFolderFiles(DEMO_MULTI_DIR);
-          model = deconstructFolder(demoLoaded.files, { rootName: demoLoaded.rootName });
+        if (reqPack) {
+          return sendJson(res, 400, { error: 'Shared team decisions cannot be persisted on synthetic Role Samples' });
         }
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        const snap = getCachedWorkspace(mine, '');
+        let model = snap && snap.model;
+        if (!model) model = getDemoSnapshot().model;
         const finding = model && Array.isArray(model.findings) ? model.findings.find(f => f.id === b.findingId) : null;
+        if (!finding) {
+          return sendJson(res, 404, { error: 'Finding not found in current workspace' });
+        }
         const filesList = (model && model.files) || [];
-        const findingFingerprint = finding
-          ? computeFindingFingerprint(finding, filesList)
-          : String(b.findingFingerprint || '');
+        const findingFingerprint = computeFindingFingerprint(finding, filesList);
         const sourceHashes = {};
-        if (finding && Array.isArray(finding.fileIds)) {
+        if (Array.isArray(finding.fileIds)) {
           for (const fid of finding.fileIds) {
             const fl = filesList.find(x => x.id === fid);
             if (fl && fl.rel && fl.hash) sourceHashes[fl.rel] = fl.hash;
           }
         }
+        if (!Object.keys(sourceHashes).length) {
+          return sendJson(res, 400, { error: 'Could not resolve source file hashes for this finding' });
+        }
         let signedReceiptId = null;
-        if (b.signEd25519 && actor.authMode === 'local-token' && finding) {
+        if (b.signEd25519 && actor.authMode === 'local-token') {
           const rec = signDecisionReceipt(store, localKey, {
             question: `${finding.label}: ${finding.entityKey}`,
             options: finding.defaultOpts || { a: 'Option a', b: 'Option b', c: 'Option c' },
@@ -1754,16 +1982,16 @@ export function createCommonGroundServer(options = {}) {
             rationale: b.rationale || '',
             withholdRationale: true
           });
-          signedReceiptId = rec && rec.id ? rec.id : null;
+          signedReceiptId = rec && rec.packet && rec.packet.id ? rec.packet.id : null;
         }
         const overlay = saveTeamDecisionOverlay(store, actor, {
-          findingId: finding ? finding.id : String(b.findingId || ''),
+          findingId: finding.id,
           findingFingerprint,
-          kind: finding ? finding.kind : String(b.kind || 'finding'),
-          label: finding ? finding.label : String(b.label || ''),
-          entityKey: finding ? finding.entityKey : String(b.entityKey || ''),
+          kind: finding.kind,
+          label: finding.label,
+          entityKey: finding.entityKey,
           chosen: b.chosen,
-          chosenText: b.chosenText || (finding && finding.defaultOpts && finding.defaultOpts[b.chosen]) || '',
+          chosenText: b.chosenText || (finding.defaultOpts && finding.defaultOpts[b.chosen]) || '',
           sourceHashes,
           signedReceiptId
         });
@@ -1771,16 +1999,28 @@ export function createCommonGroundServer(options = {}) {
       }
 
       if (req.method === 'GET' && url.pathname === '/api/deconstruct') {
+        const metaOnly = url.searchParams.get('metaOnly') === '1';
         const reqPack = String(url.searchParams.get('pack') || '').trim();
         const packSnap = reqPack ? getRolePackWorkspace(reqPack) : null;
         if (packSnap) {
+          const td = loadTeamDecisionOverlays(store, packSnap.model);
+          if (metaOnly) {
+            return sendJson(res, 200, {
+              workspaceFingerprint: packSnap.fingerprint,
+              indexedAt: packSnap.indexedAt,
+              filesCount: packSnap.model && Array.isArray(packSnap.model.files) ? packSnap.model.files.length : 0,
+              activeRolePack: packSnap.packId,
+              teamDecisions: td,
+              currentUser: { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode }
+            });
+          }
           const out = { ...packSnap.model };
           out.skippedFiles = packSnap.skippedFiles;
           out.sourceStatuses = [];
           out.workspaceFingerprint = packSnap.fingerprint;
           out.indexedAt = packSnap.indexedAt;
           out.activeRolePack = packSnap.packId;
-          out.teamDecisions = loadTeamDecisionOverlays(store, packSnap.model);
+          out.teamDecisions = td;
           out.currentUser = { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode };
           out.cacheHit = packSnap.cacheHit;
           return sendJson(res, 200, out);
@@ -1788,12 +2028,22 @@ export function createCommonGroundServer(options = {}) {
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const sourceId = url.searchParams.get('sourceId') || '';
         const snap = getCachedWorkspace(mine, sourceId);
+        const td = loadTeamDecisionOverlays(store, snap.model);
+        if (metaOnly) {
+          return sendJson(res, 200, {
+            workspaceFingerprint: snap.fingerprint,
+            indexedAt: snap.indexedAt,
+            filesCount: snap.model && Array.isArray(snap.model.files) ? snap.model.files.length : 0,
+            teamDecisions: td,
+            currentUser: { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode }
+          });
+        }
         const out = snap.model ? { ...snap.model } : deconstructFolder([], { rootName: snap.rootName });
         out.skippedFiles = snap.skippedFiles;
         out.sourceStatuses = snap.sourceStatuses || [];
         out.workspaceFingerprint = snap.fingerprint;
         out.indexedAt = snap.indexedAt;
-        out.teamDecisions = loadTeamDecisionOverlays(store, snap.model);
+        out.teamDecisions = td;
         out.currentUser = { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode };
         out.cacheHit = snap.cacheHit;
         return sendJson(res, 200, out);
@@ -1810,12 +2060,12 @@ export function createCommonGroundServer(options = {}) {
       }
 
       if (req.method === 'GET' && url.pathname === '/api/deconstruct-session') {
-        return sendJson(res, 200, { ok: true, session: readLocalDeconstructSession(store, actor.id, localKey.memberId) });
+        return sendJson(res, 200, { ok: true, session: readLocalDeconstructSession(store, actor) });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/deconstruct-session') {
         const b = await readBody(req, 4 * 1024 * 1024);
-        const saved = saveLocalDeconstructSession(store, b || {}, actor.id, localKey.memberId);
+        const saved = saveLocalDeconstructSession(store, b || {}, actor);
         return sendJson(res, 200, { ok: true, session: saved });
       }
 
@@ -1859,7 +2109,7 @@ export function createCommonGroundServer(options = {}) {
           chatMode: b.chatMode || 'explore',
           compactedSummary,
           messages: recent
-        }, actor.id, localKey.memberId);
+        }, actor);
         const afterChars = compactedSummary.length + recent.reduce((a, m) => a + String((m && m.text) || '').length, 0);
         return sendJson(res, 200, {
           ok: true,
@@ -1883,10 +2133,12 @@ export function createCommonGroundServer(options = {}) {
         const history = Array.isArray(b.history)
           ? b.history.slice(-16).map(m => ({ role: m.role === 'user' ? 'user' : 'ai', text: String(m.text || '').slice(0, 2400) }))
           : [{ role: 'user', text }];
-        const lens = String(b.roleLens || 'leadership').slice(0, 40);
+        const rawLens = String(b.roleLens || 'architecture').trim().toLowerCase();
+        const lens = ALLOWED_ROLE_LENSES.has(rawLens) ? rawLens : 'architecture';
         const rawLensInfo = (b.roleLensInfo && typeof b.roleLensInfo === 'object') ? b.roleLensInfo : null;
+        const infoLens = String((rawLensInfo && rawLensInfo.lens) || lens).trim().toLowerCase();
         const roleLensInfo = {
-          lens: String((rawLensInfo && rawLensInfo.lens) || lens).slice(0, 40),
+          lens: ALLOWED_ROLE_LENSES.has(infoLens) ? infoLens : lens,
           reason: String((rawLensInfo && rawLensInfo.reason) || '').replace(/\s+/g, ' ').trim().slice(0, 220),
           overridden: Boolean(rawLensInfo && rawLensInfo.overridden)
         };
@@ -1919,12 +2171,41 @@ export function createCommonGroundServer(options = {}) {
         let retrievedMeta = [];
         let evidenceAudit = [];
         let coverage = null;
+        let activeFilterSection = '';
+        const rawAf = (b.activeFilter && typeof b.activeFilter === 'object') ? b.activeFilter : null;
+        if (rawAf && snap.model && (rawAf.fileId || rawAf.rel)) {
+          try {
+            const afRes = queryWorkspaceFileRows(snap, {
+              fileId: rawAf.fileId,
+              rel: rawAf.rel,
+              filterCol: rawAf.filterCol,
+              filterVal: rawAf.filterVal,
+              filterPrefix: Boolean(rawAf.filterPrefix),
+              query: rawAf.query,
+              limit: 12,
+              offset: 0
+            });
+            const afHdrs = Array.isArray(afRes.headers) ? afRes.headers.slice(0, 24) : [];
+            const predBits = [];
+            if (rawAf.filterCol && rawAf.filterVal) predBits.push(`${rawAf.filterCol} = ${rawAf.filterVal}`);
+            if (rawAf.query) predBits.push(`search = "${rawAf.query}"`);
+            const afLines = [
+              `Active Filtered File Subset: ${afRes.rel} (${afRes.matchedRows} of ${afRes.totalRows} rows match${predBits.length ? (' · ' + predBits.join(' AND ')) : ''})`
+            ];
+            for (const r of (afRes.rows || []).slice(0, 10)) {
+              const fmt = formatEvidenceRowBounded(r.fields, afHdrs, 640, 16, 80);
+              if (fmt.text) afLines.push(`  [row ${r.line} · ${afRes.rel}] ${fmt.text}`);
+            }
+            activeFilterSection = afLines.join('\n');
+          } catch {}
+        }
         if (snap.combined.length && snap.model) {
           const ret = buildFullFolderChatEvidence(snap.combined, snap.model, text, activeCtxLabel, 22000, {
             pinnedFiles: userHomeState ? userHomeState.pinnedFiles : [],
             indexMeta,
             roleLensInfo,
-            userHomeState
+            userHomeState,
+            activeFilterSection
           });
           retrievalText = ret.text;
           retrievedFiles = ret.retrievedFiles;
@@ -2051,6 +2332,7 @@ export function createCommonGroundServer(options = {}) {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/chat') {
+        if (!requireAdmin(actor, res)) return;
         const b = await readBody(req);
         const text = String(b.text || '').trim();
         if (!text) return sendJson(res, 400, { error: 'Message text required' });
@@ -2137,6 +2419,10 @@ export function createCommonGroundServer(options = {}) {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
         const host = options.host || process.env.CG_HOST || process.env.GROVE_HOST || '127.0.0.1';
+        if (trustProxyHeader && host !== '127.0.0.1' && host !== '::1' && host !== 'localhost') {
+          reject(new Error('Refusing to start: CG_TRUST_PROXY_HEADER requires a loopback bind host (127.0.0.1 / ::1 / localhost)'));
+          return;
+        }
         server.listen(boundPort, host, () => {
           boundPort = server.address().port;
           resolve({ port: boundPort, url: `http://${host}:${boundPort}`, token: sessionToken });

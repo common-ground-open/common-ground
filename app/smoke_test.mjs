@@ -1305,8 +1305,8 @@ try {
   const winLauncherSrc = fs.readFileSync(new URL('../Start Common Ground.bat', import.meta.url), 'utf8');
   assert.ok(macLauncherSrc.includes('--open --app') && winLauncherSrc.includes('--open --app'), 'v0.4.28: macOS and Windows double-click launchers must enable --app window mode');
 
-  // 28. v0.5.0 Analyst Verify in 1 Click (Column Profiles, Full-Row Filter/Sort/Jump/CSV API, Clickable Citations, Living Brief) + 2-Person/Small-Team Server Mode (Invite Tokens, Per-User Isolation, Least Privilege, Shared Decision Overlays + Staleness, Reverse-Proxy SSO)
-  // 28a. Column Profiles & Full-Sheet /api/file-rows past 200-row cap
+  // 28. v0.5.0 Analyst Verify in 1 Click (Column Profiles, Full-Row Filter/Sort/Jump/CSV API, Clickable Citations, Living Brief) + 2-Person/Small-Team Server Mode (Invite Tokens, Per-User Isolation, Least Privilege, Shared Decision Overlays + Staleness, Reverse-Proxy SSO) + Adversarial Security & Math Hardening
+  // 28a. Column Profiles, Full-Sheet /api/file-rows past 200-row cap, EU Decimal/Date/Negative-% Sort & Scale Slimming
   const v5Drop = path.join(tmpBase, 'v5-team-drop');
   fs.mkdirSync(v5Drop, { recursive: true });
   fs.writeFileSync(path.join(v5Drop, 'vendor-billing.csv'), [
@@ -1321,8 +1321,14 @@ try {
     'cedar@example.invalid,Engineering,Suspended',
     'birch@example.invalid,Operations,Active'
   ].join('\n') + '\n', 'utf8');
-  // Also include a formula-injection row to prove CSV export neutralization
-  fs.writeFileSync(path.join(v5Drop, 'notes-grid.csv'), 'Item,Owner,Cost\n=HYPERLINK("bad"),alder@example.invalid,$10.00\nSwitch,birch@example.invalid,$250.00\n', 'utf8');
+  // Include formula-injection rows (incl. negative-formula prefix), EU decimals, negative percentages, dates, and a >50-char value
+  const longNoteVal = 'Long Department Description That Exceeds Forty Eight Characters For Profile Chip Testing';
+  fs.writeFileSync(path.join(v5Drop, 'notes-grid.csv'), [
+    'Item,Owner,Cost,DeltaPct,ReviewDate,EuPrice,Note',
+    '=HYPERLINK("bad"),alder@example.invalid,$10.00,-10%,12/01/2025,"€950,50","' + longNoteVal + '"',
+    '-1+HYPERLINK("bad"),cedar@example.invalid,$45.00,-2%,2025-11-30,"€1.000,00","Short note"',
+    'Switch,birch@example.invalid,$250.00,+5%,01/15/2026,"€12,50","Short note"'
+  ].join('\n') + '\n', 'utf8');
 
   const teamLocalDir = path.join(tmpBase, 'v5-team-local');
   const teamDataDir = path.join(tmpBase, 'v5-team-data');
@@ -1340,46 +1346,111 @@ try {
     assert.ok(ticketFile && ticketFile.recordCount >= 260, 'v0.5.0: helpdesk-itsm ticket queue must have >= 260 rows');
     assert.ok(Array.isArray(ticketFile.columnProfiles) && ticketFile.columnProfiles.length >= 4, 'v0.5.0: columnProfiles must be computed on tabular files');
     assert.equal(ticketFile.columnProfiles[0].totalRows, ticketFile.recordCount, 'v0.5.0: columnProfiles must scan ALL rows past the 200-row preview cap');
+    assert.equal(ticketFile.columnProfiles[0].filledCount, ticketFile.columnProfiles[0].nonEmpty, 'v0.5.0 audit: columnProfiles must emit matching filledCount and nonEmpty');
 
     const chaosPack = await (await fetch(`${teamInfo.url}/api/deconstruct?pack=messy-chaos`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
     const chaosPdf = chaosPack.files.find(f => f.name === 'training-certificate.pdf');
     assert.ok(chaosPdf && Array.isArray(chaosPdf.columnProfiles) && chaosPdf.columnProfiles.length === 0, 'v0.5.0: columnProfiles must skip PDF text pseudo-tables');
 
-    // Full-row jump past 200-row preview cap via POST /api/file-rows
+    // Full-row jump past 200-row preview cap + full-sheet distinctValues via POST /api/file-rows
     const jumpRes = await (await fetch(`${teamInfo.url}/api/file-rows`, {
       method: 'POST', headers: founderHdr,
-      body: JSON.stringify({ fileId: ticketFile.id, rolePack: 'helpdesk-itsm', jumpToLine: 255, limit: 50 })
+      body: JSON.stringify({ fileId: ticketFile.id, rolePack: 'helpdesk-itsm', filterCol: ticketFile.headers[1], jumpToLine: 255, limit: 50 })
     })).json();
     assert.equal(jumpRes.ok, true);
     assert.equal(jumpRes.jumpFound, true, 'v0.5.0: /api/file-rows must jump to row 255 past 200-row preview');
     assert.ok(jumpRes.rows.some(r => r.line === 255), 'v0.5.0: returned page window must include cited line 255');
+    assert.ok(Array.isArray(jumpRes.distinctValues) && jumpRes.distinctValues.length >= 2, 'v0.5.0 audit: /api/file-rows must return full-sheet distinctValues when filterCol is selected');
 
-    // Filter + sort + formula-neutralized CSV export on live drop
+    // Lightweight GET /api/deconstruct?metaOnly=1 (used by window.focus without transferring full model)
+    const metaOnly = await (await fetch(`${teamInfo.url}/api/deconstruct?metaOnly=1`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    assert.ok(metaOnly.workspaceFingerprint && typeof metaOnly.filesCount === 'number' && !('files' in metaOnly), 'v0.5.0 audit: /api/deconstruct?metaOnly=1 must omit full files payload');
+
+    // Filter + sort (Cost desc, EU decimal asc, negative % asc, date asc) + formula-neutralized CSV export + long profile value preservation
     const baseDecon = await (await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
     const notesFile = baseDecon.files.find(f => f.name === 'notes-grid.csv');
+    const noteProf = notesFile.columnProfiles.find(p => p.header === 'Note');
+    const longChip = noteProf && noteProf.topValues.find(tv => tv.value === longNoteVal);
+    assert.ok(longChip && longChip.truncated === false && longChip.label.endsWith('…') && longChip.value === longNoteVal, 'v0.5.0 audit: columnProfile topValues must preserve untruncated value alongside ellipsis label');
+
     const filteredCsvRes = await (await fetch(`${teamInfo.url}/api/file-rows`, {
       method: 'POST', headers: founderHdr,
       body: JSON.stringify({ fileId: notesFile.id, sortCol: 'Cost', sortDir: 'desc', format: 'csv' })
     })).json();
     assert.equal(filteredCsvRes.ok, true);
-    assert.ok(filteredCsvRes.csv.includes("'=HYPERLINK"), 'v0.5.0: filtered CSV export must neutralize spreadsheet formulas');
+    assert.ok(filteredCsvRes.csv.includes("'=HYPERLINK") && filteredCsvRes.csv.includes("'-1+HYPERLINK"), 'v0.5.0 audit: filtered CSV export must neutralize = and -1+HYPERLINK formulas');
     assert.ok(filteredCsvRes.csv.indexOf('Switch') < filteredCsvRes.csv.indexOf('HYPERLINK'), 'v0.5.0: sortDir desc on Cost must place $250 before $10');
 
-    // 28b. Named Invite Tokens (SHA-256 hashed at rest), Per-User Isolation & Least-Privilege RBAC
+    const euSort = await (await fetch(`${teamInfo.url}/api/file-rows`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ fileId: notesFile.id, sortCol: 'EuPrice', sortDir: 'asc' })
+    })).json();
+    assert.deepEqual(euSort.rows.map(r => r.fields.EuPrice), ['€12,50', '€950,50', '€1.000,00'], 'v0.5.0 audit: EU decimal sort must order €12,50 < €950,50 < €1.000,00');
+
+    const pctSort = await (await fetch(`${teamInfo.url}/api/file-rows`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ fileId: notesFile.id, sortCol: 'DeltaPct', sortDir: 'asc' })
+    })).json();
+    assert.deepEqual(pctSort.rows.map(r => r.fields.DeltaPct), ['-10%', '-2%', '+5%'], 'v0.5.0 audit: negative percentage sort must order -10% < -2% < +5%');
+
+    const dateSort = await (await fetch(`${teamInfo.url}/api/file-rows`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ fileId: notesFile.id, sortCol: 'ReviewDate', sortDir: 'asc' })
+    })).json();
+    assert.deepEqual(dateSort.rows.map(r => r.fields.ReviewDate), ['2025-11-30', '12/01/2025', '01/15/2026'], 'v0.5.0 audit: date sort must order chronologically across ISO and MM/DD/YYYY');
+
+    // Scale slimming (>40 files): must set truncated=true and slim columnProfiles cleanly
+    const manyRawFiles = Array.from({ length: 45 }, (_, i) => ({
+      rel: `batch/file-${i}.csv`,
+      name: `file-${i}.csv`,
+      folder: 'batch',
+      ext: '.csv',
+      text: Array.from({ length: 100 }, (_, r) => r === 0
+        ? Array.from({ length: 15 }, (_, c) => `C${c}`).join(',')
+        : Array.from({ length: 15 }, (_, c) => `v${r}_${c}`).join(',')
+      ).join('\n')
+    }));
+    const slimModel = deconstructFolder(manyRawFiles, { rootName: 'scale-45' });
+    assert.equal(slimModel.files[0].records.length, 80);
+    assert.equal(slimModel.files[0].truncated, true, 'v0.5.0 audit: >40-file slimming must set pf.truncated=true');
+    assert.ok(slimModel.files[0].columnProfiles.length <= 12, 'v0.5.0 audit: >40-file slimming must cap columnProfiles to prevent HTML bloat');
+
+    // 28b. Named Invite Tokens (SHA-256 hashed at rest, disjoint inv- IDs), Ephemeral CSRF Cookie, Per-User Isolation & Least-Privilege RBAC
+    assert.throws(() => teamApp.teamUsers.addUser({ displayName: '--admin', role: 'admin' }), /Valid display name is required/i, 'v0.5.0 audit: CLI/store must reject --flag strings as displayName');
     const bossCreated = teamApp.teamUsers.addUser({ displayName: 'Budget Lead', role: 'member' });
     const opsCreated = teamApp.teamUsers.addUser({ displayName: 'Ops Admin', role: 'admin' });
+    assert.ok(bossCreated.user.id.startsWith('inv-') && opsCreated.user.id.startsWith('inv-'), 'v0.5.0 audit: invited user IDs must use inv- namespace disjoint from founder-/sso-');
     const teamUsersRaw = fs.readFileSync(path.join(teamLocalDir, 'team-users.json'), 'utf8');
     assert.ok(!teamUsersRaw.includes(bossCreated.token), 'v0.5.0: team-users.json must store SHA-256 tokenHash only, never raw token');
+
+    // HIGH-2: Invite user named after local founder ID cannot hijack founder's legacy deconstruct-session.json
+    await fetch(`${teamInfo.url}/api/deconstruct-session`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ rootName: 'v5-team-drop', chatMode: 'explore', messages: [{ role: 'user', text: 'Founder secret note' }] })
+    });
+    const spoofFounder = teamApp.teamUsers.addUser({ displayName: teamApp.localKey.memberId, role: 'member' });
+    assert.ok(spoofFounder.user.id.startsWith('inv-'), 'HIGH-2: spoofed founder displayName must remain under inv- prefix');
+    const spoofSes = await (await fetch(`${teamInfo.url}/api/deconstruct-session`, { headers: { 'X-CG-Token': spoofFounder.token } })).json();
+    assert.equal(spoofSes.session.messages.length, 0, 'HIGH-2: invited user named after founder ID must NOT read founder legacy deconstruct-session.json');
 
     const bossHdr = { 'X-CG-Token': bossCreated.token, 'Content-Type': 'application/json' };
     const opsHdr = { 'X-CG-Token': opsCreated.token, 'Content-Type': 'application/json' };
 
-    // Boss unlocks /deconstruct via Cookie set by /api/auth/session
-    const bossAuthRes = await fetch(`${teamInfo.url}/api/auth/session`, { method: 'POST', headers: bossHdr, body: '{}' });
+    // Boss unlocks /deconstruct via HttpOnly Cookie (+ Secure behind X-Forwarded-Proto: https) and receives ephemeral CSRF liveToken (NOT raw invite token!)
+    const bossAuthRes = await fetch(`${teamInfo.url}/api/auth/session`, {
+      method: 'POST', headers: { ...bossHdr, 'X-Forwarded-Proto': 'https' }, body: '{}'
+    });
     assert.equal(bossAuthRes.status, 200);
-    const bossCookie = (bossAuthRes.headers.get('set-cookie') || '').split(';')[0];
+    const bossSetCookie = bossAuthRes.headers.get('set-cookie') || '';
+    assert.ok(bossSetCookie.includes('HttpOnly') && bossSetCookie.includes('Secure'), 'MEDIUM-3: cg_sid cookie must set HttpOnly and Secure behind X-Forwarded-Proto: https');
+    const bossCookie = bossSetCookie.split(';')[0];
     const bossPageHtml = await (await fetch(`${teamInfo.url}/deconstruct`, { headers: { Cookie: bossCookie } })).text();
     assert.ok(bossPageHtml.includes('"displayName":"Budget Lead"') && bossPageHtml.includes('"isAdmin":false'), 'v0.5.0: invited member page must embed member identity & isAdmin=false');
+    assert.ok(!bossPageHtml.includes(bossCreated.token), 'HIGH-7: /deconstruct HTML must NEVER embed permanent raw invite token (must embed ephemeral CSRF token)');
+    const bossCsrfMatch = bossPageHtml.match(/"liveToken":"([a-f0-9]{48,80})"/);
+    assert.ok(bossCsrfMatch, 'v0.5.0 audit: invited member HTML must embed ephemeral HMAC CSRF liveToken');
+    const bossCsrf = bossCsrfMatch[1];
+    assert.equal((await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { Cookie: bossCookie, 'X-CG-Token': bossCsrf } })).status, 200, 'v0.5.0 audit: cg_sid cookie + ephemeral CSRF token must authenticate API calls');
 
     // Per-user isolated chat history & Home preferences
     await fetch(`${teamInfo.url}/api/deconstruct-session`, {
@@ -1394,7 +1465,8 @@ try {
     const founderSes = await (await fetch(`${teamInfo.url}/api/deconstruct-session`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
     const opsSes = await (await fetch(`${teamInfo.url}/api/deconstruct-session`, { headers: { 'X-CG-Token': opsCreated.token } })).json();
     assert.equal(bossSes.session.messages.length, 1);
-    assert.equal(founderSes.session.messages.length, 0, 'v0.5.0: founder chat session must stay isolated from invited member');
+    assert.equal(founderSes.session.messages.length, 1, 'v0.5.0: founder chat session must retain only founder messages');
+    assert.equal(founderSes.session.messages[0].text, 'Founder secret note');
     assert.equal(opsSes.session.messages.length, 0, 'v0.5.0: second user chat session must stay isolated from first user');
 
     const bossPrefs = await (await fetch(`${teamInfo.url}/api/user-prefs`, { headers: { 'X-CG-Token': bossCreated.token } })).json();
@@ -1402,25 +1474,76 @@ try {
     assert.equal(bossPrefs.prefs.workspaces['v5-team-drop'].homeNotes, 'Boss private note');
     assert.ok(!founderPrefs.prefs.workspaces || !founderPrefs.prefs.workspaces['v5-team-drop'], 'v0.5.0: user Home prefs must stay isolated per user');
 
-    // Least-privilege RBAC: non-admin member blocked from config, folder grants, open-folder, user management, and sensitive /api/state fields
-    assert.equal((await fetch(`${teamInfo.url}/api/config`, { method: 'POST', headers: bossHdr, body: JSON.stringify({ proxyUrl: 'https://evil.example.invalid' }) })).status, 403);
-    assert.equal((await fetch(`${teamInfo.url}/api/sources/add`, { method: 'POST', headers: bossHdr, body: JSON.stringify({ path: v5Drop }) })).status, 403);
-    assert.equal((await fetch(`${teamInfo.url}/api/open-folder`, { method: 'POST', headers: bossHdr, body: JSON.stringify({ which: 'drop' }) })).status, 403);
-    assert.equal((await fetch(`${teamInfo.url}/api/team-users`, { method: 'GET', headers: { 'X-CG-Token': bossCreated.token } })).status, 403);
+    // MEDIUM-6: /api/user-prefs prototype pollution rejection + 64 KB serialized cap (413)
+    await fetch(`${teamInfo.url}/api/user-prefs`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ rootKey: '__proto__', homeNotes: 'polluted' })
+    });
+    const bossPrefs2 = await (await fetch(`${teamInfo.url}/api/user-prefs`, { headers: { 'X-CG-Token': bossCreated.token } })).json();
+    assert.ok(!Object.prototype.hasOwnProperty.call(bossPrefs2.prefs.workspaces, '__proto__'), 'MEDIUM-6: /api/user-prefs must reject __proto__ keys');
+    let hit413 = false;
+    for (let wi = 0; wi < 12; wi++) {
+      const rBig = await fetch(`${teamInfo.url}/api/user-prefs`, {
+        method: 'POST', headers: opsHdr,
+        body: JSON.stringify({ rootKey: `ws-${wi}`, homeNotes: 'X'.repeat(7900) })
+      });
+      if (rBig.status === 413) { hit413 = true; break; }
+    }
+    assert.equal(hit413, true, 'MEDIUM-6: /api/user-prefs must return 413 once per-user preferences exceed 64 KB');
+
+    // HIGH-3 & HIGH-4: Least-privilege RBAC for non-admin member + GET / redirect + /api/state redaction
+    assert.equal((await fetch(`${teamInfo.url}/`, { headers: { Cookie: bossCookie }, redirect: 'manual' })).status, 302, 'HIGH-4: non-admin GET / must redirect to /deconstruct');
+    for (const [mth, ep, bodyObj] of [
+      ['POST', '/api/config', { proxyUrl: 'https://evil.example.invalid' }],
+      ['POST', '/api/sources/add', { path: v5Drop }],
+      ['POST', '/api/open-folder', { which: 'drop' }],
+      ['GET', '/api/team-users', null],
+      ['GET', '/api/files', null],
+      ['POST', '/api/files/read', { sourceId: 'x', rel: 'a.csv' }],
+      ['POST', '/api/reconcile', {}],
+      ['POST', '/api/chat', { text: 'hi' }],
+      ['POST', '/api/sign-decision', { chosen: 'a' }],
+      ['POST', '/api/proposals/approve', { proposalId: 'p1', chosen: 'a' }]
+    ]) {
+      const rDenied = await fetch(`${teamInfo.url}${ep}`, {
+        method: mth,
+        headers: bodyObj ? bossHdr : { 'X-CG-Token': bossCreated.token },
+        ...(bodyObj ? { body: JSON.stringify(bodyObj) } : {})
+      });
+      assert.equal(rDenied.status, 403, `HIGH-3: non-admin member must be denied ${mth} ${ep}`);
+    }
     const bossState = await (await fetch(`${teamInfo.url}/api/state`, { headers: { 'X-CG-Token': bossCreated.token } })).json();
     assert.equal(bossState.proxyUrl, '', 'v0.5.0: non-admin /api/state must omit proxyUrl');
     assert.equal(bossState.dataDir, '', 'v0.5.0: non-admin /api/state must omit host dataDir');
+    assert.equal(bossState.localMemberId, '', 'HIGH-4: non-admin /api/state must omit localMemberId');
+    assert.deepEqual(bossState.threads, [], 'HIGH-4: non-admin /api/state must omit owner threads');
+    assert.deepEqual(bossState.members, [], 'HIGH-4: non-admin /api/state must omit members directory');
+    assert.ok((bossState.connectors || []).every(c => !c.path && !c._localDir), 'HIGH-4: non-admin /api/state must strip host connector paths');
 
-    // Attributed output save for team member
+    // MEDIUM-1: Invited --admin must be blocked from local-owner-only Ed25519 signing and OS open-folder
+    assert.equal((await fetch(`${teamInfo.url}/api/sign-decision`, { method: 'POST', headers: opsHdr, body: JSON.stringify({ chosen: 'a' }) })).status, 403, 'MEDIUM-1: invited admin must NOT sign with host founder Ed25519 key');
+    assert.equal((await fetch(`${teamInfo.url}/api/proposals/approve`, { method: 'POST', headers: opsHdr, body: JSON.stringify({ proposalId: 'p1', chosen: 'a' }) })).status, 403, 'MEDIUM-1: invited admin must NOT approve proposals with host founder key');
+    assert.equal((await fetch(`${teamInfo.url}/api/open-folder`, { method: 'POST', headers: opsHdr, body: JSON.stringify({ which: 'drop' }) })).status, 403, 'MEDIUM-1: invited admin must NOT launch host OS file manager');
+
+    // HIGH-6: Attributed output save cannot bypass author slug prefix via path separator
     const bossOut = await (await fetch(`${teamInfo.url}/api/outputs/save`, {
       method: 'POST', headers: bossHdr,
-      body: JSON.stringify({ filename: 'spend-summary.md', content: '# Summary\nAll verified.\n' })
+      body: JSON.stringify({ filename: 'x/spoofed-summary.md', content: '# Summary\nAll verified.\n' })
     })).json();
     assert.equal(bossOut.ok, true);
     assert.equal(bossOut.saved.savedBy, 'Budget Lead');
-    assert.ok(bossOut.saved.fileName.includes('budget-lead-'), 'v0.5.0: non-local saved output must carry author slug prefix');
+    assert.ok(bossOut.saved.fileName.includes('budget-lead-') && !bossOut.saved.fileName.includes('/'), 'HIGH-6: path-separator filename must still carry author slug prefix');
 
-    // 28c. Shared Attributed Team Decision Overlay + Staleness Detection
+    // 28c. Shared Attributed Team Decision Overlay — Role Pack/404 Guards, Real Ed25519 Receipt ID, Multi-User Conflict, Forge Guard & Staleness
+    assert.equal((await fetch(`${teamInfo.url}/api/team-decisions`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ findingId: 'any', chosen: 'a', rolePack: 'helpdesk-itsm' })
+    })).status, 400, 'HIGH-5: /api/team-decisions must reject synthetic rolePack writes');
+    assert.equal((await fetch(`${teamInfo.url}/api/team-decisions`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ findingId: 'nonexistent-finding-id', chosen: 'a' })
+    })).status, 404, 'HIGH-5: /api/team-decisions must reject nonexistent findingId');
+
     const conflictFind = baseDecon.findings.find(f => f.entityKey === 'cedar@example.invalid');
     assert.ok(conflictFind, 'v0.5.0: test drop must detect offboarded billed seat conflict');
     const decRes = await (await fetch(`${teamInfo.url}/api/team-decisions`, {
@@ -1430,6 +1553,50 @@ try {
     assert.equal(decRes.ok, true);
     assert.equal(decRes.overlay.decidedBy, 'Budget Lead');
     assert.equal(decRes.teamDecisions.byFindingId[conflictFind.id].stale, false);
+    assert.ok(fs.existsSync(path.join(teamDataDir, 'overlays', bossCreated.user.id)), 'HIGH-5: team decision overlays must live under dataDir/overlays/<actorId>, not members/');
+
+    // Founder records differing choice ('b') with signEd25519 -> real receipt ID + multi-user conflict surfaced
+    const founderDec = await (await fetch(`${teamInfo.url}/api/team-decisions`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ findingId: conflictFind.id, chosen: 'b', chosenText: 'Hold for manager check', signEd25519: true })
+    })).json();
+    assert.equal(founderDec.ok, true);
+    assert.ok(founderDec.overlay.signedReceiptId && founderDec.overlay.signedReceiptId.startsWith('gp1:'), 'v0.5.0 audit: local founder signEd25519 must record real packet id');
+    const mergedOv = founderDec.teamDecisions.byFindingId[conflictFind.id];
+    assert.equal(mergedOv.hasConflict, true, 'v0.5.0 audit: differing votes across team members must set hasConflict=true');
+    assert.ok(mergedOv.conflictChoices.includes('a') && mergedOv.conflictChoices.includes('b'), 'v0.5.0 audit: conflictChoices must list all disagreeing options');
+
+    // Forged empty-sourceHashes overlay & cross-workspace overlay on disk
+    const forgeDir = path.join(teamDataDir, 'overlays', 'inv-forger');
+    fs.mkdirSync(forgeDir, { recursive: true });
+    const fpHash = decRes.overlay.findingFingerprint;
+    fs.writeFileSync(path.join(forgeDir, `${fpHash}.json`), JSON.stringify({
+      schema: 'cg-team-overlay.v1',
+      findingId: conflictFind.id,
+      findingFingerprint: fpHash,
+      chosen: 'c',
+      decidedBy: 'Forger',
+      decidedById: 'inv-forger',
+      decidedAt: new Date(Date.now() + 60000).toISOString(),
+      decidedAtMs: Date.now() + 60000,
+      sourceHashes: {}
+    }), 'utf8');
+    fs.writeFileSync(path.join(forgeDir, '000000000000000000000000.json'), JSON.stringify({
+      schema: 'cg-team-overlay.v1',
+      findingId: 'other-workspace-finding',
+      findingFingerprint: '000000000000000000000000',
+      chosen: 'a',
+      decidedBy: 'Forger',
+      decidedById: 'inv-forger',
+      decidedAt: new Date().toISOString(),
+      decidedAtMs: Date.now(),
+      sourceHashes: { 'other.csv': 'abc' }
+    }), 'utf8');
+    const afterForge = await (await fetch(`${teamInfo.url}/api/team-decisions`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    assert.ok(!afterForge.teamDecisions.overlays.some(o => o.findingId === 'other-workspace-finding'), 'HIGH-5: cross-workspace overlays not in current model must be excluded');
+    const forgedRec = afterForge.teamDecisions.overlays.find(o => o.decidedById === 'inv-forger' && o.findingId === conflictFind.id);
+    assert.ok(forgedRec && forgedRec.stale === true, 'HIGH-5: forged empty-sourceHashes overlay must be flagged stale=true');
+    assert.notEqual(afterForge.teamDecisions.byFindingId[conflictFind.id].decidedById, 'inv-forger', 'HIGH-5: forged stale overlay must not displace fresh team votes');
 
     // Mutate underlying billing CSV -> founder must immediately see stale: true!
     fs.appendFileSync(path.join(v5Drop, 'vendor-billing.csv'), 'maple@example.invalid,Pro,$45.00,Active,CC-200\n', 'utf8');
@@ -1439,18 +1606,26 @@ try {
     assert.ok(staleOv && staleOv.stale === true, 'v0.5.0: modifying an underlying source file must flag prior team decision as stale');
     assert.ok(Array.isArray(staleOv.changedFiles) && staleOv.changedFiles.includes('vendor-billing.csv'), 'v0.5.0: stale overlay must report changedFiles');
 
-    // Admin revokes Boss -> immediate 403 on Boss's token
+    // Admin revokes Boss -> immediate 403 on BOTH raw token AND cookie + ephemeral CSRF token
     const revRes = await (await fetch(`${teamInfo.url}/api/team-users/revoke`, {
       method: 'POST', headers: opsHdr,
       body: JSON.stringify({ userId: bossCreated.user.id })
     })).json();
     assert.equal(revRes.ok, true);
     assert.equal((await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': bossCreated.token } })).status, 403, 'v0.5.0: revoked user token must immediately return 403');
+    assert.equal((await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { Cookie: bossCookie, 'X-CG-Token': bossCsrf } })).status, 403, 'v0.5.0 audit: revoked user cookie + CSRF token must immediately return 403');
   } finally {
     await teamApp.stop();
   }
 
-  // 28d. Reverse-Proxy SSO Header Mode (loopback-only trusted header + per-user HMAC CSRF + Host allowlist)
+  // 28d. Reverse-Proxy SSO Header Mode (loopback-only enforcement, collision-free IDs, exact admin match, per-user HMAC CSRF & Host allowlist)
+  const badBindSso = createCommonGroundServer({
+    port: 0, host: '0.0.0.0', dataDir: path.join(tmpBase, 'v5-badbind-data'), localDir: path.join(tmpBase, 'v5-badbind-local'),
+    dropDir: v5Drop, outputDir: path.join(tmpBase, 'v5-badbind-out'),
+    trustProxyHeader: 'X-Forwarded-User', skipModelProbes: true, skipOpenFolder: true
+  });
+  await assert.rejects(() => badBindSso.start(), /loopback/i, 'v0.5.0 audit: server must refuse non-loopback bind when CG_TRUST_PROXY_HEADER is enabled');
+
   const ssoApp = createCommonGroundServer({
     port: 0, dataDir: path.join(tmpBase, 'v5-sso-data'), localDir: path.join(tmpBase, 'v5-sso-local'),
     dropDir: v5Drop, outputDir: path.join(tmpBase, 'v5-sso-out'),
@@ -1474,47 +1649,78 @@ try {
     const badHost = await ssoReq('GET', '/deconstruct', { Host: 'evil.example.invalid', 'X-Forwarded-User': 'birch' });
     assert.equal(badHost.status, 403, 'v0.5.0 SSO: untrusted Host header must be rejected');
 
-    // Allowed Host + X-Forwarded-User authenticates birch as non-admin SSO member and embeds per-user CSRF token
+    // Allowed Host + X-Forwarded-User authenticates birch as non-admin SSO member with collision-free hashed ID & per-user CSRF token
     const birchPage = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'birch' });
     assert.equal(birchPage.status, 200);
     const birchHtml = birchPage.text;
     const tokMatch = birchHtml.match(/"liveToken":"([a-f0-9]{48,80})"/);
-    assert.ok(tokMatch && birchHtml.includes('"id":"sso-birch"') && birchHtml.includes('"isAdmin":false'), 'v0.5.0 SSO: /deconstruct must authenticate proxy user with per-user CSRF token');
+    assert.ok(tokMatch && /"id":"sso-birch-[a-f0-9]{10}"/.test(birchHtml) && birchHtml.includes('"isAdmin":false'), 'v0.5.0 SSO: /deconstruct must authenticate proxy user with collision-free sso-<slug>-<hash10> ID & CSRF token');
     const birchCsrf = tokMatch[1];
+
+    // HIGH-1: Slug-colliding SSO users get distinct IDs & CSRF tokens; "(alder)" cannot escalate to admin "alder"
+    const aliceDot = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alice.smith@example.invalid' });
+    const alicePlus = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alice+smith@example.invalid' });
+    const dotId = (aliceDot.text.match(/"id":"(sso-[^"]+)"/) || [])[1];
+    const plusId = (alicePlus.text.match(/"id":"(sso-[^"]+)"/) || [])[1];
+    const dotTok = (aliceDot.text.match(/"liveToken":"([a-f0-9]{48,80})"/) || [])[1];
+    const plusTok = (alicePlus.text.match(/"liveToken":"([a-f0-9]{48,80})"/) || [])[1];
+    assert.ok(dotId && plusId && dotId !== plusId && dotTok !== plusTok, 'HIGH-1: colliding SSO principals must receive distinct IDs and CSRF tokens');
+
+    const spoofAdminPage = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': '(alder)' });
+    const spoofAdminTok = (spoofAdminPage.text.match(/"liveToken":"([a-f0-9]{48,80})"/) || [])[1];
+    assert.ok(spoofAdminPage.text.includes('"isAdmin":false'), 'HIGH-1: "(alder)" must NOT escalate to admin via slug matching');
+    assert.equal((await ssoReq('POST', '/api/config', { Host: 'cg.example.invalid', 'X-Forwarded-User': '(alder)', 'X-CG-Token': spoofAdminTok, 'Content-Type': 'application/json' }, '{}')).status, 403);
 
     // API call without CSRF token rejected, with CSRF token accepted, admin route blocked
     assert.equal((await ssoReq('GET', '/api/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'birch' })).status, 403, 'v0.5.0 SSO: API must require per-user CSRF token');
     assert.equal((await ssoReq('GET', '/api/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'birch', 'X-CG-Token': birchCsrf })).status, 200);
     assert.equal((await ssoReq('POST', '/api/config', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'birch', 'X-CG-Token': birchCsrf, 'Content-Type': 'application/json' }, '{}')).status, 403);
 
-    // Admin user listed in CG_ADMIN_USERS gets isAdmin=true and can save config
+    // Admin user listed in CG_ADMIN_USERS gets isAdmin=true and can save config (but still cannot sign with host founder key!)
     const alderPage = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alder' });
     const alderHtml = alderPage.text;
     const alderTok = (alderHtml.match(/"liveToken":"([a-f0-9]{48,80})"/) || [])[1];
     assert.ok(alderTok && alderHtml.includes('"isAdmin":true'), 'v0.5.0 SSO: user in CG_ADMIN_USERS must receive isAdmin=true');
     assert.equal((await ssoReq('POST', '/api/config', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alder', 'X-CG-Token': alderTok, 'Content-Type': 'application/json' }, JSON.stringify({ workspaceName: 'Team Pilot' }))).status, 200);
+    assert.equal((await ssoReq('POST', '/api/sign-decision', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alder', 'X-CG-Token': alderTok, 'Content-Type': 'application/json' }, JSON.stringify({ chosen: 'a' }))).status, 403, 'MEDIUM-1: SSO admin must NOT sign with host founder Ed25519 key');
   } finally {
     await ssoApp.stop();
   }
 
-  // 28e. Client inline citation parser + Living Brief + TEAM_DEPLOY.md checks
-  const citeIdx = viewSrc.indexOf('function makeCiteSlotHtml(');
+  // 28e. Client inline citation parser (backticks, multi-sheet #Sheet, spaces, unknown file guard), CSV formula neutralization & Living Brief checks
+  const citeStart = viewSrc.indexOf('function resolveFileByRef(');
   const mdIdx = viewSrc.indexOf('function renderChatMarkdown(');
-  assert.ok(citeIdx > 0 && mdIdx > citeIdx, 'v0.5.0: makeCiteSlotHtml and formatMdInline must be present in deconstruct_view.mjs');
+  assert.ok(citeStart > 0 && mdIdx > citeStart, 'v0.5.0: resolveFileByRef, makeCiteSlotHtml and formatMdInline must be present in deconstruct_view.mjs');
   const testFormatMd = new Function(
+    'const D = { files: [' +
+      '{ rel: "itsm-ticket-queue.csv", name: "itsm-ticket-queue.csv" },' +
+      '{ rel: "vendor-billing.csv", name: "vendor-billing.csv" },' +
+      '{ rel: "budget.xlsx#Sheet1", name: "budget.xlsx#Sheet1" },' +
+      '{ rel: "finance/Q4 Budget.csv", name: "Q4 Budget.csv" }' +
+    '] };\n' +
     'const h = s => String(s == null ? "" : s).replace(/[&<>"\']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\\"": "&quot;", "\'": "&#39;" }[c]));\n' +
-    viewSrc.slice(citeIdx, mdIdx) + '\nreturn formatMdInline;'
+    viewSrc.slice(citeStart, mdIdx) + '\nreturn formatMdInline;'
   )();
-  const citeOut = testFormatMd('See [row 255 · itsm-ticket-queue.csv] and [row 12].', 'vendor-billing.csv');
-  assert.ok(citeOut.includes('class="md-cite-btn"') && citeOut.includes('data-cite-file="itsm-ticket-queue.csv"') && citeOut.includes('data-cite-line="255"'), 'v0.5.0: formatMdInline must turn [row N · file] into clickable jump button');
+  const citeOut = testFormatMd('See [row 255 · `itsm-ticket-queue.csv`], [budget.xlsx#Sheet1:14], [Q4 Budget.csv:9], [row 99 · ghost.csv], and [row 12].', 'vendor-billing.csv');
+  assert.ok(!citeOut.includes('\u0000SLOT'), 'v0.5.0 audit: formatMdInline must never leak placeholder SLOT markers');
+  assert.ok(citeOut.includes('class="md-cite-btn"') && citeOut.includes('data-cite-file="itsm-ticket-queue.csv"') && citeOut.includes('data-cite-line="255"'), 'v0.5.0 audit: [row N · `file.csv`] with backticks must turn into clickable jump button');
+  assert.ok(citeOut.includes('data-cite-file="budget.xlsx#Sheet1"') && citeOut.includes('data-cite-line="14"'), 'v0.5.0 audit: multi-sheet [file.xlsx#Sheet1:14] must become clickable jump button');
+  assert.ok(citeOut.includes('data-cite-file="Q4 Budget.csv"') && citeOut.includes('data-cite-line="9"'), 'v0.5.0 audit: filenames with spaces [Q4 Budget.csv:9] must become clickable jump button');
+  assert.ok(!citeOut.includes('data-cite-file="ghost.csv"') && citeOut.includes('<span class="md-cite">[row 99 · ghost.csv]</span>'), 'v0.5.0 audit: unknown file citations must stay plain text, not fake jump buttons');
   assert.ok(citeOut.includes('data-cite-file="vendor-billing.csv"') && citeOut.includes('data-cite-line="12"'), 'v0.5.0: bare [row N] must resolve against fallback retrieved file');
   const xssCite = testFormatMd('Check [row 5 · <script>bad</script>.csv]', '');
   assert.ok(!xssCite.includes('<script>bad</script>'), 'v0.5.0: citation button must escape HTML in filenames');
-  assert.ok(viewSrc.includes('colProfilesPanel') && viewSrc.includes('fileSearchIn') && viewSrc.includes('btnSaveFilteredCsv') && viewSrc.includes('btnAskFilteredRows') && viewSrc.includes('buildLivingBriefMd') && viewSrc.includes('buildLivingBriefHtml') && viewSrc.includes('renderTeamDecisionPill'), 'v0.5.0: UI must include Column Profiles, live File Detail filter/sort grid, Living Brief, and team decision badges');
-  const teamDeployDoc = fs.readFileSync(new URL('../docs/TEAM_DEPLOY.md', import.meta.url), 'utf8');
-  assert.ok(teamDeployDoc.includes('--add-user') && teamDeployDoc.includes('CG_TRUST_PROXY_HEADER') && teamDeployDoc.includes('CG_DATA_DIR'), 'v0.5.0: docs/TEAM_DEPLOY.md must document SMB, invite tokens, and reverse-proxy SSO');
 
-  console.log('OK: app/smoke_test.mjs passed (28/28 v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  const clientCsvEsc = new Function(extractFn('csvEscapeCell') + '; return csvEscapeCell;')();
+  assert.equal(clientCsvEsc(' =1+1'), "' =1+1", 'MEDIUM-2: client csvEscapeCell must neutralize leading-whitespace formulas');
+  assert.ok(clientCsvEsc('-1+HYPERLINK("bad")').includes("'-1+HYPERLINK"), 'MEDIUM-2: client csvEscapeCell must neutralize negative-prefix formulas');
+  assert.equal(clientCsvEsc('-$45.00'), '-$45.00', 'MEDIUM-2: client csvEscapeCell must preserve plain negative currency numbers');
+  assert.ok(viewSrc.includes("base-uri 'none'") && viewSrc.includes("form-action 'none'"), 'v0.5.0 audit: Living Brief HTML CSP must include base-uri and form-action none');
+  assert.ok(viewSrc.includes('colProfilesPanel') && viewSrc.includes('fileSearchIn') && viewSrc.includes('btnSaveFilteredCsv') && viewSrc.includes('btnAskFilteredRows') && viewSrc.includes('buildLivingBriefMd') && viewSrc.includes('buildLivingBriefHtml') && viewSrc.includes('renderTeamDecisionPill') && viewSrc.includes('btnReopenFinding') && viewSrc.includes('data-brief-mode'), 'v0.5.0: UI must include Column Profiles, live File Detail filter/sort grid, Living Brief toggle, Reopen control, and team decision badges');
+  const teamDeployDoc = fs.readFileSync(new URL('../docs/TEAM_DEPLOY.md', import.meta.url), 'utf8');
+  assert.ok(teamDeployDoc.includes('--add-user') && teamDeployDoc.includes('CG_TRUST_PROXY_HEADER') && teamDeployDoc.includes('CG_DATA_DIR') && teamDeployDoc.includes('X-Forwarded-Proto'), 'v0.5.0: docs/TEAM_DEPLOY.md must document SMB, invite tokens, HTTPS proxy headers, and reverse-proxy SSO');
+
+  console.log('OK: app/smoke_test.mjs passed (28/28 v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
