@@ -53,6 +53,8 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     workspaceFingerprint: String(options.workspaceFingerprint || ''),
     currentUser: options.currentUser || null,
     teamDecisions: options.teamDecisions || { overlays: [], byFindingId: {} },
+    changeDigest: options.changeDigest || null,
+    snapshotHistory: Array.isArray(options.snapshotHistory) ? options.snapshotHistory : [],
     liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
@@ -144,6 +146,14 @@ button{cursor:pointer}
 .team-invite-card{padding:.5rem .55rem;border:1px solid color-mix(in srgb,var(--sage) 45%,var(--border));border-radius:7px;background:var(--sage-soft);display:flex;flex-direction:column;gap:.35rem}
 .team-user-row{display:flex;align-items:center;gap:.4rem;padding:.3rem 0;border-top:1px solid var(--border)}
 .team-user-row:first-child{border-top:0;padding-top:0}
+.chg-card{background:var(--card);border:1px solid color-mix(in srgb,var(--amber) 38%,var(--border));border-radius:11px;padding:.72rem .85rem;margin-bottom:.85rem}
+.chg-card.quiet{border-color:var(--border)}
+.chg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(14.5rem,1fr));gap:.55rem;margin-top:.55rem}
+.chg-col{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:.5rem .6rem;min-width:0}
+.chg-row{display:flex;align-items:center;gap:.35rem;padding:.24rem 0;border-top:1px solid var(--border);font-size:.77rem;min-width:0}
+.chg-row:first-of-type{border-top:0}
+.chg-link{background:none;border:0;color:var(--text);font:inherit;cursor:pointer;padding:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.chg-link:hover{color:var(--sage);text-decoration:underline}
 
 .ctx-col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .chrome{flex:none;z-index:25;background:var(--rail);border-bottom:1px solid var(--border);padding:.4rem .8rem}
@@ -723,6 +733,11 @@ let chatDraftText = '';
 let dynamicFollowUps = [];
 let currentUser = INITIAL.currentUser || null;
 let teamDecisions = (INITIAL.teamDecisions && typeof INITIAL.teamDecisions === 'object') ? INITIAL.teamDecisions : { overlays: [], byFindingId: {}, allByFindingId: {} };
+let changeDigest = (INITIAL.changeDigest && typeof INITIAL.changeDigest === 'object') ? INITIAL.changeDigest : null;
+let snapshotHistory = Array.isArray(INITIAL.snapshotHistory) ? INITIAL.snapshotHistory : [];
+let showChangeDetails = true;
+let dismissChangeBanner = false;
+let baselineSaveBusy = false;
 let showColProfiles = false;
 let briefViewMode = 'living';
 let highlightedRow = null;
@@ -3521,6 +3536,31 @@ function answerChatQuestion(rawQ) {
     };
   }
 
+  // 1b. "What changed since last review / baseline?" (0 AI math deterministic digest)
+  if (/(what\s+changed|since\s+last|baseline|change\s+digest|delta|new\s+files|modified\s+files|removed\s+files|diff\s+since)/.test(low)) {
+    if (!changeDigest || !changeDigest.hasBaseline) {
+      return {
+        text: 'No saved baseline snapshot is active for this view yet (open a live workspace drop to automatically capture an initial baseline).',
+        links: [{ kind: 'tab', id: 'files', label: 'Browse Files' }]
+      };
+    }
+    const cd = changeDigest;
+    const links = [];
+    if (cd.files.modified[0]) {
+      const mf = D.files.find(x => x.rel === cd.files.modified[0].rel);
+      if (mf) links.push({ kind: 'file', id: mf.id, label: 'Inspect ' + mf.name });
+    }
+    if (cd.findings.added[0]) {
+      const af = D.findings.find(x => x.id === cd.findings.added[0].id || x.entityKey === cd.findings.added[0].entityKey);
+      if (af) links.push({ kind: 'finding', id: af.id, label: 'New: ' + af.entityKey });
+    }
+    links.push({ kind: 'export', id: 'brief', label: 'Open Living Brief' });
+    return {
+      text: cd.markdown || cd.headline,
+      links: links.slice(0, 3)
+    };
+  }
+
   // 2. Cost / savings / billing / money
   if (/cost|money|spend|save|saving|dollar|price|waste|renew|billing/.test(scopedText)) {
     const billed = D.findings.filter(f => f.costCents);
@@ -5688,6 +5728,90 @@ function renderVisualsView() {
   `;
 }
 
+function renderChangeDigestCard(alwaysShowQuiet) {
+  if (!changeDigest || !changeDigest.hasBaseline) return '';
+  const cd = changeDigest;
+  if (!cd.hasChanges) {
+    if (!alwaysShowQuiet) return '';
+    const baseDate = String((cd.baseline && cd.baseline.capturedAt) || '').slice(0, 10) || 'baseline';
+    const baseLbl = (cd.baseline && cd.baseline.label) ? (cd.baseline.label + ' · ' + baseDate) : baseDate;
+    return `
+      <div class="row" id="changeBaselineQuietRow" style="margin-bottom:.65rem;gap:.45rem">
+        <span class="pill p-sage" title="Plain-code diff vs. ${h(baseLbl)} (fingerprint ${h((cd.baseline && cd.baseline.workspaceFingerprint) || '')})">✓ Unchanged since ${h(baseLbl)}</span>
+        ${snapshotHistory.length > 1 && INITIAL.liveToken && !isNonAdminMember() && !INITIAL.activeRolePack ? '<select class="ai-sel" id="baselineSelect" aria-label="Compare against baseline snapshot" style="max-width:14rem">' + snapshotHistory.map(s => '<option value="' + h(s.id) + '"' + (s.isActive ? ' selected' : '') + '>' + h((s.label || 'Baseline') + ' · ' + String(s.capturedAt || '').slice(0, 10)) + '</option>').join('') + '</select>' : ''}
+        <div class="spacer"></div>
+        ${INITIAL.liveToken && !isNonAdminMember() && !INITIAL.activeRolePack ? '<button class="calm-link" id="btnSetBaseline" ' + (baselineSaveBusy ? 'disabled' : '') + ' title="Save current workspace fingerprint &amp; plain-code totals as a named baseline snapshot">Save Baseline</button>' : ''}
+      </div>
+    `;
+  }
+  if (dismissChangeBanner && !alwaysShowQuiet) return '';
+  const baseDate = String((cd.baseline && cd.baseline.capturedAt) || '').slice(0, 10) || 'baseline';
+  const baseLbl = (cd.baseline && cd.baseline.label) || 'Baseline';
+  const sp = cd.spendDelta || { deltaMonthlyCents: 0, deltaMonthlyFormatted: '$0.00' };
+  const spendCls = sp.deltaMonthlyCents > 0 ? 'p-amber' : (sp.deltaMonthlyCents < 0 ? 'p-sage' : 'p-muted');
+  const fileByRel = new Map((D.files || []).map(f => [f.rel, f]));
+  return `
+    <section class="chg-card" id="changeDigestCard" aria-label="Changes since baseline">
+      <div class="row" style="gap:.4rem;flex-wrap:wrap">
+        <span class="pill p-amber">What Changed</span>
+        <strong style="font-size:.86rem">Since ${h(baseLbl)} (${h(baseDate)})</strong>
+        ${cd.files.addedCount ? '<span class="pill p-sage">+' + cd.files.addedCount + ' added</span>' : ''}
+        ${cd.files.modifiedCount ? '<span class="pill p-sky">~' + cd.files.modifiedCount + ' modified</span>' : ''}
+        ${cd.files.removedCount ? '<span class="pill p-amber">-' + cd.files.removedCount + ' removed</span>' : ''}
+        ${cd.findings.addedCount ? '<span class="pill p-amber">+' + cd.findings.addedCount + ' newly flagged</span>' : ''}
+        ${cd.findings.resolvedCount ? '<span class="pill p-sage">✓ ' + cd.findings.resolvedCount + ' cleared</span>' : ''}
+        ${sp.deltaMonthlyCents !== 0 ? '<span class="pill ' + spendCls + '">Spend ' + h(sp.deltaMonthlyFormatted) + '/mo</span>' : ''}
+        <div class="spacer"></div>
+        ${snapshotHistory.length > 1 && INITIAL.liveToken && !isNonAdminMember() && !INITIAL.activeRolePack ? '<select class="ai-sel" id="baselineSelect" aria-label="Compare against baseline snapshot" style="max-width:13.5rem">' + snapshotHistory.map(s => '<option value="' + h(s.id) + '"' + (s.isActive ? ' selected' : '') + '>' + h((s.label || 'Baseline') + ' · ' + String(s.capturedAt || '').slice(0, 10)) + '</option>').join('') + '</select>' : ''}
+        <button class="icon-btn" id="btnToggleChangeDetails" aria-expanded="${showChangeDetails ? 'true' : 'false'}">${showChangeDetails ? 'Hide ▴' : 'Details ▾'}</button>
+        ${INITIAL.liveToken && !isNonAdminMember() && !INITIAL.activeRolePack ? '<button class="btn primary" id="btnSetBaseline" ' + (baselineSaveBusy ? 'disabled' : '') + ' title="Accept current workspace state as the new baseline for future comparisons">Set New Baseline</button>' : ''}
+        ${!alwaysShowQuiet ? '<button class="icon-btn" id="btnDismissChangeBanner" title="Hide this banner until next reload">×</button>' : ''}
+      </div>
+      ${showChangeDetails ? `
+        <div class="chg-grid">
+          ${(cd.files.added.length || cd.files.modified.length || cd.files.removed.length) ? `
+            <div class="chg-col">
+              <div class="sec-lbl" style="margin:0 0 .35rem">Files Changed (${cd.files.addedCount + cd.files.modifiedCount + cd.files.removedCount})</div>
+              ${cd.files.modified.slice(0, 6).map(mf => {
+                const liveFl = fileByRel.get(mf.rel);
+                const absD = Math.abs(mf.rowDelta);
+                const dStr = (mf.rowDelta >= 0 ? '+' : '') + mf.rowDelta + (absD === 1 ? ' row' : ' rows');
+                return '<div class="chg-row"><span class="pill p-sky">mod</span>' + (liveFl ? ('<button type="button" class="chg-link mono" data-open-file="' + h(liveFl.id) + '" title="Inspect ' + h(mf.rel) + '">' + h(mf.rel) + '</button>') : ('<span class="mono" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(mf.rel) + '</span>')) + '<span class="tiny mono muted" style="flex-shrink:0">' + h(dStr) + '</span></div>';
+              }).join('')}
+              ${cd.files.added.slice(0, 5).map(af => {
+                const liveFl = fileByRel.get(af.rel);
+                return '<div class="chg-row"><span class="pill p-sage">new</span>' + (liveFl ? ('<button type="button" class="chg-link mono" data-open-file="' + h(liveFl.id) + '" title="Inspect ' + h(af.rel) + '">' + h(af.rel) + '</button>') : ('<span class="mono" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(af.rel) + '</span>')) + '<span class="tiny mono muted">' + af.recordCount + 'r</span></div>';
+              }).join('')}
+              ${cd.files.removed.slice(0, 4).map(rf => '<div class="chg-row"><span class="pill p-amber">del</span><span class="mono muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:line-through">' + h(rf.rel) + '</span><span class="tiny mono muted">-' + rf.recordCount + 'r</span></div>').join('')}
+            </div>
+          ` : ''}
+          ${(cd.findings.added.length || cd.findings.resolved.length || cd.findings.staleDecisionsCount) ? `
+            <div class="chg-col">
+              <div class="sec-lbl" style="margin:0 0 .35rem">Review Items Delta</div>
+              ${cd.findings.added.slice(0, 5).map(fn => {
+                const liveFn = (D.findings || []).find(x => x.id === fn.id || (x.entityKey === fn.entityKey && x.kind === fn.kind));
+                return '<div class="chg-row"><span class="pill p-amber">new</span>' + (liveFn ? ('<button type="button" class="chg-link" data-open-finding="' + h(liveFn.id) + '" title="' + h(fn.summary) + '">' + h(fn.label + ' · ' + fn.entityKey) + '</button>') : ('<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fn.label + ' · ' + fn.entityKey) + '</span>')) + (fn.costCents ? '<span class="tiny mono" style="flex-shrink:0">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : '') + '</div>';
+              }).join('')}
+              ${cd.findings.resolved.slice(0, 5).map(fn => '<div class="chg-row"><span class="pill p-sage">done</span><span class="muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fn.label + ' · ' + fn.entityKey) + '</span></div>').join('')}
+              ${cd.findings.staleDecisionsCount ? '<div class="chg-row"><span class="pill p-amber">stale</span><span class="tiny">' + cd.findings.staleDecisionsCount + ' prior team decision(s) need re-check</span></div>' : ''}
+            </div>
+          ` : ''}
+          ${(cd.numericDeltas && cd.numericDeltas.length) ? `
+            <div class="chg-col">
+              <div class="sec-lbl" style="margin:0 0 .35rem">Plain-Code Numeric Deltas</div>
+              ${cd.numericDeltas.slice(0, 6).map(nd => {
+                const liveFl = fileByRel.get(nd.rel);
+                const dCls = nd.deltaCents > 0 ? 'p-amber' : 'p-sage';
+                return '<div class="chg-row">' + (liveFl ? ('<button type="button" class="chg-link" data-open-file="' + h(liveFl.id) + '" title="' + h(nd.rel + ' · ' + nd.header + ': ' + nd.prevFormatted + ' -> ' + nd.currFormatted) + '"><span class="mono">' + h(nd.rel) + '</span> · ' + h(nd.header) + '</button>') : ('<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(nd.rel + ' · ' + nd.header) + '</span>')) + '<span class="pill ' + dCls + ' mono">' + h(nd.deltaFormatted) + '</span></div>';
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+    </section>
+  `;
+}
+
 function renderHomeView() {
   const s = D.summary;
   const vFiles = visibleFiles();
@@ -5733,6 +5857,8 @@ function renderHomeView() {
       ` : ''}
     </section>
 
+    ${renderChangeDigestCard(false)}
+
     ${homeWidgets.pulse ? `
       <div class="row" style="margin:0 0 .35rem">
         <span class="sec-lbl" style="margin:0">Workspace Pulse</span>
@@ -5757,7 +5883,7 @@ function renderHomeView() {
         <button class="pulse-card" ${INITIAL.liveToken && isLocalOwnerSession() ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
           <div class="pulse-k">Saved Outputs</div>
           <div class="pulse-v" style="color:var(--sage)">${savedOutputs.length}</div>
-          <div class="pulse-s">${INITIAL.liveToken && !isNonAdminMember() ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
+          <div class="pulse-s">${INITIAL.liveToken && isLocalOwnerSession() ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
         </button>
       </div>
     ` : ''}
@@ -6116,12 +6242,13 @@ function renderFilesView() {
     </div>
   `;
   const statusBanner = renderSourceStatusBanner();
+  const changeBanner = renderChangeDigestCard(true);
   const folderRow = showFilesFolderAdd ? renderFilesFolderConnectorPanel() : '';
   const urlRow = showFilesUrl ? renderPublicUrlIntakeRow('filesUrlIn', true) : '';
   if (isTree) {
-    return statusBanner + toolbar + folderRow + urlRow + renderFilesTreeHtml();
+    return statusBanner + changeBanner + toolbar + folderRow + urlRow + renderFilesTreeHtml();
   }
-  return statusBanner + toolbar + folderRow + urlRow + `
+  return statusBanner + changeBanner + toolbar + folderRow + urlRow + `
     <div class="tbl-wrap">
       <table>
         <colgroup><col style="width:5.4rem"><col style="width:28%"><col style="width:16%"><col style="width:5.2rem"><col style="width:26%"><col style="width:6.2rem"></colgroup>
@@ -7089,6 +7216,22 @@ function buildLivingBriefMd() {
     '- **Computed By:** Plain-code deterministic math (0 AI math · source files strictly read-only)',
     ''
   ];
+  if (changeDigest && changeDigest.hasBaseline) {
+    lines.push('## Changes Since Baseline', '');
+    lines.push('- **Baseline:** ' + (changeDigest.baseline.label || 'Baseline') + ' (' + changeDigest.baseline.capturedAt + ', by ' + (changeDigest.baseline.capturedBy || 'Local Owner') + ')');
+    lines.push('- **Summary:** ' + changeDigest.headline);
+    if (changeDigest.hasChanges) {
+      lines.push('- **Files:** +' + changeDigest.files.addedCount + ' added · ~' + changeDigest.files.modifiedCount + ' modified · -' + changeDigest.files.removedCount + ' removed · ' + changeDigest.files.unchangedCount + ' unchanged');
+      lines.push('- **Flagged Items:** +' + changeDigest.findings.addedCount + ' newly flagged · ' + changeDigest.findings.resolvedCount + ' cleared · ' + changeDigest.findings.persistingCount + ' persisting');
+      if (changeDigest.spendDelta && changeDigest.spendDelta.deltaMonthlyCents !== 0) {
+        lines.push('- **Recoverable Spend Delta:** ' + changeDigest.spendDelta.prevFormatted + '/mo -> ' + changeDigest.spendDelta.currFormatted + '/mo (' + changeDigest.spendDelta.deltaMonthlyFormatted + '/mo · ' + changeDigest.spendDelta.deltaAnnualizedFormatted + '/yr)');
+      }
+      for (const nd of (changeDigest.numericDeltas || []).slice(0, 8)) {
+        lines.push('- **Numeric Delta** (`' + nd.rel + '` · ' + nd.header + '): ' + nd.prevFormatted + ' -> ' + nd.currFormatted + ' (' + nd.deltaFormatted + ')');
+      }
+    }
+    lines.push('');
+  }
   if (homePins.length) {
     lines.push('## Live Pinned Cards (' + homePins.length + ')', '');
     for (const pin of homePins) {
@@ -7163,6 +7306,20 @@ function buildLivingBriefHtml() {
     const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' [doc]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]'))).join(' · ');
     return '<tr><td class="mono">' + h(r.rel) + '</td><td>' + r.recordCount + '</td><td class="mono">' + h(cStr) + '</td></tr>';
   }).join('');
+  const changeHtml = (changeDigest && changeDigest.hasBaseline) ? (() => {
+    const cd = changeDigest;
+    const baseInfo = (cd.baseline.label || 'Baseline') + ' (' + cd.baseline.capturedAt + ')';
+    if (!cd.hasChanges) {
+      return '<h2>Changes Since Baseline</h2><div class="card"><span class="pill sage">UNCHANGED</span> <span class="m">No changes detected since ' + h(baseInfo) + '.</span></div>';
+    }
+    const rows = [];
+    for (const mf of (cd.files.modified || []).slice(0, 8)) rows.push('<tr><td><span class="pill amber">MODIFIED</span></td><td class="mono">' + h(mf.rel) + '</td><td>' + mf.prevRows + ' → ' + mf.currRows + ' rows (' + (mf.rowDelta >= 0 ? '+' : '') + mf.rowDelta + ')</td></tr>');
+    for (const af of (cd.files.added || []).slice(0, 6)) rows.push('<tr><td><span class="pill sage">ADDED</span></td><td class="mono">' + h(af.rel) + '</td><td>' + af.recordCount + ' rows (' + h(af.format) + ')</td></tr>');
+    for (const rf of (cd.files.removed || []).slice(0, 6)) rows.push('<tr><td><span class="pill amber">REMOVED</span></td><td class="mono">' + h(rf.rel) + '</td><td>was ' + rf.recordCount + ' rows</td></tr>');
+    for (const nd of (cd.numericDeltas || []).slice(0, 8)) rows.push('<tr><td><span class="pill ' + (nd.deltaCents > 0 ? 'amber' : 'sage') + '">TOTAL</span></td><td class="mono">' + h(nd.rel + ' · ' + nd.header) + '</td><td class="mono">' + h(nd.prevFormatted + ' → ' + nd.currFormatted + ' (' + nd.deltaFormatted + ')') + '</td></tr>');
+    return '<h2>Changes Since Baseline</h2><div class="meta">' + h(cd.headline) + ' · Baseline: ' + h(baseInfo) + '</div>' +
+      (rows.length ? ('<table><colgroup><col style="width:16%"><col style="width:44%"><col style="width:40%"></colgroup><thead><tr><th>Type</th><th>File / Column</th><th>Delta (Plain Code)</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>') : '');
+  })() : '';
   return [
     '<!DOCTYPE html>',
     '<html lang="en" data-theme="' + curTheme + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -7188,6 +7345,7 @@ function buildLivingBriefHtml() {
     '</style></head><body>',
     '<h1>Common Ground — Living Brief (' + h(D.rootName) + ')</h1>',
     '<div class="meta">Generated ' + h(generatedAt) + ' · Prepared by ' + h(author) + ' · Fingerprint <span class="mono">' + h(fp) + '</span> · ' + s.filesCount + ' items · ' + s.recordsCount + ' rows · Plain-code math (0 AI math)</div>',
+    changeHtml,
     pinsRows ? ('<h2>Live Pinned Cards</h2><div class="grid">' + pinsRows + '</div>') : '',
     decRows ? ('<h2>Attributed Decisions &amp; Freshness</h2><table><colgroup><col style="width:12%"><col style="width:18%"><col style="width:18%"><col style="width:34%"><col style="width:18%"></colgroup><thead><tr><th>Status</th><th>Item</th><th>Entity</th><th>Decision</th><th>Author</th></tr></thead><tbody>' + decRows + '</tbody></table>') : '',
     rollRows ? ('<h2>Plain-Code Full-Sheet Numeric Totals</h2><table><colgroup><col style="width:34%"><col style="width:12%"><col style="width:54%"></colgroup><thead><tr><th>File</th><th>Rows</th><th>Column Totals</th></tr></thead><tbody>' + rollRows + '</tbody></table>') : '',
@@ -7622,6 +7780,8 @@ function downloadOfflineCopy() {
     parsed.liveToken = null;
     parsed.currentUser = null;
     parsed.teamDecisions = { overlays: [], byFindingId: {}, allByFindingId: {} };
+    parsed.changeDigest = null;
+    parsed.snapshotHistory = [];
     parsed.sourceStatuses = [];
     safePayloadText = JSON.stringify(parsed)
       .replace(/</g, '\\u003c')
@@ -8431,6 +8591,29 @@ document.addEventListener('click', e => {
     jumpToCitedRow(citeBtn.dataset.citeFile, Number(citeBtn.dataset.citeLine || 1));
     return;
   }
+  if (t.closest('#btnToggleChangeDetails')) { showChangeDetails = !showChangeDetails; render(); return; }
+  if (t.closest('#btnDismissChangeBanner')) { dismissChangeBanner = true; render(); return; }
+  if (t.closest('#btnSetBaseline')) {
+    if (!INITIAL.liveToken || isNonAdminMember() || INITIAL.activeRolePack || baselineSaveBusy) return;
+    baselineSaveBusy = true;
+    render();
+    const defLbl = 'Review ' + new Date().toISOString().slice(0, 10);
+    fetch('/api/snapshots/baseline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ label: defLbl })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not save baseline snapshot');
+      changeDigest = j.changeDigest || changeDigest;
+      snapshotHistory = Array.isArray(j.snapshotHistory) ? j.snapshotHistory : snapshotHistory;
+      dismissChangeBanner = false;
+      notify('Saved new baseline snapshot (' + defLbl + '). Future re-scans will diff against this checkpoint.');
+    }).catch(err => notify((err && err.message) || 'Could not save baseline snapshot')).finally(() => {
+      baselineSaveBusy = false;
+      render();
+    });
+    return;
+  }
   if (t.closest('#btnToggleColProfiles')) { showColProfiles = !showColProfiles; render(); return; }
   const quickColBtn = t.closest('[data-grid-quick-col]');
   if (quickColBtn) {
@@ -8979,6 +9162,28 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'baselineSelect') {
+    const sid = String(e.target.value || '').trim();
+    if (!sid || !INITIAL.liveToken || INITIAL.activeRolePack) return;
+    if (isNonAdminMember()) {
+      notify('Only an admin can change the shared baseline checkpoint.');
+      render();
+      return;
+    }
+    fetch('/api/snapshots/baseline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ snapshotId: sid })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not switch baseline');
+      changeDigest = j.changeDigest || changeDigest;
+      snapshotHistory = Array.isArray(j.snapshotHistory) ? j.snapshotHistory : snapshotHistory;
+      dismissChangeBanner = false;
+      notify('Comparing against selected baseline snapshot.');
+      render();
+    }).catch(err => { notify((err && err.message) || 'Could not switch baseline'); render(); });
+    return;
+  }
   if (e.target && e.target.id === 'fileFilterColSel') {
     const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
     if (fl) {
@@ -9128,6 +9333,17 @@ window.addEventListener('focus', () => {
           syncTeamDecisionsIntoResolutions(D);
           render();
         }
+      }
+      if (j.baselineId && changeDigest && changeDigest.baseline && j.baselineId !== changeDigest.baseline.id) {
+        fetch('/api/snapshots', { headers: { 'x-cg-token': INITIAL.liveToken } })
+          .then(r2 => r2.ok ? r2.json() : null)
+          .then(s2 => {
+            if (s2 && s2.ok) {
+              changeDigest = s2.changeDigest || changeDigest;
+              snapshotHistory = Array.isArray(s2.snapshotHistory) ? s2.snapshotHistory : snapshotHistory;
+              render();
+            }
+          }).catch(() => {});
       }
     }).catch(() => {});
 });

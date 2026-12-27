@@ -4468,3 +4468,418 @@ export function createTeamUserStore(localDir) {
   }
   return { filePath, addUser, listUsers, revokeUser, verifyToken };
 }
+
+/* ===================== v0.5.1 Workspace Baseline Snapshots & Change Digest (0 AI Math) ===================== */
+
+function fmtSignedUsd(deltaCents) {
+  const n = Number(deltaCents) || 0;
+  if (n === 0) return '$0.00';
+  return (n > 0 ? '+' : '-') + fmtUsd(Math.abs(n));
+}
+
+function fmtPlainNumFromCents(cents) {
+  const v = (Number(cents) || 0) / 100;
+  return Number.isInteger(v)
+    ? v.toLocaleString('en-US')
+    : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtSignedPlainNumFromCents(deltaCents) {
+  const n = Number(deltaCents) || 0;
+  if (n === 0) return '0';
+  return (n > 0 ? '+' : '-') + fmtPlainNumFromCents(Math.abs(n));
+}
+
+export function buildWorkspaceSnapshot(model, opts = {}) {
+  const m = model || {};
+  const filesArr = Array.isArray(m.files) ? m.files : [];
+  const findingsArr = Array.isArray(m.findings) ? m.findings : [];
+  const rootName = sanitizeDecisionText(opts.rootName || m.rootName || 'workspace', 120) || 'workspace';
+  const capturedAt = opts.capturedAt || nowISO();
+  const capturedBy = sanitizeDecisionText(opts.capturedBy || 'Local Owner', 80) || 'Local Owner';
+  const capturedById = String(opts.capturedById || 'local').slice(0, 64);
+  const label = sanitizeDecisionText(opts.label || '', 80);
+
+  const compactFiles = [...filesArr]
+    .sort((a, b) => String(a.rel || '').localeCompare(String(b.rel || '')))
+    .slice(0, 2000)
+    .map(fl => {
+      const cols = (fl.numericSummary && Array.isArray(fl.numericSummary.cols))
+        ? fl.numericSummary.cols.slice(0, 8).map(c => ({
+            header: String(c.header || '').slice(0, 80),
+            sumCents: Number(c.sumCents) || 0,
+            isMoney: Boolean(c.isMoney),
+            count: Number(c.count) || 0
+          })).filter(c => c.header)
+        : [];
+      return {
+        rel: String(fl.rel || '').slice(0, 240),
+        name: String(fl.name || '').slice(0, 120),
+        format: String(fl.format || '').slice(0, 24),
+        role: String(fl.role || '').slice(0, 32),
+        hash: String(fl.hash || '').slice(0, 64),
+        recordCount: Number(fl.recordCount) || 0,
+        numericCols: cols
+      };
+    });
+
+  const compactFindings = findingsArr
+    .slice(0, 500)
+    .map(fn => ({
+      fingerprint: computeFindingFingerprint(fn, filesArr),
+      id: String(fn.id || '').slice(0, 48),
+      kind: String(fn.kind || '').slice(0, 48),
+      severity: String(fn.severity || 'conflict').slice(0, 24),
+      label: sanitizeDecisionText(fn.label || '', 96),
+      entityKey: sanitizeDecisionText(fn.entityKey || '', 120),
+      costCents: fn.costCents == null ? null : (Number(fn.costCents) || 0),
+      summary: sanitizeDecisionText(fn.summary || '', 240)
+    }))
+    .sort((a, b) => a.fingerprint.localeCompare(b.fingerprint));
+
+  let workspaceFingerprint = String(opts.workspaceFingerprint || '').trim().slice(0, 64);
+  if (!workspaceFingerprint) {
+    const fpSrc = compactFiles.map(f => `${f.rel}:${f.hash}:${f.recordCount}`).join('\n');
+    workspaceFingerprint = sha256(Buffer.from(fpSrc, 'utf8')).toString('hex').slice(0, 16);
+  }
+
+  const recoverableMonthlyCents = Number(m.summary && m.summary.costImpact && m.summary.costImpact.monthlyCents) || 0;
+  const id = `snap-${sha256(Buffer.from(`${capturedAt}|${workspaceFingerprint}|${label}`, 'utf8')).toString('hex').slice(0, 12)}`;
+
+  return {
+    schema: 'cg-workspace-snapshot.v1',
+    id,
+    rootName,
+    workspaceFingerprint,
+    capturedAt,
+    capturedBy,
+    capturedById,
+    label,
+    summary: {
+      filesCount: Number(m.summary && m.summary.filesCount) || filesArr.length,
+      foldersCount: Number(m.summary && m.summary.foldersCount) || (Array.isArray(m.folders) ? m.folders.length : 0),
+      recordsCount: Number(m.summary && m.summary.recordsCount) || compactFiles.reduce((a, f) => a + f.recordCount, 0),
+      findingsCount: Number(m.summary && m.summary.findingsCount) || compactFindings.filter(f => f.severity !== 'exception').length,
+      exceptionsCount: Number(m.summary && m.summary.exceptionsCount) || compactFindings.filter(f => f.severity === 'exception').length,
+      recoverableMonthlyCents,
+      annualizedCents: recoverableMonthlyCents * 12
+    },
+    files: compactFiles,
+    findings: compactFindings
+  };
+}
+
+export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDecisions = null) {
+  const cur = currentSnap || buildWorkspaceSnapshot({});
+  if (!baselineSnap || baselineSnap.schema !== 'cg-workspace-snapshot.v1') {
+    return {
+      hasBaseline: false,
+      hasChanges: false,
+      baseline: null,
+      current: {
+        capturedAt: cur.capturedAt,
+        workspaceFingerprint: cur.workspaceFingerprint,
+        ...cur.summary
+      },
+      files: { added: [], removed: [], modified: [], addedCount: 0, removedCount: 0, modifiedCount: 0, unchangedCount: cur.files.length },
+      findings: { added: [], resolved: [], addedCount: 0, resolvedCount: 0, persistingCount: cur.findings.length, staleDecisionsCount: 0 },
+      spendDelta: {
+        prevMonthlyCents: cur.summary.recoverableMonthlyCents,
+        currMonthlyCents: cur.summary.recoverableMonthlyCents,
+        deltaMonthlyCents: 0,
+        deltaAnnualizedCents: 0,
+        prevFormatted: fmtUsd(cur.summary.recoverableMonthlyCents),
+        currFormatted: fmtUsd(cur.summary.recoverableMonthlyCents),
+        deltaMonthlyFormatted: '$0.00',
+        deltaAnnualizedFormatted: '$0.00'
+      },
+      numericDeltas: [],
+      totalNumericDeltas: 0,
+      headline: 'No baseline snapshot saved yet.',
+      markdown: 'No baseline snapshot saved yet.'
+    };
+  }
+
+  const baseFiles = new Map((baselineSnap.files || []).map(f => [f.rel, f]));
+  const currFiles = new Map((cur.files || []).map(f => [f.rel, f]));
+  const addedFiles = [];
+  const removedFiles = [];
+  const modifiedFiles = [];
+  let unchangedCount = 0;
+  const numericDeltasAll = [];
+
+  for (const [rel, cf] of currFiles.entries()) {
+    const bf = baseFiles.get(rel);
+    if (!bf) {
+      addedFiles.push({ rel: cf.rel, name: cf.name, format: cf.format, recordCount: cf.recordCount });
+      continue;
+    }
+    const prevColMap = new Map((bf.numericCols || []).map(c => [c.header, c]));
+    let colChanged = false;
+    for (const cc of cf.numericCols || []) {
+      const bc = prevColMap.get(cc.header);
+      if (bc && bc.isMoney === cc.isMoney && bc.sumCents !== cc.sumCents) {
+        colChanged = true;
+        const deltaCents = cc.sumCents - bc.sumCents;
+        numericDeltasAll.push({
+          rel: cf.rel,
+          header: cc.header,
+          isMoney: Boolean(cc.isMoney),
+          prevCents: bc.sumCents,
+          currCents: cc.sumCents,
+          deltaCents,
+          prevFormatted: cc.isMoney ? fmtUsd(bc.sumCents) : fmtPlainNumFromCents(bc.sumCents),
+          currFormatted: cc.isMoney ? fmtUsd(cc.sumCents) : fmtPlainNumFromCents(cc.sumCents),
+          deltaFormatted: cc.isMoney ? fmtSignedUsd(deltaCents) : fmtSignedPlainNumFromCents(deltaCents)
+        });
+      }
+    }
+    if (bf.hash !== cf.hash || bf.recordCount !== cf.recordCount || colChanged) {
+      modifiedFiles.push({
+        rel: cf.rel,
+        name: cf.name,
+        format: cf.format,
+        prevRows: bf.recordCount,
+        currRows: cf.recordCount,
+        rowDelta: cf.recordCount - bf.recordCount
+      });
+    } else {
+      unchangedCount++;
+    }
+  }
+  for (const [rel, bf] of baseFiles.entries()) {
+    if (!currFiles.has(rel)) {
+      removedFiles.push({ rel: bf.rel, name: bf.name, format: bf.format, recordCount: bf.recordCount });
+    }
+  }
+  modifiedFiles.sort((a, b) => Math.abs(b.rowDelta) - Math.abs(a.rowDelta) || a.rel.localeCompare(b.rel));
+  numericDeltasAll.sort((a, b) => (b.isMoney ? 1 : 0) - (a.isMoney ? 1 : 0) || Math.abs(b.deltaCents) - Math.abs(a.deltaCents) || a.rel.localeCompare(b.rel));
+
+  const baseFindings = new Map((baselineSnap.findings || []).map(f => [f.fingerprint, f]));
+  const currFindings = new Map((cur.findings || []).map(f => [f.fingerprint, f]));
+  const addedFindings = [];
+  const resolvedFindings = [];
+  let persistingCount = 0;
+
+  for (const [fp, cf] of currFindings.entries()) {
+    if (!baseFindings.has(fp)) addedFindings.push(cf);
+    else persistingCount++;
+  }
+  for (const [fp, bf] of baseFindings.entries()) {
+    if (!currFindings.has(fp)) resolvedFindings.push(bf);
+  }
+  addedFindings.sort((a, b) => (Number(b.costCents) || 0) - (Number(a.costCents) || 0) || a.entityKey.localeCompare(b.entityKey));
+  resolvedFindings.sort((a, b) => (Number(b.costCents) || 0) - (Number(a.costCents) || 0) || a.entityKey.localeCompare(b.entityKey));
+
+  const staleDecisionsCount = Object.values((teamDecisions && teamDecisions.byFindingId) || {}).filter(o => o && o.stale).length;
+
+  const prevMonthlyCents = Number(baselineSnap.summary && baselineSnap.summary.recoverableMonthlyCents) || 0;
+  const currMonthlyCents = Number(cur.summary && cur.summary.recoverableMonthlyCents) || 0;
+  const deltaMonthlyCents = currMonthlyCents - prevMonthlyCents;
+  const deltaAnnualizedCents = deltaMonthlyCents * 12;
+
+  const spendDelta = {
+    prevMonthlyCents,
+    currMonthlyCents,
+    deltaMonthlyCents,
+    deltaAnnualizedCents,
+    prevFormatted: fmtUsd(prevMonthlyCents),
+    currFormatted: fmtUsd(currMonthlyCents),
+    deltaMonthlyFormatted: fmtSignedUsd(deltaMonthlyCents),
+    deltaAnnualizedFormatted: fmtSignedUsd(deltaAnnualizedCents)
+  };
+
+  const hasChanges = Boolean(
+    addedFiles.length || removedFiles.length || modifiedFiles.length
+    || addedFindings.length || resolvedFindings.length
+    || deltaMonthlyCents !== 0 || numericDeltasAll.length
+  );
+
+  const baseDateShort = String(baselineSnap.capturedAt || '').slice(0, 10) || 'baseline';
+  const headlineParts = [];
+  if (addedFiles.length) headlineParts.push(`+${addedFiles.length} added`);
+  if (modifiedFiles.length) headlineParts.push(`~${modifiedFiles.length} modified`);
+  if (removedFiles.length) headlineParts.push(`-${removedFiles.length} removed`);
+  if (addedFindings.length) headlineParts.push(`+${addedFindings.length} newly flagged`);
+  if (resolvedFindings.length) headlineParts.push(`${resolvedFindings.length} cleared`);
+  if (deltaMonthlyCents !== 0) headlineParts.push(`Spend ${spendDelta.deltaMonthlyFormatted}/mo`);
+  if (!headlineParts.length && numericDeltasAll.length) headlineParts.push(`${numericDeltasAll.length} numeric total(s) changed`);
+  const headline = hasChanges
+    ? `${headlineParts.join(' · ')} since ${baselineSnap.label ? `${baselineSnap.label} (${baseDateShort})` : baseDateShort}`
+    : `No changes since ${baselineSnap.label ? `${baselineSnap.label} (${baseDateShort})` : baseDateShort}`;
+
+  const mdLines = [
+    `### Changes Since Baseline — ${baselineSnap.label || 'Baseline'} (${baselineSnap.capturedAt})`,
+    `- **Summary:** ${headline}`,
+    `- **Files:** ${addedFiles.length} added · ${modifiedFiles.length} modified · ${removedFiles.length} removed · ${unchangedCount} unchanged`,
+    `- **Flagged Items:** +${addedFindings.length} newly flagged · ${resolvedFindings.length} cleared · ${persistingCount} persisting${staleDecisionsCount ? ` · ${staleDecisionsCount} stale team decision(s)` : ''}`,
+    `- **Recoverable Spend:** ${spendDelta.prevFormatted}/mo -> ${spendDelta.currFormatted}/mo (${spendDelta.deltaMonthlyFormatted}/mo · ${spendDelta.deltaAnnualizedFormatted}/yr)`
+  ];
+  if (addedFiles.length) {
+    mdLines.push('', '**Added Files:**', ...addedFiles.slice(0, 12).map(f => `- \`${f.rel}\` (${f.format} · ${f.recordCount.toLocaleString('en-US')} rows)`));
+  }
+  if (modifiedFiles.length) {
+    mdLines.push('', '**Modified Files:**', ...modifiedFiles.slice(0, 12).map(f => `- \`${f.rel}\` (${f.prevRows.toLocaleString('en-US')} -> ${f.currRows.toLocaleString('en-US')} rows, ${f.rowDelta >= 0 ? '+' : ''}${f.rowDelta.toLocaleString('en-US')})`));
+  }
+  if (removedFiles.length) {
+    mdLines.push('', '**Removed Files:**', ...removedFiles.slice(0, 12).map(f => `- \`${f.rel}\` (was ${f.recordCount.toLocaleString('en-US')} rows)`));
+  }
+  if (addedFindings.length) {
+    mdLines.push('', '**Newly Flagged Items:**', ...addedFindings.slice(0, 10).map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary}`));
+  }
+  if (resolvedFindings.length) {
+    mdLines.push('', '**Cleared Since Baseline:**', ...resolvedFindings.slice(0, 10).map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary}`));
+  }
+  if (numericDeltasAll.length) {
+    mdLines.push('', '**Full-Sheet Numeric Total Deltas (Plain Code):**', ...numericDeltasAll.slice(0, 10).map(d => `- \`${d.rel}\` · **${d.header}**: ${d.prevFormatted} -> ${d.currFormatted} (${d.deltaFormatted})`));
+  }
+
+  return {
+    hasBaseline: true,
+    hasChanges,
+    baseline: {
+      id: baselineSnap.id,
+      capturedAt: baselineSnap.capturedAt,
+      capturedBy: baselineSnap.capturedBy,
+      label: baselineSnap.label || 'Baseline',
+      workspaceFingerprint: baselineSnap.workspaceFingerprint,
+      ...baselineSnap.summary
+    },
+    current: {
+      capturedAt: cur.capturedAt,
+      workspaceFingerprint: cur.workspaceFingerprint,
+      ...cur.summary
+    },
+    files: {
+      added: addedFiles.slice(0, 50),
+      removed: removedFiles.slice(0, 50),
+      modified: modifiedFiles.slice(0, 50),
+      addedCount: addedFiles.length,
+      removedCount: removedFiles.length,
+      modifiedCount: modifiedFiles.length,
+      unchangedCount
+    },
+    findings: {
+      added: addedFindings.slice(0, 50),
+      resolved: resolvedFindings.slice(0, 50),
+      addedCount: addedFindings.length,
+      resolvedCount: resolvedFindings.length,
+      persistingCount,
+      staleDecisionsCount
+    },
+    spendDelta,
+    numericDeltas: numericDeltasAll.slice(0, 15),
+    totalNumericDeltas: numericDeltasAll.length,
+    headline,
+    markdown: mdLines.join('\n')
+  };
+}
+
+export function createSnapshotStore(localDir) {
+  const snapsDir = path.join(localDir, 'snapshots');
+
+  function ensureSafeDir() {
+    if (fs.existsSync(snapsDir) && fs.lstatSync(snapsDir).isSymbolicLink()) {
+      throw Object.assign(new Error('Refusing symlinked snapshots directory'), { status: 403 });
+    }
+    fs.mkdirSync(snapsDir, { recursive: true, mode: 0o700 });
+    const localReal = fs.realpathSync(localDir);
+    const snapsReal = fs.realpathSync(snapsDir);
+    if (!isPathInsideDir(snapsReal, localReal)) {
+      throw Object.assign(new Error('Snapshots directory escaped localDir'), { status: 403 });
+    }
+    return snapsReal;
+  }
+
+  function fileForRoot(rootKey) {
+    const norm = String(rootKey || 'workspace').trim().toLowerCase().slice(0, 160) || 'workspace';
+    const slug = safeSlug(norm).slice(0, 40) || 'workspace';
+    const h10 = sha256(Buffer.from(norm, 'utf8')).toString('hex').slice(0, 10);
+    return `${slug}-${h10}.json`;
+  }
+
+  function readState(rootKey) {
+    const empty = { activeBaselineId: null, activeBaseline: null, history: [] };
+    try {
+      if (!fs.existsSync(snapsDir) || fs.lstatSync(snapsDir).isSymbolicLink()) return empty;
+      const snapsReal = fs.realpathSync(snapsDir);
+      const localReal = fs.realpathSync(localDir);
+      if (!isPathInsideDir(snapsReal, localReal)) return empty;
+      const p = path.join(snapsReal, fileForRoot(rootKey));
+      if (!fs.existsSync(p) || fs.lstatSync(p).isSymbolicLink()) return empty;
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      const history = Array.isArray(parsed && parsed.history)
+        ? parsed.history.filter(s => s && s.schema === 'cg-workspace-snapshot.v1' && typeof s.id === 'string').slice(0, 10)
+        : [];
+      const activeId = parsed && typeof parsed.activeBaselineId === 'string' ? parsed.activeBaselineId : (history[0] ? history[0].id : null);
+      const activeBaseline = history.find(s => s.id === activeId) || history[0] || null;
+      return { activeBaselineId: activeBaseline ? activeBaseline.id : null, activeBaseline, history };
+    } catch {
+      return empty;
+    }
+  }
+
+  function writeState(rootKey, activeBaselineId, history) {
+    const snapsReal = ensureSafeDir();
+    const p = path.join(snapsReal, fileForRoot(rootKey));
+    if (fs.existsSync(p) && fs.lstatSync(p).isSymbolicLink()) {
+      throw Object.assign(new Error('Refusing symlinked snapshot file'), { status: 403 });
+    }
+    const list = (history || []).slice(0, 10);
+    let payload = JSON.stringify({ schema: 'cg-snapshot-store.v1', activeBaselineId, history: list }, null, 2) + '\n';
+    while (Buffer.byteLength(payload, 'utf8') > 2 * 1024 * 1024 && list.length > 1) {
+      list.pop();
+      payload = JSON.stringify({ schema: 'cg-snapshot-store.v1', activeBaselineId, history: list }, null, 2) + '\n';
+    }
+    const tmp = `${p}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, payload, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, p);
+    const activeBaseline = list.find(s => s.id === activeBaselineId) || list[0] || null;
+    return { activeBaselineId: activeBaseline ? activeBaseline.id : null, activeBaseline, history: list };
+  }
+
+  function listHistory(rootKey) {
+    const st = readState(rootKey);
+    return st.history.map(s => ({
+      id: s.id,
+      capturedAt: s.capturedAt,
+      capturedBy: s.capturedBy,
+      label: s.label || 'Baseline',
+      workspaceFingerprint: s.workspaceFingerprint,
+      filesCount: s.summary ? s.summary.filesCount : 0,
+      recordsCount: s.summary ? s.summary.recordsCount : 0,
+      findingsCount: s.summary ? s.summary.findingsCount : 0,
+      recoverableMonthlyCents: s.summary ? s.summary.recoverableMonthlyCents : 0,
+      isActive: s.id === st.activeBaselineId
+    }));
+  }
+
+  function ensureAutoBaseline(rootKey, snap) {
+    const st = readState(rootKey);
+    if (st.activeBaseline || !snap || !snap.summary || snap.summary.filesCount <= 0) return st;
+    const initialSnap = { ...snap, label: snap.label || 'Initial baseline' };
+    return writeState(rootKey, initialSnap.id, [initialSnap]);
+  }
+
+  function setBaseline(rootKey, snap, opts = {}) {
+    if (!snap || snap.schema !== 'cg-workspace-snapshot.v1') {
+      throw Object.assign(new Error('Valid workspace snapshot is required'), { status: 400 });
+    }
+    const st = readState(rootKey);
+    const cleanLabel = sanitizeDecisionText(opts.label || snap.label || 'Manual baseline', 80) || 'Manual baseline';
+    const nextSnap = { ...snap, label: cleanLabel };
+    const filtered = st.history.filter(s => s.id !== nextSnap.id);
+    const nextHistory = [nextSnap, ...filtered].slice(0, 10);
+    return writeState(rootKey, nextSnap.id, nextHistory);
+  }
+
+  function selectBaseline(rootKey, snapshotId) {
+    const want = String(snapshotId || '').trim();
+    const st = readState(rootKey);
+    const found = st.history.find(s => s.id === want);
+    if (!found) throw Object.assign(new Error(`Baseline snapshot not found: ${want}`), { status: 404 });
+    return writeState(rootKey, found.id, st.history);
+  }
+
+  return { snapsDir, readState, listHistory, ensureAutoBaseline, setBaseline, selectBaseline };
+}

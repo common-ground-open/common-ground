@@ -36,6 +36,9 @@ import {
   saveTeamDecisionOverlay,
   loadTeamDecisionOverlays,
   createTeamUserStore,
+  buildWorkspaceSnapshot,
+  computeWorkspaceChangeDigest,
+  createSnapshotStore,
   snapshotPublicUrl,
   allowedConnectorsForMember,
   listAllowedFiles,
@@ -705,6 +708,24 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     provenanceLines.push(`User Home State${hs.scope ? (' (' + hs.scope + ')') : ''}: ${hsSummary}`);
   }
 
+  if (opts.changeDigest && opts.changeDigest.hasBaseline) {
+    const cd = opts.changeDigest;
+    const baseTag = `${cd.baseline.label || 'Baseline'} (${cd.baseline.capturedAt})`;
+    if (!cd.hasChanges) {
+      provenanceLines.push(`Changes Since Baseline (${baseTag}): No changes detected.`);
+    } else {
+      const chParts = [`Changes Since Baseline (${baseTag}): ${cd.headline}`];
+      if (cd.files.added.length) chParts.push(`  Added files: ${cd.files.added.slice(0, 6).map(f => `${f.rel} (${f.recordCount} rows)`).join(', ')}`);
+      if (cd.files.modified.length) chParts.push(`  Modified files: ${cd.files.modified.slice(0, 6).map(f => `${f.rel} (${f.prevRows}->${f.currRows} rows, ${f.rowDelta >= 0 ? '+' : ''}${f.rowDelta})`).join(', ')}`);
+      if (cd.files.removed.length) chParts.push(`  Removed files: ${cd.files.removed.slice(0, 6).map(f => f.rel).join(', ')}`);
+      if (cd.findings.added.length) chParts.push(`  Newly flagged: ${cd.findings.added.slice(0, 5).map(f => `${f.label} (${f.entityKey})`).join('; ')}`);
+      if (cd.findings.resolved.length) chParts.push(`  Cleared since baseline: ${cd.findings.resolved.slice(0, 5).map(f => `${f.label} (${f.entityKey})`).join('; ')}`);
+      if (cd.spendDelta && cd.spendDelta.deltaMonthlyCents !== 0) chParts.push(`  Recoverable spend delta: ${cd.spendDelta.prevFormatted}/mo -> ${cd.spendDelta.currFormatted}/mo (${cd.spendDelta.deltaMonthlyFormatted}/mo)`);
+      if (cd.numericDeltas && cd.numericDeltas.length) chParts.push(`  Numeric total deltas: ${cd.numericDeltas.slice(0, 5).map(d => `${d.rel} ${d.header} ${d.prevFormatted}->${d.currFormatted} (${d.deltaFormatted})`).join('; ')}`);
+      provenanceLines.push(chParts.join('\n'));
+    }
+  }
+
   const sections = [];
   if (provenanceLines.length) sections.push(provenanceLines.join('\n'));
   if (opts.activeFilterSection) sections.push(opts.activeFilterSection);
@@ -1335,8 +1356,25 @@ export function createCommonGroundServer(options = {}) {
   const outputDir = options.outputDir !== undefined ? options.outputDir : DEFAULT_OUTPUT_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
   const teamUsers = createTeamUserStore(localDir);
+  const snapshots = createSnapshotStore(localDir);
   const localKey = store.ensureDeviceKey();
   store.ensureWorkspace(localKey);
+
+  function computeWorkspaceChangeInfo(snap, td, autoInit = true) {
+    if (!snap || !snap.hasUserFiles || !snap.model || snap.packId) {
+      return { changeDigest: null, snapshotHistory: [], currentSnapshot: null };
+    }
+    const rootKey = snap.rootName || (snap.model && snap.model.rootName) || 'workspace';
+    const curSnap = buildWorkspaceSnapshot(snap.model, {
+      rootName: rootKey,
+      workspaceFingerprint: snap.fingerprint
+    });
+    const st = autoInit
+      ? snapshots.ensureAutoBaseline(rootKey, curSnap)
+      : snapshots.readState(rootKey);
+    const changeDigest = computeWorkspaceChangeDigest(st.activeBaseline, curSnap, td);
+    return { changeDigest, snapshotHistory: snapshots.listHistory(rootKey), currentSnapshot: curSnap };
+  }
 
   const sessionToken = crypto.randomBytes(32).toString('hex');
   const tokenBuf = Buffer.from(sessionToken, 'utf8');
@@ -1667,6 +1705,15 @@ export function createCommonGroundServer(options = {}) {
           }
           if (model) teamDecisions = loadTeamDecisionOverlays(store, model);
         }
+        let changeDigest = null;
+        let snapshotHistory = [];
+        if (authed && !activeRolePack && hasUserFiles && model) {
+          const mineForSnap = allowedConnectorsForMember(store, localKey.memberId);
+          const snapForChange = getCachedWorkspace(mineForSnap, '');
+          const ci = computeWorkspaceChangeInfo(snapForChange, teamDecisions, true);
+          changeDigest = ci.changeDigest;
+          snapshotHistory = ci.snapshotHistory;
+        }
         if (!model) model = deconstructFolder([], { rootName: 'workspace' });
         const html = renderDeconstructionViewHtml(model, {
           defaultView: 'map',
@@ -1681,6 +1728,8 @@ export function createCommonGroundServer(options = {}) {
           workspaceFingerprint,
           currentUser: pageActor ? { id: pageActor.id, displayName: pageActor.displayName, role: pageActor.role, isAdmin: pageActor.isAdmin, authMode: pageActor.authMode } : null,
           teamDecisions,
+          changeDigest,
+          snapshotHistory,
           liveToken: pageActor ? pageActor.clientToken : '',
           title: activeRolePack ? `Common Ground — Role Sample (${activeRolePack})` : 'Common Ground — Deconstruction Studio'
         });
@@ -2029,12 +2078,16 @@ export function createCommonGroundServer(options = {}) {
         const sourceId = url.searchParams.get('sourceId') || '';
         const snap = getCachedWorkspace(mine, sourceId);
         const td = loadTeamDecisionOverlays(store, snap.model);
+        const ci = computeWorkspaceChangeInfo(snap, td, true);
         if (metaOnly) {
           return sendJson(res, 200, {
             workspaceFingerprint: snap.fingerprint,
             indexedAt: snap.indexedAt,
             filesCount: snap.model && Array.isArray(snap.model.files) ? snap.model.files.length : 0,
             teamDecisions: td,
+            hasChanges: Boolean(ci.changeDigest && ci.changeDigest.hasChanges),
+            baselineId: (ci.changeDigest && ci.changeDigest.baseline && ci.changeDigest.baseline.id) || null,
+            changeHeadline: (ci.changeDigest && ci.changeDigest.headline) || '',
             currentUser: { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode }
           });
         }
@@ -2044,9 +2097,49 @@ export function createCommonGroundServer(options = {}) {
         out.workspaceFingerprint = snap.fingerprint;
         out.indexedAt = snap.indexedAt;
         out.teamDecisions = td;
+        out.changeDigest = ci.changeDigest;
+        out.snapshotHistory = ci.snapshotHistory;
         out.currentUser = { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode };
         out.cacheHit = snap.cacheHit;
         return sendJson(res, 200, out);
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/snapshots') {
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        const snap = getCachedWorkspace(mine, '');
+        const td = loadTeamDecisionOverlays(store, snap.model);
+        const ci = computeWorkspaceChangeInfo(snap, td, true);
+        return sendJson(res, 200, { ok: true, changeDigest: ci.changeDigest, snapshotHistory: ci.snapshotHistory });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/snapshots/baseline') {
+        if (!requireAdmin(actor, res)) return;
+        const b = await readBody(req);
+        if (String(b.rolePack || '').trim()) {
+          return sendJson(res, 400, { error: 'Baseline snapshots cannot be saved on synthetic Role Samples' });
+        }
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        const snap = getCachedWorkspace(mine, '');
+        if (!snap || !snap.hasUserFiles || !snap.model) {
+          return sendJson(res, 400, { error: 'No workspace files loaded to save as a baseline snapshot' });
+        }
+        const rootKey = snap.rootName || (snap.model && snap.model.rootName) || 'workspace';
+        const td = loadTeamDecisionOverlays(store, snap.model);
+        const curSnap = buildWorkspaceSnapshot(snap.model, {
+          rootName: rootKey,
+          workspaceFingerprint: snap.fingerprint,
+          capturedBy: actor.displayName,
+          capturedById: actor.id,
+          label: String(b.label || '').trim() || 'Manual baseline'
+        });
+        let st;
+        if (b.snapshotId) {
+          st = snapshots.selectBaseline(rootKey, String(b.snapshotId));
+        } else {
+          st = snapshots.setBaseline(rootKey, curSnap, { label: String(b.label || '').trim() || 'Manual baseline' });
+        }
+        const changeDigest = computeWorkspaceChangeDigest(st.activeBaseline, curSnap, td);
+        return sendJson(res, 200, { ok: true, changeDigest, snapshotHistory: snapshots.listHistory(rootKey) });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/user-prefs') {
@@ -2200,12 +2293,15 @@ export function createCommonGroundServer(options = {}) {
           } catch {}
         }
         if (snap.combined.length && snap.model) {
+          const tdChat = packSnap ? null : loadTeamDecisionOverlays(store, snap.model);
+          const ciChat = packSnap ? { changeDigest: null } : computeWorkspaceChangeInfo(snap, tdChat, true);
           const ret = buildFullFolderChatEvidence(snap.combined, snap.model, text, activeCtxLabel, 22000, {
             pinnedFiles: userHomeState ? userHomeState.pinnedFiles : [],
             indexMeta,
             roleLensInfo,
             userHomeState,
-            activeFilterSection
+            activeFilterSection,
+            changeDigest: ciChat.changeDigest
           });
           retrievalText = ret.text;
           retrievedFiles = ret.retrievedFiles;
@@ -2414,6 +2510,7 @@ export function createCommonGroundServer(options = {}) {
     sessionToken,
     store,
     teamUsers,
+    snapshots,
     localKey,
     start() {
       return new Promise((resolve, reject) => {

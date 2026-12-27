@@ -33,7 +33,11 @@ import {
   allowedConnectorsForMember,
   listAllowedFiles,
   readAllowedFile,
-  deconstructFolder
+  deconstructFolder,
+  loadTeamDecisionOverlays,
+  buildWorkspaceSnapshot,
+  computeWorkspaceChangeDigest,
+  createSnapshotStore
 } from './core.mjs';
 import { renderReconcileViewHtml, renderDeconstructionViewHtml } from './view.mjs';
 
@@ -191,6 +195,18 @@ const TOOLS = [
       },
       additionalProperties: false
     }
+  },
+  {
+    name: 'cg_change_digest',
+    description: 'Read-only deterministic plain-code diff ("What Changed Since Last Review?") comparing current granted sources against the human-saved baseline snapshot in CG_LOCAL_DIR/snapshots/. Reports added/removed/modified files with row deltas, newly flagged vs. cleared findings, integer-cents recoverable spend delta, and full-sheet numeric column deltas (0 AI math). AI agents cannot overwrite baselines; humans update baselines via the UI or `node app/mcp.mjs --set-baseline`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourceId: { type: 'string', description: 'Optional granted source ID to scope the scan (defaults to all granted sources).' },
+        rootName: { type: 'string', description: 'Optional baseline root key name (defaults to granted source label or "granted-sources").' }
+      },
+      additionalProperties: false
+    }
   }
 ];
 
@@ -218,6 +234,7 @@ const PROMPTS = [
 export function createCommonGroundMcpHandler(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
   const store = createWorkspaceStore(dataDir, localDir);
+  const snapshots = createSnapshotStore(localDir);
   const localKey = store.ensureDeviceKey();
   store.ensureWorkspace(localKey);
 
@@ -367,6 +384,26 @@ export function createCommonGroundMcpHandler(options = {}) {
         content: [{ type: 'text', text: `${model.markdown}\n\n\`\`\`html\n${html}\n\`\`\`` }],
         structuredContent: { mimeType: 'text/html', summary: model.summary, html }
       };
+    }
+
+    if (name === 'cg_change_digest') {
+      const scoped = args.sourceId ? mine.filter(c => c.id === String(args.sourceId)) : mine;
+      if (!scoped.length) {
+        throw Object.assign(new Error('No granted source folders available. Grant a folder via `node app/mcp.mjs --grant <folder>`.'), { status: 400 });
+      }
+      const listed = listAllowedFiles(scoped).filter(f => f.ext !== '.png' && f.ext !== '.jpg' && f.ext !== '.jpeg' && f.ext !== '.webp').slice(0, 200);
+      const loadedFiles = listed.map(f => readAllowedFile(scoped, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
+      const rootName = String(args.rootName || '').trim() || (scoped.length === 1 ? scoped[0].label : 'granted-sources');
+      const model = deconstructFolder(loadedFiles, { rootName });
+      const curSnap = buildWorkspaceSnapshot(model, { rootName });
+      const st = snapshots.readState(rootName);
+      const td = loadTeamDecisionOverlays(store, model);
+      const digest = computeWorkspaceChangeDigest(st.activeBaseline, curSnap, td);
+      const history = snapshots.listHistory(rootName);
+      const textOut = digest.hasBaseline
+        ? digest.markdown
+        : `${digest.markdown}\n\nTo establish a human-owned baseline snapshot for \`${rootName}\`, run:\n\`\`\`sh\nnode app/mcp.mjs --set-baseline --label "Initial review"\n\`\`\``;
+      return { content: [{ type: 'text', text: textOut }], structuredContent: { changeDigest: digest, history } };
     }
 
     if (name === 'cg_list_members') {
@@ -625,6 +662,8 @@ function parseCliArgs(argv) {
     http: false,
     whoami: false,
     proposals: false,
+    changeDigest: false,
+    setBaseline: false,
     grant: null,
     fetchUrl: null,
     label: '',
@@ -644,6 +683,8 @@ function parseCliArgs(argv) {
     else if (a === '--http') out.http = true;
     else if (a === '--whoami') out.whoami = true;
     else if (a === '--proposals') out.proposals = true;
+    else if (a === '--change-digest') out.changeDigest = true;
+    else if (a === '--set-baseline') out.setBaseline = true;
     else if (a === '--port' && argv[i + 1]) out.port = Number(argv[++i]);
     else if (a === '--grant' && argv[i + 1]) out.grant = argv[++i];
     else if (a === '--fetch-url' && argv[i + 1]) out.fetchUrl = argv[++i];
@@ -674,7 +715,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       '  node app/mcp.mjs --fetch-url <https://...>             Save a read-only public webpage snapshot (SSRF-guarded)',
       '  node app/mcp.mjs --enroll <name> [--role member] [--pubkey ed25519:...] [--sources id1,id2]',
       '  node app/mcp.mjs --proposals                           List staged a/b/c decision proposals awaiting human sign-off',
-      '  node app/mcp.mjs --approve <id> --choose a|b|c [--rationale "Local note"]'
+      '  node app/mcp.mjs --approve <id> --choose a|b|c [--rationale "Local note"]',
+      '  node app/mcp.mjs --change-digest                       Show plain-code diff since your saved baseline snapshot',
+      '  node app/mcp.mjs --set-baseline [--label "Q4 Review"]  Save current granted sources as the new baseline snapshot'
     ].join('\n'));
     process.exit(0);
   }
@@ -769,6 +812,28 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.error(`Approval failed: ${err.message}`);
       process.exit(1);
     }
+  } else if (cli.changeDigest || cli.setBaseline) {
+    const { store, localKey } = initLocalWorkspace();
+    const snapshots = createSnapshotStore(store.localDir);
+    const mine = allowedConnectorsForMember(store, localKey.memberId);
+    if (!mine.length) {
+      console.error('No granted source folders. Run: node app/mcp.mjs --grant <dir>');
+      process.exit(1);
+    }
+    const listed = listAllowedFiles(mine).filter(f => f.ext !== '.png' && f.ext !== '.jpg' && f.ext !== '.jpeg' && f.ext !== '.webp').slice(0, 200);
+    const loadedFiles = listed.map(f => readAllowedFile(mine, f.sourceId, f.rel)).filter(f => typeof f.text === 'string');
+    const rootName = mine.length === 1 ? mine[0].label : 'granted-sources';
+    const model = deconstructFolder(loadedFiles, { rootName });
+    const curSnap = buildWorkspaceSnapshot(model, { rootName, capturedBy: localKey.memberId, capturedById: localKey.memberId, label: cli.label || 'CLI baseline' });
+    if (cli.setBaseline) {
+      const st = snapshots.setBaseline(rootName, curSnap, { label: cli.label || 'CLI baseline' });
+      console.log(`Saved baseline snapshot ${st.activeBaselineId} for "${rootName}" (${curSnap.summary.filesCount} files, ${curSnap.summary.recordsCount} rows).`);
+      process.exit(0);
+    }
+    const st = snapshots.readState(rootName);
+    const digest = computeWorkspaceChangeDigest(st.activeBaseline, curSnap, loadTeamDecisionOverlays(store, model));
+    console.log(digest.markdown);
+    process.exit(0);
   } else if (cli.http) {
     const srv = createCommonGroundMcpHttpServer({ port: cli.port });
     srv.start().then(({ url }) => {

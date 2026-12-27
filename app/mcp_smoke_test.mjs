@@ -101,9 +101,9 @@ try {
   client.notify('notifications/initialized');
 
   const tools = await client.request('tools/list');
-  assert.equal(tools.result.tools.length, 10);
+  assert.equal(tools.result.tools.length, 11);
   const toolNames = new Set(tools.result.tools.map(t => t.name));
-  assert.ok(toolNames.has('cg_deconstruct_folder') && toolNames.has('cg_render_deconstruction_view'));
+  assert.ok(toolNames.has('cg_deconstruct_folder') && toolNames.has('cg_render_deconstruction_view') && toolNames.has('cg_change_digest'));
   const resources = await client.request('resources/list');
   assert.equal(resources.result.resources.length, 3);
   const prompts = await client.request('prompts/list');
@@ -382,10 +382,36 @@ try {
   assert.ok(mh.includes('homeBlankState') && mh.includes('getUserHomeStateSummary') && mh.includes('cg_home_widgets_v3::') && mh.includes('auto-suggested') && mh.includes('user-selected'), 'portable map must include v0.4.25 H1-H4 literal blank slate, provenance tags, Home state summary, and per-workspace Home scope');
   assert.ok(mh.includes('renderSourceStatusBanner') && mh.includes('renderFilesFolderConnectorPanel') && mh.includes('Always Keep on This Device'), 'portable map must include v0.4.26 mounted-share offline banner and OneDrive cloud-stub guidance');
   assert.ok(mh.includes('extractCsvSaveSpec') && mh.includes('slugWordBounded') && mh.includes('Evidence & Column Coverage Audit'), 'portable map must include v0.4.27 G1 per-fence CSV naming and G3 evidence coverage audit');
-  assert.ok(mh.includes('md-cite-btn') && mh.includes('jumpToCitedRow') && mh.includes('computeClientColumnProfiles') && mh.includes('fileSearchIn') && mh.includes('buildLivingBriefMd') && mh.includes('buildLivingBriefHtml'), 'portable map must include v0.5.0 clickable row citations, Column Profiles, filter/sort File Detail grid, and Living Brief');
+  assert.ok(mh.includes('md-cite-btn') && mh.includes('jumpToCitedRow') && mh.includes('computeClientColumnProfiles') && mh.includes('fileSearchIn') && mh.includes('buildLivingBriefMd') && mh.includes('buildLivingBriefHtml') && mh.includes('renderChangeDigestCard') && mh.includes('btnSetBaseline'), 'portable map must include v0.5.0/v0.5.1 clickable row citations, Column Profiles, filter/sort File Detail grid, Living Brief, and Change Digest UI');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
+  // 12. v0.5.1 cg_change_digest (read-only MCP tool + human CLI --set-baseline / --change-digest)
+  const chgBefore = await client.request('tools/call', {
+    name: 'cg_change_digest',
+    arguments: { sourceId: 'cli-exports', rootName: 'CLI Exports' }
+  });
+  assert.equal(chgBefore.result.structuredContent.changeDigest.hasBaseline, false, 'v0.5.1 MCP: cg_change_digest must stay read-only and not auto-create baseline');
+  assert.ok(chgBefore.result.content[0].text.includes('--set-baseline'), 'v0.5.1 MCP: missing baseline must instruct human CLI command');
+
+  const setBaseCli = spawnSync(process.execPath, [MCP_PATH, '--set-baseline', '--label', 'MCP Baseline'], { env, encoding: 'utf8' });
+  assert.equal(setBaseCli.status, 0, setBaseCli.stderr);
+  assert.ok(setBaseCli.stdout.includes('Saved baseline snapshot snap-'));
+
+  // Mutate cli-exports/sample.csv and verify both MCP cg_change_digest and CLI --change-digest catch it
+  fs.appendFileSync(path.join(extraSrc, 'sample.csv'), '2,99\n', 'utf8');
+  const chgAfter = await client.request('tools/call', {
+    name: 'cg_change_digest',
+    arguments: { rootName: 'granted-sources' }
+  });
+  assert.equal(chgAfter.result.structuredContent.changeDigest.hasBaseline, true);
+  assert.equal(chgAfter.result.structuredContent.changeDigest.hasChanges, true, 'v0.5.1 MCP: cg_change_digest must detect modified CSV after baseline');
+  assert.ok(chgAfter.result.structuredContent.changeDigest.files.modified.some(f => f.rel.includes('sample.csv') && f.rowDelta === 1), 'v0.5.1 MCP: must report exact +1 rowDelta on sample.csv');
+
+  const chgCli = spawnSync(process.execPath, [MCP_PATH, '--change-digest'], { env, encoding: 'utf8' });
+  assert.equal(chgCli.status, 0, chgCli.stderr);
+  assert.ok(chgCli.stdout.includes('sample.csv') && chgCli.stdout.includes('+1'), 'v0.5.1 CLI: --change-digest must print deterministic file delta');
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (12/12 stdio + Streamable HTTP MCP, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();

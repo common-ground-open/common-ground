@@ -1718,11 +1718,129 @@ try {
   assert.ok(clientCsvEsc('-1+HYPERLINK("bad")').includes("'-1+HYPERLINK"), 'MEDIUM-2: client csvEscapeCell must neutralize negative-prefix formulas');
   assert.equal(clientCsvEsc('-$45.00'), '-$45.00', 'MEDIUM-2: client csvEscapeCell must preserve plain negative currency numbers');
   assert.ok(viewSrc.includes("base-uri 'none'") && viewSrc.includes("form-action 'none'"), 'v0.5.0 audit: Living Brief HTML CSP must include base-uri and form-action none');
-  assert.ok(viewSrc.includes('colProfilesPanel') && viewSrc.includes('fileSearchIn') && viewSrc.includes('btnSaveFilteredCsv') && viewSrc.includes('btnAskFilteredRows') && viewSrc.includes('buildLivingBriefMd') && viewSrc.includes('buildLivingBriefHtml') && viewSrc.includes('renderTeamDecisionPill') && viewSrc.includes('btnReopenFinding') && viewSrc.includes('data-brief-mode') && viewSrc.includes('teamAccessPanel') && viewSrc.includes('btnToggleTeamAccess'), 'v0.5.0: UI must include Column Profiles, live File Detail filter/sort grid, Living Brief toggle, Reopen control, Team Access admin UI, and team decision badges');
+  assert.ok(viewSrc.includes('colProfilesPanel') && viewSrc.includes('fileSearchIn') && viewSrc.includes('btnSaveFilteredCsv') && viewSrc.includes('btnAskFilteredRows') && viewSrc.includes('buildLivingBriefMd') && viewSrc.includes('buildLivingBriefHtml') && viewSrc.includes('renderTeamDecisionPill') && viewSrc.includes('btnReopenFinding') && viewSrc.includes('data-brief-mode') && viewSrc.includes('teamAccessPanel') && viewSrc.includes('btnToggleTeamAccess') && viewSrc.includes('renderChangeDigestCard') && viewSrc.includes('btnSetBaseline'), 'v0.5.0/v0.5.1: UI must include Column Profiles, live File Detail filter/sort grid, Living Brief toggle, Reopen control, Team Access admin UI, Change Digest UI, and team decision badges');
   const teamDeployDoc = fs.readFileSync(new URL('../docs/TEAM_DEPLOY.md', import.meta.url), 'utf8');
   assert.ok(teamDeployDoc.includes('--add-user') && teamDeployDoc.includes('CG_TRUST_PROXY_HEADER') && teamDeployDoc.includes('CG_DATA_DIR') && teamDeployDoc.includes('X-Forwarded-Proto'), 'v0.5.0: docs/TEAM_DEPLOY.md must document SMB, invite tokens, HTTPS proxy headers, and reverse-proxy SSO');
 
-  console.log('OK: app/smoke_test.mjs passed (28/28 v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 29. v0.5.1 "What Changed Since Last Review?" — Baseline Snapshots, Deterministic Change Digest, RBAC, Chat Grounding & Zero-Raw-Row Storage
+  const chgDrop = path.join(tmpBase, 'v51-chg-drop');
+  fs.mkdirSync(chgDrop, { recursive: true });
+  fs.writeFileSync(path.join(chgDrop, 'vendor-billing.csv'), [
+    'Email,Plan,Monthly Cost,Status,Notes',
+    'alder@example.invalid,Pro,$45.00,Active,TOP_SECRET_RAW_CELL_VALUE',
+    'cedar@example.invalid,Pro,$45.00,Active,Standard'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(chgDrop, 'sso-directory.csv'), [
+    'Email,Department,Account Status',
+    'alder@example.invalid,Engineering,Active',
+    'cedar@example.invalid,Engineering,Suspended',
+    'pine@example.invalid,Finance,Suspended'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(chgDrop, 'room-counts.csv'), 'Room,Seats\nLab-1,20\nLab-2,30\n', 'utf8');
+  fs.writeFileSync(path.join(chgDrop, 'legacy-notes.csv'), 'Note,Owner\nOld item,alder@example.invalid\n', 'utf8');
+
+  let capturedChgSystem = '';
+  const mockChgLlm = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(raw || '{}');
+        capturedChgSystem = (parsed.messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n');
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Summarized baseline changes.' } }] }));
+    });
+  });
+  await new Promise(r => mockChgLlm.listen(0, '127.0.0.1', r));
+  const chgLocalDir = path.join(tmpBase, 'v51-chg-local');
+  const chgApp = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'v51-chg-data'), localDir: chgLocalDir,
+    dropDir: chgDrop, outputDir: path.join(tmpBase, 'v51-chg-out'),
+    skipModelProbes: true, skipOpenFolder: true
+  });
+  const chgInfo = await chgApp.start();
+  const chgOwnerHdr = { 'X-CG-Token': chgInfo.token, 'Content-Type': 'application/json' };
+  const chgMember = chgApp.teamUsers.addUser({ displayName: 'Viewer Lead', role: 'member' });
+  const chgMemberHdr = { 'X-CG-Token': chgMember.token, 'Content-Type': 'application/json' };
+  try {
+    // 29a. Initial load auto-captures baseline -> hasBaseline=true, hasChanges=false, zero raw cell storage
+    const initDecon = await (await fetch(`${chgInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': chgInfo.token } })).json();
+    assert.equal(initDecon.changeDigest.hasBaseline, true, 'v0.5.1: first workspace load must auto-capture baseline snapshot');
+    assert.equal(initDecon.changeDigest.hasChanges, false, 'v0.5.1: initial baseline must show hasChanges=false');
+    assert.equal(initDecon.snapshotHistory.length, 1);
+    const initialSnapId = initDecon.snapshotHistory[0].id;
+    const snapFiles = fs.readdirSync(path.join(chgLocalDir, 'snapshots'));
+    assert.equal(snapFiles.length, 1);
+    const snapRawDisk = fs.readFileSync(path.join(chgLocalDir, 'snapshots', snapFiles[0]), 'utf8');
+    assert.ok(!snapRawDisk.includes('TOP_SECRET_RAW_CELL_VALUE'), 'v0.5.1: snapshot files must NEVER store raw row cell values');
+
+    // 29b. Mutate drop: modify billing (+$80/mo new offboarded seat), modify non-money count (+15), remove legacy-notes.csv, add new-roster.csv
+    fs.appendFileSync(path.join(chgDrop, 'vendor-billing.csv'), 'pine@example.invalid,Enterprise,$80.00,Active,New leak\n', 'utf8');
+    fs.writeFileSync(path.join(chgDrop, 'room-counts.csv'), 'Room,Seats\nLab-1,35\nLab-2,30\n', 'utf8');
+    fs.unlinkSync(path.join(chgDrop, 'legacy-notes.csv'));
+    fs.writeFileSync(path.join(chgDrop, 'new-roster.csv'), 'Member,Role\nbirch@example.invalid,Analyst\n', 'utf8');
+
+    const metaChg = await (await fetch(`${chgInfo.url}/api/deconstruct?metaOnly=1`, { headers: { 'X-CG-Token': chgInfo.token } })).json();
+    assert.equal(metaChg.hasChanges, true, 'v0.5.1: metaOnly=1 must report hasChanges=true after drop mutation');
+
+    const afterChg = await (await fetch(`${chgInfo.url}/api/snapshots`, { headers: { 'X-CG-Token': chgMember.token } })).json();
+    assert.equal(afterChg.ok, true, 'v0.5.1: non-admin member must be allowed read-only GET /api/snapshots');
+    const cd = afterChg.changeDigest;
+    assert.equal(cd.hasChanges, true);
+    assert.equal(cd.files.addedCount, 1);
+    assert.equal(cd.files.added[0].rel, 'new-roster.csv');
+    assert.equal(cd.files.removedCount, 1);
+    assert.equal(cd.files.removed[0].rel, 'legacy-notes.csv');
+    assert.equal(cd.files.modifiedCount, 2);
+    const billMod = cd.files.modified.find(f => f.rel === 'vendor-billing.csv');
+    assert.ok(billMod && billMod.rowDelta === 1, 'v0.5.1: modified file must report exact rowDelta');
+    assert.equal(cd.findings.addedCount, 1, 'v0.5.1: newly leaked offboarded seat must appear in findings.added');
+    assert.equal(cd.findings.added[0].entityKey, 'pine@example.invalid');
+    assert.equal(cd.spendDelta.deltaMonthlyCents, 8000, 'v0.5.1: integer-cents recoverable spend delta must equal +8000 cents');
+    assert.equal(cd.spendDelta.deltaMonthlyFormatted, '+$80.00');
+    const billNumDelta = cd.numericDeltas.find(d => d.rel === 'vendor-billing.csv' && d.header === 'Monthly Cost');
+    assert.ok(billNumDelta && billNumDelta.isMoney === true && billNumDelta.deltaFormatted === '+$80.00', 'v0.5.1: money column delta must format as signed USD');
+    const seatNumDelta = cd.numericDeltas.find(d => d.rel === 'room-counts.csv' && d.header === 'Seats');
+    assert.ok(seatNumDelta && seatNumDelta.isMoney === false && seatNumDelta.deltaFormatted === '+15', 'v0.5.1: non-money count delta must NEVER get a $ sign');
+
+    // 29c. Chat evidence grounding includes deterministic Changes Since Baseline block
+    await fetch(`${chgInfo.url}/api/config`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockChgLlm.address().port}`, keys: { proxy: 'sk-chg' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    await fetch(`${chgInfo.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ text: 'What changed since last review?', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    assert.ok(capturedChgSystem.includes('Changes Since Baseline') && capturedChgSystem.includes('+$80.00/mo') && capturedChgSystem.includes('new-roster.csv'), 'v0.5.1: chat evidence must include deterministic Changes Since Baseline provenance');
+
+    // 29d. RBAC & Role Pack guard on POST /api/snapshots/baseline + baseline update & history switch
+    assert.equal((await fetch(`${chgInfo.url}/api/snapshots/baseline`, { method: 'POST', headers: chgMemberHdr, body: JSON.stringify({ label: 'Sneaky reset' }) })).status, 403, 'v0.5.1: non-admin member must be blocked from overwriting shared baseline');
+    assert.equal((await fetch(`${chgInfo.url}/api/snapshots/baseline`, { method: 'POST', headers: chgOwnerHdr, body: JSON.stringify({ rolePack: 'budget-office' }) })).status, 400, 'v0.5.1: synthetic Role Packs must not save baselines');
+
+    const setNew = await (await fetch(`${chgInfo.url}/api/snapshots/baseline`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ label: 'Q4 Verified Baseline' })
+    })).json();
+    assert.equal(setNew.ok, true);
+    assert.equal(setNew.changeDigest.hasChanges, false, 'v0.5.1: setting new baseline must clear delta');
+    assert.equal(setNew.changeDigest.baseline.label, 'Q4 Verified Baseline');
+    assert.equal(setNew.snapshotHistory.length, 2);
+
+    // Switch back to initial baseline -> restores delta cleanly!
+    const switchOld = await (await fetch(`${chgInfo.url}/api/snapshots/baseline`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ snapshotId: initialSnapId })
+    })).json();
+    assert.equal(switchOld.ok, true);
+    assert.equal(switchOld.changeDigest.hasChanges, true, 'v0.5.1: selecting an earlier historical baseline must immediately restore the diff');
+  } finally {
+    await chgApp.stop();
+    await new Promise(r => mockChgLlm.close(r));
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (29/29 v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
