@@ -516,12 +516,15 @@ th.sort-col{padding:0}
 
 .hero{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:.15rem 0 .75rem;margin-bottom:.95rem}
 .hero h2{margin:.15rem 0 .2rem;font-size:1.18rem;font-weight:700;letter-spacing:-.015em;line-height:1.3}
-.ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15.5rem,1fr));gap:.62rem;margin-bottom:.8rem}
-.ev-card{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.72rem .82rem}
-.ev-card-head{display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin-bottom:.48rem;padding-bottom:.38rem;border-bottom:1px solid var(--border)}
-.ev-link{border:0;background:transparent;padding:0;color:var(--text);font-weight:650;font-size:.81rem;text-align:left}
+.ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(18.5rem,1fr));gap:.65rem;margin-bottom:.8rem}
+.ev-card{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.72rem .82rem;min-width:0}
+.ev-card-head{display:flex;align-items:center;justify-content:space-between;gap:.45rem;margin-bottom:.48rem;padding-bottom:.38rem;border-bottom:1px solid var(--border);min-width:0}
+.ev-card-head .row{min-width:0;flex:1;flex-wrap:nowrap}
+.ev-card-head .md-cite-btn{white-space:nowrap;flex-shrink:0}
+.ev-link{border:0;background:transparent;padding:0;color:var(--text);font-weight:650;font-size:.81rem;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ev-link:hover{color:var(--sage);text-decoration:underline}
-.kv{display:grid;grid-template-columns:minmax(5.2rem,.85fr) minmax(0,1.25fr);gap:.2rem .5rem;font-size:.79rem}
+.kv{display:grid;grid-template-columns:minmax(5.8rem,.85fr) minmax(0,1.25fr);gap:.22rem .55rem;font-size:.79rem}
+.kv .k{overflow-wrap:break-word;min-width:0}
 .kv .k{color:var(--muted);word-break:break-word}
 .kv .v{word-break:break-word}
 .kv .v.hl-amber{color:var(--amber);font-weight:650}
@@ -5564,7 +5567,7 @@ function renderTeamDecisionPill(fn, fallbackHtml) {
     }
     return '<span class="pill p-sage">✓ Option ' + h(ed.chosen) + '</span>';
   }
-  return fallbackHtml || '<span class="cta">Inspect →</span>';
+  return fallbackHtml !== undefined ? fallbackHtml : '<span class="cta">Inspect →</span>';
 }
 
 function renderFindingCards(list) {
@@ -6283,7 +6286,7 @@ function renderEntitiesView() {
             <tr class="click-row" data-open-entity="${h(en.id)}">
               <td class="mono">${h(en.key)}</td>
               <td><span class="pill p-sky">${h(en.dimension.replace('_', ' '))}</span></td>
-              <td>${en.fileCount} files (${en.sources.length}r)</td>
+              <td>${en.fileCount} ${en.fileCount === 1 ? 'file' : 'files'} (${en.sources.length}r)</td>
               <td><div class="row">${en.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
               <td><span class="cta">Stitch →</span></td>
             </tr>
@@ -6302,7 +6305,7 @@ function renderEvidenceCards(sources) {
           <div class="ev-card-head">
             <div class="row">
               <span class="fmt fmt-${h(src.format)}">${h(src.format)}</span>
-              <button class="ev-link mono" data-open-file="${h(src.fileId)}">${h(src.rel)}</button>
+              <button class="ev-link mono" data-open-file="${h(src.fileId)}" title="${h(src.rel)}">${h(src.rel)}</button>
             </div>
             <button type="button" class="md-cite-btn" data-cite-file="${h(src.rel)}" data-cite-line="${Number(src.line) || 1}" title="Jump straight to row ${Number(src.line) || 1} in ${h(src.rel)}">↗ line ${src.line}</button>
           </div>
@@ -6880,7 +6883,7 @@ function renderEntityDetail(id) {
         ${relFindings.map(f => '<button class="btn primary" data-open-finding="' + h(f.id) + '">Resolve: ' + h(f.label) + ' →</button>').join('')}
       </div>
       <h2 class="mono">${h(en.key)}</h2>
-      <p class="muted tiny" style="margin:.15rem 0 0">Stitched across ${en.fileCount} files (${en.sources.length} records) with zero ETL.</p>
+      <p class="muted tiny" style="margin:.15rem 0 0">Stitched across ${en.fileCount} ${en.fileCount === 1 ? 'file' : 'files'} (${en.sources.length} ${en.sources.length === 1 ? 'record' : 'records'}) with zero ETL.</p>
     </section>
     ${renderEvidenceCards(en.sources)}
   `;
