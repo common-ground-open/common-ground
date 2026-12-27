@@ -382,6 +382,7 @@ try {
   assert.ok(mh.includes('homeBlankState') && mh.includes('getUserHomeStateSummary') && mh.includes('cg_home_widgets_v3::') && mh.includes('auto-suggested') && mh.includes('user-selected'), 'portable map must include v0.4.25 H1-H4 literal blank slate, provenance tags, Home state summary, and per-workspace Home scope');
   assert.ok(mh.includes('renderSourceStatusBanner') && mh.includes('renderFilesFolderConnectorPanel') && mh.includes('Always Keep on This Device'), 'portable map must include v0.4.26 mounted-share offline banner and OneDrive cloud-stub guidance');
   assert.ok(mh.includes('extractCsvSaveSpec') && mh.includes('slugWordBounded') && mh.includes('Evidence & Column Coverage Audit'), 'portable map must include v0.4.27 G1 per-fence CSV naming and G3 evidence coverage audit');
+  assert.ok(mh.includes('md-cite-btn') && mh.includes('jumpToCitedRow') && mh.includes('computeClientColumnProfiles') && mh.includes('fileSearchIn') && mh.includes('buildLivingBriefMd') && mh.includes('buildLivingBriefHtml'), 'portable map must include v0.5.0 clickable row citations, Column Profiles, filter/sort File Detail grid, and Living Brief');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   console.log('OK: app/mcp_smoke_test.mjs passed (11/11 stdio + Streamable HTTP MCP, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');

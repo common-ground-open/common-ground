@@ -3001,6 +3001,22 @@ function stripRowMeta(rec) {
   return out;
 }
 
+export function extractAllFileRecords(fileList, targetRel) {
+  const want = String(targetRel || '').replace(/\\/g, '/');
+  if (!want) return null;
+  for (const f of fileList || []) {
+    const baseRel = String(f.rel || f.name || '').replace(/\\/g, '/');
+    if (baseRel !== want && !want.startsWith(baseRel + '#')) continue;
+    for (const item of parseFileToEntries(f)) {
+      if (item.rel === want) {
+        return (item.parsed && Array.isArray(item.parsed.records) ? item.parsed.records : [])
+          .map(r => ({ line: r.__row, fields: stripRowMeta(r) }));
+      }
+    }
+  }
+  return null;
+}
+
 export function deconstructFolder(fileList, options = {}) {
   const rootName = String(options.rootName || 'workspace-drop');
   const parsedFiles = [];
@@ -3036,6 +3052,7 @@ export function deconstructFolder(fileList, options = {}) {
 
       const allRecs = parsed.records.map(r => ({ line: r.__row, fields: stripRowMeta(r) }));
       const numericSummary = computeFileNumericSummary(parsed.headers, fieldDims, joinFields, format, allRecs, parsed.structurePath);
+      const columnProfiles = computeColumnProfiles(parsed.headers, allRecs, format, parsed.structurePath);
       const biData = buildCompactBiData(parsed.headers, fieldDims, numericSummary, allRecs);
 
       const entry = {
@@ -3057,6 +3074,7 @@ export function deconstructFolder(fileList, options = {}) {
         moneyField,
         statusField,
         numericSummary,
+        columnProfiles,
         biData,
         _allRecords: allRecs,
         records: allRecs.slice(0, 200),
@@ -4066,4 +4084,222 @@ export async function snapshotPublicUrl(store, rawUrl, options = {}) {
     connectors: granted.connectors,
     files: granted.files
   };
+}
+
+/* ===================== v0.5.0 Full-Sheet Column Profiles, Team Decision Overlays & Invite Tokens ===================== */
+
+export function computeColumnProfiles(headers, allRecs, format = '', structurePath = '') {
+  if (!Array.isArray(headers) || !headers.length || !Array.isArray(allRecs) || !allRecs.length) return [];
+  if (isDocPseudoTableFormat(format, structurePath)) return [];
+  const totalRows = allRecs.length;
+  const profiles = [];
+  for (const hd of headers.slice(0, 24)) {
+    let filledCount = 0;
+    const freq = new Map();
+    for (let i = 0; i < totalRows; i++) {
+      const flds = allRecs[i] && allRecs[i].fields;
+      const raw = flds ? flds[hd] : '';
+      const val = String(raw ?? '').replace(/\s+/g, ' ').trim();
+      if (!val) continue;
+      filledCount++;
+      const key = val.length > 64 ? val.slice(0, 64) : val;
+      if (freq.size < 2500 || freq.has(key)) {
+        freq.set(key, (freq.get(key) || 0) + 1);
+      }
+    }
+    const fillPct = Math.round((filledCount / totalRows) * 100);
+    const topValues = [...freq.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 3)
+      .map(([value, count]) => ({
+        value: value.length > 48 ? (value.slice(0, 47) + '…') : value,
+        count,
+        pct: filledCount ? Math.round((count / filledCount) * 100) : 0
+      }));
+    profiles.push({
+      header: hd,
+      totalRows,
+      filledCount,
+      fillPct,
+      distinctCount: freq.size,
+      distinctCapped: freq.size >= 2500,
+      topValues
+    });
+  }
+  return profiles;
+}
+
+export function computeFindingFingerprint(finding, filesList = []) {
+  const kind = String((finding && finding.kind) || 'finding').trim().toLowerCase();
+  const key = String((finding && finding.entityKey) || '').trim().toLowerCase();
+  const byId = new Map((filesList || []).map(f => [f.id, f]));
+  const rels = [...new Set(((finding && finding.fileIds) || []).map(fid => {
+    const fl = byId.get(fid);
+    return fl ? fl.rel : '';
+  }).filter(Boolean))].sort();
+  return sha256(Buffer.from(`${kind}|${key}|${rels.join(',')}`, 'utf8')).toString('hex').slice(0, 24);
+}
+
+export function saveTeamDecisionOverlay(store, actor, input = {}) {
+  if (!store || !store.dataDir) throw Object.assign(new Error('Workspace dataDir unavailable'), { status: 500 });
+  const chosen = String(input.chosen || '').trim().toLowerCase();
+  if (!['a', 'b', 'c'].includes(chosen)) {
+    throw Object.assign(new Error('chosen must be a, b, or c'), { status: 400 });
+  }
+  const fp = String(input.findingFingerprint || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{12,64}$/.test(fp)) {
+    throw Object.assign(new Error('Valid findingFingerprint is required'), { status: 400 });
+  }
+  const actorId = safeSlug(String((actor && actor.id) || 'member')).slice(0, 48) || 'member';
+  const actorName = sanitizeDecisionText((actor && actor.displayName) || actorId, 80) || actorId;
+  const chosenText = sanitizeDecisionText(input.chosenText || '', 400);
+  const entityKey = sanitizeDecisionText(input.entityKey || '', 140);
+  const kind = sanitizeDecisionText(input.kind || 'finding', 64);
+  const label = sanitizeDecisionText(input.label || '', 120);
+  const sourceHashes = {};
+  if (input.sourceHashes && typeof input.sourceHashes === 'object') {
+    for (const [k, v] of Object.entries(input.sourceHashes).slice(0, 24)) {
+      const ck = String(k || '').replace(/\\/g, '/').trim().slice(0, 180);
+      const cv = String(v || '').trim().slice(0, 96);
+      if (ck && cv) sourceHashes[ck] = cv;
+    }
+  }
+  const ovDir = path.join(store.dataDir, 'members', actorId, 'overlays');
+  fs.mkdirSync(ovDir, { recursive: true });
+  if (fs.lstatSync(ovDir).isSymbolicLink()) {
+    throw Object.assign(new Error('Refusing to write into symlinked overlays directory'), { status: 403 });
+  }
+  const record = {
+    schema: 'cg-team-overlay.v1',
+    findingFingerprint: fp,
+    findingId: String(input.findingId || '').slice(0, 48),
+    kind,
+    label,
+    entityKey,
+    chosen,
+    chosenText,
+    decidedBy: actorName,
+    decidedById: actorId,
+    decidedAt: nowISO(),
+    sourceHashes,
+    signedReceiptId: input.signedReceiptId ? String(input.signedReceiptId).slice(0, 96) : null
+  };
+  const dest = path.join(ovDir, `${fp}.json`);
+  const tmp = `${dest}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, dest);
+  return record;
+}
+
+export function loadTeamDecisionOverlays(store, model) {
+  const overlays = [];
+  const membersRoot = store && store.dataDir ? path.join(store.dataDir, 'members') : '';
+  if (!membersRoot || !fs.existsSync(membersRoot)) return { overlays: [], byFindingId: {} };
+
+  const currentHashes = new Map();
+  for (const fl of (model && model.files) || []) {
+    if (fl && fl.rel && fl.hash) currentHashes.set(fl.rel, fl.hash);
+  }
+
+  let memberDirs = [];
+  try { memberDirs = fs.readdirSync(membersRoot, { withFileTypes: true }); } catch { memberDirs = []; }
+  for (const ent of memberDirs) {
+    if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
+    const ovDir = path.join(membersRoot, ent.name, 'overlays');
+    if (!fs.existsSync(ovDir)) continue;
+    let files = [];
+    try { files = fs.readdirSync(ovDir); } catch { continue; }
+    for (const fn of files) {
+      if (!fn.endsWith('.json') || fn.startsWith('.')) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(ovDir, fn), 'utf8'));
+        if (!parsed || parsed.schema !== 'cg-team-overlay.v1' || !['a', 'b', 'c'].includes(parsed.chosen)) continue;
+        const changedFiles = [];
+        if (parsed.sourceHashes && typeof parsed.sourceHashes === 'object') {
+          for (const [rel, expectedHash] of Object.entries(parsed.sourceHashes)) {
+            const curH = currentHashes.get(rel);
+            if (!curH || curH !== expectedHash) changedFiles.push(rel);
+          }
+        }
+        overlays.push({
+          ...parsed,
+          stale: changedFiles.length > 0,
+          changedFiles
+        });
+      } catch { /* ignore malformed overlay */ }
+    }
+  }
+  overlays.sort((a, b) => String(b.decidedAt || '').localeCompare(String(a.decidedAt || '')));
+
+  const byFp = new Map();
+  for (const ov of overlays) {
+    if (!byFp.has(ov.findingFingerprint)) byFp.set(ov.findingFingerprint, ov);
+  }
+  const byFindingId = {};
+  for (const fn of (model && model.findings) || []) {
+    const fp = computeFindingFingerprint(fn, (model && model.files) || []);
+    const matched = byFp.get(fp);
+    if (matched) byFindingId[fn.id] = matched;
+  }
+  return { overlays, byFindingId };
+}
+
+export function createTeamUserStore(localDir) {
+  const filePath = path.join(localDir, 'team-users.json');
+  function readAll() {
+    try {
+      if (!fs.existsSync(filePath)) return [];
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  }
+  function saveAll(users) {
+    fs.mkdirSync(localDir, { recursive: true });
+    const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(users, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  }
+  function addUser({ displayName, role = 'member' } = {}) {
+    const cleanName = sanitizeDecisionText(displayName || '', 64);
+    if (!cleanName) throw Object.assign(new Error('Display name is required'), { status: 400 });
+    const cleanRole = role === 'admin' ? 'admin' : 'member';
+    const users = readAll();
+    const baseId = safeSlug(cleanName).slice(0, 32) || 'user';
+    let id = baseId;
+    let n = 2;
+    while (users.some(u => u.id === id)) id = `${baseId}-${n++}`;
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = sha256(Buffer.from(rawToken, 'utf8')).toString('hex');
+    const record = { id, displayName: cleanName, role: cleanRole, tokenHash, createdAt: nowISO(), active: true };
+    users.push(record);
+    saveAll(users);
+    return { user: { id: record.id, displayName: record.displayName, role: record.role, createdAt: record.createdAt, active: true }, token: rawToken };
+  }
+  function listUsers() {
+    return readAll().map(u => ({ id: u.id, displayName: u.displayName, role: u.role, createdAt: u.createdAt, active: u.active !== false }));
+  }
+  function revokeUser(userId) {
+    const id = String(userId || '').trim();
+    const users = readAll();
+    const target = users.find(u => u.id === id);
+    if (!target) throw Object.assign(new Error(`User not found: ${id}`), { status: 404 });
+    target.active = false;
+    target.revokedAt = nowISO();
+    saveAll(users);
+    return { revokedId: id };
+  }
+  function verifyToken(candidate) {
+    const raw = String(candidate || '').trim();
+    if (!raw || raw.length < 16 || raw.length > 256) return null;
+    const candHash = Buffer.from(sha256(Buffer.from(raw, 'utf8')).toString('hex'), 'utf8');
+    for (const u of readAll()) {
+      if (u.active === false || !u.tokenHash) continue;
+      const exp = Buffer.from(String(u.tokenHash), 'utf8');
+      if (exp.length === candHash.length && crypto.timingSafeEqual(candHash, exp)) {
+        return { id: u.id, displayName: u.displayName, role: u.role === 'admin' ? 'admin' : 'member', authMode: 'invite-token' };
+      }
+    }
+    return null;
+  }
+  return { filePath, addUser, listUsers, revokeUser, verifyToken };
 }

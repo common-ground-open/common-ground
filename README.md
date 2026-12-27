@@ -155,6 +155,7 @@ Common Ground connects to team file shares and Teams / OneDrive / SharePoint lib
 ## Architecture, Security & Wire Spec
 
 - **Architecture & Solo → SMB → VM Storage Split:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **2-Person & Small-Team Deployment Guide (SMB, Invite Tokens, Reverse-Proxy SSO):** [`docs/TEAM_DEPLOY.md`](docs/TEAM_DEPLOY.md)
 - **Security Policy & Threat Model:** [`docs/SECURITY.md`](docs/SECURITY.md)
 - **Contributing & Scope Policy:** [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md)
 - **Wire Protocol Specs (`RFC-0001` & `RFC-0002`):** [`docs/spec/README.md`](docs/spec/README.md) *(Wire protocol IDs such as `grove-packet.v1` intentionally retain their `grove-*` lineage for byte-for-byte conformance with the CC0 public-domain RFC specs.)*
