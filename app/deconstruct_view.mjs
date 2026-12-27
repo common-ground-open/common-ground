@@ -70,7 +70,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src ${liveToken || authRequired ? "'self' data:" : 'data:'}; connect-src ${cspConnect}; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src ${liveToken || authRequired ? "'self' data:" : 'data:'}; connect-src ${cspConnect}; manifest-src ${liveToken || authRequired ? "'self'" : "'none'"}; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="theme-color" content="#0b0d0e">
 ${liveToken || authRequired ? '<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" type="image/svg+xml" href="/icon.svg">' : ''}
 <title>${esc(title)}</title>
@@ -139,6 +139,11 @@ button{cursor:pointer}
 .r-dot.amber{background:var(--amber)}
 .r-pop{position:absolute;left:calc(100% + .45rem);bottom:.45rem;z-index:55;width:16.5rem;background:var(--card);
   border:1px solid var(--border-strong);border-radius:12px;padding:.75rem .85rem;box-shadow:var(--shadow)}
+.r-pop.wide-pop{width:22.5rem;max-height:82vh;overflow-y:auto;scrollbar-gutter:stable}
+.team-box{margin-top:.35rem;padding:.52rem .58rem;border:1px solid var(--border);border-radius:8px;background:var(--bg);display:flex;flex-direction:column;gap:.45rem}
+.team-invite-card{padding:.5rem .55rem;border:1px solid color-mix(in srgb,var(--sage) 45%,var(--border));border-radius:7px;background:var(--sage-soft);display:flex;flex-direction:column;gap:.35rem}
+.team-user-row{display:flex;align-items:center;gap:.4rem;padding:.3rem 0;border-top:1px solid var(--border)}
+.team-user-row:first-child{border-top:0;padding-top:0}
 
 .ctx-col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .chrome{flex:none;z-index:25;background:var(--rail);border-bottom:1px solid var(--border);padding:.4rem .8rem}
@@ -603,8 +608,8 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 .ai-note-pill{display:inline-flex;align-items:center;gap:.35rem;font-size:.72rem;color:var(--muted);margin-bottom:.38rem}
 .msg-sources{margin-top:.38rem;font-size:.7rem;color:var(--muted);display:flex;align-items:center;gap:.28rem;flex-wrap:wrap}
 .notes-pad{width:100%;min-height:5.5rem;padding:.56rem .68rem;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.82rem;line-height:1.48;resize:vertical}
-.toast{position:fixed;bottom:1rem;left:1rem;z-index:85;background:var(--card);border:1px solid var(--sage);
-  color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem}
+.toast{position:fixed;bottom:1rem;right:1.25rem;left:auto;z-index:85;background:var(--card);border:1px solid var(--sage);
+  color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem;max-width:30rem}
 
 @media (max-width: 1080px){
   .shell{flex-direction:column}
@@ -676,6 +681,10 @@ function applyChatSplit(pct, persist) {
 }
 let scale = 100;
 let showDisplayPop = false;
+let showTeamAccess = false;
+let teamUsersList = null;
+let teamUsersLoading = false;
+let lastCreatedInvite = null;
 let dimFilter = 'all';
 let formatFilter = null;
 let folderFilter = null;
@@ -724,6 +733,25 @@ let fileGridAbortCtrl = null;
 const prefsDirty = { widgets: false, pins: false, notes: false, lens: false };
 function isNonAdminMember() {
   return Boolean(currentUser && currentUser.isAdmin === false);
+}
+function isLocalOwnerSession() {
+  return Boolean(!currentUser || currentUser.authMode === 'local-token');
+}
+async function loadTeamUsersList() {
+  if (!INITIAL.liveToken || isNonAdminMember()) return;
+  teamUsersLoading = true;
+  renderNavRail();
+  try {
+    const r = await fetch('/api/team-users', { headers: { 'x-cg-token': INITIAL.liveToken } });
+    const j = await r.json();
+    if (r.ok && j && Array.isArray(j.users)) teamUsersList = j.users;
+    else if (j && j.error) notify(j.error);
+  } catch (err) {
+    notify((err && err.message) || 'Could not load team access list');
+  } finally {
+    teamUsersLoading = false;
+    renderNavRail();
+  }
 }
 function userStoragePrefix() {
   return (currentUser && currentUser.id && currentUser.authMode && currentUser.authMode !== 'local-token') ? (currentUser.id + '::') : '';
@@ -4426,12 +4454,15 @@ function renderNavRail() {
   const resN = resolvedCount();
   const dark = document.documentElement.dataset.theme !== 'light';
   const liveConnected = Boolean(INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
-  const onHome = stage === 'focus' || (stage === 'ready' && st.screen === 'root' && (st.tab === 'home' || st.tab === 'focus'));
+  const onHome = stage === 'focus' || (stage === 'ready' && st.screen === 'root' && st.tab === 'home');
+  const onReview = stage === 'ready' && ((st.screen === 'root' && st.tab === 'focus') || st.screen === 'finding');
   const onVisuals = stage === 'ready' && st.screen === 'root' && st.tab === 'visuals';
-  const onFiles = stage === 'ready' && st.screen === 'root' && st.tab === 'files';
-  const onLinks = stage === 'ready' && st.screen === 'root' && st.tab === 'entities';
+  const onFiles = stage === 'ready' && (st.screen === 'file' || (st.screen === 'root' && st.tab === 'files'));
+  const onLinks = stage === 'ready' && (st.screen === 'entity' || st.screen === 'edge' || (st.screen === 'root' && st.tab === 'entities'));
   const onOutputs = stage === 'ready' && st.screen === 'export';
 
+  const openFindingsN = (D.findings || []).filter(f => { const ed = effectiveDecision(f); return !ed || ed.status !== 'resolved'; }).length;
+  const showReviewBtn = showAllRailTools || onReview || (D.findings && D.findings.length > 0);
   const hasNumericOrTabular = (D.files || []).some(fl => (fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols.length > 0) || (fl.recordCount > 0 && !OVERVIEW_NON_TABULAR_FMT.has(fl.format)));
   const showVisualsBtn = showAllRailTools || onVisuals || hasNumericOrTabular;
   const showLinksBtn = showAllRailTools || onLinks || (D.summary && D.summary.linksCount > 0);
@@ -4444,6 +4475,10 @@ function renderNavRail() {
     <button class="r-btn ${onFiles ? 'on' : ''}" data-tab="files" title="Browse all ${D.files.length} parsed files in a collapsible Folder → Format → File tree or table">
       <span class="r-ic">▤</span><span class="r-lbl">Files</span>
     </button>
+    ${showReviewBtn ? `<button class="r-btn ${onReview ? 'on' : ''}" data-tab="focus" title="Items to Review (${openFindingsN} open of ${(D.findings || []).length} flagged)">
+      ${openFindingsN > 0 ? '<span class="r-dot amber" title="' + openFindingsN + ' open item(s) to review"></span>' : ((D.findings || []).length ? '<span class="r-dot" title="All flagged items decided"></span>' : '')}
+      <span class="r-ic">⚑</span><span class="r-lbl">Review</span>
+    </button>` : ''}
     ${showVisualsBtn ? `<button class="r-btn ${onVisuals ? 'on' : ''}" data-tab="visuals" title="Interactive charts &amp; breakdowns (BI Visuals, Treemap, Bars, What-If Sandbox)">
       <span class="r-ic">◫</span><span class="r-lbl">Visuals</span>
     </button>` : ''}
@@ -4465,13 +4500,47 @@ function renderNavRail() {
       <span class="r-ic">⚙</span><span class="r-lbl">Settings</span>
     </button>
     ${showDisplayPop ? `
-      <div class="r-pop" role="dialog" aria-label="Settings">
+      <div class="r-pop ${showTeamAccess ? 'wide-pop' : ''}" role="dialog" aria-label="Settings">
         ${currentUser && currentUser.authMode !== 'local-token' ? '<div class="pop-row"><span class="tiny muted">Signed in</span><span class="pill p-sage">' + h(currentUser.displayName) + ' (' + h(currentUser.role) + ')</span></div>' : ''}
         ${INITIAL.liveToken
-          ? (!isNonAdminMember() ? '<div class="pop-row"><span class="tiny muted">Inputs</span><button class="icon-btn" id="btnOpenDropDir">Open drop-files-here/</button></div>' : '')
+          ? (isLocalOwnerSession() ? '<div class="pop-row"><span class="tiny muted">Inputs</span><button class="icon-btn" id="btnOpenDropDir">Open drop-files-here/</button></div>' : '')
           : '<div class="pop-row"><span class="tiny muted">Add files</span><button class="icon-btn" id="btnImportFiles">Choose Files…</button></div>'}
         ${INITIAL.liveToken && !isNonAdminMember() ? '<div class="pop-row"><span class="tiny muted">AI model</span><button class="icon-btn" id="btnSettingsLlm">Model &amp; Proxy…</button></div>' : ''}
-        ${INITIAL.liveToken && !isNonAdminMember() ? '<div class="pop-row"><span class="tiny muted">Outputs</span><button class="icon-btn" id="btnOpenOutputsDir">Open outputs/ (' + savedOutputs.length + ')</button></div>' : ''}
+        ${INITIAL.liveToken && isLocalOwnerSession() ? '<div class="pop-row"><span class="tiny muted">Outputs</span><button class="icon-btn" id="btnOpenOutputsDir">Open outputs/ (' + savedOutputs.length + ')</button></div>' : ''}
+        ${INITIAL.liveToken && !isNonAdminMember() ? `
+          <div class="pop-row"><span class="tiny muted">Team access</span><button class="icon-btn ${showTeamAccess ? 'on' : ''}" id="btnToggleTeamAccess" aria-expanded="${showTeamAccess}">${showTeamAccess ? 'Hide invites ▴' : 'Invite / Manage ▾'}</button></div>
+          ${showTeamAccess ? `
+            <div class="team-box" id="teamAccessPanel">
+              <div class="tiny muted">Create named invite links (SHA-256 hashed at rest; separate chat &amp; Home per person).</div>
+              <form id="teamAddUserForm" class="row" style="gap:.3rem">
+                <input class="ai-in" id="teamAddNameIn" placeholder="Name (e.g. Budget Lead)" maxlength="80" style="flex:1;min-width:0" aria-label="Teammate display name">
+                <select class="ai-sel" id="teamAddRoleSel" aria-label="Teammate role" style="max-width:5.4rem">
+                  <option value="member">Member</option>
+                  <option value="admin">Admin</option>
+                </select>
+                <button type="submit" class="btn primary" id="btnTeamAddUser">Invite</button>
+              </form>
+              ${lastCreatedInvite ? `
+                <div class="team-invite-card" id="teamInviteCard">
+                  <div class="tiny"><strong>${h(lastCreatedInvite.user.displayName)}</strong> (${h(lastCreatedInvite.user.role)}) — 1-time invite link:</div>
+                  <input class="ai-in mono" id="teamInviteLinkOut" readonly value="${h(lastCreatedInvite.link)}" aria-label="One-time invite link">
+                  <div class="row" style="gap:.35rem">
+                    <button type="button" class="btn primary" id="btnCopyTeamInvite">Copy Link</button>
+                    <button type="button" class="btn" id="btnDismissTeamInvite">Done</button>
+                  </div>
+                  <div class="tiny muted">Shown once — stored SHA-256 hashed on host only.</div>
+                </div>
+              ` : ''}
+              <div id="teamUsersListWrap">
+                ${teamUsersLoading ? '<div class="tiny muted">Loading team members…</div>' : (() => {
+                  const active = (teamUsersList || []).filter(u => u.active !== false);
+                  if (!active.length) return '<div class="tiny muted">No active invites yet. Only this local host owner has access.</div>';
+                  return active.map(u => '<div class="team-user-row"><span class="tiny" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + h(u.id) + '">' + h(u.displayName) + '</span><span class="pill ' + (u.role === 'admin' ? 'p-sage' : 'p-slate') + '">' + h(u.role) + '</span><button type="button" class="icon-btn" data-revoke-team-user="' + h(u.id) + '" title="Immediately revoke access for ' + h(u.displayName) + '">Revoke</button></div>').join('');
+                })()}
+              </div>
+            </div>
+          ` : ''}
+        ` : ''}
         ${INITIAL.liveToken && !isNonAdminMember() ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Sidebar tools</span><button class="icon-btn" id="btnToggleAllRailTools">${showAllRailTools ? 'Auto (calm)' : 'Show all tools'}</button></div>
         ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
@@ -4920,8 +4989,8 @@ function renderLanding() {
           <div class="drop-actions">
             ${isLive
               ? (isDemoInitial
-                ? ((!isNonAdminMember() ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="btn" id="btnRescanDrop">↻ Scan</button><button class="calm-link" id="btnRunDemoImport" style="padding:.4rem .5rem">Try ' + s.formats.length + '-format demo</button>')
-                : ('<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button>' + (!isNonAdminMember() ? '<button class="btn" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="calm-link" id="btnRescanDrop" style="padding:.4rem .5rem">↻ Re-scan</button>'))
+                ? ((isLocalOwnerSession() ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="btn" id="btnRescanDrop">↻ Scan</button><button class="calm-link" id="btnRunDemoImport" style="padding:.4rem .5rem">Try ' + s.formats.length + '-format demo</button>')
+                : ('<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button>' + (isLocalOwnerSession() ? '<button class="btn" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="calm-link" id="btnRescanDrop" style="padding:.4rem .5rem">↻ Re-scan</button>'))
               : '<button class="btn primary" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button><button class="btn" id="btnLandingFiles">Choose Files…</button><button class="calm-link" id="btnDlPortable" style="padding:.4rem .5rem">Save offline copy</button>'}
           </div>
           ${showLandingUrl && !isNonAdminMember() ? renderPublicUrlIntakeRow('landingUrlIn', false) : ''}
@@ -5685,7 +5754,7 @@ function renderHomeView() {
           <div class="pulse-v" style="color:${s.findingsCount ? 'var(--amber)' : 'var(--sage)'}">${s.findingsCount}</div>
           <div class="pulse-s">${s.costImpact ? (h(s.costImpact.monthlyFormatted) + '/mo flagged') : (s.findingsCount ? 'Inspect findings' : '0 conflicts')}</div>
         </button>
-        <button class="pulse-card" ${INITIAL.liveToken && !isNonAdminMember() ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
+        <button class="pulse-card" ${INITIAL.liveToken && isLocalOwnerSession() ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
           <div class="pulse-k">Saved Outputs</div>
           <div class="pulse-v" style="color:var(--sage)">${savedOutputs.length}</div>
           <div class="pulse-s">${INITIAL.liveToken && !isNonAdminMember() ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
@@ -7455,7 +7524,7 @@ node app/mcp.mjs --http</pre>
             return '<span class="pill ' + (isPin ? 'p-sage' : (omittedN ? 'p-amber' : 'p-muted')) + ' mono"' + (tipParts.length ? (' title="' + h(tipParts.join(' · ')) + '"') : '') + '>' + (isPin ? '★ ' : '') + h(rf.split('/').pop()) + (omittedN ? (' · ' + omittedN + ' cols cut') : '') + '</span>';
           }).join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
           ${!m.pending && ((m.links && m.links.length) || (m.role === 'ai' && idx > 0)) ? '<div class="msg-links">' +
-            (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
+            (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + (String(l.label || '').trim().endsWith('→') ? h(l.label) : (h(l.label) + ' →')) + '</button>').join('') +
             (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
             (isLive && m.role === 'ai' && idx > 0 ? (() => {
               const csvMatches = [...String(m.text || '').matchAll(/```csv\s*\r?\n([\s\S]*?)```/gi)].filter(x => x[1] && x[1].trim());
@@ -7563,6 +7632,7 @@ function downloadOfflineCopy() {
   } catch {}
   const cleanHead = document.head.innerHTML
     .replace(/connect-src\s+'self'/gi, "connect-src 'none'")
+    .replace(/manifest-src\s+'self'/gi, "manifest-src 'none'")
     .replace(/img-src\s+'self'\s+data:/gi, 'img-src data:')
     .replace(/<link[^>]+rel=["'](?:manifest|icon)["'][^>]*>/gi, '');
   const html = [
@@ -7595,7 +7665,7 @@ function downloadOfflineCopy() {
 /* ==================== Event Delegation ==================== */
 document.addEventListener('click', e => {
   const t = e.target;
-  if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavRail(); }
+  if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; lastCreatedInvite = null; renderNavRail(); }
   if (showChatMenu && !t.closest('.chat-menu-wrap')) { showChatMenu = false; renderChatPane(); }
   if (showBiExportMenu && !t.closest('.bi-export-wrap')) { showBiExportMenu = false; render(); }
 
@@ -8261,7 +8331,56 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#btnClearCtx')) { activeCtx = null; renderChatPane(); return; }
-  if (t.closest('#btnDisplay')) { showDisplayPop = !showDisplayPop; renderNavRail(); return; }
+  if (t.closest('#btnDisplay')) {
+    showDisplayPop = !showDisplayPop;
+    if (!showDisplayPop) lastCreatedInvite = null;
+    else if (showTeamAccess) loadTeamUsersList();
+    renderNavRail();
+    return;
+  }
+  if (t.closest('#btnToggleTeamAccess')) {
+    showTeamAccess = !showTeamAccess;
+    if (showTeamAccess) loadTeamUsersList();
+    else { lastCreatedInvite = null; renderNavRail(); }
+    return;
+  }
+  if (t.closest('#btnCopyTeamInvite') && lastCreatedInvite) {
+    const link = lastCreatedInvite.link;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(() => notify('Copied 1-time invite link to clipboard.')).catch(() => {
+        const inp = document.getElementById('teamInviteLinkOut');
+        if (inp) { inp.focus(); inp.select(); }
+        notify('Select and copy the invite link above.');
+      });
+    } else {
+      const inp = document.getElementById('teamInviteLinkOut');
+      if (inp) { inp.focus(); inp.select(); }
+      notify('Select and copy the invite link above.');
+    }
+    return;
+  }
+  if (t.closest('#btnDismissTeamInvite')) {
+    lastCreatedInvite = null;
+    renderNavRail();
+    return;
+  }
+  const revUserBtn = t.closest('[data-revoke-team-user]');
+  if (revUserBtn) {
+    if (!INITIAL.liveToken || isNonAdminMember()) return;
+    const uid = revUserBtn.dataset.revokeTeamUser;
+    fetch('/api/team-users/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ userId: uid })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not revoke teammate');
+      if (Array.isArray(j.users)) teamUsersList = j.users;
+      if (lastCreatedInvite && lastCreatedInvite.user && lastCreatedInvite.user.id === uid) lastCreatedInvite = null;
+      notify('Revoked access immediately.');
+      renderNavRail();
+    }).catch(err => notify((err && err.message) || 'Could not revoke teammate'));
+    return;
+  }
   if (t.closest('#themeBtn')) {
     document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
     renderNavRail(); requestAnimationFrame(() => drawWires()); return;
@@ -8725,6 +8844,36 @@ document.addEventListener('submit', e => {
     else setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
     return;
   }
+  if (e.target && e.target.id === 'teamAddUserForm') {
+    e.preventDefault();
+    if (!INITIAL.liveToken || isNonAdminMember()) return;
+    const nameEl = document.getElementById('teamAddNameIn');
+    const roleEl = document.getElementById('teamAddRoleSel');
+    const displayName = nameEl ? nameEl.value.trim() : '';
+    const role = (roleEl && roleEl.value === 'admin') ? 'admin' : 'member';
+    if (!displayName) { notify('Enter a display name first (e.g. Budget Lead).'); return; }
+    const btnEl = document.getElementById('btnTeamAddUser');
+    if (btnEl) btnEl.disabled = true;
+    fetch('/api/team-users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ displayName, role })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok || !j.token) throw new Error((j && j.error) || 'Could not create invite');
+      if (Array.isArray(j.users)) teamUsersList = j.users;
+      lastCreatedInvite = {
+        user: j.user,
+        token: j.token,
+        link: window.location.origin + '/deconstruct#cg_token=' + j.token
+      };
+      notify('Created 1-time invite link for ' + j.user.displayName + '.');
+      renderNavRail();
+    }).catch(err => {
+      if (btnEl) btnEl.disabled = false;
+      notify((err && err.message) || 'Could not create invite');
+    });
+    return;
+  }
   if (e.target && e.target.id === 'cgUnlockForm') {
     e.preventDefault();
     const inp = document.getElementById('cgTokenInput');
@@ -8824,7 +8973,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (showChatMenu) { showChatMenu = false; renderChatPane(); return; }
     if (showBiExportMenu) { showBiExportMenu = false; render(); return; }
-    if (showDisplayPop) { showDisplayPop = false; renderNavRail(); return; }
+    if (showDisplayPop) { showDisplayPop = false; lastCreatedInvite = null; renderNavRail(); return; }
     if (cur().screen !== 'root') { goBack(); return; }
   }
 });
@@ -9035,7 +9184,7 @@ window.addEventListener('resize', () => {
 })();
 
 render();
-{
+function consumeHashToken() {
   const hm = String(window.location.hash || '').match(/cg_token=([a-f0-9]{16,128})/i);
   if (hm) {
     try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
@@ -9044,4 +9193,6 @@ render();
     }
   }
 }
+consumeHashToken();
+window.addEventListener('hashchange', consumeHashToken);
 }

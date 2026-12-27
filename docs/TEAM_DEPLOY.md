@@ -25,7 +25,7 @@ Best when both teammates are comfortable launching Common Ground locally on thei
 Best when a colleague just wants to click an HTTPS link in Chrome or Edge without installing Node:
 
 1. Mount your existing network file share read-only on the VM (e.g., `/mnt/team-share/corpus`), so the VM stores only the app (< 2 MB) plus tiny per-user session/pref JSON files.
-2. Issue a named invite token for each teammate (tokens are stored SHA-256 hashed in `CG_LOCAL_DIR/team-users.json` with `0600` permissions — zero password database):
+2. Issue a named invite token for each teammate — either directly from the web UI (**Settings ⚙ → Team access → Invite / Manage**, visible to admins only) or via CLI (tokens are stored SHA-256 hashed in `CG_LOCAL_DIR/team-users.json` with `0600` permissions — zero password database):
    ```sh
    node app/server.mjs --add-user "Finance Lead"
    node app/server.mjs --add-user "IT Admin" --admin

@@ -1399,21 +1399,23 @@ try {
     })).json();
     assert.deepEqual(dateSort.rows.map(r => r.fields.ReviewDate), ['2025-11-30', '12/01/2025', '01/15/2026'], 'v0.5.0 audit: date sort must order chronologically across ISO and MM/DD/YYYY');
 
-    // Scale slimming (>40 files): must set truncated=true and slim columnProfiles cleanly
+    // Scale slimming (>40 files): must set truncated=true, slim columnProfiles, compact finding sources, and cap findings cleanly
     const manyRawFiles = Array.from({ length: 45 }, (_, i) => ({
       rel: `batch/file-${i}.csv`,
       name: `file-${i}.csv`,
       folder: 'batch',
       ext: '.csv',
       text: Array.from({ length: 100 }, (_, r) => r === 0
-        ? Array.from({ length: 15 }, (_, c) => `C${c}`).join(',')
-        : Array.from({ length: 15 }, (_, c) => `v${r}_${c}`).join(',')
+        ? ['Email', 'Monthly Cost', 'Status', ...Array.from({ length: 12 }, (_, c) => `C${c + 3}`)].join(',')
+        : [`u${r % 10}@example.invalid`, '$45.00', 'Active', ...Array.from({ length: 12 }, (_, c) => `v${r}_${c}`)].join(',')
       ).join('\n')
     }));
     const slimModel = deconstructFolder(manyRawFiles, { rootName: 'scale-45' });
     assert.equal(slimModel.files[0].records.length, 80);
     assert.equal(slimModel.files[0].truncated, true, 'v0.5.0 audit: >40-file slimming must set pf.truncated=true');
     assert.ok(slimModel.files[0].columnProfiles.length <= 12, 'v0.5.0 audit: >40-file slimming must cap columnProfiles to prevent HTML bloat');
+    assert.ok(slimModel.findings.length <= 250 && slimModel.summary.findingsTruncated === true, 'v0.5.0 scale: >40-file drops must cap findings at 250 and set findingsTruncated=true');
+    assert.ok(slimModel.findings.every(f => Array.isArray(f.sources) && f.sources.length <= 12), 'v0.5.0 scale: findings must compact sources to <=12 rows so JSON never explodes');
 
     // 28b. Named Invite Tokens (SHA-256 hashed at rest, disjoint inv- IDs), Ephemeral CSRF Cookie, Per-User Isolation & Least-Privilege RBAC
     assert.throws(() => teamApp.teamUsers.addUser({ displayName: '--admin', role: 'admin' }), /Valid display name is required/i, 'v0.5.0 audit: CLI/store must reject --flag strings as displayName');
@@ -1716,7 +1718,7 @@ try {
   assert.ok(clientCsvEsc('-1+HYPERLINK("bad")').includes("'-1+HYPERLINK"), 'MEDIUM-2: client csvEscapeCell must neutralize negative-prefix formulas');
   assert.equal(clientCsvEsc('-$45.00'), '-$45.00', 'MEDIUM-2: client csvEscapeCell must preserve plain negative currency numbers');
   assert.ok(viewSrc.includes("base-uri 'none'") && viewSrc.includes("form-action 'none'"), 'v0.5.0 audit: Living Brief HTML CSP must include base-uri and form-action none');
-  assert.ok(viewSrc.includes('colProfilesPanel') && viewSrc.includes('fileSearchIn') && viewSrc.includes('btnSaveFilteredCsv') && viewSrc.includes('btnAskFilteredRows') && viewSrc.includes('buildLivingBriefMd') && viewSrc.includes('buildLivingBriefHtml') && viewSrc.includes('renderTeamDecisionPill') && viewSrc.includes('btnReopenFinding') && viewSrc.includes('data-brief-mode'), 'v0.5.0: UI must include Column Profiles, live File Detail filter/sort grid, Living Brief toggle, Reopen control, and team decision badges');
+  assert.ok(viewSrc.includes('colProfilesPanel') && viewSrc.includes('fileSearchIn') && viewSrc.includes('btnSaveFilteredCsv') && viewSrc.includes('btnAskFilteredRows') && viewSrc.includes('buildLivingBriefMd') && viewSrc.includes('buildLivingBriefHtml') && viewSrc.includes('renderTeamDecisionPill') && viewSrc.includes('btnReopenFinding') && viewSrc.includes('data-brief-mode') && viewSrc.includes('teamAccessPanel') && viewSrc.includes('btnToggleTeamAccess'), 'v0.5.0: UI must include Column Profiles, live File Detail filter/sort grid, Living Brief toggle, Reopen control, Team Access admin UI, and team decision badges');
   const teamDeployDoc = fs.readFileSync(new URL('../docs/TEAM_DEPLOY.md', import.meta.url), 'utf8');
   assert.ok(teamDeployDoc.includes('--add-user') && teamDeployDoc.includes('CG_TRUST_PROXY_HEADER') && teamDeployDoc.includes('CG_DATA_DIR') && teamDeployDoc.includes('X-Forwarded-Proto'), 'v0.5.0: docs/TEAM_DEPLOY.md must document SMB, invite tokens, HTTPS proxy headers, and reverse-proxy SSO');
 

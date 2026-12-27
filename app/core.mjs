@@ -3099,11 +3099,13 @@ export function deconstructFolder(fileList, options = {}) {
   // Build value sets per file & dimension + unified entity index
   const fileDimValues = new Map();
   const entityMap = new Map();
+  const isVeryLargeDrop = parsedFiles.length > 40;
 
   for (const pf of parsedFiles) {
     const dimSets = {};
     for (const [dim, field] of Object.entries(pf.joinFields)) {
       const vals = new Set();
+      const perFileEntCount = isVeryLargeDrop ? new Map() : null;
       for (const rec of pf._allRecords) {
         const rawVal = String(rec.fields[field] ?? '').trim();
         if (!rawVal) continue;
@@ -3111,16 +3113,27 @@ export function deconstructFolder(fileList, options = {}) {
         if (!normVal) continue;
         vals.add(normVal);
         const eKey = `${dim}:${normVal}`;
-        if (!entityMap.has(eKey)) {
-          entityMap.set(eKey, {
+        let ent = entityMap.get(eKey);
+        if (!ent) {
+          ent = {
             id: `ent-${entityMap.size + 1}`,
             key: dim === 'person' ? normVal : rawVal,
             normKey: normVal,
             dimension: dim,
-            sources: []
-          });
+            sources: [],
+            _fileIdSet: new Set(),
+            _fmtSet: new Set()
+          };
+          entityMap.set(eKey, ent);
         }
-        entityMap.get(eKey).sources.push({
+        ent._fileIdSet.add(pf.id);
+        ent._fmtSet.add(pf.format);
+        if (isVeryLargeDrop) {
+          const fc = perFileEntCount.get(eKey) || 0;
+          if (fc >= 2 || ent.sources.length >= 48) continue;
+          perFileEntCount.set(eKey, fc + 1);
+        }
+        ent.sources.push({
           fileId: pf.id,
           rel: pf.rel,
           folder: pf.folder,
@@ -3265,10 +3278,11 @@ export function deconstructFolder(fileList, options = {}) {
 
   // Unified entities sorted by richness (most cross-format links first); slim source copies on large drops
   const entities = [...entityMap.values()].map(e => {
-    const fileSet = new Set(e.sources.map(s => s.fileId));
-    const fmtSet = new Set(e.sources.map(s => s.format));
+    const fileSet = e._fileIdSet || new Set(e.sources.map(s => s.fileId));
+    const fmtSet = e._fmtSet || new Set(e.sources.map(s => s.format));
+    const { _fileIdSet, _fmtSet, ...cleanEnt } = e;
     return {
-      ...e,
+      ...cleanEnt,
       fileCount: fileSet.size,
       formats: [...fmtSet],
       fileIds: [...fileSet]
@@ -3279,7 +3293,10 @@ export function deconstructFolder(fileList, options = {}) {
     for (const pf of parsedFiles) {
       if (pf.rawPreview && pf.rawPreview.length > 600) pf.rawPreview = pf.rawPreview.slice(0, 600);
       if (pf.biData && pf.biData.rows) {
-        if (cumBiRows + pf.biData.rows.length > 120000) pf.biData = null;
+        if (pf.biData.rows.length > 3000) {
+          pf.biData = { ...pf.biData, rows: pf.biData.rows.slice(0, 3000), truncatedBi: true };
+        }
+        if (cumBiRows + pf.biData.rows.length > 30000) pf.biData = null;
         else cumBiRows += pf.biData.rows.length;
       }
       if (pf.records && pf.records.length > 80) {
@@ -3341,14 +3358,47 @@ export function deconstructFolder(fileList, options = {}) {
     }
   }
 
-  function personSources(email) {
+  function compactFindingSources(srcs, priorityFileIds = []) {
+    if (!Array.isArray(srcs) || !srcs.length) return [];
+    if (!isVeryLargeDrop && srcs.length <= 16) return srcs;
+    const prio = new Set((priorityFileIds || []).filter(Boolean));
+    const ordered = prio.size
+      ? [...srcs.filter(s => prio.has(s.fileId)), ...srcs.filter(s => !prio.has(s.fileId))]
+      : srcs;
+    const out = [];
+    const perFile = new Map();
+    for (const s of ordered) {
+      if (out.length >= 12) break;
+      const cnt = perFile.get(s.fileId) || 0;
+      if (cnt >= 2) continue;
+      perFile.set(s.fileId, cnt + 1);
+      if (isVeryLargeDrop && s.fields && typeof s.fields === 'object') {
+        const slimFields = {};
+        let kCount = 0;
+        for (const [k, v] of Object.entries(s.fields)) {
+          if (kCount >= 10) break;
+          const sv = String(v ?? '').trim();
+          if (!sv) continue;
+          slimFields[k] = sv.length > 160 ? sv.slice(0, 160) : sv;
+          kCount++;
+        }
+        out.push({ ...s, fields: slimFields });
+      } else {
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  function personSources(email, priorityFileIds = []) {
     const ent = entityMap.get(`person:${email}`);
-    return ent ? ent.sources : [];
+    return compactFindingSources(ent ? ent.sources : [], priorityFileIds);
   }
 
   // 1. Billing vs Identity + Offboarding + Markdown Exceptions + Duplicate lines
   for (const bf of billingFiles) {
     const seenCounts = new Map();
+    const dupFindingByPerson = new Map();
     for (const rec of bf._allRecords) {
       if (isSummaryRow(rec.fields, bf.headers)) continue;
       const person = extractEmailKey(rec.fields[bf.joinFields.person]);
@@ -3359,9 +3409,17 @@ export function deconstructFolder(fileList, options = {}) {
       seenCounts.set(person, count);
 
       if (count >= 2) {
-        const srcs = personSources(person);
         if (cents !== null) recoverableMonthlyCents += cents;
-        findings.push({
+        const existingDup = dupFindingByPerson.get(person);
+        if (existingDup) {
+          if (cents !== null) existingDup.costCents = (existingDup.costCents || 0) + cents;
+          existingDup.summary = `${person} is billed ${count} times in ${bf.rel}${existingDup.costCents ? ` (+${fmtUsd(existingDup.costCents)}/mo extra)` : ''}`;
+          existingDup.defaultOpts.a = `Remove duplicate seat lines for ${person} and request ${existingDup.costCents ? fmtUsd(existingDup.costCents) + '/mo ' : ''}credit`;
+          if (existingDup.citations.length < 12) existingDup.citations.push(`[line ${rec.line} · ${bf.rel}]`);
+          continue;
+        }
+        const srcs = personSources(person, [bf.id]);
+        const dupFinding = {
           id: `find-${findings.length + 1}`,
           kind: 'duplicate_seat',
           severity: 'conflict',
@@ -3370,16 +3428,18 @@ export function deconstructFolder(fileList, options = {}) {
           dimension: 'person',
           costCents: cents,
           summary: `${person} is billed ${count === 2 ? 'twice' : count + ' times'} in ${bf.rel}${cents ? ` (+${fmtUsd(cents)}/mo extra)` : ''}`,
-          fileIds: [...new Set(srcs.map(s => s.fileId))],
-          formats: [...new Set(srcs.map(s => s.format))],
-          citations: srcs.filter(s => s.fileId === bf.id).map(s => s.citation),
+          fileIds: [...new Set([bf.id, ...srcs.map(s => s.fileId)])],
+          formats: [...new Set([bf.format, ...srcs.map(s => s.format)])],
+          citations: srcs.filter(s => s.fileId === bf.id).map(s => s.citation).slice(0, 12),
           sources: srcs,
           defaultOpts: {
             a: `Remove duplicate seat line for ${person} and request ${cents ? fmtUsd(cents) + '/mo ' : ''}credit`,
             b: `Keep both lines (intentional dual allocation for ${person})`,
             c: `Defer — confirm with department cost-center owner`
           }
-        });
+        };
+        dupFindingByPerson.set(person, dupFinding);
+        findings.push(dupFinding);
         continue;
       }
 
@@ -3389,7 +3449,7 @@ export function deconstructFolder(fileList, options = {}) {
       const isBilledActive = !seatStatus || activeRe.test(seatStatus);
 
       if (isBilledActive && ((idEntry && inactiveRe.test(idEntry.status)) || offEntry)) {
-        const srcs = personSources(person);
+        const srcs = personSources(person, [bf.id, idEntry && idEntry.file.id, offEntry && offEntry.file.id]);
         if (cents !== null) recoverableMonthlyCents += cents;
         const whyParts = [];
         if (idEntry && inactiveRe.test(idEntry.status)) whyParts.push(`${idEntry.file.format} ${idEntry.status}`);
@@ -3414,7 +3474,7 @@ export function deconstructFolder(fileList, options = {}) {
           }
         });
       } else if (identityFiles.length > 0 && !idEntry) {
-        const srcs = personSources(person);
+        const srcs = personSources(person, [bf.id, excEntry && excEntry.file.id]);
         if (excEntry) {
           findings.push({
             id: `find-${findings.length + 1}`,
@@ -3473,12 +3533,13 @@ export function deconstructFolder(fileList, options = {}) {
       if ((idEntry && inactiveRe.test(idEntry.status)) || offEntry) {
         const assetEnt = entityMap.get(`asset:${asset.toUpperCase()}`);
         const combined = [...(assetEnt ? assetEnt.sources : []), ...(person ? personSources(person) : [])];
-        const dedup = [];
         const seenCit = new Set();
-        for (const s of combined) {
+        const dedup = compactFindingSources(combined.filter(s => {
           const k = `${s.fileId}:${s.line}`;
-          if (!seenCit.has(k)) { seenCit.add(k); dedup.push(s); }
-        }
+          if (seenCit.has(k)) return false;
+          seenCit.add(k);
+          return true;
+        }), [inv.id, idEntry && idEntry.file.id, offEntry && offEntry.file.id]);
         findings.push({
           id: `find-${findings.length + 1}`,
           kind: 'hardware_drift',
@@ -3710,8 +3771,21 @@ export function deconstructFolder(fileList, options = {}) {
   for (const pf of parsedFiles) delete pf._allRecords;
 
   const formats = [...new Set(parsedFiles.map(f => f.format))];
-  const conflictFindings = findings.filter(f => f.severity !== 'exception');
-  const exceptionFindings = findings.filter(f => f.severity === 'exception');
+  const conflictFindingsAll = findings.filter(f => f.severity !== 'exception');
+  const exceptionFindingsAll = findings.filter(f => f.severity === 'exception');
+  const totalFindingsCount = findings.length;
+  let finalFindings = findings;
+  let findingsTruncated = false;
+  if (isVeryLargeDrop && findings.length > 250) {
+    finalFindings = [...findings]
+      .sort((a, b) =>
+        (a.severity === 'exception' ? 1 : 0) - (b.severity === 'exception' ? 1 : 0)
+        || (Number(b.costCents) || 0) - (Number(a.costCents) || 0)
+        || String(a.id).localeCompare(String(b.id))
+      )
+      .slice(0, 250);
+    findingsTruncated = true;
+  }
   const annualizedCents = recoverableMonthlyCents * 12;
 
   const summary = {
@@ -3723,8 +3797,10 @@ export function deconstructFolder(fileList, options = {}) {
     linksCount: edges.length,
     totalEdgesInferred,
     entitiesCount: entities.length,
-    findingsCount: conflictFindings.length,
-    exceptionsCount: exceptionFindings.length,
+    findingsCount: conflictFindingsAll.length,
+    totalFindingsCount,
+    findingsTruncated,
+    exceptionsCount: exceptionFindingsAll.length,
     costImpact: recoverableMonthlyCents > 0 ? {
       monthlyCents: recoverableMonthlyCents,
       annualizedCents,
@@ -3742,7 +3818,8 @@ export function deconstructFolder(fileList, options = {}) {
       : `- **Cross-Format Findings:** ${summary.findingsCount} flagged items (${summary.exceptionsCount} documented exception)`,
     '',
     '#### Flagged Findings & Exceptions',
-    ...findings.map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary} — ${f.citations.slice(0, 3).join(' ')}`)
+    ...finalFindings.slice(0, 80).map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary} — ${f.citations.slice(0, 3).join(' ')}`),
+    ...(finalFindings.length > 80 ? [`- *…and ${finalFindings.length - 80} more flagged item(s) in the interactive view.*`] : [])
   ].join('\n');
 
   return {
@@ -3753,7 +3830,7 @@ export function deconstructFolder(fileList, options = {}) {
     files: parsedFiles,
     edges,
     entities,
-    findings,
+    findings: finalFindings,
     costCenterRollup,
     markdown: md
   };
