@@ -1984,6 +1984,45 @@ export function readAllowedFile(connectors, sourceId, relPath, opts = {}) {
   throw Object.assign(new Error('Unsupported file type'), { status: 415 });
 }
 
+export function readGrantedFilesSafe(connectors, opts = {}) {
+  const maxFiles = Math.max(1, Number(opts.maxFiles) || 2000);
+  const maxTotalBytes = Math.max(1024, Number(opts.maxTotalBytes) || (120 * 1024 * 1024));
+  const maxDepth = Math.max(1, Number(opts.maxDepth) || 10);
+  const list = Array.isArray(connectors) ? connectors : [];
+  const loaded = [];
+  const skipped = [];
+  if (!list.length) return { files: loaded, skipped };
+  const multiSource = list.length > 1;
+  const listed = listAllowedFiles(list, '', { maxFilesPerSource: maxFiles, maxDepth })
+    .filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext));
+  let totalBytes = 0;
+  let capNoted = false;
+  for (const f of listed) {
+    if (loaded.length >= maxFiles || totalBytes >= maxTotalBytes) {
+      if (!capNoted) {
+        capNoted = true;
+        skipped.push({ name: f.sourceLabel || 'granted-sources', ext: '', reason: 'folder-budget-cap' });
+      }
+      break;
+    }
+    try {
+      const r = readAllowedFile(list, f.sourceId, f.rel);
+      if (typeof r.text === 'string' || Array.isArray(r.sheets)) {
+        const cleanRel = String(r.rel || f.rel || r.name).replace(/\\/g, '/');
+        const scopedRel = multiSource ? `${f.sourceId}/${cleanRel}` : cleanRel;
+        totalBytes += Number(r.size || 0);
+        loaded.push({ ...r, rel: scopedRel });
+      }
+    } catch (err) {
+      const reason = err && err.code === 'E_CLOUD_PLACEHOLDER'
+        ? 'cloud-placeholder'
+        : (err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable'));
+      skipped.push({ name: f.rel || f.name, ext: f.ext, reason });
+    }
+  }
+  return { files: loaded, skipped };
+}
+
 /* ===================== Multi-Format Deconstruction Engine (Zero AI, Zero Deps) ===================== */
 
 function flattenObject(obj, prefix = '', out = {}, depth = 0) {
@@ -2672,8 +2711,13 @@ function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRe
     }
   }
   let dupCount = 0, dupCol = '';
-  const keyCol = (joinFields && (joinFields.person || joinFields.asset || joinFields.cost_center)) || (headers && headers[0]);
-  if (keyCol && format !== 'EML' && format !== 'INI' && format !== 'LOG') {
+  const nonDupFormats = format === 'EML' || format === 'INI' || format === 'TOML' || format === 'LOG' || format === 'TEXT' || isDocPseudo || String(structurePath || '') === 'html:outline';
+  let keyCol = (joinFields && (joinFields.person || joinFields.asset)) || '';
+  if (!keyCol && headers && headers[0]) {
+    const h0Dim = fieldDims && fieldDims[headers[0]];
+    if (h0Dim !== 'cost_center' && h0Dim !== 'status' && h0Dim !== 'money') keyCol = headers[0];
+  }
+  if (keyCol && !nonDupFormats) {
     const seen = new Set();
     for (const r of dataRows) {
       const v = String(r.fields[keyCol] ?? '').trim().toLowerCase();
@@ -3075,6 +3119,9 @@ export function deconstructFolder(fileList, options = {}) {
         statusField,
         numericSummary,
         columnProfiles,
+        unprofiledColumnsCount: !isDocPseudo && Array.isArray(parsed.headers) && Array.isArray(columnProfiles)
+          ? Math.max(0, parsed.headers.length - columnProfiles.length)
+          : 0,
         biData,
         _allRecords: allRecs,
         records: allRecs.slice(0, 200),
@@ -3308,6 +3355,9 @@ export function deconstructFolder(fileList, options = {}) {
           ...cp,
           topValues: Array.isArray(cp.topValues) ? cp.topValues.slice(0, 2) : []
         }));
+        if (Array.isArray(pf.headers)) {
+          pf.unprofiledColumnsCount = Math.max(0, pf.headers.length - pf.columnProfiles.length);
+        }
       }
     }
     const maxEntities = 600;
@@ -3425,6 +3475,7 @@ export function deconstructFolder(fileList, options = {}) {
           severity: 'conflict',
           label: 'Duplicate Billing Line',
           entityKey: person,
+          primaryRel: bf.rel,
           dimension: 'person',
           costCents: cents,
           summary: `${person} is billed ${count === 2 ? 'twice' : count + ' times'} in ${bf.rel}${cents ? ` (+${fmtUsd(cents)}/mo extra)` : ''}`,
@@ -3460,6 +3511,7 @@ export function deconstructFolder(fileList, options = {}) {
           severity: 'conflict',
           label: 'Offboarded Account Billed Active',
           entityKey: person,
+          primaryRel: bf.rel,
           dimension: 'person',
           costCents: cents,
           summary: `${person} is billed ${seatStatus || 'Active'} in ${bf.format} (${cents ? fmtUsd(cents) + '/mo' : 'seat'}) while ${whyParts.join(' & ')}`,
@@ -3482,6 +3534,7 @@ export function deconstructFolder(fileList, options = {}) {
             severity: 'exception',
             label: 'Documented Exception',
             entityKey: person,
+            primaryRel: bf.rel,
             dimension: 'person',
             costCents: null,
             summary: `${person} is absent from ${identityFiles[0].format} directory, but excused in ${excEntry.file.rel} (${excEntry.rec.fields['Exception Type'] || 'approved exception'})`,
@@ -3503,6 +3556,7 @@ export function deconstructFolder(fileList, options = {}) {
             severity: 'conflict',
             label: 'Ghost Billed Seat',
             entityKey: person,
+            primaryRel: bf.rel,
             dimension: 'person',
             costCents: cents,
             summary: `${person} is billed in ${bf.format} (${cents ? fmtUsd(cents) + '/mo' : 'seat'}) with no record in ${identityFiles[0].format} SSO or exception notes`,
@@ -3546,6 +3600,7 @@ export function deconstructFolder(fileList, options = {}) {
           severity: 'drift',
           label: 'Unreturned Hardware',
           entityKey: `${asset}${person ? ' · ' + person : ''}`,
+          primaryRel: inv.rel,
           dimension: 'asset',
           costCents: null,
           summary: `${asset} (${rec.fields.model || 'device'}) is still marked ${status} in ${inv.format} even though ${person} is offboarded/suspended`,
@@ -3588,6 +3643,7 @@ export function deconstructFolder(fileList, options = {}) {
           severity: 'drift',
           label: 'Stale Public Web Listing',
           entityKey: person,
+          primaryRel: pf.rel,
           dimension: 'person',
           costCents: null,
           summary: `${person} is still listed publicly in ${pf.rel} (${sectionVal}) even though ${whyParts.join(' & ')}`,
@@ -3656,6 +3712,7 @@ export function deconstructFolder(fileList, options = {}) {
             severity: 'drift',
             label: 'Unowned Public Service',
             entityKey: svcRaw,
+            primaryRel: pf.rel,
             dimension: 'service',
             costCents: null,
             summary: `${svcRaw} is advertised publicly in ${pf.rel} (${sectionVal}) with ${isBlankContact ? 'no listed contact' : `unmatched contact ${contactRaw}`} and no owner in internal service catalog (${catalogFiles.map(c => c.name).slice(0, 2).join(', ')})`,
@@ -3773,6 +3830,11 @@ export function deconstructFolder(fileList, options = {}) {
   const formats = [...new Set(parsedFiles.map(f => f.format))];
   const conflictFindingsAll = findings.filter(f => f.severity !== 'exception');
   const exceptionFindingsAll = findings.filter(f => f.severity === 'exception');
+  const findingsByKind = {};
+  for (const fn of conflictFindingsAll) {
+    const k = String(fn.kind || 'finding');
+    findingsByKind[k] = (findingsByKind[k] || 0) + 1;
+  }
   const totalFindingsCount = findings.length;
   let finalFindings = findings;
   let findingsTruncated = false;
@@ -3781,7 +3843,9 @@ export function deconstructFolder(fileList, options = {}) {
       .sort((a, b) =>
         (a.severity === 'exception' ? 1 : 0) - (b.severity === 'exception' ? 1 : 0)
         || (Number(b.costCents) || 0) - (Number(a.costCents) || 0)
-        || String(a.id).localeCompare(String(b.id))
+        || String(a.kind || '').localeCompare(String(b.kind || ''))
+        || String(a.entityKey || '').localeCompare(String(b.entityKey || ''))
+        || String(a.primaryRel || '').localeCompare(String(b.primaryRel || ''))
       )
       .slice(0, 250);
     findingsTruncated = true;
@@ -3798,6 +3862,7 @@ export function deconstructFolder(fileList, options = {}) {
     totalEdgesInferred,
     entitiesCount: entities.length,
     findingsCount: conflictFindingsAll.length,
+    findingsByKind,
     totalFindingsCount,
     findingsTruncated,
     exceptionsCount: exceptionFindingsAll.length,
@@ -4232,12 +4297,14 @@ export function computeColumnProfiles(headers, allRecs, format = '', structurePa
 export function computeFindingFingerprint(finding, filesList = []) {
   const kind = String((finding && finding.kind) || 'finding').trim().toLowerCase();
   const key = String((finding && finding.entityKey) || '').trim().toLowerCase();
+  const prim = finding && finding.primaryRel ? String(finding.primaryRel).trim().toLowerCase() : '';
   const byId = new Map((filesList || []).map(f => [f.id, f]));
   const rels = [...new Set(((finding && finding.fileIds) || []).map(fid => {
     const fl = byId.get(fid);
     return fl ? fl.rel : '';
   }).filter(Boolean))].sort();
-  return sha256(Buffer.from(`${kind}|${key}|${rels.join(',')}`, 'utf8')).toString('hex').slice(0, 24);
+  const rawKey = prim ? `${kind}|${key}|${rels.join(',')}|${prim}` : `${kind}|${key}|${rels.join(',')}`;
+  return sha256(Buffer.from(rawKey, 'utf8')).toString('hex').slice(0, 24);
 }
 
 export function saveTeamDecisionOverlay(store, actor, input = {}) {
@@ -4490,14 +4557,50 @@ function fmtSignedPlainNumFromCents(deltaCents) {
   return (n > 0 ? '+' : '-') + fmtPlainNumFromCents(Math.abs(n));
 }
 
+function maskEmailInText(raw) {
+  return String(raw || '').replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, m => {
+    const at = m.indexOf('@');
+    if (at <= 0) return '***';
+    const local = m.slice(0, at);
+    const dom = m.slice(at + 1);
+    return (local.length <= 2 ? '*' : (local.slice(0, 2) + '***')) + '@' + dom;
+  });
+}
+
+function redactSnapshotForDisk(snap) {
+  if (!snap || snap.schema !== 'cg-workspace-snapshot.v1') return snap;
+  return {
+    ...snap,
+    findings: (snap.findings || []).map(f => ({
+      fingerprint: f.fingerprint,
+      id: f.id,
+      kind: f.kind,
+      severity: f.severity,
+      label: f.label,
+      entityKey: maskEmailInText(f.entityKey || ''),
+      costCents: f.costCents == null ? null : (Number(f.costCents) || 0),
+      summary: ''
+    }))
+  };
+}
+
+export function canonicalSnapshotKey(store, sourceId = '') {
+  const ws = store && typeof store.getWorkspace === 'function' ? store.getWorkspace() : null;
+  const wsId = (ws && ws.id)
+    ? String(ws.id).trim().slice(0, 64)
+    : sha256(Buffer.from(String((store && store.dataDir) || 'workspace'), 'utf8')).toString('hex').slice(0, 12);
+  const sid = String(sourceId || '').trim().slice(0, 80);
+  return sid ? `${wsId}::source:${sid}` : `${wsId}::workspace:all`;
+}
+
 export function buildWorkspaceSnapshot(model, opts = {}) {
   const m = model || {};
   const filesArr = Array.isArray(m.files) ? m.files : [];
   const findingsArr = Array.isArray(m.findings) ? m.findings : [];
   const rootName = sanitizeDecisionText(opts.rootName || m.rootName || 'workspace', 120) || 'workspace';
-  const capturedAt = opts.capturedAt || nowISO();
+  const capturedAt = sanitizeDecisionText(opts.capturedAt || nowISO(), 32) || nowISO();
   const capturedBy = sanitizeDecisionText(opts.capturedBy || 'Local Owner', 80) || 'Local Owner';
-  const capturedById = String(opts.capturedById || 'local').slice(0, 64);
+  const capturedById = sanitizeDecisionText(opts.capturedById || 'local', 64) || 'local';
   const label = sanitizeDecisionText(opts.label || '', 80);
 
   const compactFiles = [...filesArr]
@@ -4505,19 +4608,19 @@ export function buildWorkspaceSnapshot(model, opts = {}) {
     .slice(0, 2000)
     .map(fl => {
       const cols = (fl.numericSummary && Array.isArray(fl.numericSummary.cols))
-        ? fl.numericSummary.cols.slice(0, 8).map(c => ({
-            header: String(c.header || '').slice(0, 80),
+        ? fl.numericSummary.cols.slice(0, 24).map(c => ({
+            header: sanitizeDecisionText(c.header || '', 80),
             sumCents: Number(c.sumCents) || 0,
             isMoney: Boolean(c.isMoney),
             count: Number(c.count) || 0
           })).filter(c => c.header)
         : [];
       return {
-        rel: String(fl.rel || '').slice(0, 240),
-        name: String(fl.name || '').slice(0, 120),
-        format: String(fl.format || '').slice(0, 24),
-        role: String(fl.role || '').slice(0, 32),
-        hash: String(fl.hash || '').slice(0, 64),
+        rel: sanitizeDecisionText(fl.rel || '', 240),
+        name: sanitizeDecisionText(fl.name || '', 120),
+        format: sanitizeDecisionText(fl.format || '', 24),
+        role: sanitizeDecisionText(fl.role || '', 32),
+        hash: sanitizeDecisionText(fl.hash || '', 64),
         recordCount: Number(fl.recordCount) || 0,
         numericCols: cols
       };
@@ -4527,9 +4630,9 @@ export function buildWorkspaceSnapshot(model, opts = {}) {
     .slice(0, 500)
     .map(fn => ({
       fingerprint: computeFindingFingerprint(fn, filesArr),
-      id: String(fn.id || '').slice(0, 48),
-      kind: String(fn.kind || '').slice(0, 48),
-      severity: String(fn.severity || 'conflict').slice(0, 24),
+      id: sanitizeDecisionText(fn.id || '', 48),
+      kind: sanitizeDecisionText(fn.kind || '', 48),
+      severity: sanitizeDecisionText(fn.severity || 'conflict', 24) || 'conflict',
       label: sanitizeDecisionText(fn.label || '', 96),
       entityKey: sanitizeDecisionText(fn.entityKey || '', 120),
       costCents: fn.costCents == null ? null : (Number(fn.costCents) || 0),
@@ -4537,14 +4640,23 @@ export function buildWorkspaceSnapshot(model, opts = {}) {
     }))
     .sort((a, b) => a.fingerprint.localeCompare(b.fingerprint));
 
-  let workspaceFingerprint = String(opts.workspaceFingerprint || '').trim().slice(0, 64);
+  let workspaceFingerprint = sanitizeDecisionText(opts.workspaceFingerprint || '', 64);
   if (!workspaceFingerprint) {
     const fpSrc = compactFiles.map(f => `${f.rel}:${f.hash}:${f.recordCount}`).join('\n');
     workspaceFingerprint = sha256(Buffer.from(fpSrc, 'utf8')).toString('hex').slice(0, 16);
   }
 
   const recoverableMonthlyCents = Number(m.summary && m.summary.costImpact && m.summary.costImpact.monthlyCents) || 0;
-  const id = `snap-${sha256(Buffer.from(`${capturedAt}|${workspaceFingerprint}|${label}`, 'utf8')).toString('hex').slice(0, 12)}`;
+  const nonce = crypto.randomBytes(4).toString('hex');
+  const id = `snap-${sha256(Buffer.from(`${capturedAt}|${workspaceFingerprint}|${label}|${nonce}`, 'utf8')).toString('hex').slice(0, 12)}`;
+
+  const findingsByKind = {};
+  if (m.summary && m.summary.findingsByKind && typeof m.summary.findingsByKind === 'object') {
+    for (const [k, v] of Object.entries(m.summary.findingsByKind)) {
+      const ck = sanitizeDecisionText(k, 48);
+      if (ck) findingsByKind[ck] = Number(v) || 0;
+    }
+  }
 
   return {
     schema: 'cg-workspace-snapshot.v1',
@@ -4561,6 +4673,8 @@ export function buildWorkspaceSnapshot(model, opts = {}) {
       recordsCount: Number(m.summary && m.summary.recordsCount) || compactFiles.reduce((a, f) => a + f.recordCount, 0),
       findingsCount: Number(m.summary && m.summary.findingsCount) || compactFindings.filter(f => f.severity !== 'exception').length,
       exceptionsCount: Number(m.summary && m.summary.exceptionsCount) || compactFindings.filter(f => f.severity === 'exception').length,
+      findingsTruncated: Boolean(m.summary && m.summary.findingsTruncated),
+      findingsByKind,
       recoverableMonthlyCents,
       annualizedCents: recoverableMonthlyCents * 12
     },
@@ -4582,7 +4696,7 @@ export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDeci
         ...cur.summary
       },
       files: { added: [], removed: [], modified: [], addedCount: 0, removedCount: 0, modifiedCount: 0, unchangedCount: cur.files.length },
-      findings: { added: [], resolved: [], addedCount: 0, resolvedCount: 0, persistingCount: cur.findings.length, staleDecisionsCount: 0 },
+      findings: { added: [], resolved: [], addedCount: 0, resolvedCount: 0, persistingCount: cur.findings.length, staleDecisionsCount: 0, truncated: Boolean(cur.summary && cur.summary.findingsTruncated) },
       spendDelta: {
         prevMonthlyCents: cur.summary.recoverableMonthlyCents,
         currMonthlyCents: cur.summary.recoverableMonthlyCents,
@@ -4609,39 +4723,92 @@ export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDeci
   const numericDeltasAll = [];
 
   for (const [rel, cf] of currFiles.entries()) {
+    const cfRows = Number(cf.recordCount) || 0;
     const bf = baseFiles.get(rel);
     if (!bf) {
-      addedFiles.push({ rel: cf.rel, name: cf.name, format: cf.format, recordCount: cf.recordCount });
+      addedFiles.push({ rel: cf.rel, name: cf.name, format: cf.format, recordCount: cfRows });
       continue;
     }
+    const bfRows = Number(bf.recordCount) || 0;
     const prevColMap = new Map((bf.numericCols || []).map(c => [c.header, c]));
+    const currColMap = new Map((cf.numericCols || []).map(c => [c.header, c]));
     let colChanged = false;
     for (const cc of cf.numericCols || []) {
       const bc = prevColMap.get(cc.header);
-      if (bc && bc.isMoney === cc.isMoney && bc.sumCents !== cc.sumCents) {
+      const currSum = Number(cc.sumCents) || 0;
+      if (bc) {
+        const prevSum = Number(bc.sumCents) || 0;
+        if (Boolean(bc.isMoney) !== Boolean(cc.isMoney)) {
+          colChanged = true;
+          numericDeltasAll.push({
+            rel: cf.rel,
+            header: cc.header,
+            isMoney: Boolean(cc.isMoney),
+            unitChanged: true,
+            prevCents: prevSum,
+            currCents: currSum,
+            deltaCents: currSum - prevSum,
+            prevFormatted: bc.isMoney ? fmtUsd(prevSum) : fmtPlainNumFromCents(prevSum),
+            currFormatted: cc.isMoney ? fmtUsd(currSum) : fmtPlainNumFromCents(currSum),
+            deltaFormatted: cc.isMoney ? 'unit: count->USD' : 'unit: USD->count'
+          });
+        } else if (prevSum !== currSum) {
+          colChanged = true;
+          const deltaCents = currSum - prevSum;
+          numericDeltasAll.push({
+            rel: cf.rel,
+            header: cc.header,
+            isMoney: Boolean(cc.isMoney),
+            prevCents: prevSum,
+            currCents: currSum,
+            deltaCents,
+            prevFormatted: cc.isMoney ? fmtUsd(prevSum) : fmtPlainNumFromCents(prevSum),
+            currFormatted: cc.isMoney ? fmtUsd(currSum) : fmtPlainNumFromCents(currSum),
+            deltaFormatted: cc.isMoney ? fmtSignedUsd(deltaCents) : fmtSignedPlainNumFromCents(deltaCents)
+          });
+        }
+      } else if (currSum !== 0) {
         colChanged = true;
-        const deltaCents = cc.sumCents - bc.sumCents;
         numericDeltasAll.push({
           rel: cf.rel,
           header: cc.header,
           isMoney: Boolean(cc.isMoney),
-          prevCents: bc.sumCents,
-          currCents: cc.sumCents,
-          deltaCents,
-          prevFormatted: cc.isMoney ? fmtUsd(bc.sumCents) : fmtPlainNumFromCents(bc.sumCents),
-          currFormatted: cc.isMoney ? fmtUsd(cc.sumCents) : fmtPlainNumFromCents(cc.sumCents),
-          deltaFormatted: cc.isMoney ? fmtSignedUsd(deltaCents) : fmtSignedPlainNumFromCents(deltaCents)
+          prevCents: 0,
+          currCents: currSum,
+          deltaCents: currSum,
+          prevFormatted: cc.isMoney ? '$0.00' : '0',
+          currFormatted: cc.isMoney ? fmtUsd(currSum) : fmtPlainNumFromCents(currSum),
+          deltaFormatted: cc.isMoney ? fmtSignedUsd(currSum) : fmtSignedPlainNumFromCents(currSum)
         });
       }
     }
-    if (bf.hash !== cf.hash || bf.recordCount !== cf.recordCount || colChanged) {
+    for (const bc of bf.numericCols || []) {
+      if (!currColMap.has(bc.header)) {
+        const prevSum = Number(bc.sumCents) || 0;
+        if (prevSum !== 0) {
+          colChanged = true;
+          numericDeltasAll.push({
+            rel: cf.rel,
+            header: bc.header,
+            isMoney: Boolean(bc.isMoney),
+            prevCents: prevSum,
+            currCents: 0,
+            deltaCents: -prevSum,
+            prevFormatted: bc.isMoney ? fmtUsd(prevSum) : fmtPlainNumFromCents(prevSum),
+            currFormatted: bc.isMoney ? '$0.00' : '0',
+            deltaFormatted: bc.isMoney ? fmtSignedUsd(-prevSum) : fmtSignedPlainNumFromCents(-prevSum)
+          });
+        }
+      }
+    }
+    if (bf.hash !== cf.hash || bfRows !== cfRows || colChanged) {
       modifiedFiles.push({
         rel: cf.rel,
         name: cf.name,
         format: cf.format,
-        prevRows: bf.recordCount,
-        currRows: cf.recordCount,
-        rowDelta: cf.recordCount - bf.recordCount
+        prevRows: bfRows,
+        currRows: cfRows,
+        rowDelta: cfRows - bfRows
       });
     } else {
       unchangedCount++;
@@ -4649,7 +4816,7 @@ export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDeci
   }
   for (const [rel, bf] of baseFiles.entries()) {
     if (!currFiles.has(rel)) {
-      removedFiles.push({ rel: bf.rel, name: bf.name, format: bf.format, recordCount: bf.recordCount });
+      removedFiles.push({ rel: bf.rel, name: bf.name, format: bf.format, recordCount: Number(bf.recordCount) || 0 });
     }
   }
   modifiedFiles.sort((a, b) => Math.abs(b.rowDelta) - Math.abs(a.rowDelta) || a.rel.localeCompare(b.rel));
@@ -4668,10 +4835,11 @@ export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDeci
   for (const [fp, bf] of baseFindings.entries()) {
     if (!currFindings.has(fp)) resolvedFindings.push(bf);
   }
-  addedFindings.sort((a, b) => (Number(b.costCents) || 0) - (Number(a.costCents) || 0) || a.entityKey.localeCompare(b.entityKey));
-  resolvedFindings.sort((a, b) => (Number(b.costCents) || 0) - (Number(a.costCents) || 0) || a.entityKey.localeCompare(b.entityKey));
+  addedFindings.sort((a, b) => (Number(b.costCents) || 0) - (Number(a.costCents) || 0) || String(a.entityKey || '').localeCompare(String(b.entityKey || '')));
+  resolvedFindings.sort((a, b) => (Number(b.costCents) || 0) - (Number(a.costCents) || 0) || String(a.entityKey || '').localeCompare(String(b.entityKey || '')));
 
   const staleDecisionsCount = Object.values((teamDecisions && teamDecisions.byFindingId) || {}).filter(o => o && o.stale).length;
+  const findingsTruncated = Boolean((baselineSnap.summary && baselineSnap.summary.findingsTruncated) || (cur.summary && cur.summary.findingsTruncated));
 
   const prevMonthlyCents = Number(baselineSnap.summary && baselineSnap.summary.recoverableMonthlyCents) || 0;
   const currMonthlyCents = Number(cur.summary && cur.summary.recoverableMonthlyCents) || 0;
@@ -4712,7 +4880,7 @@ export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDeci
     `### Changes Since Baseline — ${baselineSnap.label || 'Baseline'} (${baselineSnap.capturedAt})`,
     `- **Summary:** ${headline}`,
     `- **Files:** ${addedFiles.length} added · ${modifiedFiles.length} modified · ${removedFiles.length} removed · ${unchangedCount} unchanged`,
-    `- **Flagged Items:** +${addedFindings.length} newly flagged · ${resolvedFindings.length} cleared · ${persistingCount} persisting${staleDecisionsCount ? ` · ${staleDecisionsCount} stale team decision(s)` : ''}`,
+    `- **Flagged Items:** +${addedFindings.length} newly flagged · ${resolvedFindings.length} cleared · ${persistingCount} persisting${staleDecisionsCount ? ` · ${staleDecisionsCount} stale team decision(s)` : ''}${findingsTruncated ? ' · *(truncated at 250-finding cap)*' : ''}`,
     `- **Recoverable Spend:** ${spendDelta.prevFormatted}/mo -> ${spendDelta.currFormatted}/mo (${spendDelta.deltaMonthlyFormatted}/mo · ${spendDelta.deltaAnnualizedFormatted}/yr)`
   ];
   if (addedFiles.length) {
@@ -4725,10 +4893,10 @@ export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDeci
     mdLines.push('', '**Removed Files:**', ...removedFiles.slice(0, 12).map(f => `- \`${f.rel}\` (was ${f.recordCount.toLocaleString('en-US')} rows)`));
   }
   if (addedFindings.length) {
-    mdLines.push('', '**Newly Flagged Items:**', ...addedFindings.slice(0, 10).map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary}`));
+    mdLines.push('', '**Newly Flagged Items:**', ...addedFindings.slice(0, 10).map(f => `- **${f.label}** (\`${f.entityKey}\`)${f.summary ? `: ${f.summary}` : (f.costCents ? ` (${fmtUsd(f.costCents)}/mo)` : '')}`));
   }
   if (resolvedFindings.length) {
-    mdLines.push('', '**Cleared Since Baseline:**', ...resolvedFindings.slice(0, 10).map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary}`));
+    mdLines.push('', '**Cleared Since Baseline:**', ...resolvedFindings.slice(0, 10).map(f => `- **${f.label}** (\`${f.entityKey}\`)${f.summary ? `: ${f.summary}` : (f.costCents ? ` (${fmtUsd(f.costCents)}/mo)` : '')}`));
   }
   if (numericDeltasAll.length) {
     mdLines.push('', '**Full-Sheet Numeric Total Deltas (Plain Code):**', ...numericDeltasAll.slice(0, 10).map(d => `- \`${d.rel}\` · **${d.header}**: ${d.prevFormatted} -> ${d.currFormatted} (${d.deltaFormatted})`));
@@ -4765,7 +4933,8 @@ export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDeci
       addedCount: addedFindings.length,
       resolvedCount: resolvedFindings.length,
       persistingCount,
-      staleDecisionsCount
+      staleDecisionsCount,
+      truncated: findingsTruncated
     },
     spendDelta,
     numericDeltas: numericDeltasAll.slice(0, 15),
@@ -4778,8 +4947,12 @@ export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDeci
 export function createSnapshotStore(localDir) {
   const snapsDir = path.join(localDir, 'snapshots');
 
+  function isSymlinkSafe(p) {
+    try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
+  }
+
   function ensureSafeDir() {
-    if (fs.existsSync(snapsDir) && fs.lstatSync(snapsDir).isSymbolicLink()) {
+    if (isSymlinkSafe(snapsDir)) {
       throw Object.assign(new Error('Refusing symlinked snapshots directory'), { status: 403 });
     }
     fs.mkdirSync(snapsDir, { recursive: true, mode: 0o700 });
@@ -4793,7 +4966,7 @@ export function createSnapshotStore(localDir) {
 
   function fileForRoot(rootKey) {
     const norm = String(rootKey || 'workspace').trim().toLowerCase().slice(0, 160) || 'workspace';
-    const slug = safeSlug(norm).slice(0, 40) || 'workspace';
+    const slug = safeSlug(norm).replace(/_/g, '-').slice(0, 40) || 'workspace';
     const h10 = sha256(Buffer.from(norm, 'utf8')).toString('hex').slice(0, 10);
     return `${slug}-${h10}.json`;
   }
@@ -4801,12 +4974,14 @@ export function createSnapshotStore(localDir) {
   function readState(rootKey) {
     const empty = { activeBaselineId: null, activeBaseline: null, history: [] };
     try {
-      if (!fs.existsSync(snapsDir) || fs.lstatSync(snapsDir).isSymbolicLink()) return empty;
+      if (!fs.existsSync(snapsDir) || isSymlinkSafe(snapsDir)) return empty;
       const snapsReal = fs.realpathSync(snapsDir);
       const localReal = fs.realpathSync(localDir);
       if (!isPathInsideDir(snapsReal, localReal)) return empty;
       const p = path.join(snapsReal, fileForRoot(rootKey));
-      if (!fs.existsSync(p) || fs.lstatSync(p).isSymbolicLink()) return empty;
+      if (isSymlinkSafe(p) || !fs.existsSync(p)) return empty;
+      const lst = fs.lstatSync(p);
+      if (!lst.isFile() || lst.size > 4 * 1024 * 1024) return empty;
       const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
       const history = Array.isArray(parsed && parsed.history)
         ? parsed.history.filter(s => s && s.schema === 'cg-workspace-snapshot.v1' && typeof s.id === 'string').slice(0, 10)
@@ -4822,17 +4997,22 @@ export function createSnapshotStore(localDir) {
   function writeState(rootKey, activeBaselineId, history) {
     const snapsReal = ensureSafeDir();
     const p = path.join(snapsReal, fileForRoot(rootKey));
-    if (fs.existsSync(p) && fs.lstatSync(p).isSymbolicLink()) {
+    if (isSymlinkSafe(p)) {
       throw Object.assign(new Error('Refusing symlinked snapshot file'), { status: 403 });
     }
-    const list = (history || []).slice(0, 10);
-    let payload = JSON.stringify({ schema: 'cg-snapshot-store.v1', activeBaselineId, history: list }, null, 2) + '\n';
+    const list = (history || []).slice(0, 10).map(redactSnapshotForDisk);
+    let payload = JSON.stringify({ schema: 'cg-snapshot-store.v1', activeBaselineId, history: list }) + '\n';
     while (Buffer.byteLength(payload, 'utf8') > 2 * 1024 * 1024 && list.length > 1) {
-      list.pop();
-      payload = JSON.stringify({ schema: 'cg-snapshot-store.v1', activeBaselineId, history: list }, null, 2) + '\n';
+      let dropIdx = -1;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].id !== activeBaselineId) { dropIdx = i; break; }
+      }
+      if (dropIdx < 0) break;
+      list.splice(dropIdx, 1);
+      payload = JSON.stringify({ schema: 'cg-snapshot-store.v1', activeBaselineId, history: list }) + '\n';
     }
-    const tmp = `${p}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, payload, { encoding: 'utf8', mode: 0o600 });
+    const tmp = `${p}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, p);
     const activeBaseline = list.find(s => s.id === activeBaselineId) || list[0] || null;
     return { activeBaselineId: activeBaseline ? activeBaseline.id : null, activeBaseline, history: list };
@@ -4846,17 +5026,17 @@ export function createSnapshotStore(localDir) {
       capturedBy: s.capturedBy,
       label: s.label || 'Baseline',
       workspaceFingerprint: s.workspaceFingerprint,
-      filesCount: s.summary ? s.summary.filesCount : 0,
-      recordsCount: s.summary ? s.summary.recordsCount : 0,
-      findingsCount: s.summary ? s.summary.findingsCount : 0,
-      recoverableMonthlyCents: s.summary ? s.summary.recoverableMonthlyCents : 0,
+      filesCount: s.summary ? (Number(s.summary.filesCount) || 0) : 0,
+      recordsCount: s.summary ? (Number(s.summary.recordsCount) || 0) : 0,
+      findingsCount: s.summary ? (Number(s.summary.findingsCount) || 0) : 0,
+      recoverableMonthlyCents: s.summary ? (Number(s.summary.recoverableMonthlyCents) || 0) : 0,
       isActive: s.id === st.activeBaselineId
     }));
   }
 
   function ensureAutoBaseline(rootKey, snap) {
     const st = readState(rootKey);
-    if (st.activeBaseline || !snap || !snap.summary || snap.summary.filesCount <= 0) return st;
+    if (st.activeBaseline || !snap || !snap.summary || (Number(snap.summary.filesCount) || 0) <= 0) return st;
     const initialSnap = { ...snap, label: snap.label || 'Initial baseline' };
     return writeState(rootKey, initialSnap.id, [initialSnap]);
   }
@@ -4867,7 +5047,8 @@ export function createSnapshotStore(localDir) {
     }
     const st = readState(rootKey);
     const cleanLabel = sanitizeDecisionText(opts.label || snap.label || 'Manual baseline', 80) || 'Manual baseline';
-    const nextSnap = { ...snap, label: cleanLabel };
+    const nextId = `snap-${sha256(Buffer.from(`${snap.capturedAt || nowISO()}|${snap.workspaceFingerprint || ''}|${cleanLabel}|${crypto.randomBytes(4).toString('hex')}`, 'utf8')).toString('hex').slice(0, 12)}`;
+    const nextSnap = { ...snap, id: nextId, label: cleanLabel };
     const filtered = st.history.filter(s => s.id !== nextSnap.id);
     const nextHistory = [nextSnap, ...filtered].slice(0, 10);
     return writeState(rootKey, nextSnap.id, nextHistory);
@@ -4881,7 +5062,22 @@ export function createSnapshotStore(localDir) {
     return writeState(rootKey, found.id, st.history);
   }
 
-  return { snapsDir, readState, listHistory, ensureAutoBaseline, setBaseline, selectBaseline };
+  function clearScope(rootKey) {
+    try {
+      if (!fs.existsSync(snapsDir) || isSymlinkSafe(snapsDir)) return false;
+      const snapsReal = fs.realpathSync(snapsDir);
+      const localReal = fs.realpathSync(localDir);
+      if (!isPathInsideDir(snapsReal, localReal)) return false;
+      const p = path.join(snapsReal, fileForRoot(rootKey));
+      if (isSymlinkSafe(p) || !fs.existsSync(p)) return false;
+      fs.unlinkSync(p);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return { snapsDir, readState, listHistory, ensureAutoBaseline, setBaseline, selectBaseline, clearScope };
 }
 
 /* ===================== v0.5.2 Team Playbooks (Declarative Plain-Code Checklists) ===================== */
@@ -4992,11 +5188,18 @@ function sanitizePlaybookCheck(raw, idx) {
   return out;
 }
 
+const PLAYBOOK_ID_RE = /^pb-[a-z0-9-]{1,48}$/;
+const PLAYBOOK_FILE_RE = /^pb-[a-z0-9-]{1,48}\.json$/;
+
 export function createPlaybookStore(dataDir) {
   const pbDir = path.join(dataDir, 'playbooks');
 
+  function isSymlinkSafe(p) {
+    try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
+  }
+
   function ensureSafeDir() {
-    if (fs.existsSync(pbDir) && fs.lstatSync(pbDir).isSymbolicLink()) {
+    if (isSymlinkSafe(pbDir)) {
       throw Object.assign(new Error('Refusing symlinked playbooks directory'), { status: 403 });
     }
     fs.mkdirSync(pbDir, { recursive: true, mode: 0o700 });
@@ -5011,23 +5214,26 @@ export function createPlaybookStore(dataDir) {
   function listCustomPlaybooks() {
     const out = [];
     try {
-      if (!fs.existsSync(pbDir) || fs.lstatSync(pbDir).isSymbolicLink()) return out;
+      if (!fs.existsSync(pbDir) || isSymlinkSafe(pbDir)) return out;
       const dataReal = fs.realpathSync(dataDir);
       const pbReal = fs.realpathSync(pbDir);
       if (!isPathInsideDir(pbReal, dataReal)) return out;
-      const files = fs.readdirSync(pbReal).sort().slice(0, 60);
+      const files = fs.readdirSync(pbReal)
+        .filter(fn => PLAYBOOK_FILE_RE.test(fn))
+        .sort()
+        .slice(0, 40);
       for (const fn of files) {
-        if (!fn.endsWith('.json') || fn.startsWith('.')) continue;
         const full = path.join(pbReal, fn);
         try {
-          if (fs.lstatSync(full).isSymbolicLink()) continue;
-          const st = fs.statSync(full);
-          if (st.size > 65536) continue;
-          const parsed = JSON.parse(fs.readFileSync(full, 'utf8'));
-          if (!parsed || parsed.schema !== 'cg-playbook.v1' || !parsed.id || BUILTIN_PLAYBOOK_IDS.has(parsed.id)) continue;
+          const lst = fs.lstatSync(full);
+          if (lst.isSymbolicLink() || !lst.isFile() || lst.size > 65536) continue;
+          const realFull = fs.realpathSync(full);
+          if (!isPathInsideDir(realFull, pbReal)) continue;
+          const parsed = JSON.parse(fs.readFileSync(realFull, 'utf8'));
+          if (!parsed || parsed.schema !== 'cg-playbook.v1' || typeof parsed.id !== 'string' || !PLAYBOOK_ID_RE.test(parsed.id) || BUILTIN_PLAYBOOK_IDS.has(parsed.id)) continue;
           if (path.basename(fn, '.json') !== parsed.id) continue;
           const checks = Array.isArray(parsed.checks)
-            ? parsed.checks.map((c, idx) => sanitizePlaybookCheck(c, idx)).filter(Boolean).slice(0, 12)
+            ? parsed.checks.slice(0, 32).map((c, idx) => sanitizePlaybookCheck(c, idx)).filter(Boolean).slice(0, 12)
             : [];
           if (!checks.length) continue;
           out.push({
@@ -5037,9 +5243,9 @@ export function createPlaybookStore(dataDir) {
             description: sanitizeDecisionText(parsed.description || '', 220),
             lens: VALID_PLAYBOOK_LENSES.has(String(parsed.lens || '')) ? String(parsed.lens || '') : '',
             builtIn: false,
-            createdBy: sanitizeDecisionText(parsed.createdBy || 'Team', 80),
-            createdById: String(parsed.createdById || '').slice(0, 64),
-            updatedAt: String(parsed.updatedAt || ''),
+            createdBy: sanitizeDecisionText(parsed.createdBy || 'Team', 80) || 'Team',
+            createdById: sanitizeDecisionText(parsed.createdById || '', 64),
+            updatedAt: sanitizeDecisionText(parsed.updatedAt || '', 32),
             checks
           });
         } catch { /* ignore malformed playbook */ }
@@ -5067,7 +5273,7 @@ export function createPlaybookStore(dataDir) {
     const description = sanitizeDecisionText(raw.description || '', 220);
     const lens = VALID_PLAYBOOK_LENSES.has(String(raw.lens || '').trim()) ? String(raw.lens || '').trim() : '';
     const checks = Array.isArray(raw.checks)
-      ? raw.checks.map((c, idx) => sanitizePlaybookCheck(c, idx)).filter(Boolean).slice(0, 12)
+      ? raw.checks.slice(0, 32).map((c, idx) => sanitizePlaybookCheck(c, idx)).filter(Boolean).slice(0, 12)
       : [];
     if (!checks.length) throw Object.assign(new Error('At least one valid playbook check is required'), { status: 400 });
 
@@ -5075,12 +5281,16 @@ export function createPlaybookStore(dataDir) {
     if (reqId && BUILTIN_PLAYBOOK_IDS.has(reqId)) {
       throw Object.assign(new Error('Built-in playbooks are read-only and cannot be overwritten'), { status: 400 });
     }
+    const cleanPbSlug = s => safeSlug(s).replace(/_/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'custom';
     const existing = listCustomPlaybooks();
-    let id = reqId ? `pb-${safeSlug(reqId.replace(/^pb-/, '')).slice(0, 32) || 'custom'}` : `pb-${safeSlug(title).slice(0, 32) || 'custom'}`;
+    let id = reqId ? `pb-${cleanPbSlug(reqId.replace(/^pb-/, ''))}` : `pb-${cleanPbSlug(title)}`;
     if (!reqId) {
       let n = 2;
       const base = id;
       while (existing.some(p => p.id === id)) id = `${base}-${n++}`;
+    }
+    if (!PLAYBOOK_ID_RE.test(id)) {
+      throw Object.assign(new Error('Invalid playbook ID'), { status: 400 });
     }
     if (!existing.some(p => p.id === id) && existing.length >= 40) {
       throw Object.assign(new Error('Custom playbook limit reached (40 max)'), { status: 400 });
@@ -5095,7 +5305,7 @@ export function createPlaybookStore(dataDir) {
       lens,
       builtIn: false,
       createdBy: sanitizeDecisionText((actor && actor.displayName) || 'Local Owner', 80) || 'Local Owner',
-      createdById: String((actor && actor.id) || 'local').slice(0, 64),
+      createdById: sanitizeDecisionText((actor && actor.id) || 'local', 64) || 'local',
       updatedAt: nowISO(),
       checks
     };
@@ -5104,11 +5314,11 @@ export function createPlaybookStore(dataDir) {
       throw Object.assign(new Error('Playbook exceeds 64 KB size limit'), { status: 413 });
     }
     const target = path.join(pbReal, `${id}.json`);
-    if (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink()) {
+    if (isSymlinkSafe(target)) {
       throw Object.assign(new Error('Refusing symlinked playbook file'), { status: 403 });
     }
-    const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, serialized, { encoding: 'utf8', mode: 0o600 });
+    const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, serialized, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, target);
     return record;
   }
@@ -5118,13 +5328,13 @@ export function createPlaybookStore(dataDir) {
     if (!id || BUILTIN_PLAYBOOK_IDS.has(id)) {
       throw Object.assign(new Error('Built-in playbooks cannot be deleted'), { status: 400 });
     }
-    if (!/^pb-[a-z0-9-]+$/.test(id)) {
+    if (!PLAYBOOK_ID_RE.test(id)) {
       throw Object.assign(new Error('Invalid playbook ID'), { status: 400 });
     }
     const pbReal = ensureSafeDir();
     const target = path.join(pbReal, `${id}.json`);
+    if (isSymlinkSafe(target)) throw Object.assign(new Error('Refusing symlinked playbook file'), { status: 403 });
     if (!fs.existsSync(target)) throw Object.assign(new Error(`Playbook not found: ${id}`), { status: 404 });
-    if (fs.lstatSync(target).isSymbolicLink()) throw Object.assign(new Error('Refusing symlinked playbook file'), { status: 403 });
     fs.unlinkSync(target);
     return { deletedId: id };
   }
@@ -5154,22 +5364,47 @@ export function runPlaybook(playbook, model, opts = {}) {
     if (chk.kind === 'no_open_conflicts') {
       const kindSet = Array.isArray(chk.findingKinds) && chk.findingKinds.length ? new Set(chk.findingKinds) : null;
       const scoped = findings.filter(f => f.severity !== 'exception' && (!kindSet || kindSet.has(f.kind)));
-      const open = scoped.filter(f => {
+      const splitVotes = [];
+      const open = [];
+      for (const f of scoped) {
         const ov = td[f.id];
-        return !(ov && !ov.stale && ['a', 'b', 'c'].includes(ov.chosen));
-      });
+        if (ov && !ov.stale && ['a', 'b', 'c'].includes(ov.chosen)) {
+          if (ov.hasConflict) splitVotes.push(f);
+        } else {
+          open.push(f);
+        }
+      }
+      let totalInScope = scoped.length;
+      if (m.summary && m.summary.findingsTruncated) {
+        if (kindSet && m.summary.findingsByKind && typeof m.summary.findingsByKind === 'object') {
+          let sumK = 0;
+          for (const k of kindSet) sumK += Number(m.summary.findingsByKind[k]) || 0;
+          totalInScope = Math.max(scoped.length, sumK);
+        } else {
+          totalInScope = Math.max(scoped.length, Number(m.summary.findingsCount) || scoped.length);
+        }
+      }
+      const hiddenInScope = Math.max(0, totalInScope - scoped.length);
       const openCents = open.reduce((acc, f) => acc + (Number(f.costCents) || 0), 0);
-      const status = open.length === 0 ? 'pass' : 'fail';
-      const detail = open.length === 0
-        ? (scoped.length ? `All ${scoped.length} matched item(s) have fresh team decisions.` : '0 open conflicts detected in plain code.')
-        : `${open.length} open item(s) remaining${openCents ? ` (${fmtUsd(openCents)}/mo · ${fmtUsd(openCents * 12)}/yr)` : ''}: ${open.slice(0, 3).map(f => `${f.label} (${f.entityKey})`).join('; ')}${open.length > 3 ? ` +${open.length - 3} more` : ''}.`;
+      const status = open.length > 0 ? 'fail' : ((splitVotes.length > 0 || hiddenInScope > 0) ? 'warn' : 'pass');
+      let detail;
+      if (open.length > 0) {
+        detail = `${open.length} open item(s) remaining${openCents ? ` (${fmtUsd(openCents)}/mo · ${fmtUsd(openCents * 12)}/yr)` : ''}: ${open.slice(0, 3).map(f => `${f.label} (${f.entityKey})`).join('; ')}${open.length > 3 ? ` +${open.length - 3} more` : ''}${splitVotes.length ? ` · plus ${splitVotes.length} split team vote(s)` : ''}${hiddenInScope ? ` · +${hiddenInScope} truncated at 250-finding cap` : ''}.`;
+      } else if (splitVotes.length > 0) {
+        detail = `${splitVotes.length} item(s) have conflicting team votes awaiting consensus: ${splitVotes.slice(0, 3).map(f => `${f.label} (${f.entityKey})`).join('; ')}${hiddenInScope ? ` · +${hiddenInScope} truncated at 250-finding cap` : ''}.`;
+      } else if (hiddenInScope > 0) {
+        detail = `All ${scoped.length} loaded item(s) are decided, but ${hiddenInScope} additional item(s) in scope were truncated at the 250-finding cap — narrow your folder drop to verify every item.`;
+      } else {
+        detail = scoped.length ? `All ${scoped.length} matched item(s) have fresh team decisions.` : '0 open conflicts detected in plain code.';
+      }
+      const linkTargets = open.length ? open : splitVotes;
       results.push({
         id: chk.id,
         kind: chk.kind,
         label: chk.label,
         status,
         detail,
-        links: open.slice(0, 4).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+        links: linkTargets.slice(0, 4).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
       });
     } else if (chk.kind === 'no_stale_decisions') {
       const stale = Object.entries(td).filter(([, ov]) => ov && ov.stale);
@@ -5205,17 +5440,27 @@ export function runPlaybook(playbook, model, opts = {}) {
           links: []
         });
       } else {
-        const modLinks = (cd.files.modified || []).slice(0, 3).map(mf => {
-          const fl = files.find(x => x.rel === mf.rel);
-          return fl ? { kind: 'file', id: fl.id, label: fl.name } : null;
-        }).filter(Boolean);
+        const changedRels = [
+          ...(cd.files.modified || []).map(x => x.rel),
+          ...(cd.files.added || []).map(x => x.rel)
+        ];
+        const chgLinks = [];
+        const seenLink = new Set();
+        for (const rel of changedRels) {
+          if (chgLinks.length >= 3) break;
+          const fl = files.find(x => x.rel === rel);
+          if (fl && !seenLink.has(fl.id)) {
+            seenLink.add(fl.id);
+            chgLinks.push({ kind: 'file', id: fl.id, label: fl.name });
+          }
+        }
         results.push({
           id: chk.id,
           kind: chk.kind,
           label: chk.label,
           status: 'warn',
           detail: cd.headline,
-          links: modLinks
+          links: chgLinks
         });
       }
     } else if (chk.kind === 'file_present') {
@@ -5241,7 +5486,9 @@ export function runPlaybook(playbook, model, opts = {}) {
       const scopedFiles = files.filter(f => Array.isArray(f.columnProfiles) && f.columnProfiles.length && (matchesLiteral(f.rel, chk.filePattern) || matchesLiteral(f.name, chk.filePattern)));
       const below = [];
       let checkedCols = 0;
+      let unprofiledCols = 0;
       for (const fl of scopedFiles) {
+        unprofiledCols += Number(fl.unprofiledColumnsCount) || 0;
         for (const cp of fl.columnProfiles) {
           if (colWant && String(cp.header || '').trim().toLowerCase() !== colWant) continue;
           checkedCols++;
@@ -5256,7 +5503,9 @@ export function runPlaybook(playbook, model, opts = {}) {
           kind: chk.kind,
           label: chk.label,
           status: colWant ? 'fail' : 'info',
-          detail: colWant ? `No matching column "${chk.column}" found in profiled tables.` : 'No profiled tabular columns in current drop.',
+          detail: colWant
+            ? `No matching column "${chk.column}" found in profiled tables${unprofiledCols ? ` (${unprofiledCols} column(s) beyond the profile cap were not profiled)` : ''}.`
+            : 'No profiled tabular columns in current drop.',
           links: []
         });
       } else if (!below.length) {
@@ -5264,19 +5513,28 @@ export function runPlaybook(playbook, model, opts = {}) {
           id: chk.id,
           kind: chk.kind,
           label: chk.label,
-          status: 'pass',
-          detail: `All ${checkedCols} checked column(s) across ${scopedFiles.length} table(s) meet >= ${minPct}% completeness.`,
+          status: (!colWant && unprofiledCols > 0) ? 'warn' : 'pass',
+          detail: `All ${checkedCols} checked column(s) across ${scopedFiles.length} table(s) meet >= ${minPct}% completeness${(!colWant && unprofiledCols > 0) ? ` (${unprofiledCols} wide-table column(s) beyond the profile cap were not profiled)` : ''}.`,
           links: []
         });
       } else {
         below.sort((a, b) => a.fillPct - b.fillPct);
+        const dedupLinks = [];
+        const seenFl = new Set();
+        for (const b of below) {
+          if (dedupLinks.length >= 3) break;
+          if (!seenFl.has(b.fl.id)) {
+            seenFl.add(b.fl.id);
+            dedupLinks.push({ kind: 'file', id: b.fl.id, label: b.fl.name });
+          }
+        }
         results.push({
           id: chk.id,
           kind: chk.kind,
           label: chk.label,
           status: 'warn',
-          detail: `${below.length} of ${checkedCols} column(s) are below ${minPct}% filled: ${below.slice(0, 4).map(b => `${b.fl.name}.${b.header} (${b.fillPct}%)`).join(', ')}${below.length > 4 ? ` +${below.length - 4} more` : ''}.`,
-          links: [...new Map(below.slice(0, 3).map(b => [b.fl.id, { kind: 'file', id: b.fl.id, label: b.fl.name }])).values()]
+          detail: `${below.length} of ${checkedCols} column(s) are below ${minPct}% filled: ${below.slice(0, 4).map(b => `${b.fl.name}.${b.header} (${b.fillPct}%)`).join(', ')}${below.length > 4 ? ` +${below.length - 4} more` : ''}${(!colWant && unprofiledCols > 0) ? ` · ${unprofiledCols} column(s) unprofiled` : ''}.`,
+          links: dedupLinks
         });
       }
     } else if (chk.kind === 'no_duplicate_keys') {
@@ -5325,7 +5583,7 @@ export function runPlaybook(playbook, model, opts = {}) {
     fail: results.filter(r => r.status === 'fail').length,
     info: results.filter(r => r.status === 'info').length
   };
-  const overallStatus = counts.fail > 0 ? 'fail' : (counts.warn > 0 ? 'warn' : 'pass');
+  const overallStatus = counts.fail > 0 ? 'fail' : (counts.warn > 0 ? 'warn' : (counts.pass > 0 ? 'pass' : 'info'));
   const mdLines = [
     `### Playbook Run — ${playbook.title} (${overallStatus.toUpperCase()})`,
     `- **Executed (UTC):** ${executedAt} · **Workspace:** ${m.rootName || 'workspace'} (${files.length} files)`,

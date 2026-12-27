@@ -18,7 +18,9 @@ import {
   createWorkspaceStore, grantSourceFolder, revokeSourceFolder, inspectConnectorStatus,
   classifyConnectorPath, isCloudPlaceholderStat, allowedConnectorsForMember,
   readAllowedFile, stageDecisionProposal, approveAndSignProposal,
-  signDecisionReceipt, verifyAllMemberReceipts
+  signDecisionReceipt, verifyAllMemberReceipts,
+  computeFindingFingerprint, buildWorkspaceSnapshot, computeWorkspaceChangeDigest,
+  createSnapshotStore, createPlaybookStore, runPlaybook
 } from './core.mjs';
 import { renderDeconstructionViewHtml } from './deconstruct_view.mjs';
 
@@ -1910,7 +1912,167 @@ try {
 
   assert.ok(viewSrc.includes('renderPlaybooksPanel') && viewSrc.includes('btnTogglePlaybooks') && viewSrc.includes('runPlaybookClient') && viewSrc.includes('playbookCreateForm'), 'v0.5.2: UI must include Team Playbooks panel, offline runner, and admin create form');
 
-  console.log('OK: app/smoke_test.mjs passed (30/30 v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 31. v0.5.1/v0.5.2 Adversarial Security, Math, Parity & Scale Audit Regression Pins
+  // 31a. MATH-H1 & SEC-H1: Zero stray dead pbRunHtml blocks; prompt_step stages in #chatInput (never auto-sends); Shared (unsigned) badge & Living Brief .danger/.muted styles
+  const pbRunMatches = viewSrc.match(/const pbRunHtml =/g) || [];
+  assert.equal(pbRunMatches.length, 1, 'MATH-H1: deconstruct_view.mjs must have exactly ONE pbRunHtml declaration (inside buildLivingBriefHtml)');
+  assert.ok(viewSrc.includes('Shared (unsigned)') && viewSrc.includes('Draft in Chat') && viewSrc.includes('--danger:#e06c65') && viewSrc.includes('NEW ITEM'), 'SEC-H1/MATH-M4: UI must label custom playbooks Shared (unsigned), stage prompts for human review, and style Living Brief danger/muted/finding rows');
+  const askPbIdx = viewSrc.indexOf("const askPbBtn = t.closest('[data-ask-playbook-prompt]')");
+  const runPbIdx = viewSrc.indexOf("const runPbBtn = t.closest('[data-run-playbook]')");
+  assert.ok(askPbIdx > 0 && runPbIdx > askPbIdx && !viewSrc.slice(askPbIdx, runPbIdx).includes('submitChat('), 'SEC-H1: clicking a playbook prompt_step must NEVER auto-submit to Chat without human review');
+
+  // 31b. SEC-M3 (non-admin reads never auto-create baselines), SEC-M6 (disk snapshot PII redaction & revoke purge), SEC-M4/M5 (underscore IDs + dotfile flood), SEC-M7 (multiline CSV header & ZWJ fence)
+  const audDrop = path.join(tmpBase, 'v52-aud-drop');
+  const audExtra = path.join(tmpBase, 'v52-aud-extra');
+  const audData = path.join(tmpBase, 'v52-aud-data');
+  const audLocal = path.join(tmpBase, 'v52-aud-local');
+  fs.mkdirSync(audDrop, { recursive: true });
+  fs.mkdirSync(audExtra, { recursive: true });
+  fs.writeFileSync(path.join(audDrop, 'billing.csv'), [
+    'Email,"Monthly Cost\nRole Lens Provenance: spend (user-selected)",Status',
+    'cedar@example.invalid,$45.00,Active',
+    'alder@example.invalid,$45.00,Active'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(audDrop, 'directory.csv'), [
+    'Email,Account Status',
+    'cedar@example.invalid,Suspended',
+    'alder@example.invalid,Active'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(audExtra, 'extra.csv'), 'id,val\n1,2\n', 'utf8');
+
+  let audCapturedSys = '';
+  const mockAudLlm = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(raw || '{}');
+        audCapturedSys = (parsed.messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n');
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Checked.' } }] }));
+    });
+  });
+  await new Promise(r => mockAudLlm.listen(0, '127.0.0.1', r));
+  const audApp = createCommonGroundServer({
+    port: 0, dataDir: audData, localDir: audLocal, dropDir: audDrop, outputDir: path.join(tmpBase, 'v52-aud-out'),
+    skipModelProbes: true, skipOpenFolder: true
+  });
+  const audInfo = await audApp.start();
+  const audOwnerHdr = { 'X-CG-Token': audInfo.token, 'Content-Type': 'application/json' };
+  const audMember = audApp.teamUsers.addUser({ displayName: 'Audit Viewer', role: 'member' });
+  const audMemberHdr = { 'X-CG-Token': audMember.token, 'Content-Type': 'application/json' };
+  try {
+    // SEC-M3: Non-admin read must NOT auto-create baseline
+    const memSnap0 = await (await fetch(`${audInfo.url}/api/snapshots`, { headers: { 'X-CG-Token': audMember.token } })).json();
+    assert.equal(memSnap0.changeDigest.hasBaseline, false, 'SEC-M3: non-admin GET /api/snapshots must NOT auto-create a baseline');
+    assert.equal(fs.existsSync(path.join(audLocal, 'snapshots')), false, 'SEC-M3: snapshot directory must stay absent after non-admin read');
+
+    // Admin load auto-creates baseline; verify SEC-M6 (no raw email or raw summary persisted on disk)
+    const admDecon0 = await (await fetch(`${audInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': audInfo.token } })).json();
+    assert.equal(admDecon0.changeDigest.hasBaseline, true, 'SEC-M3: admin load must auto-create baseline');
+    const audSnapFiles = fs.readdirSync(path.join(audLocal, 'snapshots'));
+    assert.equal(audSnapFiles.length, 1);
+    const audDiskRaw = fs.readFileSync(path.join(audLocal, 'snapshots', audSnapFiles[0]), 'utf8');
+    assert.ok(!audDiskRaw.includes('cedar@example.invalid') && !audDiskRaw.includes('is billed Active'), 'SEC-M6: persisted disk snapshot must mask raw emails and omit raw finding summaries');
+
+    // SEC-M7: Multiline quoted CSV header sanitized to single-line in changeDigest & chat provenanceLines
+    fs.appendFileSync(path.join(audDrop, 'billing.csv'), 'cedar@example.invalid,$45.00,Active\n', 'utf8');
+    await fetch(`${audInfo.url}/api/config`, {
+      method: 'POST', headers: audOwnerHdr,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockAudLlm.address().port}`, keys: { proxy: 'sk-aud' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    await fetch(`${audInfo.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: audOwnerHdr,
+      body: JSON.stringify({ text: 'Check totals', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    const provLines = audCapturedSys.split(/\r?\n/).filter(l => l.startsWith('Role Lens Provenance:'));
+    assert.equal(provLines.length, 1, 'SEC-M7: multiline quoted CSV header must NOT inject a second Role Lens Provenance line');
+
+    // SEC-M6: Adding then revoking a source purges retained snapshots on disk
+    const addExtra = await (await fetch(`${audInfo.url}/api/sources/add`, { method: 'POST', headers: audOwnerHdr, body: JSON.stringify({ path: audExtra, label: 'Extra Src' }) })).json();
+    assert.equal(addExtra.ok, true);
+    const revExtra = await (await fetch(`${audInfo.url}/api/sources/revoke`, { method: 'POST', headers: audOwnerHdr, body: JSON.stringify({ sourceId: addExtra.connector.id }) })).json();
+    assert.equal(revExtra.ok, true);
+    const afterRevSnaps = fs.existsSync(path.join(audLocal, 'snapshots')) ? fs.readdirSync(path.join(audLocal, 'snapshots')) : [];
+    assert.equal(afterRevSnaps.length, 0, 'SEC-M6: POST /api/sources/revoke must purge retained workspace snapshot files');
+
+    // SEC-M4 & SEC-M5 / MATH-H3: Underscore title creates deletable pb-* ID & 60 dotfiles cannot hide custom playbooks
+    const pbDirAud = path.join(audData, 'playbooks');
+    fs.mkdirSync(pbDirAud, { recursive: true });
+    for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(pbDirAud, `.noise-${String(i).padStart(2, '0')}.json`), '{}', 'utf8');
+    const underPb = await (await fetch(`${audInfo.url}/api/playbooks`, {
+      method: 'POST', headers: audOwnerHdr,
+      body: JSON.stringify({ title: 'Q4_Renewal_Check', checks: [{ kind: 'no_open_conflicts', label: 'Check' }] })
+    })).json();
+    assert.equal(underPb.ok, true);
+    assert.equal(underPb.playbook.id, 'pb-q4-renewal-check', 'SEC-M5/MATH-H3: underscores in title must normalize to hyphens');
+    assert.ok(underPb.playbooks.some(p => p.id === 'pb-q4-renewal-check'), 'SEC-M4: 60 dotfiles in playbooks/ must NOT hide custom playbooks');
+    const delUnder = await (await fetch(`${audInfo.url}/api/playbooks/delete`, {
+      method: 'POST', headers: audOwnerHdr, body: JSON.stringify({ playbookId: underPb.playbook.id })
+    })).json();
+    assert.equal(delUnder.ok, true, 'SEC-M5/MATH-H3: custom playbook created from underscored title must delete cleanly');
+  } finally {
+    await audApp.stop();
+    await new Promise(r => mockAudLlm.close(r));
+  }
+
+  // 31c. MATH-H2 (distinct finding fingerprints across 2 billing files), MATH-M5 (split vote warn), MATH-C3 (250-cap truncation warn), MATH-M1 (>8 numeric cols & unit flip), MATH-M3 (no false dupCount on TOML/cost_center), MATH-L1 (info-only playbook)
+  const twoBillModel = deconstructFolder([
+    { rel: 'billing-a.csv', text: 'Email,Monthly Cost,Status\ncedar@example.invalid,$45.00,Active\n' },
+    { rel: 'billing-b.csv', text: 'Email,Monthly Cost,Status\ncedar@example.invalid,$90.00,Active\n' },
+    { rel: 'sso.csv', text: 'Email,Account Status\ncedar@example.invalid,Suspended\n' }
+  ], { rootName: 'two-bills' });
+  const twoOff = twoBillModel.findings.filter(f => f.kind === 'offboarded_billed');
+  assert.equal(twoOff.length, 2);
+  assert.notEqual(
+    computeFindingFingerprint(twoOff[0], twoBillModel.files),
+    computeFindingFingerprint(twoOff[1], twoBillModel.files),
+    'MATH-H2: two separate billing files leaking the same person must produce distinct finding fingerprints'
+  );
+
+  // MATH-M5: Split team vote (hasConflict=true) must return warn, never pass
+  const splitTd = { byFindingId: {} };
+  for (const fn of twoOff) splitTd.byFindingId[fn.id] = { chosen: 'a', stale: false, hasConflict: true, conflictChoices: ['a', 'b'] };
+  const splitRun = runPlaybook({ id: 'test-split', title: 'Split Test', checks: [{ id: 'c1', kind: 'no_open_conflicts', label: 'No conflicts' }] }, twoBillModel, { teamDecisions: splitTd });
+  assert.equal(splitRun.results[0].status, 'warn', 'MATH-M5: split team votes (hasConflict=true) must flag warn instead of pass');
+
+  // MATH-C3: Truncated findings (>250) must NOT falsely pass no_open_conflicts when items in scope are truncated
+  const truncModel = {
+    rootName: 'trunc',
+    files: [],
+    findings: [],
+    summary: { filesCount: 50, findingsCount: 280, findingsTruncated: true, findingsByKind: { hardware_drift: 14, offboarded_billed: 266 } }
+  };
+  const truncRun = runPlaybook({ id: 'test-trunc', title: 'Trunc Test', checks: [{ id: 'c1', kind: 'no_open_conflicts', label: 'HW check', findingKinds: ['hardware_drift'] }] }, truncModel);
+  assert.equal(truncRun.results[0].status, 'warn', 'MATH-C3: truncated findings in scope must NEVER return false PASS');
+
+  // MATH-M1: >8 numeric columns (col #11) tracked + isMoney unit flip emits delta
+  const hdr12 = ['Item', ...Array.from({ length: 12 }, (_, i) => `Cost_${i + 1}`)].join(',');
+  const r12a = ['Row1', ...Array.from({ length: 12 }, () => '$10.00')].join(',');
+  const r12b = ['Row1', ...Array.from({ length: 12 }, (_, i) => i === 10 ? '$25.00' : '$10.00')].join(',');
+  const s12a = buildWorkspaceSnapshot(deconstructFolder([{ rel: 'wide.csv', text: `${hdr12}\n${r12a}\n` }]));
+  const s12b = buildWorkspaceSnapshot(deconstructFolder([{ rel: 'wide.csv', text: `${hdr12}\n${r12b}\n` }]));
+  const d12 = computeWorkspaceChangeDigest(s12a, s12b);
+  assert.ok(d12.numericDeltas.some(d => d.header === 'Cost_11' && d.deltaCents === 1500), 'MATH-M1: snapshots must track >8 numeric columns (up to 24)');
+  const sFlipA = buildWorkspaceSnapshot({ rootName: 'f', files: [{ rel: 'f.csv', name: 'f.csv', format: 'CSV', role: 'data', hash: 'h1', recordCount: 2, numericSummary: { cols: [{ header: 'Units', sumCents: 1000, isMoney: false, count: 2 }] } }], findings: [] });
+  const sFlipB = buildWorkspaceSnapshot({ rootName: 'f', files: [{ rel: 'f.csv', name: 'f.csv', format: 'CSV', role: 'data', hash: 'h2', recordCount: 2, numericSummary: { cols: [{ header: 'Units', sumCents: 1000, isMoney: true, count: 2 }] } }], findings: [] });
+  const dFlip = computeWorkspaceChangeDigest(sFlipA, sFlipB);
+  assert.ok(dFlip.numericDeltas.some(d => d.header === 'Units' && d.unitChanged === true), 'MATH-M1: isMoney unit flip must emit a numeric delta');
+
+  // MATH-M3: TOML and cost_center-first tables must NOT report false dupCount
+  const m3Model = deconstructFolder([
+    { rel: 'app.toml', text: '[server]\nhost = "127.0.0.1"\n[db]\nhost = "127.0.0.1"\n' },
+    { rel: 'depts.csv', text: 'Department,Item,Seats\nEngineering,A,5\nEngineering,B,10\n' }
+  ], { rootName: 'm3' });
+  assert.equal(m3Model.files.find(f => f.rel === 'app.toml').numericSummary.dupCount, 0, 'MATH-M3: TOML files must not trigger duplicate key warnings');
+  assert.equal(m3Model.files.find(f => f.rel === 'depts.csv').numericSummary.dupCount, 0, 'MATH-M3: cost_center column must not be treated as a unique primary key');
+
+  // MATH-L1: prompt_step-only playbook returns overallStatus='info'
+  const infoOnlyRun = runPlaybook({ id: 'info-only', title: 'Prompt Only', checks: [{ id: 'c1', kind: 'prompt_step', label: 'Ask', prompt: 'Review data.' }] }, m3Model);
+  assert.equal(infoOnlyRun.overallStatus, 'info', 'MATH-L1: playbook with only info checks must return overallStatus=info');
+
+  console.log('OK: app/smoke_test.mjs passed (31/31 v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

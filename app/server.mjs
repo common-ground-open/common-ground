@@ -38,14 +38,17 @@ import {
   createTeamUserStore,
   buildWorkspaceSnapshot,
   computeWorkspaceChangeDigest,
+  canonicalSnapshotKey,
   createSnapshotStore,
   BUILTIN_PLAYBOOKS,
   createPlaybookStore,
   runPlaybook,
+  sanitizeDecisionText,
   snapshotPublicUrl,
   allowedConnectorsForMember,
   listAllowedFiles,
   readAllowedFile,
+  readGrantedFilesSafe,
   loadFolderFiles,
   extractAllFileRecords,
   deconstructFolder
@@ -303,38 +306,6 @@ function loadDropDirFiles(dropDir) {
   }
 }
 
-function readGrantedFilesSafe(mine, maxFiles = 2000, maxTotalBytes = 120 * 1024 * 1024) {
-  const loaded = [];
-  const skipped = [];
-  if (!mine.length) return { files: loaded, skipped };
-  const listed = listAllowedFiles(mine, '', { maxFilesPerSource: maxFiles, maxDepth: 10 })
-    .filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext));
-  let totalBytes = 0;
-  let capNoted = false;
-  for (const f of listed) {
-    if (loaded.length >= maxFiles || totalBytes >= maxTotalBytes) {
-      if (!capNoted) {
-        capNoted = true;
-        skipped.push({ name: f.sourceLabel || 'granted-sources', ext: '', reason: 'folder-budget-cap' });
-      }
-      break;
-    }
-    try {
-      const r = readAllowedFile(mine, f.sourceId, f.rel);
-      if (typeof r.text === 'string' || Array.isArray(r.sheets)) {
-        totalBytes += Number(r.size || 0);
-        loaded.push(r);
-      }
-    } catch (err) {
-      const reason = err && err.code === 'E_CLOUD_PLACEHOLDER'
-        ? 'cloud-placeholder'
-        : (err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable'));
-      skipped.push({ name: f.rel || f.name, ext: f.ext, reason });
-    }
-  }
-  return { files: loaded, skipped };
-}
-
 function statFolderMeta(dir, prefixLabel, outLines, maxFiles = 2000, maxDepth = 10) {
   if (!dir || !fs.existsSync(dir)) return;
   let rootReal;
@@ -405,15 +376,16 @@ function formatEvidenceRowBounded(fields, allHeaders = [], maxChars = 640, maxFi
     const cleanVal = String(rawVal).replace(/\s+/g, ' ').trim();
     if (!cleanVal) continue;
     const valStr = cleanVal.length > maxValChars ? (cleanVal.slice(0, maxValChars - 1) + '…') : cleanVal;
-    const seg = `${k}=${valStr}`;
+    const cleanKey = sanitizeDecisionText(k, 80) || 'col';
+    const seg = `${cleanKey}=${valStr}`;
     const addLen = segs.length ? (3 + seg.length) : seg.length;
     if (shownCols.length < maxFields && (len + addLen <= maxChars || segs.length === 0)) {
       segs.push(seg);
-      shownCols.push(k);
+      shownCols.push(cleanKey);
       len += addLen;
     } else {
       truncated = true;
-      omittedCols.push(k);
+      omittedCols.push(cleanKey);
     }
   }
   let text = segs.join(' | ');
@@ -457,7 +429,7 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     const val = c.isMoney
       ? ('$' + (c.sumCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (c.fromDocument ? ' [doc mention]' : ''))
       : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]');
-    return `${c.header}=${val}`;
+    return `${sanitizeDecisionText(c.header, 80)}=${val}`;
   };
 
   // Optional compact folder distribution map for large multi-folder drops
@@ -615,8 +587,9 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     const fl = item.fl;
     const reasonTag = item.retrievalReason || 'folder-sample';
     const allHdrs = Array.isArray(fl.headers) ? fl.headers.slice(0, 24) : [];
-    const parts = [`### File: ${fl.rel} (${fl.format}, role: ${fl.role}, ${fl.recordCount} rows, retrieved: ${reasonTag})`];
-    if (allHdrs.length) parts.push(`Headers (${allHdrs.length}): ${allHdrs.join(', ')}`);
+    const safeHdrs = allHdrs.map(hd => sanitizeDecisionText(hd, 80)).filter(Boolean);
+    const parts = [`### File: ${sanitizeDecisionText(fl.rel, 180)} (${fl.format}, role: ${fl.role}, ${fl.recordCount} rows, retrieved: ${reasonTag})`];
+    if (safeHdrs.length) parts.push(`Headers (${safeHdrs.length}): ${safeHdrs.join(', ')}`);
     if (fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols.length) {
       parts.push('Full-Sheet Totals: ' + fl.numericSummary.cols.slice(0, 8).map(c =>
         `${fmtSummaryCol(c)} (${c.count} rows)`
@@ -654,8 +627,8 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
       }
       if (rowLines.length) parts.push('Sample Rows:\n' + rowLines.join('\n'));
     }
-    const visibleColumns = allHdrs.length
-      ? allHdrs.filter(c => visibleColSet.has(c))
+    const visibleColumns = safeHdrs.length
+      ? safeHdrs.filter(c => visibleColSet.has(c))
       : [...visibleColSet];
     const omittedColumns = [...omittedColSet];
     if (omittedColumns.length) {
@@ -713,18 +686,19 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
 
   if (opts.changeDigest && opts.changeDigest.hasBaseline) {
     const cd = opts.changeDigest;
-    const baseTag = `${cd.baseline.label || 'Baseline'} (${cd.baseline.capturedAt})`;
+    const oneLn = (s, n = 200) => sanitizeDecisionText(s, n);
+    const baseTag = `${oneLn(cd.baseline.label || 'Baseline', 80)} (${oneLn(cd.baseline.capturedAt, 32)})`;
     if (!cd.hasChanges) {
       provenanceLines.push(`Changes Since Baseline (${baseTag}): No changes detected.`);
     } else {
-      const chParts = [`Changes Since Baseline (${baseTag}): ${cd.headline}`];
-      if (cd.files.added.length) chParts.push(`  Added files: ${cd.files.added.slice(0, 6).map(f => `${f.rel} (${f.recordCount} rows)`).join(', ')}`);
-      if (cd.files.modified.length) chParts.push(`  Modified files: ${cd.files.modified.slice(0, 6).map(f => `${f.rel} (${f.prevRows}->${f.currRows} rows, ${f.rowDelta >= 0 ? '+' : ''}${f.rowDelta})`).join(', ')}`);
-      if (cd.files.removed.length) chParts.push(`  Removed files: ${cd.files.removed.slice(0, 6).map(f => f.rel).join(', ')}`);
-      if (cd.findings.added.length) chParts.push(`  Newly flagged: ${cd.findings.added.slice(0, 5).map(f => `${f.label} (${f.entityKey})`).join('; ')}`);
-      if (cd.findings.resolved.length) chParts.push(`  Cleared since baseline: ${cd.findings.resolved.slice(0, 5).map(f => `${f.label} (${f.entityKey})`).join('; ')}`);
-      if (cd.spendDelta && cd.spendDelta.deltaMonthlyCents !== 0) chParts.push(`  Recoverable spend delta: ${cd.spendDelta.prevFormatted}/mo -> ${cd.spendDelta.currFormatted}/mo (${cd.spendDelta.deltaMonthlyFormatted}/mo)`);
-      if (cd.numericDeltas && cd.numericDeltas.length) chParts.push(`  Numeric total deltas: ${cd.numericDeltas.slice(0, 5).map(d => `${d.rel} ${d.header} ${d.prevFormatted}->${d.currFormatted} (${d.deltaFormatted})`).join('; ')}`);
+      const chParts = [`Changes Since Baseline (${baseTag}): ${oneLn(cd.headline, 240)}`];
+      if (cd.files.added.length) chParts.push(`  Added files: ${cd.files.added.slice(0, 6).map(f => `${oneLn(f.rel, 120)} (${Number(f.recordCount) || 0} rows)`).join(', ')}`);
+      if (cd.files.modified.length) chParts.push(`  Modified files: ${cd.files.modified.slice(0, 6).map(f => `${oneLn(f.rel, 120)} (${Number(f.prevRows) || 0}->${Number(f.currRows) || 0} rows, ${f.rowDelta >= 0 ? '+' : ''}${Number(f.rowDelta) || 0})`).join(', ')}`);
+      if (cd.files.removed.length) chParts.push(`  Removed files: ${cd.files.removed.slice(0, 6).map(f => oneLn(f.rel, 120)).join(', ')}`);
+      if (cd.findings.added.length) chParts.push(`  Newly flagged: ${cd.findings.added.slice(0, 5).map(f => `${oneLn(f.label, 80)} (${oneLn(f.entityKey, 80)})`).join('; ')}`);
+      if (cd.findings.resolved.length) chParts.push(`  Cleared since baseline: ${cd.findings.resolved.slice(0, 5).map(f => `${oneLn(f.label, 80)} (${oneLn(f.entityKey, 80)})`).join('; ')}`);
+      if (cd.spendDelta && cd.spendDelta.deltaMonthlyCents !== 0) chParts.push(`  Recoverable spend delta: ${oneLn(cd.spendDelta.prevFormatted, 32)}/mo -> ${oneLn(cd.spendDelta.currFormatted, 32)}/mo (${oneLn(cd.spendDelta.deltaMonthlyFormatted, 32)}/mo)`);
+      if (cd.numericDeltas && cd.numericDeltas.length) chParts.push(`  Numeric total deltas: ${cd.numericDeltas.slice(0, 5).map(d => `${oneLn(d.rel, 100)} ${oneLn(d.header, 80)} ${oneLn(d.prevFormatted, 32)}->${oneLn(d.currFormatted, 32)} (${oneLn(d.deltaFormatted, 32)})`).join('; ')}`);
       provenanceLines.push(chParts.join('\n'));
     }
   }
@@ -1263,8 +1237,9 @@ async function discoverModels(store, skipProbes = false) {
 
 function sanitizeUntrustedFence(raw) {
   return String(raw || '')
-    .replace(/[\u00a0\u1680\u2000-\u200b\u202f\u205f\u3000]/g, ' ')
-    .replace(/\[\s*(?:BEGIN|END)\s+UNTRUSTED\s+(?:CONTEXT|DATA|FILE\s+DATA)[^\]]*\]/gi, '[redacted-fence]');
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u00ad]/g, '')
+    .replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
+    .replace(/\[\s*(?:BEGIN|END)\s+UNTRUSTED[^\]]*\]/gi, '[redacted-fence]');
 }
 
 async function callLLM(store, { provider, model, messages, systemRules, contextSummary, timeoutMs }) {
@@ -1364,20 +1339,26 @@ export function createCommonGroundServer(options = {}) {
   const localKey = store.ensureDeviceKey();
   store.ensureWorkspace(localKey);
 
-  function computeWorkspaceChangeInfo(snap, td, autoInit = true) {
+  function computeWorkspaceChangeInfo(snap, td, opts = {}) {
+    const autoInit = Boolean(opts && opts.autoInit);
+    const actor = (opts && opts.actor) || null;
+    const sourceId = String((opts && opts.sourceId) || '').trim();
     if (!snap || !snap.hasUserFiles || !snap.model || snap.packId) {
       return { changeDigest: null, snapshotHistory: [], currentSnapshot: null };
     }
-    const rootKey = snap.rootName || (snap.model && snap.model.rootName) || 'workspace';
+    const displayRoot = snap.rootName || (snap.model && snap.model.rootName) || 'workspace';
+    const scopeKey = canonicalSnapshotKey(store, sourceId);
     const curSnap = buildWorkspaceSnapshot(snap.model, {
-      rootName: rootKey,
-      workspaceFingerprint: snap.fingerprint
+      rootName: displayRoot,
+      workspaceFingerprint: snap.fingerprint,
+      capturedBy: (actor && actor.displayName) || 'Local Owner',
+      capturedById: (actor && actor.id) || 'local'
     });
     const st = autoInit
-      ? snapshots.ensureAutoBaseline(rootKey, curSnap)
-      : snapshots.readState(rootKey);
+      ? snapshots.ensureAutoBaseline(scopeKey, curSnap)
+      : snapshots.readState(scopeKey);
     const changeDigest = computeWorkspaceChangeDigest(st.activeBaseline, curSnap, td);
-    return { changeDigest, snapshotHistory: snapshots.listHistory(rootKey), currentSnapshot: curSnap };
+    return { changeDigest, snapshotHistory: snapshots.listHistory(scopeKey), currentSnapshot: curSnap };
   }
 
   const sessionToken = crypto.randomBytes(32).toString('hex');
@@ -1714,7 +1695,7 @@ export function createCommonGroundServer(options = {}) {
         if (authed && !activeRolePack && hasUserFiles && model) {
           const mineForSnap = allowedConnectorsForMember(store, localKey.memberId);
           const snapForChange = getCachedWorkspace(mineForSnap, '');
-          const ci = computeWorkspaceChangeInfo(snapForChange, teamDecisions, true);
+          const ci = computeWorkspaceChangeInfo(snapForChange, teamDecisions, { autoInit: Boolean(pageActor && pageActor.isAdmin), actor: pageActor, sourceId: '' });
           changeDigest = ci.changeDigest;
           snapshotHistory = ci.snapshotHistory;
         }
@@ -1880,6 +1861,8 @@ export function createCommonGroundServer(options = {}) {
         if (!requireAdmin(actor, res)) return;
         const b = await readBody(req);
         const out = revokeSourceFolder(store, b.sourceId);
+        snapshots.clearScope(canonicalSnapshotKey(store, out.removedId));
+        snapshots.clearScope(canonicalSnapshotKey(store, ''));
         wsCache.clear();
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         return sendJson(res, 200, { ok: true, removedId: out.removedId, connectors: mine.map(c => publicConnector(c, true)), sourceStatuses: inspectConnectorStatus(mine) });
@@ -2080,10 +2063,13 @@ export function createCommonGroundServer(options = {}) {
           return sendJson(res, 200, out);
         }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const sourceId = url.searchParams.get('sourceId') || '';
+        const sourceId = String(url.searchParams.get('sourceId') || '').trim();
+        if (sourceId && !mine.some(c => c.id === sourceId)) {
+          return sendJson(res, 404, { error: `Source not found: ${sourceId}` });
+        }
         const snap = getCachedWorkspace(mine, sourceId);
         const td = loadTeamDecisionOverlays(store, snap.model);
-        const ci = computeWorkspaceChangeInfo(snap, td, true);
+        const ci = computeWorkspaceChangeInfo(snap, td, { autoInit: Boolean(!metaOnly && !sourceId && actor && actor.isAdmin), actor, sourceId });
         if (metaOnly) {
           return sendJson(res, 200, {
             workspaceFingerprint: snap.fingerprint,
@@ -2112,10 +2098,14 @@ export function createCommonGroundServer(options = {}) {
 
       if (req.method === 'GET' && url.pathname === '/api/snapshots') {
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const snap = getCachedWorkspace(mine, '');
+        const sourceId = String(url.searchParams.get('sourceId') || '').trim();
+        if (sourceId && !mine.some(c => c.id === sourceId)) {
+          return sendJson(res, 404, { error: `Source not found: ${sourceId}` });
+        }
+        const snap = getCachedWorkspace(mine, sourceId);
         const td = loadTeamDecisionOverlays(store, snap.model);
-        const ci = computeWorkspaceChangeInfo(snap, td, true);
-        return sendJson(res, 200, { ok: true, changeDigest: ci.changeDigest, snapshotHistory: ci.snapshotHistory });
+        const ci = computeWorkspaceChangeInfo(snap, td, { autoInit: Boolean(!sourceId && actor && actor.isAdmin), actor, sourceId });
+        return sendJson(res, 200, { ok: true, workspaceFingerprint: snap.fingerprint, changeDigest: ci.changeDigest, snapshotHistory: ci.snapshotHistory });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/snapshots/baseline') {
@@ -2125,14 +2115,19 @@ export function createCommonGroundServer(options = {}) {
           return sendJson(res, 400, { error: 'Baseline snapshots cannot be saved on synthetic Role Samples' });
         }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const snap = getCachedWorkspace(mine, '');
+        const sourceId = String(b.sourceId || '').trim();
+        if (sourceId && !mine.some(c => c.id === sourceId)) {
+          return sendJson(res, 404, { error: `Source not found: ${sourceId}` });
+        }
+        const snap = getCachedWorkspace(mine, sourceId);
         if (!snap || !snap.hasUserFiles || !snap.model) {
           return sendJson(res, 400, { error: 'No workspace files loaded to save as a baseline snapshot' });
         }
-        const rootKey = snap.rootName || (snap.model && snap.model.rootName) || 'workspace';
+        const displayRoot = snap.rootName || (snap.model && snap.model.rootName) || 'workspace';
+        const scopeKey = canonicalSnapshotKey(store, sourceId);
         const td = loadTeamDecisionOverlays(store, snap.model);
         const curSnap = buildWorkspaceSnapshot(snap.model, {
-          rootName: rootKey,
+          rootName: displayRoot,
           workspaceFingerprint: snap.fingerprint,
           capturedBy: actor.displayName,
           capturedById: actor.id,
@@ -2140,12 +2135,12 @@ export function createCommonGroundServer(options = {}) {
         });
         let st;
         if (b.snapshotId) {
-          st = snapshots.selectBaseline(rootKey, String(b.snapshotId));
+          st = snapshots.selectBaseline(scopeKey, String(b.snapshotId));
         } else {
-          st = snapshots.setBaseline(rootKey, curSnap, { label: String(b.label || '').trim() || 'Manual baseline' });
+          st = snapshots.setBaseline(scopeKey, curSnap, { label: String(b.label || '').trim() || 'Manual baseline' });
         }
         const changeDigest = computeWorkspaceChangeDigest(st.activeBaseline, curSnap, td);
-        return sendJson(res, 200, { ok: true, changeDigest, snapshotHistory: snapshots.listHistory(rootKey) });
+        return sendJson(res, 200, { ok: true, workspaceFingerprint: snap.fingerprint, changeDigest, snapshotHistory: snapshots.listHistory(scopeKey) });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/playbooks') {
@@ -2175,10 +2170,10 @@ export function createCommonGroundServer(options = {}) {
         const mine = packSnap ? [] : allowedConnectorsForMember(store, localKey.memberId);
         const snap = packSnap || getCachedWorkspace(mine, '');
         const model = (snap && snap.model) || getDemoSnapshot().model;
-        const td = loadTeamDecisionOverlays(store, model);
-        const ci = packSnap ? { changeDigest: null } : computeWorkspaceChangeInfo(snap, td, true);
+        const td = packSnap ? { overlays: [], byFindingId: {} } : loadTeamDecisionOverlays(store, model);
+        const ci = packSnap ? { changeDigest: null } : computeWorkspaceChangeInfo(snap, td, { autoInit: false, actor, sourceId: '' });
         const run = runPlaybook(pb, model, { teamDecisions: td, changeDigest: ci.changeDigest });
-        return sendJson(res, 200, { ok: true, run });
+        return sendJson(res, 200, { ok: true, workspaceFingerprint: (snap && snap.fingerprint) || '', run });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/user-prefs') {
@@ -2333,7 +2328,7 @@ export function createCommonGroundServer(options = {}) {
         }
         if (snap.combined.length && snap.model) {
           const tdChat = packSnap ? null : loadTeamDecisionOverlays(store, snap.model);
-          const ciChat = packSnap ? { changeDigest: null } : computeWorkspaceChangeInfo(snap, tdChat, true);
+          const ciChat = packSnap ? { changeDigest: null } : computeWorkspaceChangeInfo(snap, tdChat, { autoInit: false, actor, sourceId: '' });
           const ret = buildFullFolderChatEvidence(snap.combined, snap.model, text, activeCtxLabel, 22000, {
             pinnedFiles: userHomeState ? userHomeState.pinnedFiles : [],
             indexMeta,
