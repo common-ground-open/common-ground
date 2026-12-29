@@ -22,7 +22,7 @@ import {
   signDecisionReceipt, verifyAllMemberReceipts,
   computeFindingFingerprint, buildWorkspaceSnapshot, computeWorkspaceChangeDigest,
   createSnapshotStore, createPlaybookStore, runPlaybook,
-  createTriageHandledStore, applyTriageHandled,
+  createTriageHandledStore, applyTriageHandled, triageHandledKey,
   parseEmlRecord, parseLogRecords, parseHtmlRecords, parseXmlRecords, parseRtfRecords, secretLint
 } from './core.mjs';
 import { renderDeconstructionViewHtml } from './deconstruct_view.mjs';
@@ -2641,7 +2641,141 @@ try {
     }
   }
 
-  console.log('OK: app/smoke_test.mjs passed (36/36 v0.5.3 Adversarial Review Hardening H1-H6/M1-M5/L1-L3 + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 37. v0.5.3 Round-2 Audit Hardening Pins (B1-B3, N1, M3, S1-S6, M1 with fresh wordings not in handoff)
+  {
+    const mkEml = (body, extra = {}) => `From: ${extra.from || 'digest@example.invalid'}\nTo: staff@example.invalid\nDate: Tue, 15 Dec 2026 10:00:00 +0000\nSubject: ${extra.subj || 'Department digest'}\n${extra.hdr ?? 'List-Id: <staff.example.invalid>\nPrecedence: list\n'}${extra.ct || ''}\n${body}`;
+    const runE = (text, extra = []) => {
+      const m = deconstructFolder([{ name: 'd.eml', rel: 'd.eml', ext: '.eml', text }, ...extra], { rootName: 'r2-pin' });
+      return { it: m.messageTriage.items[0], mm: m.files.find(f => f.rel === 'd.eml').messageMeta, m };
+    };
+    const inv = (h, rows) => [{ name: 'inv.csv', rel: 'inv.csv', ext: '.csv', text: h + '\n' + rows.join('\n') + '\n' }];
+
+    // B1: sentence-level boilerplate strip + all-zone product/ID matching (fresh wordings)
+    assert.equal(runE(mkEml('Hello team.\n\nPlease confirm your desk hardware before Thursday. To unsubscribe from this digest, use your profile.')).it.bucket, 'needs-review', 'B1: action sharing a line with unsubscribe sentence must not be skipped');
+    assert.equal(runE(mkEml('Hello team.\n\nPlease upgrade PineProxy before Thursday. Manage your subscription at the portal.'), inv('host,software', ['w1,PineProxy'])).it.bucket, 'applies', 'B1: action + product sharing a line with subscription boilerplate must apply');
+    assert.equal(runE(mkEml('Weekly notes.\n\n--\nPineProxy 2.0 was deprecated overnight.'), inv('host,software', ['w1,PineProxy'])).it.bucket, 'needs-review', 'B1: inventory product below -- divider must force needs-review');
+    assert.equal(runE(mkEml('Hello team.\n\n> PineProxy 2.0 was deprecated overnight.\n> Details follow later.'), inv('host,software', ['w1,PineProxy'])).it.bucket, 'needs-review', 'B1: inventory product in > quoted block must force needs-review');
+    assert.equal(runE(mkEml('Hello team.\n\nCAUTION: external email. PineProxy 2.0 was deprecated overnight.'), inv('host,software', ['w1,PineProxy'])).it.bucket, 'applies', 'B1: inventory product sharing external-banner line must be detected');
+    assert.equal(runE(mkEml('The conservatory opens early this month.\n\nTo unsubscribe from this digest, use your profile.')).it.bucket, 'likely-skip', 'B1 guard: pure unsubscribe footer stays likely-skip');
+
+    // B2: short partial words (4-char & 2-3-char) + arbitrary 4/5-word full names (fresh products)
+    for (const [prod, word] of [['Slack Desktop', 'Slack'], ['Rust 1.82', 'Rust'], ['Ruby Tools', 'Ruby'], ['Duo Mobile', 'Duo'], ['S3 Glacier', 'S3']]) {
+      const b = runE(mkEml(`Hello team.\n\n${word} experienced an outage overnight.`), inv('host,software', [`w1,${prod}`])).it.bucket;
+      assert.equal(b, 'needs-review', `B2: partial word "${word}" of "${prod}" must be needs-review (not likely-skip or applies)`);
+    }
+    for (const longProd of ['Juniper Secure Sync Agent Pro', 'Fern Campus Identity Vault Hub', 'Cedar Field Asset Audit Suite']) {
+      const b = runE(mkEml(`Hello team.\n\n${longProd} received a maintenance notice.`), inv('host,software', [`w1,${longProd}`])).it.bucket;
+      assert.equal(b, 'applies', `B2: full 4-5 word product name "${longProd}" must classify as applies`);
+    }
+
+    // N1: harmless broadcasts with logo+alt, 1x1 pixel, English noun lists, wrapped disclaimers, no-reply, noun "update"/"change"
+    assert.equal(runE(mkEml('<img src="https://cdn.example.invalid/crest.png" alt="Botanical Bulletin"><p>The conservatory opens early this month with winter orchids on display.</p>', { ct: 'Content-Type: text/html\n' })).it.bucket, 'likely-skip', 'N1: newsletter with logo+alt and prose stays likely-skip');
+    assert.equal(runE(mkEml('<p>The conservatory opens early this month.</p><img src="https://cdn.example.invalid/px.gif" width="1" height="1" alt="">', { ct: 'Content-Type: text/html\n' })).it.bucket, 'likely-skip', 'N1: 1x1 tracking pixel stays likely-skip');
+    assert.equal(runE(mkEml('Cafeteria specials\n\nFresh apples, roasted carrots, toasted rye bread, ginger tea\n\nEnjoy your afternoon.')).it.bucket, 'likely-skip', 'N1: English menu noun list must not trip non-English check');
+    assert.equal(runE(mkEml('Good afternoon.\n\nPhotographers captured autumn leaves across Cedar Park.')).it.bucket, 'likely-skip', 'N1: English sentence without stop words must not trip non-English check');
+    const wrappedLegal = 'This message and any attachments are privileged and confidential.\nIf you have received this message in error you must not forward\nit; please contact the sender and delete this message immediately.';
+    assert.equal(runE(mkEml('The conservatory opens early this month.\n\n' + wrappedLegal)).it.bucket, 'likely-skip', 'N1: wrapped confidentiality disclaimer stays likely-skip');
+    const pineWrapped = runE(mkEml('PineProxy was mentioned in the annual newsletter.\n\n' + wrappedLegal), inv('host,software', ['w1,PineProxy'])).it;
+    assert.ok(pineWrapped.bucket === 'applies' && pineWrapped.priority === 'normal', 'N1: wrapped disclaimer must not elevate plain product mention to high');
+    assert.equal(runE(mkEml('The conservatory opens early this month.\n\nPlease do not reply to this automated message.')).it.bucket, 'likely-skip', 'N1: automated no-reply footer stays likely-skip');
+    assert.equal(runE(mkEml('The gallery published an update to the visitor schedule today.')).it.bucket, 'likely-skip', 'N1: noun "an update ... today" stays likely-skip');
+    assert.equal(runE(mkEml('There was a change of venue and the concert begins indoors now.')).it.bucket, 'likely-skip', 'N1: noun "a change ... now" stays likely-skip');
+
+    // S1: deep HTML product (>1200 words), background image, submit button value
+    const deepHtml = mkEml('--Z\nContent-Type: text/plain\n\nHello everyone, our seasonal bulletin is ready. We hope everyone enjoys reading the news this month.\n--Z\nContent-Type: text/html\n\n<p>' + 'seasonal garden notes here. '.repeat(450) + '</p><p>PineProxy 2.0 was retired overnight.</p>\n--Z--\n', { ct: 'Content-Type: multipart/alternative; boundary="Z"\n' });
+    assert.equal(runE(deepHtml, inv('host,software', ['w1,PineProxy'])).it.bucket, 'applies', 'S1: product beyond 1,200 words in HTML alt part must be found');
+    assert.equal(runE(mkEml('<div style="background-image:url(https://cdn.example.invalid/flyer.jpg)">Short flyer</div>', { ct: 'Content-Type: text/html\n' })).it.bucket, 'needs-review', 'S1: short text with CSS background-image must be needs-review');
+    assert.equal(runE(mkEml('<p>Hello everyone in the department</p><input type="button" value="Action required: confirm by Thursday">', { ct: 'Content-Type: text/html\n' })).it.bucket, 'needs-review', 'S1: CTA inside input button value must be scanned');
+
+    // S2: CTA straddling the 1,200-char split boundary (fresh phrase)
+    let splitMiss = 0;
+    for (let k = 1170; k <= 1215; k++) {
+      const txt = 'note '.repeat(300).slice(0, k - 1) + ' Kindly verify it. ' + 'note '.repeat(50);
+      if (runE(mkEml('Hello team.\n\n' + txt)).it.bucket === 'likely-skip') splitMiss++;
+    }
+    assert.equal(splitMiss, 0, 'S2: phrase straddling 1,200-char chunk boundary must never be missed');
+
+    // S3: partial-word index cap discloses indexCapped=true or indexes term
+    const bigPartialRows = Array.from({ length: 19000 }, (_, i) => `h${i},Alpha${i} Beta${i} Gamma${i}`);
+    const s3m = deconstructFolder([
+      { name: 'd.eml', rel: 'd.eml', ext: '.eml', text: mkEml('Hello team.\n\nAlpha18950 was offline overnight.') },
+      ...inv('host,software', bigPartialRows)
+    ], { rootName: 's3-cap' }).messageTriage;
+    assert.ok(s3m.items[0].bucket !== 'likely-skip' || s3m.indexCapped, 'S3: large multi-word inventory must either match or disclose indexCapped');
+
+    // S4: people table with name,email must not match first names as products
+    assert.equal(runE(mkEml('Hello team.\n\nPlease join us to grant the award.'), inv('name,email', ['Grant,grant@example.invalid'])).it.bucket, 'likely-skip', 'S4: name,email people table must not index person names as products');
+    assert.equal(runE(mkEml('Hello team.\n\nPineProxy reached end of life.'), inv('name,seats', ['PineProxy,12'])).it.bucket, 'applies', 'S4 guard: name,seats product table must still index product names');
+
+    // S5 + S6: Latin-1 HTML entities & lone UTF-16 surrogate in triageHandledKey
+    const s5Txt = runE(mkEml('<p>na&iuml;ve fa&ccedil;ade &mdash; resum&eacute;</p>', { ct: 'Content-Type: text/html\n' })).mm.paragraphs[0].text;
+    assert.equal(s5Txt, 'na\u00efve fa\u00e7ade \u2014 resum\u00e9', 'S5: Latin-1 named HTML entities must decode cleanly');
+    assert.doesNotThrow(() => triageHandledKey('dir::\udc01bad.eml', 'sha256:abc'), 'S6: lone UTF-16 surrogate with :: in rel must not throw URIError');
+
+    // M1: fresh general-rule action/disruption/cutoff phrasings
+    for (const freshPhrase of [
+      'Rotate your API keys before the holiday break.',
+      'Legacy TLS 1.1 is no longer supported.',
+      'We are decommissioning the legacy print queue next month.',
+      'Your contractor badge is scheduled to be disabled.',
+      'Payroll submission closes Thursday.',
+      'Employees are instructed to verify their emergency contact.',
+      'Completing the annual compliance checklist is compulsory.',
+      'Your home storage quota is nearly full.',
+      'Do not forget to approve pending travel requests.'
+    ]) {
+      assert.equal(runE(mkEml('Hello team.\n\n' + freshPhrase)).it.bucket, 'needs-review', `M1 fresh phrasing must not be likely-skip: ${freshPhrase}`);
+    }
+
+    // B3 + M3 live server pins: duplicate rel across drop+granted folders & early CTA + late deadline in same paragraph
+    const r2Base = path.join(tmpBase, 'v53-r2-srv');
+    const r2Drop = path.join(r2Base, 'drop');
+    const r2Grant = path.join(r2Base, 'granted');
+    fs.mkdirSync(r2Drop, { recursive: true });
+    fs.mkdirSync(r2Grant, { recursive: true });
+    fs.writeFileSync(path.join(r2Drop, 'bulletin.eml'), mkEml('Please confirm your badge by Thursday.', { subj: 'Drop bulletin' }), 'utf8');
+    fs.writeFileSync(path.join(r2Grant, 'bulletin.eml'), mkEml('You must upgrade PineProxy by Friday.', { subj: 'Granted bulletin' }), 'utf8');
+    fs.writeFileSync(path.join(r2Drop, 'inv.csv'), 'host,software\nw1,PineProxy\n', 'utf8');
+    const longDual = 'If you administer PineProxy, read carefully. ' + 'Background architectural notes from the working group committee. '.repeat(12) + 'Migration sign-off is due by 29 January.';
+    fs.writeFileSync(path.join(r2Drop, 'dual.eml'), mkEml('Hello team.\n\n' + longDual, { subj: 'Dual anchor bulletin' }), 'utf8');
+    let r2Prompt = '';
+    const mockR2Llm = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', c => { raw += c; });
+      req.on('end', () => {
+        try { r2Prompt = (JSON.parse(raw || '{}').messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n'); } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+      });
+    });
+    await new Promise(r => mockR2Llm.listen(0, '127.0.0.1', r));
+    const r2App = createCommonGroundServer({
+      port: 0, dataDir: path.join(r2Base, 'd'), localDir: path.join(r2Base, 'l'),
+      dropDir: r2Drop, outputDir: path.join(r2Base, 'o'), skipModelProbes: true, skipOpenFolder: true
+    });
+    const r2Info = await r2App.start();
+    const r2Hdr = { 'X-CG-Token': r2Info.token, 'Content-Type': 'application/json' };
+    try {
+      await fetch(`${r2Info.url}/api/sources/add`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ path: r2Grant, label: 'Granted Mail' }) });
+      const triR2 = (await (await fetch(`${r2Info.url}/api/message-triage`, { headers: { 'X-CG-Token': r2Info.token } })).json()).triage;
+      const dups = triR2.items.filter(x => x.rel === 'bulletin.eml');
+      assert.equal(dups.length, 2, 'B3: both same-path .eml copies from drop and granted folder must appear in triage');
+      for (const copy of dups) {
+        const mhRes = await fetch(`${r2Info.url}/api/message-triage/handled`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ rel: copy.rel, hash: copy.hash, handled: true }) });
+        assert.equal(mhRes.status, 200, `B3: marking "${copy.subject}" handled must return 200`);
+      }
+      const bogusRes = await fetch(`${r2Info.url}/api/message-triage/handled`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ rel: 'bulletin.eml', hash: 'sha256:fake', handled: true }) });
+      assert.equal(bogusRes.status, 409, 'B3 guard: made-up hash for duplicate rel must still return 409');
+      await fetch(`${r2Info.url}/api/config`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockR2Llm.address().port}`, keys: { proxy: 'k' }, selectedModel: { provider: 'proxy', model: 'm' } }) });
+      await fetch(`${r2Info.url}/api/deconstruct-chat`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ text: 'When is the PineProxy migration sign-off due?', selectedModel: { provider: 'proxy', model: 'm' } }) });
+      assert.ok(r2Prompt.includes('29 January') && r2Prompt.includes('[truncated]'), 'M3: dual-window excerpt must include late deadline even when an early CTA appears at char 0');
+    } finally {
+      await r2App.stop();
+      await new Promise(r => mockR2Llm.close(r));
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (37/37 v0.5.3 Round-1 & Round-2 Adversarial Hardening H1-H6/M1-M5/L1-L3/B1-B3/N1/S1-S6 + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

@@ -653,9 +653,25 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
         const clean = sanitizeDecisionText(rawTxt, 4000);
         if (clean.length <= maxLen) return clean;
         const low = clean.toLowerCase();
-        let anchor = -1;
         const dlM = MSG_DEADLINE_RE.exec(clean);
         const ctaM = MSG_CTA_RE.exec(clean);
+        const sep = ' … [truncated] … ';
+        if (dlM && ctaM) {
+          const firstPos = Math.min(dlM.index, ctaM.index);
+          const secondPos = Math.max(dlM.index, ctaM.index);
+          if (secondPos - firstPos > Math.floor(maxLen * 0.55)) {
+            const firstBudget = Math.floor((maxLen - sep.length) * 0.44);
+            const secondBudget = Math.max(160, maxLen - sep.length - firstBudget);
+            const w1Start = firstPos < 80 ? 0 : Math.max(0, firstPos - 40);
+            const w1End = Math.min(clean.length, w1Start + firstBudget);
+            const w2Start = Math.max(w1End, Math.min(clean.length - secondBudget, secondPos - Math.floor(secondBudget * 0.4)));
+            const w2End = Math.min(clean.length, w2Start + secondBudget);
+            const pre = w1Start > 0 ? '[truncated] … ' : '';
+            const suf = w2End < clean.length ? ' … [truncated]' : '';
+            return pre + clean.slice(w1Start, w1End).trim() + sep + clean.slice(w2Start, w2End).trim() + suf;
+          }
+        }
+        let anchor = -1;
         if (dlM && ctaM) anchor = Math.min(dlM.index, ctaM.index);
         else if (dlM) anchor = dlM.index;
         else if (ctaM) anchor = ctaM.index;
@@ -669,7 +685,6 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
           return clean.slice(0, maxLen - 16).trimEnd() + ' … [truncated]';
         }
         const headBudget = 140;
-        const sep = ' … [truncated] … ';
         const tailBudget = Math.max(160, maxLen - headBudget - sep.length);
         const winStart = Math.max(headBudget, Math.min(clean.length - tailBudget, anchor - Math.floor(tailBudget * 0.35)));
         const winEnd = Math.min(clean.length, winStart + tailBudget);
@@ -2345,11 +2360,12 @@ export function createCommonGroundServer(options = {}) {
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const snap = getCachedWorkspace(mine, '');
         const files = (snap && snap.model && Array.isArray(snap.model.files)) ? snap.model.files : [];
-        const matchedFile = files.find(f => f.rel === rel);
-        if (!matchedFile) {
+        const relMatches = files.filter(f => f.rel === rel);
+        if (!relMatches.length) {
           return sendJson(res, 404, { error: 'Message file not found in current workspace' });
         }
-        if (matchedFile.hash && hash !== matchedFile.hash) {
+        const exactMatch = relMatches.find(f => !f.hash || f.hash === hash);
+        if (!exactMatch) {
           return sendJson(res, 409, { ok: false, error: 'Message hash does not match current file — reload and try again', triage: resolveTriageForActor(snap, actor, false), isTeamMode: isTeamModeServer() });
         }
         triageHandledStore.setHandled(actor.id, rel, hash, Boolean(b && b.handled));
