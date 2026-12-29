@@ -64,6 +64,325 @@ export function jcs(v) {
   throw new Error('unsupported JSON value');
 }
 
+/* ===================== Linear-Time Email Matching ===================== */
+// Linear-time equivalents of the inline email regex. Running that regex directly over untrusted text is
+// quadratic on long runs with no "@", so anchor on each "@" and expand outward instead.
+function findEmails(text, maxHits = Infinity, wordBounded = false) {
+  const src = String(text ?? '');
+  const out = [];
+  const domainRe = wordBounded ? /@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/y : /@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/y;
+  let minStart = 0;
+  for (let at = src.indexOf('@'); at >= 0 && out.length < maxHits; at = src.indexOf('@', Math.max(at + 1, minStart))) {
+    let start = at;
+    while (start > minStart && /[A-Za-z0-9._%+-]/.test(src[start - 1])) start--;
+    if (wordBounded) while (start < at && /\w/.test(src[start]) === (start > 0 && /\w/.test(src[start - 1]))) start++;
+    if (start === at) continue;
+    domainRe.lastIndex = at;
+    const dm = domainRe.exec(src);
+    if (!dm) continue;
+    minStart = at + dm[0].length;
+    out.push(src.slice(start, minStart));
+  }
+  return out;
+}
+
+function firstEmail(text) {
+  return findEmails(text, 1)[0] || '';
+}
+
+function isWholeEmail(text) {
+  const s = String(text ?? '');
+  const at = s.indexOf('@');
+  if (at < 1 || s.indexOf('@', at + 1) >= 0 || /\s/.test(s)) return false;
+  const dot = s.indexOf('.', at + 2);
+  return dot > 0 && dot < s.length - 1;
+}
+
+/* ===================== Linear-Time Markup, Email-Mask & PDF Scanners ===================== */
+function replaceEmails(text, replacer) {
+  const src = String(text ?? '');
+  if (src.indexOf('@') < 0) return src;
+  const domainRe = /@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/y;
+  let out = '';
+  let minStart = 0;
+  for (let at = src.indexOf('@'); at >= 0; at = src.indexOf('@', Math.max(at + 1, minStart))) {
+    let start = at;
+    while (start > minStart && /[A-Za-z0-9._%+-]/.test(src[start - 1])) start--;
+    if (start === at) continue;
+    domainRe.lastIndex = at;
+    const dm = domainRe.exec(src);
+    if (!dm) continue;
+    const end = at + dm[0].length;
+    out += src.slice(minStart, start) + replacer(src.slice(start, end), src.slice(start, at), dm[0].slice(1));
+    minStart = end;
+  }
+  return out + src.slice(minStart);
+}
+
+function stripAngleTags(s, replacement = '') {
+  const src = String(s || '');
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const lt = src.indexOf('<', i);
+    if (lt < 0) { out += src.slice(i); break; }
+    const gt = src.indexOf('>', lt + 1);
+    if (gt < 0) { out += src.slice(i); break; }
+    if (gt === lt + 1) { out += src.slice(i, gt + 1); i = gt + 1; continue; }
+    out += src.slice(i, lt) + replacement;
+    i = gt + 1;
+  }
+  return out;
+}
+
+function stripDelimitedBlocks(src, openStr, closeStr, keepLines = false) {
+  const s = String(src || '');
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const start = s.indexOf(openStr, i);
+    if (start < 0) { out += s.slice(i); break; }
+    const end = s.indexOf(closeStr, start + openStr.length);
+    if (end < 0) { out += s.slice(i); break; }
+    const stop = end + closeStr.length;
+    out += s.slice(i, start);
+    if (keepLines) out += s.slice(start, stop).replace(/[^\n]/g, ' ');
+    i = stop;
+  }
+  return out;
+}
+
+function isXmlTagBoundary(ch) {
+  return ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+function findNamedTagBlocks(src, tagName, opts = {}) {
+  const s = String(src || '');
+  const { caseInsensitive = false, allowSelfClose = false, innermost = false, maxHits = Infinity } = opts;
+  const hay = caseInsensitive ? s.toLowerCase() : s;
+  const tagKey = caseInsensitive ? tagName.toLowerCase() : tagName;
+  const openNeedle = '<' + tagKey;
+  const closeNeedle = '</' + tagKey + '>';
+  const out = [];
+  let pos = 0;
+  while (pos < hay.length && out.length < maxHits) {
+    let openPos = hay.indexOf(openNeedle, pos);
+    if (openPos < 0) break;
+    if (!isXmlTagBoundary(hay[openPos + openNeedle.length])) {
+      pos = openPos + openNeedle.length;
+      continue;
+    }
+    let openEnd = hay.indexOf('>', openPos + openNeedle.length);
+    if (openEnd < 0) break;
+    if (allowSelfClose && hay[openEnd - 1] === '/') {
+      out.push({ start: openPos, end: openEnd + 1, tag: tagName, attrs: s.slice(openPos + openNeedle.length, openEnd - 1), bodyStart: openEnd + 1, body: undefined });
+      pos = openEnd + 1;
+      continue;
+    }
+    const closePos = hay.indexOf(closeNeedle, openEnd + 1);
+    if (closePos < 0) break;
+    if (innermost) {
+      let scan = openEnd + 1;
+      while (scan < closePos) {
+        const nextOpen = hay.indexOf(openNeedle, scan);
+        if (nextOpen < 0 || nextOpen >= closePos) break;
+        if (!isXmlTagBoundary(hay[nextOpen + openNeedle.length])) {
+          scan = nextOpen + openNeedle.length;
+          continue;
+        }
+        const nextEnd = hay.indexOf('>', nextOpen + openNeedle.length);
+        if (nextEnd < 0 || nextEnd >= closePos) break;
+        openPos = nextOpen;
+        openEnd = nextEnd;
+        scan = nextEnd + 1;
+      }
+    }
+    out.push({ start: openPos, end: closePos + closeNeedle.length, tag: tagName, attrs: s.slice(openPos + openNeedle.length, openEnd), bodyStart: openEnd + 1, body: s.slice(openEnd + 1, closePos) });
+    pos = closePos + closeNeedle.length;
+  }
+  return out;
+}
+
+function stripNamedTagBlocks(src, tagName, opts = {}) {
+  const s = String(src || '');
+  const blocks = findNamedTagBlocks(s, tagName, opts);
+  if (!blocks.length) return s;
+  const keepLines = Boolean(opts.keepLines);
+  let out = '';
+  let i = 0;
+  for (const b of blocks) {
+    out += s.slice(i, b.start);
+    if (keepLines) out += s.slice(b.start, b.end).replace(/[^\n]/g, ' ');
+    i = b.end;
+  }
+  return out + s.slice(i);
+}
+
+function findAnyTagBlocks(src, tagNames, opts = {}) {
+  const s = String(src || '');
+  const { caseInsensitive = false, maxHits = Infinity } = opts;
+  const hay = caseInsensitive ? s.toLowerCase() : s;
+  const keys = caseInsensitive ? tagNames.map(t => t.toLowerCase()) : tagNames.slice();
+  const deadTags = new Set();
+  const out = [];
+  let pos = 0;
+  let cachedGt = -1;
+  while (pos < hay.length && out.length < maxHits) {
+    const lt = hay.indexOf('<', pos);
+    if (lt < 0) break;
+    let matchedKey = '';
+    for (const k of keys) {
+      if (deadTags.has(k)) continue;
+      if (hay.startsWith(k, lt + 1) && isXmlTagBoundary(hay[lt + 1 + k.length])) {
+        matchedKey = k;
+        break;
+      }
+    }
+    if (!matchedKey) { pos = lt + 1; continue; }
+    const afterName = lt + 1 + matchedKey.length;
+    const openEnd = afterName <= cachedGt ? cachedGt : (cachedGt = hay.indexOf('>', afterName));
+    if (openEnd < 0) break;
+    const closeNeedle = '</' + matchedKey + '>';
+    const closePos = hay.indexOf(closeNeedle, openEnd + 1);
+    if (closePos < 0) {
+      deadTags.add(matchedKey);
+      if (deadTags.size === keys.length) break;
+      pos = lt + 1;
+      continue;
+    }
+    out.push({ start: lt, end: closePos + closeNeedle.length, tag: matchedKey, attrs: s.slice(afterName, openEnd), bodyStart: openEnd + 1, body: s.slice(openEnd + 1, closePos) });
+    pos = closePos + closeNeedle.length;
+  }
+  return out;
+}
+
+function findOpenTags(src, tagName) {
+  const s = String(src || '');
+  const needle = '<' + tagName;
+  const out = [];
+  let pos = 0;
+  while (pos < s.length) {
+    const openPos = s.indexOf(needle, pos);
+    if (openPos < 0) break;
+    if (!isXmlTagBoundary(s[openPos + needle.length])) {
+      pos = openPos + needle.length;
+      continue;
+    }
+    const openEnd = s.indexOf('>', openPos + needle.length);
+    if (openEnd < 0) break;
+    const end = openEnd + 1;
+    out.push({ start: openPos, end, raw: s.slice(openPos, end), attrs: s.slice(openPos + needle.length, openEnd) });
+    pos = end;
+  }
+  return out;
+}
+
+function buildCloseTagIndex(src) {
+  const map = new Map();
+  const re = /<\/([A-Za-z_][\w:.-]*)>/g;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    let arr = map.get(m[1]);
+    if (!arr) { arr = []; map.set(m[1], arr); }
+    arr.push(m.index);
+  }
+  return map;
+}
+
+function firstCloseAfter(closeMap, tag, minIdx) {
+  const arr = closeMap.get(tag);
+  if (!arr || !arr.length) return -1;
+  let lo = 0;
+  let hi = arr.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] >= minIdx) { ans = arr[mid]; hi = mid - 1; }
+    else lo = mid + 1;
+  }
+  return ans;
+}
+
+function findXmlAttrs(attrStr) {
+  const s = String(attrStr || '');
+  const out = [];
+  let pos = 0;
+  while (pos < s.length) {
+    const eq = s.indexOf('=', pos);
+    if (eq < 0) break;
+    let vStart = eq + 1;
+    while (vStart < s.length && /\s/.test(s[vStart])) vStart++;
+    if (vStart >= s.length || s[vStart] !== '"') { pos = eq + 1; continue; }
+    const vEnd = s.indexOf('"', vStart + 1);
+    if (vEnd < 0) break;
+    let kEnd = eq;
+    while (kEnd > pos && /\s/.test(s[kEnd - 1])) kEnd--;
+    let kStart = kEnd;
+    while (kStart > pos && /[\w:.-]/.test(s[kStart - 1])) kStart--;
+    while (kStart < kEnd && !/[A-Za-z_]/.test(s[kStart])) kStart++;
+    if (kStart < kEnd) out.push([s.slice(kStart, kEnd), s.slice(vStart + 1, vEnd)]);
+    pos = vEnd + 1;
+  }
+  return out;
+}
+
+function findXmlLeaves(body) {
+  const s = String(body || '');
+  const out = [];
+  const openTagRe = /<([A-Za-z_][\w:.-]*)/y;
+  let pos = 0;
+  let cachedGt = -1;
+  let cachedNextLt = -1;
+  while (pos < s.length) {
+    const lt = s.indexOf('<', pos);
+    if (lt < 0) break;
+    openTagRe.lastIndex = lt;
+    const tm = openTagRe.exec(s);
+    if (!tm) { pos = lt + 1; continue; }
+    const tag = tm[1];
+    const afterName = lt + tm[0].length;
+    const ch = s[afterName];
+    if (ch !== '>' && !/\s/.test(ch || '')) { pos = lt + 1; continue; }
+    const gt = afterName <= cachedGt ? cachedGt : (cachedGt = s.indexOf('>', afterName));
+    if (gt < 0) break;
+    const nextLt = gt + 1 <= cachedNextLt ? cachedNextLt : (cachedNextLt = s.indexOf('<', gt + 1));
+    if (nextLt < 0) break;
+    const closeTag = `</${tag}>`;
+    if (s.startsWith(closeTag, nextLt)) {
+      out.push([tag, s.slice(gt + 1, nextLt)]);
+      pos = nextLt + closeTag.length;
+    } else {
+      pos = nextLt;
+    }
+  }
+  return out;
+}
+
+function findPdfTextBlocks(streamStr) {
+  const s = String(streamStr || '');
+  const out = [];
+  let pos = 0;
+  while (pos < s.length) {
+    const bt = s.indexOf('BT', pos);
+    if (bt < 0) break;
+    const afterBt = s[bt + 2];
+    if (afterBt && /\w/.test(afterBt)) { pos = bt + 2; continue; }
+    let search = bt + 2;
+    let et = -1;
+    while (search < s.length) {
+      const cand = s.indexOf('ET', search);
+      if (cand < 0) break;
+      const afterEt = s[cand + 2];
+      if (!afterEt || !/\w/.test(afterEt)) { et = cand; break; }
+      search = cand + 2;
+    }
+    if (et < 0) break;
+    out.push(s.slice(bt + 2, et));
+    pos = et + 2;
+  }
+  return out;
+}
+
 /* ===================== Deterministic Secret-Lint Text Guard ===================== */
 export function secretLint(text) {
   const src = String(text || '');
@@ -71,11 +390,11 @@ export function secretLint(text) {
   const rules = [
     { kind: 'private_key', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
     { kind: 'api_token', re: /\b(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._-]{20,})\b/g },
-    { kind: 'email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
+    { kind: 'email', find: t => findEmails(t, Infinity, true) },
     { kind: 'ipv4', re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g }
   ];
   for (const r of rules) {
-    const m = src.match(r.re);
+    const m = r.find ? r.find(src) : src.match(r.re);
     if (m && m.length) {
       hits.push({ kind: r.kind, count: m.length, sample: m[0].slice(0, 8) + '…' });
     }
@@ -154,9 +473,7 @@ export function extractDocxText(buf) {
   const entries = extractZipEntries(buf);
   const docBuf = entries.get('word/document.xml');
   if (!docBuf) return '';
-  return docBuf.toString('utf8')
-    .replace(/<\/w:p>/g, '\n')
-    .replace(/<[^>]+>/g, '')
+  return stripAngleTags(docBuf.toString('utf8').replace(/<\/w:p>/g, '\n'), '')
     .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
     .replace(/\n{3,}/g, '\n\n').trim();
 }
@@ -167,21 +484,15 @@ export function parseDocxTables(buf) {
   if (!docBuf) return { headers: [], records: [], structurePath: 'word.document' };
   const xml = docBuf.toString('utf8');
   const unesc = s => String(s || '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
-  const tables = xml.match(/<w:tbl[\s\S]*?<\/w:tbl>/g) || [];
+  const tables = findNamedTagBlocks(xml, 'w:tbl');
   const records = [];
   const headerSet = new Set();
   let rowIdx = 1;
   for (const tbl of tables) {
-    const trs = tbl.match(/<w:tr[\s\S]*?<\/w:tr>/g) || [];
+    const trs = findNamedTagBlocks(tbl.body, 'w:tr');
     const matrix = trs.map(tr => {
-      const tcs = tr.match(/<w:tc[\s\S]*?<\/w:tc>/g) || [];
-      return tcs.map(tc => {
-        const runs = [];
-        const re = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
-        let m;
-        while ((m = re.exec(tc)) !== null) runs.push(unesc(m[1]));
-        return runs.join('').trim();
-      });
+      const tcs = findNamedTagBlocks(tr.body, 'w:tc');
+      return tcs.map(tc => findNamedTagBlocks(tc.body, 'w:t').map(t => unesc(t.body)).join('').trim());
     }).filter(r => r.some(Boolean));
     if (matrix.length < 2) continue;
     const headers = matrix[0].map((h, i) => h || `col_${i + 1}`);
@@ -207,20 +518,15 @@ export function parsePptxSlides(buf) {
   for (let idx = 0; idx < slideKeys.length; idx++) {
     const xml = entries.get(slideKeys[idx]).toString('utf8');
     const paras = [];
-    const pRe = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/g;
-    let pm;
-    while ((pm = pRe.exec(xml)) !== null) {
-      const runs = [];
-      const tRe = /<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g;
-      let tm;
-      while ((tm = tRe.exec(pm[1])) !== null) runs.push(unescapeOfficeXml(tm[1]));
+    for (const pBlk of findNamedTagBlocks(xml, 'a:p')) {
+      const runs = findNamedTagBlocks(pBlk.body, 'a:t').map(t => unescapeOfficeXml(t.body));
       const line = runs.join('').replace(/\s+/g, ' ').trim();
       if (line) paras.push(line);
     }
     const title = paras[0] || `Slide ${idx + 1}`;
     const body = paras.slice(1).join(' · ');
     const full = paras.join(' ');
-    const emailHit = (full.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0];
+    const emailHit = firstEmail(full);
     const amtHit = (full.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0];
     records.push({
       Slide: `Slide ${idx + 1}`,
@@ -294,10 +600,7 @@ function decodePdfHex(hex) {
 
 function extractTextFromPdfStream(streamStr) {
   const lines = [];
-  const btRe = /BT\b([\s\S]*?)ET\b/g;
-  let bm;
-  while ((bm = btRe.exec(streamStr)) !== null) {
-    const blk = bm[1];
+  for (const blk of findPdfTextBlocks(streamStr)) {
     let cur = '';
     const flush = () => {
       const t = cur.replace(/\s+/g, ' ').trim();
@@ -436,7 +739,7 @@ export function parsePdfRecords(buf) {
   let rowNo = 0;
   for (const ln of lines.slice(0, 400)) {
     const kv = ln.match(/^([A-Za-z][A-Za-z0-9 #/._-]{1,36}):\s+(.+)$/);
-    const emailHit = (ln.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0];
+    const emailHit = firstEmail(ln);
     const amtHit = (ln.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0];
     records.push({
       Section: kv ? kv[1].trim() : `Line ${rowNo + 1}`,
@@ -544,7 +847,7 @@ export function parseRtfRecords(text) {
   const records = lines.slice(0, 300).map((ln, idx) => ({
     Line: String(idx + 1),
     Text: ln.slice(0, 320),
-    Email: (ln.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i) || [''])[0],
+    Email: firstEmail(ln),
     Amount: (ln.match(/-?\$[\d,]+(?:\.\d{2})?/) || [''])[0],
     __row: idx + 1
   }));
@@ -600,22 +903,19 @@ function parseExcelDateStyleIndices(stylesXml) {
   const dateStyleIds = new Set();
   if (!stylesXml) return dateStyleIds;
   const customDateFmtIds = new Set();
-  const nfRe = /<numFmt\b([^>]*)\/?>/g;
-  let nm;
-  while ((nm = nfRe.exec(stylesXml)) !== null) {
-    const id = Number((nm[1].match(/\bnumFmtId="(\d+)"/) || [])[1]);
-    const code = ((nm[1].match(/\bformatCode="([^"]*)"/) || [])[1] || '').toLowerCase();
+  for (const nf of findOpenTags(stylesXml, 'numFmt')) {
+    const id = Number((nf.attrs.match(/\bnumFmtId="(\d+)"/) || [])[1]);
+    const code = ((nf.attrs.match(/\bformatCode="([^"]*)"/) || [])[1] || '').toLowerCase();
     const cleaned = code.replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '');
     if (Number.isInteger(id) && (/[yd]/.test(cleaned) || /m[\/\-]/.test(cleaned))) {
       customDateFmtIds.add(id);
     }
   }
-  const xfsM = stylesXml.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/);
+  const xfsM = findNamedTagBlocks(stylesXml, 'cellXfs', { maxHits: 1 })[0];
   if (xfsM) {
-    const xfRe = /<xf\b([^>]*)(?:\/>|>[\s\S]*?<\/xf>)/g;
-    let xm, idx = 0;
-    while ((xm = xfRe.exec(xfsM[1])) !== null) {
-      const fid = Number((xm[1].match(/\bnumFmtId="(\d+)"/) || [])[1]);
+    let idx = 0;
+    for (const xf of findNamedTagBlocks(xfsM.body, 'xf', { allowSelfClose: true })) {
+      const fid = Number((xf.attrs.match(/\bnumFmtId="(\d+)"/) || [])[1]);
       if ((fid >= 14 && fid <= 22) || customDateFmtIds.has(fid)) dateStyleIds.add(idx);
       idx++;
     }
@@ -673,14 +973,9 @@ export function parseXlsxSheets(buf) {
   const ssBuf = entries.get('xl/sharedStrings.xml');
   if (ssBuf) {
     const ssXml = ssBuf.toString('utf8');
-    const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
-    let m;
-    while ((m = siRe.exec(ssXml)) !== null) {
-      const cleanSi = m[1].replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/g, '');
-      const parts = [];
-      const tRe = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
-      let tm;
-      while ((tm = tRe.exec(cleanSi)) !== null) parts.push(unesc(tm[1]));
+    for (const si of findNamedTagBlocks(ssXml, 'si')) {
+      const cleanSi = stripNamedTagBlocks(si.body, 'rPh');
+      const parts = findNamedTagBlocks(cleanSi, 't').map(t => unesc(t.body));
       sharedStrings.push(parts.join(''));
     }
   }
@@ -690,11 +985,9 @@ export function parseXlsxSheets(buf) {
   const relsBuf = entries.get('xl/_rels/workbook.xml.rels');
   if (relsBuf) {
     const rXml = relsBuf.toString('utf8');
-    const rRe = /<Relationship\b[^>]*>/g;
-    let rm;
-    while ((rm = rRe.exec(rXml)) !== null) {
-      const id = (rm[0].match(/\bId="([^"]+)"/) || [])[1];
-      const target = (rm[0].match(/\bTarget="([^"]+)"/) || [])[1];
+    for (const rel of findOpenTags(rXml, 'Relationship')) {
+      const id = (rel.raw.match(/\bId="([^"]+)"/) || [])[1];
+      const target = (rel.raw.match(/\bTarget="([^"]+)"/) || [])[1];
       if (id && target) {
         const clean = target.replace(/^\/+/, '');
         relMap.set(id, clean.startsWith('xl/') ? clean : `xl/${clean}`);
@@ -706,12 +999,10 @@ export function parseXlsxSheets(buf) {
   const wbBuf = entries.get('xl/workbook.xml');
   if (wbBuf) {
     const wbXml = wbBuf.toString('utf8');
-    const sRe = /<sheet\b[^>]*>/g;
-    let sm;
     let fallbackIdx = 1;
-    while ((sm = sRe.exec(wbXml)) !== null) {
-      const name = unesc((sm[0].match(/\bname="([^"]+)"/) || [])[1] || `Sheet${fallbackIdx}`);
-      const rid = (sm[0].match(/\br:id="([^"]+)"/) || [])[1];
+    for (const sh of findOpenTags(wbXml, 'sheet')) {
+      const name = unesc((sh.raw.match(/\bname="([^"]+)"/) || [])[1] || `Sheet${fallbackIdx}`);
+      const rid = (sh.raw.match(/\br:id="([^"]+)"/) || [])[1];
       const target = (rid && relMap.get(rid)) || `xl/worksheets/sheet${fallbackIdx}.xml`;
       if (entries.has(target)) sheetSpecs.push({ name, target });
       fallbackIdx++;
@@ -727,18 +1018,14 @@ export function parseXlsxSheets(buf) {
   for (const spec of sheetSpecs) {
     const xml = entries.get(spec.target).toString('utf8');
     const rows = [];
-    const rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
-    let rm;
-    while ((rm = rowRe.exec(xml)) !== null) {
-      if (rm[2] === undefined) continue;
-      const rNum = Number((rm[1].match(/\br="(\d+)"/) || [])[1] || (rows.length + 1));
+    for (const rowBlk of findNamedTagBlocks(xml, 'row', { allowSelfClose: true })) {
+      if (rowBlk.body === undefined) continue;
+      const rNum = Number((rowBlk.attrs.match(/\br="(\d+)"/) || [])[1] || (rows.length + 1));
       const cells = [];
-      const cRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
-      let cm;
-      while ((cm = cRe.exec(rm[2])) !== null) {
-        if (cm[2] === undefined) continue;
-        const attrs = cm[1];
-        const body = cm[2];
+      for (const cBlk of findNamedTagBlocks(rowBlk.body, 'c', { allowSelfClose: true })) {
+        if (cBlk.body === undefined) continue;
+        const attrs = cBlk.attrs;
+        const body = cBlk.body;
         const ref = (attrs.match(/\br="([A-Z]+\d+)"/i) || [])[1];
         const type = (attrs.match(/\bt="([^"]+)"/) || [])[1] || '';
         const styleIdx = Number((attrs.match(/\bs="(\d+)"/) || [])[1]);
@@ -746,14 +1033,10 @@ export function parseXlsxSheets(buf) {
         if (colIdx < 0 || colIdx >= MAX_XLSX_COLS) continue;
         let val = '';
         if (type === 'inlineStr') {
-          const parts = [];
-          const tRe = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
-          let tm;
-          while ((tm = tRe.exec(body)) !== null) parts.push(unesc(tm[1]));
-          val = parts.join('');
+          val = findNamedTagBlocks(body, 't').map(t => unesc(t.body)).join('');
         } else {
-          const vm = body.match(/<v>([\s\S]*?)<\/v>/);
-          const rawV = vm ? unesc(vm[1]) : '';
+          const vm = findNamedTagBlocks(body, 'v', { maxHits: 1 })[0];
+          const rawV = vm ? unesc(vm.body) : '';
           if (type === 's') val = sharedStrings[Number(rawV)] ?? '';
           else if (type === 'b') val = rawV === '1' ? 'true' : 'false';
           else if (type === '' && Number.isInteger(styleIdx) && dateStyleIds.has(styleIdx) && /^\d+(?:\.\d+)?$/.test(rawV)) {
@@ -2121,7 +2404,7 @@ function decodeXmlEntities(s) {
 }
 
 function stripHtmlTags(s) {
-  return decodeXmlEntities(String(s || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return decodeXmlEntities(stripAngleTags(s, ' ')).replace(/\s+/g, ' ').trim();
 }
 
 function buildLineIndex(src) {
@@ -2143,18 +2426,17 @@ function buildLineIndex(src) {
 export function parseHtmlRecords(text) {
   const src = String(text || '').replace(/^\uFEFF/, '');
   const lineAt = buildLineIndex(src);
-  const titleM = src.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
-  const pageTitle = titleM ? stripHtmlTags(titleM[1]).slice(0, 80) : '';
+  const titleBlk = findNamedTagBlocks(src, 'title', { caseInsensitive: true, maxHits: 1 })[0];
+  const pageTitle = titleBlk ? stripHtmlTags(titleBlk.body).slice(0, 80) : '';
 
   // 0. Extract embedded JSON-LD structured data before stripping <script>
   const ldHeaderSet = new Set();
   const ldRecords = [];
-  const ldRe = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-  let lm;
-  while ((lm = ldRe.exec(src)) !== null) {
-    const lineNo = lineAt(lm.index);
+  for (const sBlk of findNamedTagBlocks(src, 'script', { caseInsensitive: true })) {
+    if (!/\btype\s*=\s*["']application\/ld\+json["']/i.test(sBlk.attrs)) continue;
+    const lineNo = lineAt(sBlk.start);
     try {
-      const parsed = JSON.parse(lm[1].trim());
+      const parsed = JSON.parse(sBlk.body.trim());
       const items = [];
       const collect = (node, depth = 0) => {
         if (!node || typeof node !== 'object' || depth > 24) return;
@@ -2178,36 +2460,32 @@ export function parseHtmlRecords(text) {
   }
 
   // Strip scripts, styles, and comments with equal-length spaces so line offsets stay exact
-  const blankKeepLines = m => m.replace(/[^\n]/g, ' ');
-  const cleaned = src
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, blankKeepLines)
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, blankKeepLines)
-    .replace(/<!--[\s\S]*?-->/g, blankKeepLines);
+  const cleaned = stripDelimitedBlocks(
+    stripNamedTagBlocks(
+      stripNamedTagBlocks(src, 'script', { caseInsensitive: true, keepLines: true }),
+      'style',
+      { caseInsensitive: true, keepLines: true }
+    ),
+    '<!--',
+    '-->',
+    true
+  );
 
   // 1. Extract innermost HTML <table> blocks independently (prevents layout tables from hiding real data tables)
   const parsedTables = [];
-  const tableRe = /<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/gi;
-  let tm;
-  while ((tm = tableRe.exec(cleaned)) !== null && parsedTables.length < 24) {
-    const tblBody = tm[1];
-    const tblStart = tm.index + tm[0].indexOf(tblBody);
-    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  for (const tbl of findNamedTagBlocks(cleaned, 'table', { caseInsensitive: true, innermost: true, maxHits: 24 })) {
     const rawRows = [];
-    let rm;
-    while ((rm = trRe.exec(tblBody)) !== null && rawRows.length < 2000) {
-      const rowHtml = rm[1];
-      const cellRe = /<(th|td)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    for (const tr of findNamedTagBlocks(tbl.body, 'tr', { caseInsensitive: true, maxHits: 2000 })) {
       const cells = [];
       let hasTh = false;
-      let cm;
-      while ((cm = cellRe.exec(rowHtml)) !== null) {
-        if (cm[1].toLowerCase() === 'th') hasTh = true;
-        let val = stripHtmlTags(cm[2]);
-        const mailM = cm[2].match(/href\s*=\s*["']mailto:([^"'?\s]+)/i);
+      for (const cell of findAnyTagBlocks(tr.body, ['th', 'td'], { caseInsensitive: true })) {
+        if (cell.tag === 'th') hasTh = true;
+        let val = stripHtmlTags(cell.body);
+        const mailM = cell.body.match(/href\s*=\s*["']mailto:([^"'?\s]+)/i);
         if (mailM && !val.includes('@')) val = mailM[1].toLowerCase();
         cells.push(val);
       }
-      if (cells.length) rawRows.push({ cells, hasTh, lineNo: lineAt(tblStart + rm.index) });
+      if (cells.length) rawRows.push({ cells, hasTh, lineNo: lineAt(tbl.bodyStart + tr.start) });
     }
     if (rawRows.length < 2) continue;
     const hdrIdx = rawRows.findIndex(r => r.hasTh);
@@ -2251,12 +2529,12 @@ export function parseHtmlRecords(text) {
   let currentHeading = pageTitle || 'Page Body';
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i];
-    const hM = ln.match(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i);
-    if (hM) {
-      const hTxt = stripHtmlTags(hM[1]);
+    const hBlk = findAnyTagBlocks(ln, ['h1', 'h2', 'h3'], { caseInsensitive: true, maxHits: 1 })[0];
+    if (hBlk) {
+      const hTxt = stripHtmlTags(hBlk.body);
       if (hTxt) currentHeading = hTxt.slice(0, 80);
     }
-    const emails = ln.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
+    const emails = findEmails(ln);
     for (const rawEm of emails) {
       const em = rawEm.toLowerCase();
       if (seenEmail.has(em)) continue;
@@ -2280,16 +2558,14 @@ export function parseHtmlRecords(text) {
 
   // 4. Pure structural headings fallback (pages with no tables, JSON-LD, or emails)
   const headingRecs = [];
-  const headRe = /<(h[1-3])\b[^>]*>([\s\S]*?)<\/\1>/gi;
-  let hm;
-  while ((hm = headRe.exec(cleaned)) !== null && headingRecs.length < 60) {
-    const txt = stripHtmlTags(hm[2]);
+  for (const hBlk of findAnyTagBlocks(cleaned, ['h1', 'h2', 'h3'], { caseInsensitive: true, maxHits: 60 })) {
+    const txt = stripHtmlTags(hBlk.body);
     if (!txt) continue;
     headingRecs.push({
       page_title: pageTitle || 'Webpage',
-      level: hm[1].toUpperCase(),
+      level: hBlk.tag.toUpperCase(),
       heading: txt.slice(0, 120),
-      __row: lineAt(hm.index)
+      __row: lineAt(hBlk.start)
     });
   }
   return {
@@ -2301,23 +2577,61 @@ export function parseHtmlRecords(text) {
 
 export function parseXmlRecords(text) {
   const src = String(text || '').replace(/^\uFEFF/, '');
-  const clean = src.replace(/<\?[\s\S]*?\?>/g, '').replace(/<!--[\s\S]*?-->/g, '');
-  const rootMatch = clean.match(/<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>([\s\S]*)<\/\1>/);
-  if (!rootMatch) return { headers: [], records: [], structurePath: 'xml' };
-  const rootTag = rootMatch[1];
-  const inner = rootMatch[2];
-  const innerStart = clean.indexOf(inner);
+  const clean = stripDelimitedBlocks(stripDelimitedBlocks(src, '<?', '?>'), '<!--', '-->');
+  const rootCloseMap = buildCloseTagIndex(clean);
+  const openTagRe = /<([A-Za-z_][\w:.-]*)/y;
+  let rootTag = '';
+  let innerStart = -1;
+  let innerEnd = -1;
+  let rp = 0;
+  let rootCachedGt = -1;
+  while (rp < clean.length) {
+    const lt = clean.indexOf('<', rp);
+    if (lt < 0) break;
+    openTagRe.lastIndex = lt;
+    const tm = openTagRe.exec(clean);
+    if (!tm) { rp = lt + 1; continue; }
+    const tag = tm[1];
+    const afterName = lt + tm[0].length;
+    const ch = clean[afterName];
+    if (ch !== '>' && !/\s/.test(ch || '')) { rp = lt + 1; continue; }
+    const gt = afterName <= rootCachedGt ? rootCachedGt : (rootCachedGt = clean.indexOf('>', afterName));
+    if (gt < 0) break;
+    const arr = rootCloseMap.get(tag);
+    if (arr && arr[arr.length - 1] > gt) {
+      rootTag = tag;
+      innerStart = gt + 1;
+      innerEnd = arr[arr.length - 1];
+      break;
+    }
+    rp = lt + 1;
+  }
+  if (!rootTag) return { headers: [], records: [], structurePath: 'xml' };
+  const inner = clean.slice(innerStart, innerEnd);
+  const lineAt = buildLineIndex(clean);
+  const innerCloseMap = buildCloseTagIndex(inner);
 
   const tagCounts = new Map();
-  const childRe = /<([A-Za-z_][\w:.-]*)(\s[^>]*)?>([\s\S]*?)<\/\1>/g;
   const blocks = [];
-  let m;
-  while ((m = childRe.exec(inner)) !== null) {
-    const tag = m[1];
+  let pos = 0;
+  let cachedGt = -1;
+  while (pos < inner.length) {
+    const lt = inner.indexOf('<', pos);
+    if (lt < 0) break;
+    openTagRe.lastIndex = lt;
+    const tm = openTagRe.exec(inner);
+    if (!tm) { pos = lt + 1; continue; }
+    const tag = tm[1];
+    const afterName = lt + tm[0].length;
+    const ch = inner[afterName];
+    if (ch !== '>' && !/\s/.test(ch || '')) { pos = lt + 1; continue; }
+    const gt = afterName <= cachedGt ? cachedGt : (cachedGt = inner.indexOf('>', afterName));
+    if (gt < 0) break;
+    const closePos = firstCloseAfter(innerCloseMap, tag, gt + 1);
+    if (closePos < 0) { pos = lt + 1; continue; }
     tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
-    const absIdx = innerStart + m.index;
-    const lineNo = clean.slice(0, absIdx).split(/\r?\n/).length;
-    blocks.push({ tag, attrs: m[2] || '', body: m[3] || '', lineNo });
+    blocks.push({ tag, attrs: inner.slice(afterName, gt), body: inner.slice(gt + 1, closePos), lineNo: lineAt(innerStart + lt) });
+    pos = closePos + tag.length + 3;
   }
   if (!blocks.length) return { headers: [], records: [], structurePath: rootTag };
 
@@ -2331,17 +2645,13 @@ export function parseXmlRecords(text) {
   const records = [];
   for (const b of blocks.filter(x => x.tag === bestTag)) {
     const obj = {};
-    const attrRe = /([A-Za-z_][\w:.-]*)\s*=\s*"([^"]*)"/g;
-    let am;
-    while ((am = attrRe.exec(b.attrs)) !== null) {
-      obj[am[1]] = decodeXmlEntities(am[2].trim());
-      headerSet.add(am[1]);
+    for (const [ak, av] of findXmlAttrs(b.attrs)) {
+      obj[ak] = decodeXmlEntities(av.trim());
+      headerSet.add(ak);
     }
-    const leafRe = /<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>([^<]*)<\/\1>/g;
-    let lm;
-    while ((lm = leafRe.exec(b.body)) !== null) {
-      obj[lm[1]] = decodeXmlEntities(lm[2].trim());
-      headerSet.add(lm[1]);
+    for (const [lk, lv] of findXmlLeaves(b.body)) {
+      obj[lk] = decodeXmlEntities(lv.trim());
+      headerSet.add(lk);
     }
     if (Object.keys(obj).length) {
       records.push(Object.assign(obj, { __row: b.lineNo }));
@@ -2549,6 +2859,26 @@ export function parseSqlRecords(text) {
   return { headers: [...headerSet], records, structurePath: primaryTable ? `sql:${primaryTable}[]` : 'sql' };
 }
 
+// Linear-time equivalent of matching key=value with a regex: anchor on each "=" and expand the key leftward.
+function findKeyValues(text) {
+  const src = String(text ?? '');
+  const out = [];
+  const valueRe = /"([^"]*)"|'([^']*)'|([^\s]+)/y;
+  let minStart = 0;
+  for (let eq = src.indexOf('='); eq >= 0; eq = src.indexOf('=', Math.max(eq + 1, minStart))) {
+    let start = eq;
+    while (start > minStart && /[\w.-]/.test(src[start - 1])) start--;
+    while (start < eq && !(/[A-Za-z_]/.test(src[start]) && (start === 0 || !/\w/.test(src[start - 1])))) start++;
+    if (start === eq) continue;
+    valueRe.lastIndex = eq + 1;
+    const vm = valueRe.exec(src);
+    if (!vm) continue;
+    minStart = valueRe.lastIndex;
+    out.push([src.slice(start, eq), vm[1] ?? vm[2] ?? vm[3] ?? '']);
+  }
+  return out;
+}
+
 export function parseLogRecords(text) {
   const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const headerSet = new Set();
@@ -2559,21 +2889,17 @@ export function parseLogRecords(text) {
     const obj = {};
     const tsMatch = tr.match(/^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)\s+/);
     if (tsMatch) { obj.timestamp = tsMatch[1]; headerSet.add('timestamp'); }
-    const kvRe = /\b([A-Za-z_][\w.-]*)=("([^"]*)"|'([^']*)'|([^\s]+))/g;
-    let km;
     let foundKv = false;
-    while ((km = kvRe.exec(tr)) !== null) {
+    for (const [k, v] of findKeyValues(tr)) {
       foundKv = true;
-      const k = km[1];
-      const v = km[3] ?? km[4] ?? km[5] ?? '';
       obj[k] = v;
       headerSet.add(k);
     }
     if (!foundKv) {
-      const em = tr.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+      const em = firstEmail(tr);
       const ip = tr.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
       const as = tr.match(/\b[A-Z]{2,5}-\d{3,6}\b/);
-      if (em) { obj.email = em[0]; headerSet.add('email'); }
+      if (em) { obj.email = em; headerSet.add('email'); }
       if (ip) { obj.ip = ip[0]; headerSet.add('ip'); }
       if (as) { obj.asset = as[0]; headerSet.add('asset'); }
       obj.message = tr.slice(0, 160);
@@ -2602,10 +2928,10 @@ export function parseEmlRecord(text) {
       hdrs[lastKey] = ln.slice(idx + 1).trim();
     }
   }
-  const emailMatches = [...new Set((src.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(x => x.toLowerCase()))];
+  const emailMatches = [...new Set(findEmails(src).map(x => x.toLowerCase()))];
   const ccMatches = [...new Set((src.match(/\bCC-\d+\b/gi) || []).map(x => x.toUpperCase()))];
   const assetMatches = [...new Set((src.match(/\b(?!CC-|OFF-)[A-Z]{2,5}-\d{3,6}\b/g) || []))];
-  const fromAddr = ((hdrs.from || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [hdrs.from || ''])[0].toLowerCase();
+  const fromAddr = (firstEmail(hdrs.from) || hdrs.from || '').toLowerCase();
   const base = {
     from: fromAddr,
     to: hdrs.to || '',
@@ -2627,8 +2953,6 @@ export function parseEmlRecord(text) {
   };
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const INLINE_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 const COST_CENTER_RE = /^CC-\d+/i;
 const ASSET_TAG_RE = /^[A-Z]{2,5}-\d{3,6}$/;
 const SUMMARY_ROW_RE = /\b(?:grand\s+|sub-?\s*)?totals?\b:?/i;
@@ -2653,9 +2977,8 @@ function isDocPseudoTableFormat(format, structurePath = '') {
 function extractEmailKey(raw) {
   const s = String(raw ?? '').trim();
   if (!s) return '';
-  if (EMAIL_RE.test(s)) return s.toLowerCase();
-  const m = s.match(INLINE_EMAIL_RE);
-  return m ? m[0].toLowerCase() : s.toLowerCase();
+  if (isWholeEmail(s)) return s.toLowerCase();
+  return (firstEmail(s) || s).toLowerCase();
 }
 
 function isSummaryRow(fields, headers) {
@@ -2766,7 +3089,7 @@ function detectFieldDimension(header, values, opts = {}) {
   const w = splitHeaderWords(header);
   const isDocPseudo = Boolean(opts.isDocPseudoTable);
   const nonEmpty = values.filter(v => v !== '');
-  const emailHits = nonEmpty.filter(v => INLINE_EMAIL_RE.test(v)).length;
+  const emailHits = nonEmpty.filter(v => firstEmail(v)).length;
   if (emailHits > 0 && (isDocPseudo ? w === 'email' : emailHits >= Math.ceil(nonEmpty.length * 0.5))) return 'person';
   if (!isDocPseudo && /^(email|person|assigned_to|owner_email|billing_contact|user_email|profile_email|upn|samaccountname|approver_email|finance_lead|published_contact)$/.test(nh)) return 'person';
 
@@ -3625,7 +3948,7 @@ export function deconstructFolder(fileList, options = {}) {
     if (!pf.joinFields.person) continue;
     for (const rec of pf._allRecords) {
       const person = extractEmailKey(rec.fields[pf.joinFields.person]);
-      if (!person || !EMAIL_RE.test(person)) continue;
+      if (!person || !isWholeEmail(person)) continue;
       const dedupKey = `${pf.id}:${person}`;
       if (seenPublicStale.has(dedupKey)) continue;
       const idEntry = identityByPerson.get(person);
@@ -3688,7 +4011,7 @@ export function deconstructFolder(fileList, options = {}) {
         const contactRaw = contactCol ? String(rec.fields[contactCol] ?? '').trim() : '';
         const contactEmail = contactRaw ? extractEmailKey(contactRaw) : '';
         const hasCatalogMatch = knownServices.has(svcLow);
-        const hasActiveIdentity = contactEmail && EMAIL_RE.test(contactEmail) && identityByPerson.has(contactEmail) && !inactiveRe.test(identityByPerson.get(contactEmail).status);
+        const hasActiveIdentity = contactEmail && isWholeEmail(contactEmail) && identityByPerson.has(contactEmail) && !inactiveRe.test(identityByPerson.get(contactEmail).status);
         const isBlankContact = blankContactRe.test(contactRaw);
         if (!hasCatalogMatch && (isBlankContact || !hasActiveIdentity)) {
           seenUnownedSvc.add(`${pf.id}:${svcLow}`);
@@ -4558,13 +4881,7 @@ function fmtSignedPlainNumFromCents(deltaCents) {
 }
 
 function maskEmailInText(raw) {
-  return String(raw || '').replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, m => {
-    const at = m.indexOf('@');
-    if (at <= 0) return '***';
-    const local = m.slice(0, at);
-    const dom = m.slice(at + 1);
-    return (local.length <= 2 ? '*' : (local.slice(0, 2) + '***')) + '@' + dom;
-  });
+  return replaceEmails(raw, (_, local, dom) => (local.length <= 2 ? '*' : (local.slice(0, 2) + '***')) + '@' + dom);
 }
 
 function redactSnapshotForDisk(snap) {

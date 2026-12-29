@@ -20,7 +20,8 @@ import {
   readAllowedFile, stageDecisionProposal, approveAndSignProposal,
   signDecisionReceipt, verifyAllMemberReceipts,
   computeFindingFingerprint, buildWorkspaceSnapshot, computeWorkspaceChangeDigest,
-  createSnapshotStore, createPlaybookStore, runPlaybook
+  createSnapshotStore, createPlaybookStore, runPlaybook,
+  parseEmlRecord, parseLogRecords, parseHtmlRecords, parseXmlRecords, parseRtfRecords, secretLint
 } from './core.mjs';
 import { renderDeconstructionViewHtml } from './deconstruct_view.mjs';
 
@@ -2071,6 +2072,215 @@ try {
   // MATH-L1: prompt_step-only playbook returns overallStatus='info'
   const infoOnlyRun = runPlaybook({ id: 'info-only', title: 'Prompt Only', checks: [{ id: 'c1', kind: 'prompt_step', label: 'Ask', prompt: 'Review data.' }] }, m3Model);
   assert.equal(infoOnlyRun.overallStatus, 'info', 'MATH-L1: playbook with only info checks must return overallStatus=info');
+
+  // DOS-E1: email and log key=value matching must stay linear on long unbroken runs, and keep the exact results of the regexes they replaced
+  {
+    const coreSrc = fs.readFileSync(new URL('./core.mjs', import.meta.url), 'utf8');
+    const pick = (src, name) => {
+      const start = src.indexOf(`function ${name}(`);
+      const end = src.indexOf('\n}\n', start);
+      assert.ok(start > 0 && end > start, `DOS-E1: missing function ${name}`);
+      return src.slice(start, end + 2);
+    };
+    const load = src => new Function(['findEmails', 'firstEmail', 'isWholeEmail', 'findKeyValues'].map(n => pick(src, n)).join('\n') + '; return { findEmails, firstEmail, isWholeEmail, findKeyValues };')();
+    const inlineRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+    const boundedRe = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+    const wholeRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const samples = ['', 'a@b.co', 'Alder <alder@example.invalid>, birch@example.invalid', 'a@b.co_x@y.com', '.a@b.co1', 'a@@b.co', '@b.co', 'a@b..', 'a@.b', 'a@b.co\n', 'x@y.co@z.org'];
+    const alphabet = ['a', 'B', '1', '.', '-', '_', '%', '+', '@', '@', ' ', '\n', '<', '.co', 'é'];
+    let seed = 7;
+    const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+    for (let i = 0; i < 20000; i++) samples.push(Array.from({ length: 1 + rnd(16) }, () => alphabet[rnd(alphabet.length)]).join(''));
+    for (const [label, fns] of [['server', load(coreSrc)], ['browser', load(viewSrc)]]) {
+      for (const s of samples) {
+        const want = s.match(inlineRe) || [];
+        assert.deepEqual(fns.findEmails(s), want, `DOS-E1: ${label} findEmails mismatch on ${JSON.stringify(s)}`);
+        assert.equal(fns.firstEmail(s), want[0] || '', `DOS-E1: ${label} firstEmail mismatch on ${JSON.stringify(s)}`);
+        assert.equal(fns.isWholeEmail(s), wholeRe.test(s), `DOS-E1: ${label} isWholeEmail mismatch on ${JSON.stringify(s)}`);
+        if (label === 'server') assert.deepEqual(fns.findEmails(s, Infinity, true), s.match(boundedRe) || [], `DOS-E1: word-bounded mismatch on ${JSON.stringify(s)}`);
+      }
+      const t0 = Date.now();
+      fns.findEmails('a'.repeat(160000));
+      fns.findEmails('a@'.repeat(80000));
+      fns.isWholeEmail('a@' + '.'.repeat(160000) + ' x');
+      assert.ok(Date.now() - t0 < 2000, `DOS-E1: ${label} email matching must be linear`);
+    }
+    const kvRe = /\b([A-Za-z_][\w.-]*)=("([^"]*)"|'([^']*)'|([^\s]+))/g;
+    const kvSamples = ['', 'a=1', 'level=info msg="two words" user=\'x y\' n=3', '1a=2', '-a.b=3', 'a= b=2', 'a=""', 'a="open b=1', 'a==b', 'a="x"b=2', '1-2=3', 'é_a=1'];
+    const kvAlphabet = ['a', 'B', '1', '_', '.', '-', '=', '=', '"', "'", ' ', 'é', '@'];
+    for (let i = 0; i < 20000; i++) kvSamples.push(Array.from({ length: 1 + rnd(16) }, () => kvAlphabet[rnd(kvAlphabet.length)]).join(''));
+    for (const [label, fns] of [['server', load(coreSrc)], ['browser', load(viewSrc)]]) {
+      for (const s of kvSamples) {
+        const want = [...s.matchAll(kvRe)].map(m => [m[1], m[3] ?? m[4] ?? m[5] ?? '']);
+        assert.deepEqual(fns.findKeyValues(s), want, `DOS-E1: ${label} findKeyValues mismatch on ${JSON.stringify(s)}`);
+      }
+      const t0 = Date.now();
+      for (const unit of ['a-', 'a.', 'a= ', 'a="', '1-']) fns.findKeyValues(unit.repeat(80000));
+      assert.ok(Date.now() - t0 < 2000, `DOS-E1: ${label} key=value matching must be linear`);
+    }
+    const run = 'a'.repeat(160000);
+    const t0 = Date.now();
+    const eml = parseEmlRecord(`From: Alder <alder@example.invalid>\nTo: birch@example.invalid\nSubject: Long\n\n${run}\ncedar@example.invalid`);
+    parseLogRecords(run);
+    parseLogRecords('a-'.repeat(80000));
+    parseHtmlRecords(`<html><body>${run}</body></html>`);
+    parseRtfRecords(`{\\rtf1 ${run}}`);
+    secretLint('a-'.repeat(80000));
+    deconstructFolder([{ rel: 'x.csv', text: `owner_email,b\n${run},1\na@${'.'.repeat(160000)} x,2\n` }], { rootName: 'dos' });
+    assert.ok(Date.now() - t0 < 5000, 'DOS-E1: one unbroken 160,000-character line must not stall the parsers');
+    assert.deepEqual(eml.records.map(r => r.person), ['alder@example.invalid', 'birch@example.invalid', 'cedar@example.invalid'], 'DOS-E1: normal addresses must still be extracted around a long run');
+  }
+
+  // DOS-E2: email masking, HTML/XML/DOCX/XLSX/PPTX/PDF markup scanners & XML line indexing must stay linear with exact parity
+  {
+    const coreSrc = fs.readFileSync(new URL('./core.mjs', import.meta.url), 'utf8');
+    const pick = (src, name) => {
+      const start = src.indexOf(`function ${name}(`);
+      const end = src.indexOf('\n}\n', start);
+      assert.ok(start > 0 && end > start, `DOS-E2: missing function ${name}`);
+      return src.slice(start, end + 2);
+    };
+    const helperNames = [
+      'replaceEmails', 'stripAngleTags', 'stripDelimitedBlocks', 'isXmlTagBoundary',
+      'findNamedTagBlocks', 'stripNamedTagBlocks', 'findAnyTagBlocks', 'findOpenTags',
+      'buildLineIndex', 'buildCloseTagIndex', 'firstCloseAfter', 'findXmlAttrs',
+      'findXmlLeaves', 'findPdfTextBlocks', 'findEmails', 'firstEmail', 'isWholeEmail', 'findKeyValues'
+    ];
+    const srvHelpers = new Function(helperNames.map(n => pick(coreSrc, n)).join('\n') + `; return { ${helperNames.join(', ')} };`)();
+    const brwHelpers = new Function(helperNames.map(n => pick(viewSrc, n)).join('\n') + `; return { ${helperNames.join(', ')} };`)();
+
+    // 1. Differential & timing for email masking (server maskEmailInText + browser maskEmails)
+    const oldSrvMaskRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+    const oldBrwMaskRe = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
+    const srvMask = new Function(pick(coreSrc, 'replaceEmails') + '\n' + pick(coreSrc, 'maskEmailInText') + '\nreturn maskEmailInText;')();
+    const brwMaskLine = viewSrc.split('\n').find(l => l.includes('const maskEmails ='));
+    assert.ok(brwMaskLine, 'DOS-E2: missing browser maskEmails');
+    const brwMask = new Function(pick(viewSrc, 'replaceEmails') + '\n' + brwMaskLine + '\nreturn maskEmails;')();
+    const maskSamples = ['', 'no email', 'a@b.co', 'ab@b.co', 'alder@example.invalid', 'Alder <alder@example.invalid>, birch@example.invalid', 'a@@b.co x@y.z.co'];
+    for (const s of maskSamples) {
+      const wantSrv = s.replace(oldSrvMaskRe, m => { const at = m.indexOf('@'); const l = m.slice(0, at); return (l.length <= 2 ? '*' : l.slice(0, 2) + '***') + '@' + m.slice(at + 1); });
+      const wantBrw = s.replace(oldBrwMaskRe, '$1***$2');
+      assert.equal(srvMask(s), wantSrv, `DOS-E2: server maskEmailInText mismatch on ${JSON.stringify(s)}`);
+      assert.equal(brwMask(s), wantBrw, `DOS-E2: browser maskEmails mismatch on ${JSON.stringify(s)}`);
+    }
+    const tMask = Date.now();
+    srvMask('a'.repeat(160000));
+    srvMask('a@'.repeat(80000));
+    brwMask('a'.repeat(160000));
+    brwMask('a@'.repeat(80000));
+    const longTagModel = deconstructFolder([
+      { rel: 'endpoints.csv', text: `User,Asset Tag,Device Status\ncedar@example.invalid,${'X'.repeat(40000)},Active\n` },
+      { rel: 'offboarding.csv', text: 'Email,Account Status\ncedar@example.invalid,Suspended\n' }
+    ], { rootName: 'dos-mask' });
+    const hwFind = longTagModel.findings.find(f => f.kind === 'hardware_drift');
+    assert.ok(hwFind && hwFind.summary.length > 40000, 'DOS-E2: hardware_drift summary should preserve long asset tag for masking test');
+    const maskedHw = brwMask(hwFind.summary);
+    assert.ok(maskedHw.includes('c***@example.invalid'), 'DOS-E2: browser maskEmails must still mask valid email after 40k asset tag');
+    assert.ok(Date.now() - tMask < 1000, 'DOS-E2: email masking must be linear even on 40k-160k adversarial inputs');
+
+    // 2. Differential & timing for stripAngleTags
+    const stripSamples = ['', 'plain', '<>', '<>a>', '<<>', '<b>hi</b>', '<a href="x">y</a>', 'unclosed <tag'];
+    for (const [lbl, h] of [['server', srvHelpers], ['browser', brwHelpers]]) {
+      for (const s of stripSamples) {
+        assert.equal(h.stripAngleTags(s, ''), s.replace(/<[^>]+>/g, ''), `DOS-E2: ${lbl} stripAngleTags('') mismatch on ${JSON.stringify(s)}`);
+        assert.equal(h.stripAngleTags(s, ' '), s.replace(/<[^>]+>/g, ' '), `DOS-E2: ${lbl} stripAngleTags(' ') mismatch on ${JSON.stringify(s)}`);
+      }
+      const tSt = Date.now();
+      h.stripAngleTags('<h1>' + '<'.repeat(40000) + '</h1>', ' ');
+      h.stripAngleTags('<'.repeat(40000), '');
+      assert.ok(Date.now() - tSt < 500, `DOS-E2: ${lbl} stripAngleTags must be linear`);
+    }
+
+    // 3. HTML parity (nested table, JSON-LD, line-offset comments, contacts, outline) + adversarial timing (server & browser)
+    const loadHtmlClient = new Function(
+      helperNames.map(n => pick(viewSrc, n)).join('\n') + '\n' +
+      ['flattenClient', 'dedupHeadersClient', 'parseHtmlClient'].map(n => pick(viewSrc, n)).join('\n') +
+      '\nreturn parseHtmlClient;'
+    );
+    const parseHtmlClientFn = loadHtmlClient();
+    const nestedHtml = [
+      '<html><head><title>Portal</title>',
+      '<script>const x = 1;\nconst y = 2;</script>',
+      '<!-- comment\nline2 -->',
+      '</head><body>',
+      '<table id="layout"><tr><td>',
+      '<table id="data"><tr><th>Dept</th><th>Cost</th></tr>',
+      '<tr><td>IT</td><td>$100.00</td></tr>',
+      '<tr><td>HR</td><td>$200.00</td></tr></table>',
+      '</td></tr></table></body></html>'
+    ].join('\n');
+    const srvTbl = parseHtmlRecords(nestedHtml);
+    const brwTbl = parseHtmlClientFn(nestedHtml);
+    assert.deepEqual(srvTbl.headers, ['Dept', 'Cost'], 'DOS-E2: server HTML must extract inner data table');
+    assert.deepEqual(brwTbl.headers, ['Dept', 'Cost'], 'DOS-E2: browser HTML must extract inner data table');
+    assert.equal(srvTbl.records[0].__row, 9, 'DOS-E2: server HTML keepLines must preserve exact line offsets');
+    assert.equal(brwTbl.records[0].line, 9, 'DOS-E2: browser HTML keepLines must preserve exact line offsets');
+    const jsonLdHtml = '<html><head><title>Org</title><script type="application/ld+json">{"@type":"Organization","name":"Cedar"}</script></head><body>hi</body></html>';
+    assert.equal(parseHtmlRecords(jsonLdHtml).structurePath, 'html:json-ld (Org)');
+    assert.equal(parseHtmlClientFn(jsonLdHtml).structurePath, 'html:json-ld (Org)');
+    const contactsHtml = '<html><body><h2>Team</h2>\nReach alder@example.invalid\n</body></html>';
+    assert.equal(parseHtmlRecords(contactsHtml).structurePath, 'html:contacts[]');
+    assert.equal(parseHtmlClientFn(contactsHtml).structurePath, 'html:contacts[]');
+    const outlineHtml = '<html><body><h1>Intro</h1>\n<h2>Details</h2></body></html>';
+    assert.equal(parseHtmlRecords(outlineHtml).records.length, 2);
+    assert.equal(parseHtmlClientFn(outlineHtml).records.length, 2);
+
+    const htmlAttacks = [
+      '<script type="application/ld+json">'.repeat(20000),
+      '<style>'.repeat(20000),
+      '<title>'.repeat(20000),
+      '<!--'.repeat(20000),
+      '<table><tr><td>'.repeat(10000),
+      '<h1 '.repeat(20000)
+    ];
+    const tHtml = Date.now();
+    for (const p of htmlAttacks) {
+      parseHtmlRecords(p);
+      parseHtmlClientFn(p);
+    }
+    assert.ok(Date.now() - tHtml < 2000, 'DOS-E2: HTML parsers must stay linear on adversarial payloads');
+
+    // 4. XML parity, adversarial payloads, and 8,000-row scaling (server & browser)
+    const xmlStart = viewSrc.indexOf("} else if (ext === '.xml') {");
+    const xmlEnd = viewSrc.indexOf("} else if (ext === '.yaml'", xmlStart);
+    assert.ok(xmlStart > 0 && xmlEnd > xmlStart, 'DOS-E2: missing browser .xml parser branch');
+    const brwXmlBody = viewSrc.slice(xmlStart + "} else if (ext === '.xml') {".length, xmlEnd);
+    const brwParseXml = new Function(
+      helperNames.map(n => pick(viewSrc, n)).join('\n') +
+      '\nreturn function(text) { let format = "", parsed = { headers: [], records: [], structurePath: "" }; ' +
+      brwXmlBody +
+      ' return parsed; };'
+    )();
+    const sampleXml = '<?xml version="1.0"?>\n<!-- header -->\n<root>\n<item id="1"><name>Oak</name></item>\n<item id="2"><name>Pine</name></item>\n</root>';
+    const srvXml = parseXmlRecords(sampleXml);
+    const brwXml = brwParseXml(sampleXml);
+    assert.equal(srvXml.structurePath, 'root.item[]');
+    assert.equal(brwXml.structurePath, 'root.item[]');
+    assert.deepEqual(srvXml.records.map(r => r.name), ['Oak', 'Pine']);
+    assert.deepEqual(srvXml.records.map(r => r.__row), [4, 5], 'DOS-E2: XML lineAt must preserve exact row line numbers');
+    assert.deepEqual(brwXml.records.map(r => r.line), [4, 5], 'DOS-E2: browser XML lineAt must preserve exact row line numbers');
+
+    const unclosedXml = '<root>' + Array.from({ length: 10000 }, (_, i) => `<a${i}>`).join('') + '</root>';
+    const bigXml = '<items>\n' + Array.from({ length: 8000 }, (_, i) => `<item id="${i}"><v>${i}</v></item>`).join('\n') + '\n</items>';
+    const tXml = Date.now();
+    for (const p of ['<!--'.repeat(20000), '<?'.repeat(20000), `<r><i ${'a'.repeat(20000)}>x</i></r>`, unclosedXml, bigXml]) {
+      parseXmlRecords(p);
+      brwParseXml(p);
+    }
+    assert.ok(Date.now() - tXml < 1500, 'DOS-E2: XML parsers (incl. 8,000 rows & 10,000 unclosed tags) must stay linear');
+
+    // 5. DOCX / XLSX / PPTX / PDF adversarial helper timing (server & browser)
+    const tMisc = Date.now();
+    for (const h of [srvHelpers, brwHelpers]) {
+      h.findNamedTagBlocks('<w:tbl'.repeat(20000), 'w:tbl');
+      h.stripAngleTags('<'.repeat(40000), '');
+      h.stripNamedTagBlocks('<rPh>'.repeat(20000), 'rPh');
+      h.findNamedTagBlocks('<si><t>'.repeat(10000), 'si');
+      h.findNamedTagBlocks('<a:p>'.repeat(20000), 'a:p');
+      h.findPdfTextBlocks('BT '.repeat(20000));
+    }
+    assert.ok(Date.now() - tMisc < 1500, 'DOS-E2: DOCX/XLSX/PPTX/PDF linear scanners must stay linear on adversarial payloads');
+  }
 
   console.log('OK: app/smoke_test.mjs passed (31/31 v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
