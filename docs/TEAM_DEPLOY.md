@@ -1,0 +1,77 @@
+# Common Ground — Small-Team & Tiny-VM Deployment Guide (`v0.5.x`)
+
+Common Ground has **zero external dependencies**, **no database**, and a **< 2 MB** code footprint. Two teammates (or a small department) can collaborate in three ways — pick the lightest option that fits how your teammates prefer to connect.
+
+---
+
+## Option 1: Zero-VM Shared Folder (SMB / NAS)
+
+Best when both teammates are comfortable launching Common Ground locally on their own machines:
+
+1. Mount the shared drive via macOS Finder (`Cmd+K` → `smb://fileserver.example.invalid/team-share`) or Windows Explorer.
+2. Create two subfolders on the share:
+   - `corpus/` — read-only source spreadsheets/documents
+   - `shared-data/` — tiny immutable JSON decision overlays & receipts (kilobytes; **zero private keys or API keys ever enter this folder**)
+3. Launch on each laptop:
+   ```sh
+   CG_DATA_DIR="/Volumes/team-share/pilot/shared-data" node app/server.mjs --open --app
+   ```
+4. Connect `corpus/` once per machine via **Files → + Folder / Share**. Each person keeps their own chat history, Home pins, model preference, and keys locally in `~/.common-ground/local/`.
+
+---
+
+## Option 2: Tiny Low-Storage VM + Named Invite Tokens (Zero Install for Teammates)
+
+Best when a colleague just wants to click an HTTPS link in Chrome or Edge without installing Node:
+
+1. Mount your existing network file share read-only on the VM (e.g., `/mnt/team-share/corpus`), so the VM stores only the app (< 2 MB) plus tiny per-user session/pref JSON files.
+2. Issue a named invite token for each teammate — either directly from the web UI (**Settings ⚙ → Team access → Invite / Manage**, visible to admins only) or via CLI (tokens are stored SHA-256 hashed in `CG_LOCAL_DIR/team-users.json` with `0600` permissions — zero password database):
+   ```sh
+   node app/server.mjs --add-user "Finance Lead"
+   node app/server.mjs --add-user "IT Admin" --admin
+   node app/server.mjs --list-users
+   node app/server.mjs --revoke-user inv-finance-lead
+   ```
+3. Run Common Ground bound strictly to loopback (`127.0.0.1:4174`) behind your reverse proxy (Caddy / Nginx / IIS) handling TLS:
+   ```sh
+   CG_ALLOWED_HOSTS="cg.internal.example" \
+   CG_DROP_DIR="/mnt/team-share/corpus" \
+   node app/server.mjs
+   ```
+   *(Pass `X-Forwarded-Proto: https` from your TLS proxy so `cg_sid` cookies carry the `Secure` attribute. Note: `CG_ALLOWED_HOSTS` trusts `https://` origins by default; if you test over plain HTTP, pass `CG_ALLOWED_ORIGINS` explicitly.)*
+4. Send each teammate their one-time link: `https://cg.internal.example/deconstruct#cg_token=<their-token>`.
+   - **Per-user isolation:** Each user gets their own private chat session (`CG_LOCAL_DIR/sessions/<userId>.json`), Home layout/pins (`CG_LOCAL_DIR/prefs/<userId>.json`), and lens preference. Invite tokens stay in `HttpOnly` cookies and are never embedded verbatim in HTML pages.
+   - **Least privilege:** Non-admin `member` accounts can explore, filter/export tables, chat, run Team Playbooks, inspect Change Digests, save attributed drafts to `outputs/`, and share attributed team decisions — but **cannot** view/change proxy API keys, grant host folders, create/delete shared Team Playbooks, overwrite/switch shared Baseline Snapshots, read legacy admin endpoints, or run server-side OS folder actions. Ed25519 signing with the host device key stays strictly restricted to local-owner sessions.
+
+---
+
+## Option 3: Tiny VM Behind Reverse-Proxy SSO (`Remote-User` / `X-Forwarded-User`)
+
+If your reverse proxy (Caddy + Authelia, Nginx + OAuth2 Proxy, or IIS Windows Auth) already authenticates users before forwarding to `127.0.0.1:4174`:
+
+```sh
+CG_TRUST_PROXY_HEADER="X-Forwarded-User" \
+CG_ADMIN_USERS="alder@example.invalid" \
+CG_ALLOWED_HOSTS="cg.internal.example" \
+node app/server.mjs
+```
+
+**Critical reverse-proxy rule:** Your reverse proxy **must** strip or unconditionally overwrite any client-supplied `X-Forwarded-User` / `Remote-User` header on **every** route before forwarding (e.g., Nginx `proxy_set_header X-Forwarded-User $remote_user;` or Caddy `header_up X-Forwarded-User {http.auth.user.id}` — never pass through untrusted client headers). Common Ground refuses to start if `CG_TRUST_PROXY_HEADER` is paired with a non-loopback bind host, **only** trusts the header from loopback TCP sockets (`127.0.0.1` / `::1`), matches `CG_ADMIN_USERS` strictly against exact normalized identity strings, and derives a collision-free per-user HMAC `X-CG-Token` for every API call.
+
+---
+
+## Shared Team Surface vs. Machine-Local Storage (`v0.5.0–v0.5.2`)
+
+| Surface | Location | Who Writes | Notes |
+|---|---|---|---|
+| **Team Decisions** | `CG_DATA_DIR/overlays/<actorId>/<fp>.json` | Any authenticated member | Immutable per-actor files; source-hash verified (`stale` on file edit, `split` on conflicting votes) |
+| **Team Playbooks** | `CG_DATA_DIR/playbooks/pb-*.json` | Admins (`POST /api/playbooks`) | Declarative plain-code checklists readable & runnable by all members; badged `Shared (unsigned)` in UI; prompts stage into Chat for human review |
+| **Baseline Snapshots** | `CG_LOCAL_DIR/snapshots/*.json` | Admins (`POST /api/snapshots/baseline` or `--set-baseline`) | Workspace-scoped, PII-redacted (zero raw rows/summaries, masked emails); automatically purged on `POST /api/sources/revoke` |
+| **Sessions, Prefs & Keys** | `CG_LOCAL_DIR/` (`0600`) | Server host only | Private Ed25519 key, LLM proxy keys, invite token hashes (`team-users.json`), per-user chat sessions & Home layouts — **never** enter `CG_DATA_DIR` |
+
+### Scheduled / CLI Change Checks (Optional)
+Admins can checkpoint or print plain-code diffs directly from the host terminal using the exact same workspace-scoped snapshot store as the web UI and MCP server:
+```sh
+node app/mcp.mjs --set-baseline --label "Weekly Review"
+node app/mcp.mjs --change-digest
+```

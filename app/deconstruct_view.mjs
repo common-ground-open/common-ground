@@ -51,6 +51,11 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     skippedFiles: Array.isArray(options.skippedFiles) ? options.skippedFiles : [],
     sourceStatuses: Array.isArray(options.sourceStatuses) ? options.sourceStatuses : [],
     workspaceFingerprint: String(options.workspaceFingerprint || ''),
+    currentUser: options.currentUser || null,
+    teamDecisions: options.teamDecisions || { overlays: [], byFindingId: {} },
+    changeDigest: options.changeDigest || null,
+    snapshotHistory: Array.isArray(options.snapshotHistory) ? options.snapshotHistory : [],
+    playbooks: Array.isArray(options.playbooks) ? options.playbooks : [],
     liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
@@ -68,7 +73,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src ${liveToken || authRequired ? "'self' data:" : 'data:'}; connect-src ${cspConnect}; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src ${liveToken || authRequired ? "'self' data:" : 'data:'}; connect-src ${cspConnect}; manifest-src ${liveToken || authRequired ? "'self'" : "'none'"}; font-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="theme-color" content="#0b0d0e">
 ${liveToken || authRequired ? '<link rel="manifest" href="/manifest.webmanifest">\n<link rel="icon" type="image/svg+xml" href="/icon.svg">' : ''}
 <title>${esc(title)}</title>
@@ -137,6 +142,28 @@ button{cursor:pointer}
 .r-dot.amber{background:var(--amber)}
 .r-pop{position:absolute;left:calc(100% + .45rem);bottom:.45rem;z-index:55;width:16.5rem;background:var(--card);
   border:1px solid var(--border-strong);border-radius:12px;padding:.75rem .85rem;box-shadow:var(--shadow)}
+.r-pop.wide-pop{width:22.5rem;max-height:82vh;overflow-y:auto;scrollbar-gutter:stable}
+.team-box{margin-top:.35rem;padding:.52rem .58rem;border:1px solid var(--border);border-radius:8px;background:var(--bg);display:flex;flex-direction:column;gap:.45rem}
+.team-invite-card{padding:.5rem .55rem;border:1px solid color-mix(in srgb,var(--sage) 45%,var(--border));border-radius:7px;background:var(--sage-soft);display:flex;flex-direction:column;gap:.35rem}
+.team-user-row{display:flex;align-items:center;gap:.4rem;padding:.3rem 0;border-top:1px solid var(--border)}
+.team-user-row:first-child{border-top:0;padding-top:0}
+.chg-card{background:var(--card);border:1px solid color-mix(in srgb,var(--amber) 38%,var(--border));border-radius:11px;padding:.72rem .85rem;margin-bottom:.85rem}
+.chg-card.quiet{border-color:var(--border)}
+.chg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(14.5rem,1fr));gap:.55rem;margin-top:.55rem}
+.chg-col{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:.5rem .6rem;min-width:0}
+.chg-row{display:flex;align-items:center;gap:.35rem;padding:.24rem 0;border-top:1px solid var(--border);font-size:.77rem;min-width:0}
+.chg-row:first-of-type{border-top:0}
+.chg-link{background:none;border:0;color:var(--text);font:inherit;cursor:pointer;padding:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.chg-link:hover{color:var(--sage);text-decoration:underline}
+.pb-panel{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.78rem .88rem;margin-bottom:.85rem}
+.pb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15.5rem,1fr));gap:.55rem;margin-top:.55rem}
+.pb-card{background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:.6rem .68rem;display:flex;flex-direction:column;gap:.35rem;min-width:0}
+.pb-card.active{border-color:color-mix(in srgb,var(--sage) 55%,var(--border))}
+.pb-form{margin-top:.6rem;padding:.65rem .72rem;background:var(--bg);border:1px solid var(--border);border-radius:9px;display:flex;flex-direction:column;gap:.48rem}
+.pb-run{margin-top:.65rem;padding:.68rem .76rem;background:var(--bg);border:1px solid var(--border-strong);border-radius:9px}
+.pb-chk-row{display:flex;align-items:flex-start;gap:.48rem;padding:.4rem 0;border-top:1px solid var(--border);font-size:.8rem}
+.pb-chk-row:first-of-type{border-top:0}
+.pb-chk-pill{flex-shrink:0;min-width:3.2rem;text-align:center}
 
 .ctx-col{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .chrome{flex:none;z-index:25;background:var(--rail);border-bottom:1px solid var(--border);padding:.4rem .8rem}
@@ -410,7 +437,8 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
 .msg{max-width:96%;padding:.7rem .88rem;border-radius:12px;font-size:.85rem;line-height:1.55;word-wrap:break-word}
 .msg.ai{align-self:flex-start;background:var(--card);border:1px solid var(--border);width:min(100%,46rem)}
 .msg.ai.thinking{opacity:.82;animation:cgPulse 1.4s ease-in-out infinite}
-.msg.user{align-self:flex-end;background:var(--sage-soft);border:1px solid rgba(94,168,126,.35);white-space:pre-wrap}
+.msg.user{align-self:flex-end;background:var(--sage-soft);border:1px solid rgba(94,168,126,.35)}
+.msg.user > div{white-space:pre-wrap}
 @keyframes cgPulse{0%,100%{opacity:.58}50%{opacity:1}}
 .chat-busy-line{display:flex;align-items:center;gap:.38rem;font-size:.73rem;color:var(--sage);margin-bottom:.36rem;animation:cgPulse 1.4s ease-in-out infinite}
 .chat-menu-wrap,.bi-export-wrap{position:relative;display:inline-flex}
@@ -440,6 +468,10 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
 .md-tbl th{background:var(--card);font-size:.69rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .md-money{color:var(--amber);font-weight:700;font-variant-numeric:tabular-nums;background:var(--amber-soft);padding:.03rem .28rem;border-radius:5px}
 .md-cite{font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;font-size:.72rem;color:var(--sage);background:var(--sage-soft);padding:.04rem .3rem;border-radius:5px}
+.md-cite-btn{display:inline-flex;align-items:center;gap:.2rem;font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;
+  font-size:.72rem;color:var(--sage);background:var(--sage-soft);border:1px solid rgba(94,168,126,.38);
+  padding:.04rem .36rem;border-radius:5px;cursor:pointer;vertical-align:baseline;transition:border-color .12s,background .12s}
+.md-cite-btn:hover{border-color:var(--sage);background:var(--raise)}
 .msg-links{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.45rem}
 .msg-jump{border:1px solid var(--border-strong);background:var(--surface);color:var(--sage);border-radius:7px;
   padding:.18rem .46rem;font-size:.72rem;font-weight:600}
@@ -468,15 +500,42 @@ th{background:var(--surface);font-size:.71rem;text-transform:uppercase;letter-sp
 tr:last-child td{border-bottom:0}
 tbody tr.click-row{cursor:pointer}
 tbody tr.click-row:hover td{background:var(--raise)}
+tbody tr.row-cited-hl td{background:var(--sage-soft)!important;color:var(--text)}
+tbody tr.row-cited-hl td:first-child{box-shadow:inset 3px 0 0 var(--sage);color:var(--sage);font-weight:700}
+table.wide-grid{width:max-content;min-width:100%;table-layout:fixed}
+th.sort-col{padding:0}
+.th-sort-btn{width:100%;height:100%;padding:.52rem .68rem;border:0;background:transparent;color:inherit;font:inherit;text-transform:inherit;letter-spacing:inherit;text-align:left;display:flex;align-items:center;gap:.25rem;overflow:hidden}
+.th-sort-btn:hover{color:var(--text);background:var(--raise)}
+.th-sort-btn.active{color:var(--sage)}
+.th-sort-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.col-prof-wrap{margin-bottom:.65rem;background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:.5rem .7rem}
+.col-prof-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:.42rem;margin-top:.45rem}
+.col-prof-card{background:var(--card);border:1px solid var(--border);border-radius:9px;padding:.45rem .56rem;display:flex;flex-direction:column;gap:.22rem}
+.col-prof-head{display:flex;align-items:center;justify-content:space-between;gap:.3rem;font-size:.74rem;font-weight:650}
+.col-prof-head span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.col-prof-bar{height:.28rem;background:var(--canvas);border-radius:999px;overflow:hidden;border:1px solid var(--border)}
+.col-prof-fill{height:100%;background:var(--slate);border-radius:999px}
+.col-prof-fill.sparse{background:var(--amber)}
+.col-prof-chips{display:flex;flex-wrap:wrap;gap:.22rem;margin-top:.08rem}
+.col-prof-chip{border:1px solid var(--border);background:var(--surface);color:var(--muted);border-radius:6px;
+  padding:.08rem .34rem;font-size:.69rem;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.col-prof-chip:hover,.col-prof-chip.on{border-color:var(--sage);color:var(--sage);background:var(--sage-soft)}
+.grid-bar{display:flex;align-items:center;gap:.38rem;flex-wrap:wrap;margin-bottom:.55rem;padding:.44rem .6rem;
+  background:var(--surface);border:1px solid var(--border);border-radius:10px}
+.grid-bar .ai-in{height:1.82rem;padding:0 .5rem;width:auto;min-width:10rem;flex:1;max-width:17rem}
+.grid-bar .btn{height:1.82rem;padding:0 .58rem;font-size:.75rem;display:inline-flex;align-items:center;gap:.25rem}
 
 .hero{background:transparent;border:0;border-bottom:1px solid var(--border);border-radius:0;padding:.15rem 0 .75rem;margin-bottom:.95rem}
 .hero h2{margin:.15rem 0 .2rem;font-size:1.18rem;font-weight:700;letter-spacing:-.015em;line-height:1.3}
-.ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(15.5rem,1fr));gap:.62rem;margin-bottom:.8rem}
-.ev-card{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.72rem .82rem}
-.ev-card-head{display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin-bottom:.48rem;padding-bottom:.38rem;border-bottom:1px solid var(--border)}
-.ev-link{border:0;background:transparent;padding:0;color:var(--text);font-weight:650;font-size:.81rem;text-align:left}
+.ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(18.5rem,1fr));gap:.65rem;margin-bottom:.8rem}
+.ev-card{background:var(--card);border:1px solid var(--border);border-radius:11px;padding:.72rem .82rem;min-width:0}
+.ev-card-head{display:flex;align-items:center;justify-content:space-between;gap:.45rem;margin-bottom:.48rem;padding-bottom:.38rem;border-bottom:1px solid var(--border);min-width:0}
+.ev-card-head .row{min-width:0;flex:1;flex-wrap:nowrap}
+.ev-card-head .md-cite-btn{white-space:nowrap;flex-shrink:0}
+.ev-link{border:0;background:transparent;padding:0;color:var(--text);font-weight:650;font-size:.81rem;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .ev-link:hover{color:var(--sage);text-decoration:underline}
-.kv{display:grid;grid-template-columns:minmax(5.2rem,.85fr) minmax(0,1.25fr);gap:.2rem .5rem;font-size:.79rem}
+.kv{display:grid;grid-template-columns:minmax(5.8rem,.85fr) minmax(0,1.25fr);gap:.22rem .55rem;font-size:.79rem}
+.kv .k{overflow-wrap:break-word;min-width:0}
 .kv .k{color:var(--muted);word-break:break-word}
 .kv .v{word-break:break-word}
 .kv .v.hl-amber{color:var(--amber);font-weight:650}
@@ -492,8 +551,8 @@ tbody tr.click-row:hover td{background:var(--raise)}
 .opt-k{width:1.68rem;height:1.68rem;border-radius:7px;border:1px solid var(--border-strong);background:var(--card);
   color:var(--text);font-weight:700;font-size:.79rem;display:grid;place-items:center;flex:none;pointer-events:none}
 .opt.chosen .opt-k{background:var(--sage);border-color:var(--sage);color:var(--on-accent)}
-.opt-in{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font-size:.84rem;padding:.14rem .18rem}
-.opt-in:focus{outline:none}
+.opt-in{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font-size:.84rem;padding:.14rem .18rem;border-radius:5px}
+.opt-in:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .rat{width:100%;min-height:3rem;padding:.48rem .62rem;border:1px solid var(--border);border-radius:9px;
   background:var(--surface);color:var(--text);resize:vertical;margin-top:.28rem}
 .btn{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:8px;padding:.44rem .8rem;font-size:.82rem;font-weight:600}
@@ -573,8 +632,8 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
 .ai-note-pill{display:inline-flex;align-items:center;gap:.35rem;font-size:.72rem;color:var(--muted);margin-bottom:.38rem}
 .msg-sources{margin-top:.38rem;font-size:.7rem;color:var(--muted);display:flex;align-items:center;gap:.28rem;flex-wrap:wrap}
 .notes-pad{width:100%;min-height:5.5rem;padding:.56rem .68rem;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:.82rem;line-height:1.48;resize:vertical}
-.toast{position:fixed;bottom:1rem;left:1rem;z-index:85;background:var(--card);border:1px solid var(--sage);
-  color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem}
+.toast{position:fixed;bottom:1rem;right:1.25rem;left:auto;z-index:85;background:var(--card);border:1px solid var(--sage);
+  color:var(--text);padding:.48rem .82rem;border-radius:10px;box-shadow:var(--shadow);font-size:.81rem;max-width:30rem}
 
 @media (max-width: 1080px){
   .shell{flex-direction:column}
@@ -613,7 +672,7 @@ pre.code{margin:0;padding:.72rem .82rem;background:var(--surface);border:1px sol
     <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>
   </div>
 </div>
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script id="cg-deconstruct-data" type="application/json">${safeJsonForScript(payload)}</script>
 <script>
@@ -646,6 +705,10 @@ function applyChatSplit(pct, persist) {
 }
 let scale = 100;
 let showDisplayPop = false;
+let showTeamAccess = false;
+let teamUsersList = null;
+let teamUsersLoading = false;
+let lastCreatedInvite = null;
 let dimFilter = 'all';
 let formatFilter = null;
 let folderFilter = null;
@@ -682,6 +745,105 @@ let expandedTreeGroups = new Set();
 let chatMode = 'explore';
 let chatDraftText = '';
 let dynamicFollowUps = [];
+let currentUser = INITIAL.currentUser || null;
+let teamDecisions = (INITIAL.teamDecisions && typeof INITIAL.teamDecisions === 'object') ? INITIAL.teamDecisions : { overlays: [], byFindingId: {}, allByFindingId: {} };
+let changeDigest = (INITIAL.changeDigest && typeof INITIAL.changeDigest === 'object') ? INITIAL.changeDigest : null;
+let snapshotHistory = Array.isArray(INITIAL.snapshotHistory) ? INITIAL.snapshotHistory : [];
+let showChangeDetails = true;
+let dismissChangeBanner = false;
+let baselineSaveBusy = false;
+const BUILTIN_CLIENT_PLAYBOOKS = [
+  {
+    id: 'builtin-monthly-renewal',
+    title: 'Monthly Renewal Check',
+    description: 'Verify billing vs. directory seat leaks, fresh team decisions, and baseline spend changes before renewing.',
+    lens: 'spend',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'no_open_conflicts', label: 'No undecided billing or seat conflicts', findingKinds: ['offboarded_billed', 'duplicate_seat', 'ghost_seat'] },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'All prior team decisions still match source hashes' },
+      { id: 'chk-3', kind: 'baseline_changes', label: 'Review files and spend totals changed since baseline' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Draft renewal summary with row citations', prompt: 'List every open renewal seat leak with [row N · file] citations and exact monthly and annualized reclaimable spend.' }
+    ]
+  },
+  {
+    id: 'builtin-offboarding-sweep',
+    title: 'Offboarding & Access Sweep',
+    description: 'Catch offboarded accounts still active in billing, unreturned hardware inventories, or public web pages.',
+    lens: 'access',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'no_open_conflicts', label: 'No open offboarding, hardware, or stale public listing items', findingKinds: ['offboarded_billed', 'hardware_drift', 'stale_public_contact'] },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'Prior access decisions still fresh' },
+      { id: 'chk-3', kind: 'baseline_changes', label: 'Check for new or modified directory/inventory exports' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Summarize offboarded accounts across all sources', prompt: 'Summarize every offboarded or suspended account that still appears active in billing, hardware inventory, or public pages with [row N · file] citations.' }
+    ]
+  },
+  {
+    id: 'builtin-change-review',
+    title: 'Weekly Change & Hygiene Check',
+    description: 'Spot files added, modified, or removed since your last baseline plus duplicate key rows.',
+    lens: '',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'baseline_changes', label: 'Diff current folder against saved baseline snapshot' },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'Re-check any decisions invalidated by edited files' },
+      { id: 'chk-3', kind: 'no_duplicate_keys', label: 'Zero duplicate keys in parsed tables', filePattern: '' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Explain what shifted since last review', prompt: 'What changed since our last baseline snapshot, and which modified files or new findings need attention first?' }
+    ]
+  },
+  {
+    id: 'builtin-data-quality',
+    title: 'Data Quality & Completeness Gate',
+    description: 'Verify full-sheet column fill rates (>=80%), duplicate keys, and cross-file contradictions before reporting.',
+    lens: 'architecture',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'column_fill_rate', label: 'Full-sheet column completeness >= 80%', filePattern: '', column: '', minFillPct: 80 },
+      { id: 'chk-2', kind: 'no_duplicate_keys', label: 'Zero duplicate key rows across tables', filePattern: '' },
+      { id: 'chk-3', kind: 'no_open_conflicts', label: 'No unresolved cross-file contradictions' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Flag tables needing cleanup', prompt: 'Which spreadsheets have low fill rates, missing columns, or duplicate keys that should be cleaned up before sharing a report?' }
+    ]
+  }
+];
+let playbooksList = (Array.isArray(INITIAL.playbooks) && INITIAL.playbooks.length) ? INITIAL.playbooks : BUILTIN_CLIENT_PLAYBOOKS;
+let showPlaybooksPanel = false;
+let showPlaybookForm = false;
+let playbookRunBusyId = '';
+let lastPlaybookRun = null;
+let showColProfiles = false;
+let briefViewMode = 'living';
+let highlightedRow = null;
+let fileGridState = { fileId: '', query: '', filterCol: '', filterVal: '', filterPrefix: false, sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
+let fileSearchTimer = null;
+let fileGridReqSeq = 0;
+let fileGridAbortCtrl = null;
+const prefsDirty = { widgets: false, pins: false, notes: false, lens: false };
+function isNonAdminMember() {
+  return Boolean(currentUser && currentUser.isAdmin === false);
+}
+function isLocalOwnerSession() {
+  return Boolean(!currentUser || currentUser.authMode === 'local-token');
+}
+async function loadTeamUsersList() {
+  if (!INITIAL.liveToken || isNonAdminMember()) return;
+  teamUsersLoading = true;
+  renderNavRail();
+  try {
+    const r = await fetch('/api/team-users', { headers: { 'x-cg-token': INITIAL.liveToken } });
+    const j = await r.json();
+    if (r.ok && j && Array.isArray(j.users)) teamUsersList = j.users;
+    else if (j && j.error) notify(j.error);
+  } catch (err) {
+    notify((err && err.message) || 'Could not load team access list');
+  } finally {
+    teamUsersLoading = false;
+    renderNavRail();
+  }
+}
+function userStoragePrefix() {
+  return (currentUser && currentUser.id && currentUser.authMode && currentUser.authMode !== 'local-token') ? (currentUser.id + '::') : '';
+}
 function extractFollowUpsFromText(text) {
   const out = [];
   const seen = new Set();
@@ -707,11 +869,21 @@ let homeTemplateDismissed = false;
 let homeNotesText = '';
 
 function homeScopeSuffix(rootName) {
-  return String(rootName || (D && D.rootName) || 'workspace').toLowerCase();
+  return userStoragePrefix() + String(rootName || (D && D.rootName) || 'workspace').toLowerCase();
 }
 function homeWidgetsKey(rootName) { return 'cg_home_widgets_v3::' + homeScopeSuffix(rootName); }
 function homePinsKey(rootName) { return 'cg_home_pins_v2::' + homeScopeSuffix(rootName); }
 function homeNotesKey(rootName) { return 'cg_home_notes_v2::' + homeScopeSuffix(rootName); }
+
+function syncUserPrefsToServer(patch) {
+  if (!INITIAL.liveToken) return;
+  const rootKey = String((D && D.rootName) || 'workspace').toLowerCase();
+  fetch('/api/user-prefs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+    body: JSON.stringify({ rootKey, ...patch })
+  }).catch(() => {});
+}
 
 function loadHomePrefsForWorkspace(rootName) {
   homeWidgets = { ...DEFAULT_HOME_WIDGETS };
@@ -732,34 +904,44 @@ function loadHomePrefsForWorkspace(rootName) {
   } catch {}
   try {
     const rawP = localStorage.getItem(homePinsKey(rootName));
-    const fallbackP = rawP === null ? localStorage.getItem('cg_home_pins_v1') : rawP;
+    const fallbackP = (rawP === null && !userStoragePrefix()) ? localStorage.getItem('cg_home_pins_v1') : rawP;
     const parsedP = JSON.parse(fallbackP || 'null');
     if (Array.isArray(parsedP)) homePins = parsedP.slice(0, 24);
   } catch {}
   try {
     homeTemplateDismissed = localStorage.getItem('cg_home_tpl_dismissed_v1') === '1';
     const rawN = localStorage.getItem(homeNotesKey(rootName));
-    homeNotesText = rawN !== null ? rawN : (localStorage.getItem('cg_home_notes_v1') || '');
+    homeNotesText = rawN !== null ? rawN : (!userStoragePrefix() ? (localStorage.getItem('cg_home_notes_v1') || '') : '');
   } catch {}
 }
 loadHomePrefsForWorkspace(D && D.rootName);
 
 function saveHomeWidgets() {
+  prefsDirty.widgets = true;
   try { localStorage.setItem(homeWidgetsKey(D && D.rootName), JSON.stringify(homeWidgets)); } catch {}
+  syncUserPrefsToServer({ homeWidgets });
 }
 function saveHomeWidgetsAsBrowserDefault() {
+  prefsDirty.widgets = true;
   try { localStorage.setItem('cg_home_widgets_default_v1', JSON.stringify(homeWidgets)); } catch {}
+  syncUserPrefsToServer({ defaultWidgets: homeWidgets });
 }
 function saveHomePins() {
-  try { localStorage.setItem(homePinsKey(D && D.rootName), JSON.stringify(homePins.slice(0, 24))); } catch {}
+  prefsDirty.pins = true;
+  const sliced = homePins.slice(0, 24);
+  try { localStorage.setItem(homePinsKey(D && D.rootName), JSON.stringify(sliced)); } catch {}
+  syncUserPrefsToServer({ homePins: sliced });
 }
 function setHomeTemplateDismissed(val) {
   homeTemplateDismissed = Boolean(val);
   try { localStorage.setItem('cg_home_tpl_dismissed_v1', homeTemplateDismissed ? '1' : '0'); } catch {}
 }
 function saveHomeNotes(val) {
+  prefsDirty.notes = true;
   homeNotesText = String(val || '');
   try { localStorage.setItem(homeNotesKey(D && D.rootName), homeNotesText); } catch {}
+  clearTimeout(saveHomeNotes._t);
+  saveHomeNotes._t = setTimeout(() => syncUserPrefsToServer({ homeNotes: homeNotesText }), 450);
 }
 
 function getUserHomeStateSummary() {
@@ -885,7 +1067,7 @@ function focusMeta(id) {
 }
 
 function lensOverrideKey(rootName) {
-  return 'cg_lens_override_v1::' + String(rootName || 'workspace').toLowerCase();
+  return 'cg_lens_override_v1::' + userStoragePrefix() + String(rootName || 'workspace').toLowerCase();
 }
 
 function getSavedLensOverride(rootName) {
@@ -897,10 +1079,12 @@ function getSavedLensOverride(rootName) {
 }
 
 function saveLensOverride(rootName, lensId) {
+  prefsDirty.lens = true;
   try {
     if (lensId && ROLE_LENSES.some(x => x.id === lensId)) localStorage.setItem(lensOverrideKey(rootName), lensId);
     else localStorage.removeItem(lensOverrideKey(rootName));
   } catch {}
+  syncUserPrefsToServer({ roleLens: (lensId && ROLE_LENSES.some(x => x.id === lensId)) ? lensId : '' });
 }
 
 function detectRoleLensWithReason(model) {
@@ -1002,6 +1186,12 @@ function persistSelectedModel(rawVal) {
   liveState.selected = { provider: parts[0] || 'offline', model: parts.slice(1).join('::') || 'offline' };
   liveState.modelChosen = true;
   render();
+  if (isNonAdminMember()) {
+    notify(liveState.selected.provider === 'offline'
+      ? 'Switched your chat to Plain-Code Local.'
+      : ('Active chat model for this session: ' + liveState.selected.model + '.'));
+    return;
+  }
   fetch('/api/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
@@ -1015,31 +1205,83 @@ function persistSelectedModel(rawVal) {
   }).catch(() => notify('Could not persist default model.'));
 }
 
-async function fetchLiveModels() {
+async function hydrateSessionAndPrefsOnce() {
   if (!INITIAL.liveToken) return;
   try {
     const hdrs = { 'x-cg-token': INITIAL.liveToken };
-    const [sr, mr, or, sesr] = await Promise.all([
-      fetch('/api/state', { headers: hdrs }),
-      fetch('/api/models', { headers: hdrs }),
-      fetch('/api/outputs', { headers: hdrs }).catch(() => null),
-      fetch('/api/deconstruct-session', { headers: hdrs }).catch(() => null)
+    const [sesr, prefr, or] = await Promise.all([
+      fetch('/api/deconstruct-session', { headers: hdrs }).catch(() => null),
+      fetch('/api/user-prefs', { headers: hdrs }).catch(() => null),
+      fetch('/api/outputs', { headers: hdrs }).catch(() => null)
     ]);
+    let changed = false;
     if (sesr && sesr.ok) {
       const sesj = await sesr.json();
       const s0 = sesj && sesj.session;
       if (s0 && !messages.length) {
-        if (Array.isArray(s0.messages) && s0.messages.length) messages = s0.messages.filter(m => !isPendingPlaceholderMsg(m)).slice(-200);
-        if (s0.compactedSummary) compactedSummary = String(s0.compactedSummary);
-        if (s0.chatMode === 'draft') chatMode = 'draft';
+        if (Array.isArray(s0.messages) && s0.messages.length) { messages = s0.messages.filter(m => !isPendingPlaceholderMsg(m)).slice(-200); changed = true; }
+        if (s0.compactedSummary) { compactedSummary = String(s0.compactedSummary); changed = true; }
+        if (s0.chatMode === 'draft') { chatMode = 'draft'; changed = true; }
+      }
+    }
+    if (prefr && prefr.ok) {
+      const pj = await prefr.json();
+      const prefs = pj && pj.prefs;
+      if (prefs && typeof prefs === 'object') {
+        const rk = String((D && D.rootName) || 'workspace').toLowerCase();
+        const ws = prefs.workspaces && prefs.workspaces[rk];
+        if (ws && typeof ws === 'object') {
+          if (!prefsDirty.widgets && ws.homeWidgets && typeof ws.homeWidgets === 'object') {
+            homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...ws.homeWidgets };
+            try { localStorage.setItem(homeWidgetsKey(D && D.rootName), JSON.stringify(homeWidgets)); } catch {}
+            changed = true;
+          }
+          if (!prefsDirty.pins && Array.isArray(ws.homePins)) {
+            homePins = ws.homePins.slice(0, 24);
+            try { localStorage.setItem(homePinsKey(D && D.rootName), JSON.stringify(homePins)); } catch {}
+            changed = true;
+          }
+          if (!prefsDirty.notes && typeof ws.homeNotes === 'string' && document.activeElement?.id !== 'homeNotesPad') {
+            homeNotesText = ws.homeNotes;
+            try { localStorage.setItem(homeNotesKey(D && D.rootName), homeNotesText); } catch {}
+            changed = true;
+          }
+          if (!prefsDirty.lens && ws.roleLens && ROLE_LENSES.some(x => x.id === ws.roleLens)) {
+            try { localStorage.setItem(lensOverrideKey(D && D.rootName), ws.roleLens); } catch {}
+            activeFocus = ws.roleLens;
+            roleLens = ws.roleLens;
+            changed = true;
+          }
+        } else if (!prefsDirty.widgets && prefs.defaultWidgets && typeof prefs.defaultWidgets === 'object') {
+          let hasLocalWs = false;
+          try { hasLocalWs = localStorage.getItem(homeWidgetsKey(D && D.rootName)) !== null; } catch {}
+          if (!hasLocalWs) {
+            homeWidgets = { ...DEFAULT_HOME_WIDGETS, ...prefs.defaultWidgets };
+            changed = true;
+          }
+        }
       }
     }
     if (or && or.ok) {
       const oj = await or.json();
       savedOutputs = Array.isArray(oj.outputs) ? oj.outputs : [];
+      changed = true;
     }
+    if (changed) render();
+  } catch {}
+}
+
+async function fetchLiveModels() {
+  if (!INITIAL.liveToken) return;
+  try {
+    const hdrs = { 'x-cg-token': INITIAL.liveToken };
+    const [sr, mr] = await Promise.all([
+      fetch('/api/state', { headers: hdrs }),
+      fetch('/api/models', { headers: hdrs })
+    ]);
     if (sr.ok) {
       const sj = await sr.json();
+      if (sj.currentUser && typeof sj.currentUser === 'object') currentUser = sj.currentUser;
       liveState.proxyUrl = sj.proxyUrl || '';
       liveState.proxyKeyMasked = (sj.keysMasked && sj.keysMasked.proxy) || '';
     }
@@ -1051,10 +1293,15 @@ async function fetchLiveModels() {
       liveState.loaded = true;
       render();
       if ((stage === 'focus' || stage === 'ready') && liveState.selected.provider !== 'offline') maybeRunAiSuggest(false);
+    } else if (sr.ok) {
+      render();
     }
   } catch {}
 }
-if (INITIAL.liveToken) fetchLiveModels();
+if (INITIAL.liveToken) {
+  hydrateSessionAndPrefsOnce();
+  fetchLiveModels();
+}
 
 async function openLocalFolder(which) {
   if (!INITIAL.liveToken) return;
@@ -1295,16 +1542,57 @@ function renderExtrapolationCard() {
 }
 
 let R = {};
-function initResolutions(model) {
+function teamOverlayForFinding(fn) {
+  if (!fn || !teamDecisions || !teamDecisions.byFindingId) return null;
+  return teamDecisions.byFindingId[fn.id] || null;
+}
+
+function effectiveDecision(fn) {
+  if (!fn) return null;
+  const ov = teamOverlayForFinding(fn);
+  const res = R[fn.id];
+  if (res && res.reopenedLocal) {
+    return { status: 'open', chosen: '', chosenText: '', decidedBy: '', decidedAt: '', stale: false, changedFiles: [], hasConflict: false, conflictChoices: [], source: 'none' };
+  }
+  if (res && res.status === 'resolved' && res.chosen) {
+    if (ov && !ov.stale && ov.chosen === res.chosen) {
+      return { status: 'resolved', chosen: ov.chosen, chosenText: ov.chosenText || res.opts[res.chosen], decidedBy: ov.decidedBy, decidedAt: ov.decidedAt, stale: false, changedFiles: [], hasConflict: Boolean(ov.hasConflict), conflictChoices: ov.conflictChoices || [], source: 'team' };
+    }
+    return { status: 'resolved', chosen: res.chosen, chosenText: res.opts[res.chosen] || '', decidedBy: (currentUser && currentUser.displayName) || 'Local', decidedAt: '', stale: false, changedFiles: [], hasConflict: false, conflictChoices: [], source: 'local' };
+  }
+  if (ov) {
+    if (ov.stale) {
+      return { status: 'stale', chosen: ov.chosen, chosenText: ov.chosenText || '', decidedBy: ov.decidedBy, decidedAt: ov.decidedAt, stale: true, changedFiles: ov.changedFiles || [], hasConflict: false, conflictChoices: [], source: 'team' };
+    }
+    return { status: 'resolved', chosen: ov.chosen, chosenText: ov.chosenText || '', decidedBy: ov.decidedBy, decidedAt: ov.decidedAt, stale: false, changedFiles: [], hasConflict: Boolean(ov.hasConflict), conflictChoices: ov.conflictChoices || [], source: 'team' };
+  }
+  return { status: 'open', chosen: '', chosenText: '', decidedBy: '', decidedAt: '', stale: false, changedFiles: [], hasConflict: false, conflictChoices: [], source: 'none' };
+}
+
+function syncTeamDecisionsIntoResolutions(model) {
+  for (const f of (model && model.findings) || []) {
+    if (!R[f.id]) continue;
+    const ov = teamOverlayForFinding(f);
+    if (ov && !ov.stale && ['a', 'b', 'c'].includes(ov.chosen) && R[f.id].status !== 'resolved' && !R[f.id].reopenedLocal) {
+      R[f.id].chosen = ov.chosen;
+      if (ov.chosenText) R[f.id].opts[ov.chosen] = ov.chosenText;
+      R[f.id].status = 'resolved';
+    }
+  }
+}
+
+function initResolutions(model, skipTeamHydrate) {
   R = {};
   for (const f of model.findings || []) {
     R[f.id] = {
       chosen: '',
       opts: { a: f.defaultOpts.a, b: f.defaultOpts.b, c: f.defaultOpts.c },
       rationale: '',
-      status: 'open'
+      status: 'open',
+      reopenedLocal: Boolean(skipTeamHydrate)
     };
   }
+  if (!skipTeamHydrate) syncTeamDecisionsIntoResolutions(model);
 }
 
 function describeDecisionImpact(fn, chosen) {
@@ -1341,23 +1629,53 @@ const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
 }[c]));
 const fmtUsd = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function formatMdInline(raw) {
-  let s = h(raw);
-  const codeSlots = [];
-  s = s.replace(/`([^`]+)`/g, (_, inner) => {
-    const idx = codeSlots.length;
-    codeSlots.push('<code class="md-code">' + inner + '</code>');
-    return '\u0000CODE' + idx + '\u0000';
-  });
+function resolveFileByRef(fileRef) {
+  const want = String(fileRef || '').trim().replace(/^['"`(*_\s]+|['"`)*_,.;:\s]+$/g, '').replace(/\\/g, '/').toLowerCase();
+  if (!want || !Array.isArray(D.files)) return null;
+  return D.files.find(f => String(f.rel || '').toLowerCase() === want)
+    || D.files.find(f => String(f.name || '').toLowerCase() === want)
+    || D.files.find(f => String(f.rel || '').toLowerCase().endsWith('/' + want))
+    || D.files.find(f => String(f.rel || '').toLowerCase().includes(want) && want.length >= 4)
+    || null;
+}
+
+function makeCiteSlotHtml(label, fileRef, lineNum) {
+  const cleanFile = String(fileRef || '').trim().replace(/^['"`(*_\s]+|['"`)*_,.;:\s]+$/g, '');
+  const ln = Number(lineNum) || 0;
+  if (!cleanFile || ln <= 0 || cleanFile.includes('\u0000')) return '<span class="md-cite">' + h(label) + '</span>';
+  if (typeof D !== 'undefined' && Array.isArray(D.files) && D.files.length && !resolveFileByRef(cleanFile)) {
+    return '<span class="md-cite">' + h(label) + '</span>';
+  }
+  const cleanLbl = String(label || '').replace(/[`*]/g, '');
+  return '<button type="button" class="md-cite-btn" data-cite-file="' + h(cleanFile) + '" data-cite-line="' + ln + '" title="Jump to ' + h(cleanFile) + ' row ' + ln + '">↗ ' + h(cleanLbl) + '</button>';
+}
+
+function formatMdInline(raw, fallbackRel) {
+  const srcRaw = String(raw == null ? '' : raw);
+  const slots = [];
+  const stash = htmlStr => {
+    const idx = slots.length;
+    slots.push(htmlStr);
+    return '\u0000SLOT' + idx + '\u0000';
+  };
+  let work = srcRaw;
+  // 1. Match clickable inline row citations BEFORE inline-code backticks so [row N · `file.csv`] works cleanly
+  work = work.replace(/\[(?:row|line)\s+(\d+)\s*[·|\-,]\s*([^\]\n\u0000]{1,180})\]/gi, (full, ln, fRef) => stash(makeCiteSlotHtml(full, fRef, ln)));
+  work = work.replace(/\[([^\]\n:·,|\u0000]{1,160}\.[A-Za-z0-9]{2,6}(?:#[^\]\n:·,|\u0000]{1,64})?)(?::|\s*,\s*(?:row|line)\s+|\s*[·|-]\s*(?:row|line)\s+)(\d+)\]/gi, (full, fRef, ln) => stash(makeCiteSlotHtml(full, fRef, ln)));
+  if (fallbackRel) {
+    work = work.replace(/\[(?:row|line)\s+(\d+)\]/gi, (full, ln) => stash(makeCiteSlotHtml(full, fallbackRel, ln)));
+  }
+  // 2. Stash inline code spans
+  work = work.replace(/`([^`]+)`/g, (_, inner) => stash('<code class="md-code">' + h(inner) + '</code>'));
+  let s = h(work);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
   s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,;:!?])/g, '$1<em>$2</em>');
-  s = s.replace(/(\[row\s+\d+\s*[·|-]\s*[^\]\n]{1,60}\])/gi, '<span class="md-cite">$1</span>');
   s = s.replace(/(^|[\s(>])([+\-−]?\$\d[\d,]*(?:\.\d{1,2})?(?:\/(?:mo|yr|year|month))?)/g, '$1<span class="md-money">$2</span>');
-  return s.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || '');
+  return s.replace(/\u0000SLOT(\d+)\u0000/g, (_, idx) => slots[Number(idx)] || '');
 }
 
-function renderChatMarkdown(raw) {
+function renderChatMarkdown(raw, fallbackRel) {
   const src = String(raw == null ? '' : raw).replace(/\r\n/g, '\n');
   const blocks = [];
   const fenceRe = /```[a-z0-9_-]*\n([\s\S]*?)```/gi;
@@ -1394,9 +1712,9 @@ function renderChatMarkdown(raw) {
         }
         blocks.push(
           '<div class="md-tbl-wrap"><table class="md-tbl"><thead><tr>' +
-          hdrs.map(c => '<th>' + formatMdInline(c) + '</th>').join('') +
+          hdrs.map(c => '<th>' + formatMdInline(c, fallbackRel) + '</th>').join('') +
           '</tr></thead><tbody>' +
-          bodyRows.map(r => '<tr>' + hdrs.map((_, ci) => '<td>' + formatMdInline(r[ci] || '') + '</td>').join('') + '</tr>').join('') +
+          bodyRows.map(r => '<tr>' + hdrs.map((_, ci) => '<td>' + formatMdInline(r[ci] || '', fallbackRel) + '</td>').join('') + '</tr>').join('') +
           '</tbody></table></div>'
         );
         continue;
@@ -1405,7 +1723,7 @@ function renderChatMarkdown(raw) {
       // Heading
       const hm = ln.match(/^\s*#{1,4}\s+(.+)$/);
       if (hm) {
-        blocks.push('<div class="md-h">' + formatMdInline(hm[1].trim()) + '</div>');
+        blocks.push('<div class="md-h">' + formatMdInline(hm[1].trim(), fallbackRel) + '</div>');
         i++;
         continue;
       }
@@ -1414,7 +1732,7 @@ function renderChatMarkdown(raw) {
       if (/^\s*>\s?/.test(ln)) {
         const qLines = [];
         while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-          qLines.push(formatMdInline(lines[i].replace(/^\s*>\s?/, '')));
+          qLines.push(formatMdInline(lines[i].replace(/^\s*>\s?/, ''), fallbackRel));
           i++;
         }
         blocks.push('<div class="md-quote">' + qLines.join('<br>') + '</div>');
@@ -1425,7 +1743,7 @@ function renderChatMarkdown(raw) {
       if (/^\s*[-*•]\s+/.test(ln)) {
         const items = [];
         while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-          items.push('<li>' + formatMdInline(lines[i].replace(/^\s*[-*•]\s+/, '')) + '</li>');
+          items.push('<li>' + formatMdInline(lines[i].replace(/^\s*[-*•]\s+/, ''), fallbackRel) + '</li>');
           i++;
         }
         blocks.push('<ul class="md-ul">' + items.join('') + '</ul>');
@@ -1436,7 +1754,7 @@ function renderChatMarkdown(raw) {
       if (/^\s*\d+[.)]\s+/.test(ln)) {
         const items = [];
         while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-          items.push('<li>' + formatMdInline(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>');
+          items.push('<li>' + formatMdInline(lines[i].replace(/^\s*\d+[.)]\s+/, ''), fallbackRel) + '</li>');
           i++;
         }
         blocks.push('<ol class="md-ol">' + items.join('') + '</ol>');
@@ -1454,7 +1772,7 @@ function renderChatMarkdown(raw) {
         !/^\s*>\s?/.test(lines[i]) &&
         !(lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1]))
       ) {
-        pLines.push(formatMdInline(lines[i].trim()));
+        pLines.push(formatMdInline(lines[i].trim(), fallbackRel));
         i++;
       }
       if (pLines.length) blocks.push('<p>' + pLines.join('<br>') + '</p>');
@@ -1577,13 +1895,22 @@ function goHome() {
 }
 
 function resolvedCount() {
-  return Object.values(R).filter(x => x.status === 'resolved').length;
+  return (D.findings || []).filter(fn => {
+    const ed = effectiveDecision(fn);
+    return ed && ed.status === 'resolved';
+  }).length;
 }
 
 /* ==================== Progressive Deconstruction Import Animation ==================== */
 function runImportSequence(model, customFlag) {
   D = model;
   isCustomImport = customFlag;
+  teamDecisions = { overlays: [], byFindingId: {} };
+  changeDigest = null;
+  snapshotHistory = [];
+  lastPlaybookRun = null;
+  dismissChangeBanner = false;
+  showChangeDetails = false;
   initResolutions(D);
   loadHomePrefsForWorkspace(D && D.rootName);
   folderFilter = null; formatFilter = null; dimFilter = 'all';
@@ -2544,8 +2871,13 @@ function deconstructClientFiles(fileObjs, rootName) {
       }
     }
     let dupCount = 0, dupCol = '';
-    const keyCol = (joinFields && (joinFields.person || joinFields.asset || joinFields.cost_center)) || (parsed.headers && parsed.headers[0]);
-    if (keyCol && format !== 'EML' && format !== 'INI' && format !== 'LOG') {
+    const nonDupFmts = format === 'EML' || format === 'INI' || format === 'TOML' || format === 'LOG' || format === 'TEXT' || isDocPseudo || String(parsed.structurePath || '') === 'html:outline';
+    let keyCol = (joinFields && (joinFields.person || joinFields.asset)) || '';
+    if (!keyCol && parsed.headers && parsed.headers[0]) {
+      const h0Dim = fieldDims && fieldDims[parsed.headers[0]];
+      if (h0Dim !== 'cost_center' && h0Dim !== 'status' && h0Dim !== 'money') keyCol = parsed.headers[0];
+    }
+    if (keyCol && !nonDupFmts) {
       const seen = new Set();
       for (const r of dataRows) {
         const v = String(r.fields[keyCol] ?? '').trim().toLowerCase();
@@ -2793,7 +3125,41 @@ function deconstructClientFiles(fileObjs, rootName) {
       });
     });
   }
-  files.forEach(pf => { delete pf._allRecords; });
+  files.forEach(pf => {
+    const isDocP = pf.format === 'PDF' || pf.format === 'RTF' || pf.format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(pf.structurePath || ''));
+    if (!isDocP && Array.isArray(pf.headers) && pf.headers.length && Array.isArray(pf._allRecords) && pf._allRecords.length) {
+      const dataR = pf._allRecords.filter(r => !isSumRow(r.fields, pf.headers));
+      const tRows = dataR.length;
+      const profs = [];
+      if (tRows > 0) {
+        for (const hd of pf.headers.slice(0, 24)) {
+          const cnts = new Map();
+          let fillN = 0, cap = false;
+          for (const r of dataR) {
+            const raw = String((r.fields && r.fields[hd]) ?? '').replace(/\s+/g, ' ').trim();
+            if (!raw) continue;
+            fillN++;
+            const k = raw.length > 160 ? raw.slice(0, 160) : raw;
+            if (cnts.has(k)) cnts.set(k, cnts.get(k) + 1);
+            else if (cnts.size < 2500) cnts.set(k, 1);
+            else cap = true;
+          }
+          const topV = [...cnts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([rawV, c]) => ({
+            value: rawV,
+            label: rawV.length > 48 ? (rawV.slice(0, 47) + '…') : rawV,
+            truncated: rawV.length >= 160,
+            count: c,
+            pct: fillN ? Math.round((c / fillN) * 100) : 0
+          }));
+          profs.push({ header: hd, totalRows: tRows, filledCount: fillN, nonEmpty: fillN, fillPct: Math.round((fillN / tRows) * 100), distinctCount: cnts.size, distinctCapped: cap, topValues: topV });
+        }
+      }
+      pf.columnProfiles = profs;
+    } else {
+      pf.columnProfiles = [];
+    }
+    delete pf._allRecords;
+  });
 
   const formats = [...new Set(files.map(f => f.format))];
   return {
@@ -3067,6 +3433,27 @@ function answerChatQuestion(rawQ) {
   const low = q.toLowerCase();
   const scopedText = activeCtx ? (low + ' ' + activeCtx.label.toLowerCase()) : low;
 
+  // 0. Active filtered File Detail subset (plain-code local summary when scoped to filtered rows)
+  if (activeCtx && activeCtx.kind === 'file-filter' && activeCtx.filter && !/overview|what did i share/.test(low)) {
+    const af = activeCtx.filter;
+    const fl = D.files.find(x => x.id === af.fileId || x.rel === af.rel);
+    if (fl) {
+      const g = getDisplayedFileRows(fl);
+      const rowsSrc = g.allFiltered || g.rows || [];
+      const predBits = [];
+      if (af.filterCol && af.filterVal) predBits.push('`' + af.filterCol + ' = ' + af.filterVal + '`');
+      if (af.query) predBits.push('search `' + af.query + '`');
+      const sampleLines = rowsSrc.slice(0, 6).map(r => {
+        const vals = (fl.headers || []).slice(0, 5).map(hd => hd + '=' + String((r.fields && r.fields[hd]) ?? '').trim().slice(0, 40)).filter(x => !x.endsWith('=')).join(' · ');
+        return '- [row ' + r.line + ' · ' + fl.rel + '] ' + vals;
+      });
+      return {
+        text: '### Filtered Subset: `' + fl.rel + '`\n\n- **Matched:** **' + g.matchedRows.toLocaleString('en-US') + '** of ' + g.totalRows.toLocaleString('en-US') + ' rows' + (predBits.length ? (' (' + predBits.join(' and ') + ')') : '') + '\n' + (sampleLines.length ? ('\n' + sampleLines.join('\n')) : ''),
+        links: [{ kind: 'file', id: fl.id, label: 'Open ' + fl.name + ' →' }]
+      };
+    }
+  }
+
   // 0a. Plain-English Overview confirming what the user shared
   if (/overview|what did i share|what.*in (here|this)|confirm.*shared|describe.*files|walk me through/.test(low)) {
     const s = D.summary;
@@ -3203,6 +3590,31 @@ function answerChatQuestion(rawQ) {
         links: pubFiles.slice(0, 2).map(f => ({ kind: 'file', id: f.id, label: f.rel }))
       };
     }
+  }
+  // 0b. "What changed since last review / baseline?" (0 AI math deterministic digest — checked before numeric/entity routing)
+  if (/(what\s+changed|since\s+last|baseline|change\s+digest|delta|new\s+files|modified\s+files|removed\s+files|diff\s+since)/.test(low)) {
+    if (!changeDigest || !changeDigest.hasBaseline) {
+      return {
+        text: 'No saved baseline snapshot is active for this view yet (open a live workspace drop as an admin to automatically capture an initial baseline).',
+        links: [{ kind: 'tab', id: 'files', label: 'Browse Files' }]
+      };
+    }
+    const cd = changeDigest;
+    const links = [];
+    if (cd.files.modified[0]) {
+      const mf = D.files.find(x => x.rel === cd.files.modified[0].rel);
+      if (mf) links.push({ kind: 'file', id: mf.id, label: 'Inspect ' + mf.name });
+    }
+    if (cd.findings.added[0]) {
+      const af0 = cd.findings.added[0];
+      const af = D.findings.find(x => x.id === af0.id || (x.entityKey === af0.entityKey && x.kind === af0.kind));
+      if (af) links.push({ kind: 'finding', id: af.id, label: 'New: ' + af.entityKey });
+    }
+    links.push({ kind: 'export', id: 'brief', label: 'Open Living Brief' });
+    return {
+      text: cd.markdown || cd.headline,
+      links: links.slice(0, 3)
+    };
   }
   if (/numeric|total|sum|rollup/.test(low)) {
     const rolls = buildUniversalNumericRollup();
@@ -3393,6 +3805,7 @@ async function submitChat(text) {
           chatMode,
           compactedSummary,
           activeContextLabel: activeCtx ? activeCtx.label : '',
+          activeFilter: (activeCtx && activeCtx.kind === 'file-filter' && activeCtx.filter) ? activeCtx.filter : null,
           history: messages.slice(0, -1).filter(m => !isPendingPlaceholderMsg(m)).slice(-16),
           workspaceContext: buildWorkspaceChatContext()
         })
@@ -4165,12 +4578,15 @@ function renderNavRail() {
   const resN = resolvedCount();
   const dark = document.documentElement.dataset.theme !== 'light';
   const liveConnected = Boolean(INITIAL.liveToken && liveState.selected && liveState.selected.provider && liveState.selected.provider !== 'offline');
-  const onHome = stage === 'focus' || (stage === 'ready' && st.screen === 'root' && (st.tab === 'home' || st.tab === 'focus'));
+  const onHome = stage === 'focus' || (stage === 'ready' && st.screen === 'root' && st.tab === 'home');
+  const onReview = stage === 'ready' && ((st.screen === 'root' && st.tab === 'focus') || st.screen === 'finding');
   const onVisuals = stage === 'ready' && st.screen === 'root' && st.tab === 'visuals';
-  const onFiles = stage === 'ready' && st.screen === 'root' && st.tab === 'files';
-  const onLinks = stage === 'ready' && st.screen === 'root' && st.tab === 'entities';
+  const onFiles = stage === 'ready' && (st.screen === 'file' || (st.screen === 'root' && st.tab === 'files'));
+  const onLinks = stage === 'ready' && (st.screen === 'entity' || st.screen === 'edge' || (st.screen === 'root' && st.tab === 'entities'));
   const onOutputs = stage === 'ready' && st.screen === 'export';
 
+  const openFindingsN = (D.findings || []).filter(f => { const ed = effectiveDecision(f); return !ed || ed.status !== 'resolved'; }).length;
+  const showReviewBtn = showAllRailTools || onReview || (D.findings && D.findings.length > 0);
   const hasNumericOrTabular = (D.files || []).some(fl => (fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols.length > 0) || (fl.recordCount > 0 && !OVERVIEW_NON_TABULAR_FMT.has(fl.format)));
   const showVisualsBtn = showAllRailTools || onVisuals || hasNumericOrTabular;
   const showLinksBtn = showAllRailTools || onLinks || (D.summary && D.summary.linksCount > 0);
@@ -4183,6 +4599,10 @@ function renderNavRail() {
     <button class="r-btn ${onFiles ? 'on' : ''}" data-tab="files" title="Browse all ${D.files.length} parsed files in a collapsible Folder → Format → File tree or table">
       <span class="r-ic">▤</span><span class="r-lbl">Files</span>
     </button>
+    ${showReviewBtn ? `<button class="r-btn ${onReview ? 'on' : ''}" data-tab="focus" title="Items to Review (${openFindingsN} open of ${(D.findings || []).length} flagged)">
+      ${openFindingsN > 0 ? '<span class="r-dot amber" title="' + openFindingsN + ' open item(s) to review"></span>' : ((D.findings || []).length ? '<span class="r-dot" title="All flagged items decided"></span>' : '')}
+      <span class="r-ic">⚑</span><span class="r-lbl">Review</span>
+    </button>` : ''}
     ${showVisualsBtn ? `<button class="r-btn ${onVisuals ? 'on' : ''}" data-tab="visuals" title="Interactive charts &amp; breakdowns (BI Visuals, Treemap, Bars, What-If Sandbox)">
       <span class="r-ic">◫</span><span class="r-lbl">Visuals</span>
     </button>` : ''}
@@ -4204,13 +4624,48 @@ function renderNavRail() {
       <span class="r-ic">⚙</span><span class="r-lbl">Settings</span>
     </button>
     ${showDisplayPop ? `
-      <div class="r-pop" role="dialog" aria-label="Settings">
+      <div class="r-pop ${showTeamAccess ? 'wide-pop' : ''}" role="dialog" aria-label="Settings">
+        ${currentUser && currentUser.authMode !== 'local-token' ? '<div class="pop-row"><span class="tiny muted">Signed in</span><span class="pill p-sage">' + h(currentUser.displayName) + ' (' + h(currentUser.role) + ')</span></div>' : ''}
         ${INITIAL.liveToken
-          ? '<div class="pop-row"><span class="tiny muted">Inputs</span><button class="icon-btn" id="btnOpenDropDir">Open drop-files-here/</button></div>'
+          ? (isLocalOwnerSession() ? '<div class="pop-row"><span class="tiny muted">Inputs</span><button class="icon-btn" id="btnOpenDropDir">Open drop-files-here/</button></div>' : '')
           : '<div class="pop-row"><span class="tiny muted">Add files</span><button class="icon-btn" id="btnImportFiles">Choose Files…</button></div>'}
-        ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">AI model</span><button class="icon-btn" id="btnSettingsLlm">Model &amp; Proxy…</button></div>' : ''}
-        ${INITIAL.liveToken ? '<div class="pop-row"><span class="tiny muted">Outputs</span><button class="icon-btn" id="btnOpenOutputsDir">Open outputs/ (' + savedOutputs.length + ')</button></div>' : ''}
-        ${INITIAL.liveToken ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
+        ${INITIAL.liveToken && !isNonAdminMember() ? '<div class="pop-row"><span class="tiny muted">AI model</span><button class="icon-btn" id="btnSettingsLlm">Model &amp; Proxy…</button></div>' : ''}
+        ${INITIAL.liveToken && isLocalOwnerSession() ? '<div class="pop-row"><span class="tiny muted">Outputs</span><button class="icon-btn" id="btnOpenOutputsDir">Open outputs/ (' + savedOutputs.length + ')</button></div>' : ''}
+        ${INITIAL.liveToken && !isNonAdminMember() ? `
+          <div class="pop-row"><span class="tiny muted">Team access</span><button class="icon-btn ${showTeamAccess ? 'on' : ''}" id="btnToggleTeamAccess" aria-expanded="${showTeamAccess}">${showTeamAccess ? 'Hide invites ▴' : 'Invite / Manage ▾'}</button></div>
+          ${showTeamAccess ? `
+            <div class="team-box" id="teamAccessPanel">
+              <div class="tiny muted">Create named invite links (SHA-256 hashed at rest; separate chat &amp; Home per person).</div>
+              <form id="teamAddUserForm" class="row" style="gap:.3rem">
+                <input class="ai-in" id="teamAddNameIn" placeholder="Name (e.g. Budget Lead)" maxlength="80" style="flex:1;min-width:0" aria-label="Teammate display name">
+                <select class="ai-sel" id="teamAddRoleSel" aria-label="Teammate role" style="max-width:5.4rem">
+                  <option value="member">Member</option>
+                  <option value="admin">Admin</option>
+                </select>
+                <button type="submit" class="btn primary" id="btnTeamAddUser">Invite</button>
+              </form>
+              ${lastCreatedInvite ? `
+                <div class="team-invite-card" id="teamInviteCard">
+                  <div class="tiny"><strong>${h(lastCreatedInvite.user.displayName)}</strong> (${h(lastCreatedInvite.user.role)}) — 1-time invite link:</div>
+                  <input class="ai-in mono" id="teamInviteLinkOut" readonly value="${h(lastCreatedInvite.link)}" aria-label="One-time invite link">
+                  <div class="row" style="gap:.35rem">
+                    <button type="button" class="btn primary" id="btnCopyTeamInvite">Copy Link</button>
+                    <button type="button" class="btn" id="btnDismissTeamInvite">Done</button>
+                  </div>
+                  <div class="tiny muted">Shown once — stored SHA-256 hashed on host only.</div>
+                </div>
+              ` : ''}
+              <div id="teamUsersListWrap">
+                ${teamUsersLoading ? '<div class="tiny muted">Loading team members…</div>' : (() => {
+                  const active = (teamUsersList || []).filter(u => u.active !== false);
+                  if (!active.length) return '<div class="tiny muted">No active invites yet. Only this local host owner has access.</div>';
+                  return active.map(u => '<div class="team-user-row"><span class="tiny" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + h(u.id) + '">' + h(u.displayName) + '</span><span class="pill ' + (u.role === 'admin' ? 'p-sage' : 'p-slate') + '">' + h(u.role) + '</span><button type="button" class="icon-btn" data-revoke-team-user="' + h(u.id) + '" title="Immediately revoke access for ' + h(u.displayName) + '">Revoke</button></div>').join('');
+                })()}
+              </div>
+            </div>
+          ` : ''}
+        ` : ''}
+        ${INITIAL.liveToken && !isNonAdminMember() ? '<div class="pop-row" style="flex-direction:column;align-items:stretch;gap:.35rem"><span class="tiny muted">Public site snapshot (HTTPS)</span><div class="row" style="gap:.3rem"><input class="ai-in mono" id="publicUrlIn" style="flex:1;min-width:0" placeholder="company.com/team"><button class="icon-btn" id="btnFetchPublicUrl">Fetch</button></div></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Sidebar tools</span><button class="icon-btn" id="btnToggleAllRailTools">${showAllRailTools ? 'Auto (calm)' : 'Show all tools'}</button></div>
         ${isCustomImport ? '<div class="pop-row"><span class="tiny muted">Reset</span><button class="icon-btn" id="btnResetDemo">' + (INITIAL.isDemo !== false ? 'Load Demo' : 'Reload Workspace') + '</button></div>' : ''}
         <div class="pop-row"><span class="tiny muted">Theme</span><button class="icon-btn" id="themeBtn">${dark ? 'Light mode' : 'Dark mode'}</button></div>
@@ -4504,15 +4959,15 @@ function renderAuthGate(errMsg) {
   return `
     <section class="landing" id="cgAuthGate">
       <div class="drop-card">
-        <span class="pill p-sage">127.0.0.1 · Local Session Gate</span>
+        <span class="pill p-sage">Common Ground · Session Gate</span>
         <h1>Unlock Common Ground</h1>
-        <p class="muted">Paste the session token printed in your <strong>Start Common Ground</strong> terminal window (or open the tokenized link printed there) to load your local workspace.</p>
+        <p class="muted">Paste your session or personal invite token (or open your tokenized link) to unlock your private workspace session.</p>
         <form class="path-form" id="cgUnlockForm" style="max-width:32rem;margin:.85rem auto 0">
-          <input class="path-in mono" id="cgTokenInput" type="password" placeholder="Paste 64-char session token…" autocomplete="off">
+          <input class="path-in mono" id="cgTokenInput" type="password" aria-label="Session or personal invite token" placeholder="Paste session or personal invite token…" autocomplete="off">
           <button class="btn primary" id="btnUnlockSession" type="submit">Unlock →</button>
         </form>
-        ${errMsg ? '<div class="tiny" style="color:var(--danger);margin-top:.55rem">' + h(errMsg) + '</div>' : ''}
-        <div class="tiny muted" style="margin-top:.85rem">This gate prevents other local processes or cross-site requests from reading your files or session token.</div>
+        ${errMsg ? '<div class="tiny" role="alert" style="color:var(--danger);margin-top:.55rem">' + h(errMsg) + '</div>' : ''}
+        <div class="tiny muted" style="margin-top:.85rem">This gate prevents unauthorized processes or cross-site requests from reading workspace files or your private session.</div>
       </div>
     </section>
   `;
@@ -4526,11 +4981,12 @@ function submitAuthToken(rawTok) {
     headers: { 'Content-Type': 'application/json', 'x-cg-token': tok },
     body: '{}'
   }).then(r => {
-    if (!r.ok) throw new Error('Invalid session token — check your Common Ground terminal window.');
+    if (!r.ok) throw new Error('Invalid or revoked token — check your invite link or ask your workspace admin.');
     window.location.reload();
   }).catch(err => {
     const app = document.getElementById('app');
     if (app) app.innerHTML = renderAuthGate(err.message || 'Unlock failed');
+    setTimeout(() => { const el = document.getElementById('cgTokenInput'); if (el) el.focus(); }, 20);
   });
 }
 
@@ -4657,18 +5113,18 @@ function renderLanding() {
           <div class="drop-actions">
             ${isLive
               ? (isDemoInitial
-                ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button><button class="btn" id="btnRescanDrop">↻ Scan</button><button class="calm-link" id="btnRunDemoImport" style="padding:.4rem .5rem">Try ' + s.formats.length + '-format demo</button>'
-                : '<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button><button class="btn" id="btnOpenDropDir">Open drop-files-here/</button><button class="calm-link" id="btnRescanDrop" style="padding:.4rem .5rem">↻ Re-scan</button>')
+                ? ((isLocalOwnerSession() ? '<button class="btn primary" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="btn" id="btnRescanDrop">↻ Scan</button><button class="calm-link" id="btnRunDemoImport" style="padding:.4rem .5rem">Try ' + s.formats.length + '-format demo</button>')
+                : ('<button class="btn primary" id="btnRunDemoImport">Open Workspace (' + s.filesCount + ')</button>' + (isLocalOwnerSession() ? '<button class="btn" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="calm-link" id="btnRescanDrop" style="padding:.4rem .5rem">↻ Re-scan</button>'))
               : '<button class="btn primary" id="btnRunDemoImport">Try ' + s.formats.length + '-Format Demo</button><button class="btn" id="btnLandingFiles">Choose Files…</button><button class="calm-link" id="btnDlPortable" style="padding:.4rem .5rem">Save offline copy</button>'}
           </div>
-          ${showLandingUrl ? renderPublicUrlIntakeRow('landingUrlIn', false) : ''}
+          ${showLandingUrl && !isNonAdminMember() ? renderPublicUrlIntakeRow('landingUrlIn', false) : ''}
         </div>
         <div class="landing-sub-links">
-          ${isLive ? '<button class="calm-link" id="btnToggleLaunchLlm">' + h(llmLinkLabel) + '</button>' : ''}
-          <button class="calm-link" id="btnToggleLandingUrl">${showLandingUrl ? 'Hide public URL' : '🌐 Add public HTTPS URL'}</button>
+          ${isLive && !isNonAdminMember() ? '<button class="calm-link" id="btnToggleLaunchLlm">' + h(llmLinkLabel) + '</button>' : ''}
+          ${!isNonAdminMember() ? '<button class="calm-link" id="btnToggleLandingUrl">' + (showLandingUrl ? 'Hide public URL' : '🌐 Add public HTTPS URL') + '</button>' : ''}
           ${isLive && Array.isArray(INITIAL.rolePacks) && INITIAL.rolePacks.length ? '<select class="ai-sel" id="rolePackSelect" data-role-pack-sel="1" style="max-width:13.5rem" aria-label="Load synthetic role sample"><option value="">Load Role Sample ▾</option>' + INITIAL.rolePacks.map(p => '<option value="' + h(p.id) + '"' + (INITIAL.activeRolePack === p.id ? ' selected' : '') + '>' + h(p.label) + '</option>').join('') + '</select>' : ''}
         </div>
-        ${showLaunchLlmForm ? renderConnectLlmCard() : ''}
+        ${showLaunchLlmForm && !isNonAdminMember() ? renderConnectLlmCard() : ''}
         <div class="tiny muted" style="margin-top:.65rem" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
       </div>
     </section>
@@ -4696,7 +5152,11 @@ function renderScanning() {
 
 function renderKpis() {
   const s = D.summary;
-  const openCount = D.findings.filter(f => f.severity !== 'exception' && R[f.id] && R[f.id].status !== 'resolved').length;
+  const openCount = D.findings.filter(f => {
+    if (f.severity === 'exception') return false;
+    const ed = effectiveDecision(f);
+    return !ed || ed.status !== 'resolved';
+  }).length;
   return `
     <section class="kpis">
       <div class="kpi sage">
@@ -4832,8 +5292,8 @@ function buildCostCenterRollup() {
 
   for (const fn of D.findings) {
     if (!fn.costCents) continue;
-    const res = R[fn.id];
-    const willReclaim = !res || res.status !== 'resolved' ? true : res.chosen === 'a';
+    const ed = effectiveDecision(fn);
+    const willReclaim = !ed || ed.status !== 'resolved' ? true : ed.chosen === 'a';
     if (!willReclaim) continue;
     const srcWithCc = (fn.sources || []).find(s => s.fields && (s.fields['Cost Center'] || s.fields.cost_center));
     if (!srcWithCc) continue;
@@ -4942,8 +5402,13 @@ function buildUniversalNumericRollup() {
       }
     }
     let dupCount = 0, dupCol = '';
-    const keyCol = (fl.joinFields && (fl.joinFields.person || fl.joinFields.asset || fl.joinFields.cost_center)) || (fl.headers && fl.headers[0]);
-    if (keyCol && fl.format !== 'EML' && fl.format !== 'INI' && fl.format !== 'LOG') {
+    const nonDupFmts = fl.format === 'EML' || fl.format === 'INI' || fl.format === 'TOML' || fl.format === 'LOG' || fl.format === 'TEXT' || isDocPseudo || String(fl.structurePath || '') === 'html:outline';
+    let keyCol = (fl.joinFields && (fl.joinFields.person || fl.joinFields.asset)) || '';
+    if (!keyCol && fl.headers && fl.headers[0]) {
+      const h0Dim = fl.fieldDims && fl.fieldDims[fl.headers[0]];
+      if (h0Dim !== 'cost_center' && h0Dim !== 'status' && h0Dim !== 'money') keyCol = fl.headers[0];
+    }
+    if (keyCol && !nonDupFmts) {
       const seen = new Set();
       for (const r of fl.records) {
         const v = String(r.fields[keyCol] ?? '').trim().toLowerCase();
@@ -5031,10 +5496,10 @@ function renderFocusPicker() {
   const llmPill = isLive
     ? (liveConnected || totalModels > 0
       ? '<div class="row" style="gap:.3rem">' +
-          '<select class="ai-sel" id="startModelSel" data-model-sel="1" style="max-width:13.5rem" aria-label="Default AI model" title="Default model (sticks between sessions)">' + buildModelOptionsHtml('') + '</select>' +
-          '<button class="icon-btn ' + (showLaunchLlmForm ? 'on' : '') + '" id="btnToggleLaunchLlm" title="Search models or edit Proxy URL &amp; key">⚙</button>' +
+          '<select class="ai-sel" id="startModelSel" data-model-sel="1" style="max-width:13.5rem" aria-label="AI model" title="' + (isNonAdminMember() ? 'Session chat model (resets on reload)' : 'Default model (sticks between sessions)') + '">' + buildModelOptionsHtml('') + '</select>' +
+          (!isNonAdminMember() ? '<button class="icon-btn ' + (showLaunchLlmForm ? 'on' : '') + '" id="btnToggleLaunchLlm" title="Search models or edit Proxy URL &amp; key">⚙</button>' : '') +
         '</div>'
-      : '<button class="icon-btn" id="btnToggleLaunchLlm" title="Connect your LLM or proxy (optional). Plain-code mapping runs with 0 AI calls.">⚡ Connect LLM</button>')
+      : (!isNonAdminMember() ? '<button class="icon-btn" id="btnToggleLaunchLlm" title="Connect your LLM or proxy (optional). Plain-code mapping runs with 0 AI calls.">⚡ Connect LLM</button>' : ''))
     : '';
 
   const inlineLlmForm = isLive && showLaunchLlmForm ? `
@@ -5165,12 +5630,30 @@ function renderFocusPicker() {
           <button class="calm-link" data-pick-focus="executive">Exec Brief</button>
           <span>·</span>
           ${isLive
-            ? '<button class="calm-link" id="btnOpenDropDir">Open drop-files-here/</button><button class="calm-link" id="btnRescanDrop">↻ Re-scan</button><button class="calm-link" id="btnPickerUrlToggle">+ URL</button>'
+            ? ((!isNonAdminMember() ? '<button class="calm-link" id="btnOpenDropDir">Open drop-files-here/</button>' : '') + '<button class="calm-link" id="btnRescanDrop">↻ Re-scan</button>' + (!isNonAdminMember() ? '<button class="calm-link" id="btnPickerUrlToggle">+ URL</button>' : ''))
             : '<button class="calm-link" id="btnLandingFiles">Files…</button>'}
         </div>
       </div>
     </section>
   `;
+}
+
+function renderTeamDecisionPill(fn, fallbackHtml) {
+  const ed = effectiveDecision(fn);
+  if (ed && ed.status === 'stale') {
+    const chg = Array.isArray(ed.changedFiles) && ed.changedFiles.length ? (' · changed: ' + ed.changedFiles.join(', ')) : '';
+    return '<span class="pill p-amber" title="Underlying file(s) changed since ' + h(ed.decidedBy) + ' chose Option ' + h(ed.chosen) + h(chg) + '">⚠ Stale · ' + h(ed.decidedBy) + ' (' + h(ed.chosen) + ')</span>';
+  }
+  if (ed && ed.status === 'resolved') {
+    if (ed.hasConflict) {
+      return '<span class="pill p-amber" title="Teammates recorded differing choices (' + h((ed.conflictChoices || []).join(' vs ')) + ') · latest by ' + h(ed.decidedBy) + '">⚠ Split · ' + h(ed.decidedBy) + ' (' + h(ed.chosen) + ')</span>';
+    }
+    if (ed.source === 'team') {
+      return '<span class="pill p-sage" title="Decided by ' + h(ed.decidedBy) + ' at ' + h(ed.decidedAt || '') + '">✓ ' + h(ed.decidedBy) + ' (' + h(ed.chosen) + ')</span>';
+    }
+    return '<span class="pill p-sage">✓ Option ' + h(ed.chosen) + '</span>';
+  }
+  return fallbackHtml !== undefined ? fallbackHtml : '<span class="cta">Inspect →</span>';
 }
 
 function renderFindingCards(list) {
@@ -5180,8 +5663,6 @@ function renderFindingCards(list) {
   return `
     <div class="cards-grid">
       ${list.map(fn => {
-        const res = R[fn.id];
-        const isDone = res && res.status === 'resolved';
         const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
         return `
           <button class="f-card" data-open-finding="${h(fn.id)}">
@@ -5189,7 +5670,7 @@ function renderFindingCards(list) {
               <span class="pill ${cls}">${h(fn.label)}</span>
               ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : ''}
               <div class="spacer"></div>
-              ${isDone ? '<span class="pill p-sage">✓ Option ' + h(res.chosen) + '</span>' : '<span class="cta">Inspect →</span>'}
+              ${renderTeamDecisionPill(fn, '<span class="cta">Inspect →</span>')}
             </div>
             <div class="f-card-title mono">${h(fn.entityKey)}</div>
             <div class="f-card-desc">${h(fn.summary)}</div>
@@ -5336,6 +5817,355 @@ function renderVisualsView() {
   `;
 }
 
+function renderChangeDigestCard(alwaysShowQuiet) {
+  if (!changeDigest || !changeDigest.hasBaseline) return '';
+  const cd = changeDigest;
+  if (!cd.hasChanges) {
+    if (!alwaysShowQuiet) return '';
+    const baseDate = String((cd.baseline && cd.baseline.capturedAt) || '').slice(0, 10) || 'baseline';
+    const baseLbl = (cd.baseline && cd.baseline.label) ? (cd.baseline.label + ' · ' + baseDate) : baseDate;
+    return `
+      <div class="row" id="changeBaselineQuietRow" style="margin-bottom:.65rem;gap:.45rem">
+        <span class="pill p-sage" title="Plain-code diff vs. ${h(baseLbl)} (fingerprint ${h((cd.baseline && cd.baseline.workspaceFingerprint) || '')})">✓ Unchanged since ${h(baseLbl)}</span>
+        ${snapshotHistory.length > 1 && INITIAL.liveToken && !isNonAdminMember() && !INITIAL.activeRolePack ? '<select class="ai-sel" id="baselineSelect" aria-label="Compare against baseline snapshot" style="max-width:15rem">' + snapshotHistory.map(s => '<option value="' + h(s.id) + '"' + (s.isActive ? ' selected' : '') + '>' + h((s.label || 'Baseline') + ' · ' + String(s.capturedAt || '').replace('T', ' ').slice(0, 16) + 'Z') + '</option>').join('') + '</select>' : ''}
+        <div class="spacer"></div>
+        ${INITIAL.liveToken && !isNonAdminMember() && !INITIAL.activeRolePack ? '<button class="calm-link" id="btnSetBaseline" ' + (baselineSaveBusy ? 'disabled' : '') + ' title="Save current workspace fingerprint &amp; plain-code totals as a named baseline snapshot">Save Baseline</button>' : ''}
+      </div>
+    `;
+  }
+  if (dismissChangeBanner && !alwaysShowQuiet) return '';
+  const baseDate = String((cd.baseline && cd.baseline.capturedAt) || '').slice(0, 10) || 'baseline';
+  const baseLbl = (cd.baseline && cd.baseline.label) || 'Baseline';
+  const sp = cd.spendDelta || { deltaMonthlyCents: 0, deltaMonthlyFormatted: '$0.00' };
+  const spendCls = sp.deltaMonthlyCents > 0 ? 'p-amber' : (sp.deltaMonthlyCents < 0 ? 'p-sage' : 'p-muted');
+  const fileByRel = new Map((D.files || []).map(f => [f.rel, f]));
+  return `
+    <section class="chg-card" id="changeDigestCard" aria-label="Changes since baseline">
+      <div class="row" style="gap:.4rem;flex-wrap:wrap">
+        <span class="pill p-amber">What Changed</span>
+        <strong style="font-size:.86rem">Since ${h(baseLbl)} (${h(baseDate)})</strong>
+        ${cd.files.addedCount ? '<span class="pill p-sage">+' + cd.files.addedCount + ' added</span>' : ''}
+        ${cd.files.modifiedCount ? '<span class="pill p-sky">~' + cd.files.modifiedCount + ' modified</span>' : ''}
+        ${cd.files.removedCount ? '<span class="pill p-amber">-' + cd.files.removedCount + ' removed</span>' : ''}
+        ${cd.findings.addedCount ? '<span class="pill p-amber">+' + cd.findings.addedCount + ' newly flagged</span>' : ''}
+        ${cd.findings.resolvedCount ? '<span class="pill p-sage">✓ ' + cd.findings.resolvedCount + ' cleared</span>' : ''}
+        ${sp.deltaMonthlyCents !== 0 ? '<span class="pill ' + spendCls + '">Spend ' + h(sp.deltaMonthlyFormatted) + '/mo</span>' : ''}
+        <div class="spacer"></div>
+        ${snapshotHistory.length > 1 && INITIAL.liveToken && !isNonAdminMember() && !INITIAL.activeRolePack ? '<select class="ai-sel" id="baselineSelect" aria-label="Compare against baseline snapshot" style="max-width:15rem">' + snapshotHistory.map(s => '<option value="' + h(s.id) + '"' + (s.isActive ? ' selected' : '') + '>' + h((s.label || 'Baseline') + ' · ' + String(s.capturedAt || '').replace('T', ' ').slice(0, 16) + 'Z') + '</option>').join('') + '</select>' : ''}
+        <button class="icon-btn" id="btnToggleChangeDetails" aria-expanded="${showChangeDetails ? 'true' : 'false'}">${showChangeDetails ? 'Hide ▴' : 'Details ▾'}</button>
+        ${INITIAL.liveToken && !isNonAdminMember() && !INITIAL.activeRolePack ? '<button class="btn primary" id="btnSetBaseline" ' + (baselineSaveBusy ? 'disabled' : '') + ' title="Accept current workspace state as the new baseline for future comparisons">Set New Baseline</button>' : ''}
+        ${!alwaysShowQuiet ? '<button class="icon-btn" id="btnDismissChangeBanner" title="Hide this banner until next reload">×</button>' : ''}
+      </div>
+      ${showChangeDetails ? `
+        <div class="chg-grid">
+          ${(cd.files.added.length || cd.files.modified.length || cd.files.removed.length) ? `
+            <div class="chg-col">
+              <div class="sec-lbl" style="margin:0 0 .35rem">Files Changed (${cd.files.addedCount + cd.files.modifiedCount + cd.files.removedCount})</div>
+              ${cd.files.modified.slice(0, 6).map(mf => {
+                const liveFl = fileByRel.get(mf.rel);
+                const absD = Math.abs(mf.rowDelta);
+                const dStr = (mf.rowDelta >= 0 ? '+' : '') + mf.rowDelta + (absD === 1 ? ' row' : ' rows');
+                return '<div class="chg-row"><span class="pill p-sky">mod</span>' + (liveFl ? ('<button type="button" class="chg-link mono" data-open-file="' + h(liveFl.id) + '" title="Inspect ' + h(mf.rel) + '">' + h(mf.rel) + '</button>') : ('<span class="mono" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(mf.rel) + '</span>')) + '<span class="tiny mono muted" style="flex-shrink:0">' + h(dStr) + '</span></div>';
+              }).join('')}
+              ${cd.files.added.slice(0, 5).map(af => {
+                const liveFl = fileByRel.get(af.rel);
+                return '<div class="chg-row"><span class="pill p-sage">new</span>' + (liveFl ? ('<button type="button" class="chg-link mono" data-open-file="' + h(liveFl.id) + '" title="Inspect ' + h(af.rel) + '">' + h(af.rel) + '</button>') : ('<span class="mono" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(af.rel) + '</span>')) + '<span class="tiny mono muted">' + af.recordCount + 'r</span></div>';
+              }).join('')}
+              ${cd.files.removed.slice(0, 4).map(rf => '<div class="chg-row"><span class="pill p-amber">del</span><span class="mono muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:line-through">' + h(rf.rel) + '</span><span class="tiny mono muted">-' + rf.recordCount + 'r</span></div>').join('')}
+            </div>
+          ` : ''}
+          ${(cd.findings.added.length || cd.findings.resolved.length || cd.findings.staleDecisionsCount) ? `
+            <div class="chg-col">
+              <div class="sec-lbl" style="margin:0 0 .35rem">Review Items Delta</div>
+              ${cd.findings.added.slice(0, 5).map(fn => {
+                const liveFn = (D.findings || []).find(x => x.id === fn.id || (x.entityKey === fn.entityKey && x.kind === fn.kind));
+                return '<div class="chg-row"><span class="pill p-amber">new</span>' + (liveFn ? ('<button type="button" class="chg-link" data-open-finding="' + h(liveFn.id) + '" title="' + h(fn.summary) + '">' + h(fn.label + ' · ' + fn.entityKey) + '</button>') : ('<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fn.label + ' · ' + fn.entityKey) + '</span>')) + (fn.costCents ? '<span class="tiny mono" style="flex-shrink:0">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : '') + '</div>';
+              }).join('')}
+              ${cd.findings.resolved.slice(0, 5).map(fn => '<div class="chg-row"><span class="pill p-sage">done</span><span class="muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fn.label + ' · ' + fn.entityKey) + '</span></div>').join('')}
+              ${cd.findings.staleDecisionsCount ? '<div class="chg-row"><span class="pill p-amber">stale</span><span class="tiny">' + cd.findings.staleDecisionsCount + ' prior team decision(s) need re-check</span></div>' : ''}
+            </div>
+          ` : ''}
+          ${(cd.numericDeltas && cd.numericDeltas.length) ? `
+            <div class="chg-col">
+              <div class="sec-lbl" style="margin:0 0 .35rem">Plain-Code Numeric Deltas</div>
+              ${cd.numericDeltas.slice(0, 6).map(nd => {
+                const liveFl = fileByRel.get(nd.rel);
+                const dCls = nd.deltaCents > 0 ? 'p-amber' : 'p-sage';
+                return '<div class="chg-row">' + (liveFl ? ('<button type="button" class="chg-link" data-open-file="' + h(liveFl.id) + '" title="' + h(nd.rel + ' · ' + nd.header + ': ' + nd.prevFormatted + ' -> ' + nd.currFormatted) + '"><span class="mono">' + h(nd.rel) + '</span> · ' + h(nd.header) + '</button>') : ('<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(nd.rel + ' · ' + nd.header) + '</span>')) + '<span class="pill ' + dCls + ' mono">' + h(nd.deltaFormatted) + '</span></div>';
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+    </section>
+  `;
+}
+
+function runPlaybookClient(pb) {
+  const files = Array.isArray(D.files) ? D.files : [];
+  const findings = Array.isArray(D.findings) ? D.findings : [];
+  const matchesLit = (hay, needle) => {
+    const n = String(needle || '').trim().toLowerCase();
+    return !n || String(hay || '').toLowerCase().includes(n);
+  };
+  const results = [];
+  for (const chk of (pb && pb.checks) || []) {
+    if (chk.kind === 'no_open_conflicts') {
+      const kSet = Array.isArray(chk.findingKinds) && chk.findingKinds.length ? new Set(chk.findingKinds) : null;
+      const scoped = findings.filter(f => f.severity !== 'exception' && (!kSet || kSet.has(f.kind)));
+      const splitVotes = [];
+      const open = [];
+      for (const f of scoped) {
+        const ed = effectiveDecision(f);
+        if (ed && ed.status === 'resolved') {
+          if (ed.hasConflict) splitVotes.push(f);
+        } else {
+          open.push(f);
+        }
+      }
+      let totalInScope = scoped.length;
+      if (D.summary && D.summary.findingsTruncated) {
+        if (kSet && D.summary.findingsByKind && typeof D.summary.findingsByKind === 'object') {
+          let sumK = 0;
+          for (const k of kSet) sumK += Number(D.summary.findingsByKind[k]) || 0;
+          totalInScope = Math.max(scoped.length, sumK);
+        } else {
+          totalInScope = Math.max(scoped.length, Number(D.summary.findingsCount) || scoped.length);
+        }
+      }
+      const hiddenInScope = Math.max(0, totalInScope - scoped.length);
+      const openCents = open.reduce((a, f) => a + (Number(f.costCents) || 0), 0);
+      const status = open.length > 0 ? 'fail' : ((splitVotes.length > 0 || hiddenInScope > 0) ? 'warn' : 'pass');
+      let detail;
+      if (open.length > 0) {
+        detail = open.length + ' open item(s) remaining' + (openCents ? (' (' + fmtUsd(openCents) + '/mo · ' + fmtUsd(openCents * 12) + '/yr)') : '') + ': ' + open.slice(0, 3).map(f => f.label + ' (' + f.entityKey + ')').join('; ') + (open.length > 3 ? (' +' + (open.length - 3) + ' more') : '') + (splitVotes.length ? (' · plus ' + splitVotes.length + ' split team vote(s)') : '') + (hiddenInScope ? (' · +' + hiddenInScope + ' truncated at 250-finding cap') : '') + '.';
+      } else if (splitVotes.length > 0) {
+        detail = splitVotes.length + ' item(s) have conflicting team votes awaiting consensus: ' + splitVotes.slice(0, 3).map(f => f.label + ' (' + f.entityKey + ')').join('; ') + (hiddenInScope ? (' · +' + hiddenInScope + ' truncated at 250-finding cap') : '') + '.';
+      } else if (hiddenInScope > 0) {
+        detail = 'All ' + scoped.length + ' loaded item(s) are decided, but ' + hiddenInScope + ' additional item(s) in scope were truncated at the 250-finding cap — narrow your folder drop to verify every item.';
+      } else {
+        detail = scoped.length ? ('All ' + scoped.length + ' matched item(s) have fresh decisions.') : '0 open conflicts detected in plain code.';
+      }
+      const linkTargets = open.length ? open : splitVotes;
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status,
+        detail,
+        links: linkTargets.slice(0, 4).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+      });
+    } else if (chk.kind === 'no_stale_decisions') {
+      const stale = findings.filter(f => { const ed = effectiveDecision(f); return ed && ed.status === 'stale'; });
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: stale.length === 0 ? 'pass' : 'warn',
+        detail: stale.length === 0 ? 'All recorded team decisions match current source file hashes.' : (stale.length + ' prior team decision(s) are stale because underlying source files changed.'),
+        links: stale.slice(0, 4).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+      });
+    } else if (chk.kind === 'baseline_changes') {
+      if (!changeDigest || !changeDigest.hasBaseline) {
+        results.push({ id: chk.id, kind: chk.kind, label: chk.label, status: 'info', detail: 'No baseline snapshot active for this view.', links: [] });
+      } else if (!changeDigest.hasChanges) {
+        results.push({ id: chk.id, kind: chk.kind, label: chk.label, status: 'pass', detail: changeDigest.headline, links: [] });
+      } else {
+        const chgRels = [...(changeDigest.files.modified || []).map(x => x.rel), ...(changeDigest.files.added || []).map(x => x.rel)];
+        const chgLinks = [];
+        const seenL = new Set();
+        for (const rel of chgRels) {
+          if (chgLinks.length >= 3) break;
+          const fl = files.find(x => x.rel === rel);
+          if (fl && !seenL.has(fl.id)) { seenL.add(fl.id); chgLinks.push({ kind: 'file', id: fl.id, label: fl.name }); }
+        }
+        results.push({ id: chk.id, kind: chk.kind, label: chk.label, status: 'warn', detail: changeDigest.headline, links: chgLinks });
+      }
+    } else if (chk.kind === 'file_present') {
+      const matched = files.filter(f => matchesLit(f.rel, chk.pattern) || matchesLit(f.name, chk.pattern) || matchesLit(f.role, chk.pattern));
+      const minRows = Number(chk.minRows) || 0;
+      const okFiles = matched.filter(f => (Number(f.recordCount) || 0) >= minRows);
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: okFiles.length ? 'pass' : 'fail',
+        detail: okFiles.length
+          ? ('Found ' + okFiles.length + ' matching file(s): ' + okFiles.slice(0, 3).map(f => f.rel + ' (' + f.recordCount + ' rows)').join(', ') + '.')
+          : (matched.length
+            ? ('Found ' + matched.length + ' file(s) matching "' + (chk.pattern || '') + '", but none met >= ' + minRows + ' rows.')
+            : ('No file matching "' + (chk.pattern || '') + '" found in current workspace drop.')),
+        links: okFiles.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.name }))
+      });
+    } else if (chk.kind === 'column_fill_rate') {
+      const minPct = Number(chk.minFillPct) || 80;
+      const colWant = String(chk.column || '').trim().toLowerCase();
+      const scoped = files.filter(f => (matchesLit(f.rel, chk.filePattern) || matchesLit(f.name, chk.filePattern)));
+      const below = [];
+      let checkedCols = 0;
+      let unprofiledCols = 0;
+      let profiledTables = 0;
+      for (const fl of scoped) {
+        const profs = computeClientColumnProfiles(fl);
+        if (profs.length) profiledTables++;
+        unprofiledCols += Number(fl.unprofiledColumnsCount) || 0;
+        for (const cp of profs) {
+          if (colWant && String(cp.header || '').trim().toLowerCase() !== colWant) continue;
+          checkedCols++;
+          if ((Number(cp.fillPct) || 0) < minPct) below.push({ fl, header: cp.header, fillPct: cp.fillPct });
+        }
+      }
+      below.sort((a, b) => a.fillPct - b.fillPct);
+      const dedupLinks = [];
+      const seenFl = new Set();
+      for (const b of below) {
+        if (dedupLinks.length >= 3) break;
+        if (!seenFl.has(b.fl.id)) { seenFl.add(b.fl.id); dedupLinks.push({ kind: 'file', id: b.fl.id, label: b.fl.name }); }
+      }
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: !checkedCols ? (colWant ? 'fail' : 'info') : (below.length ? 'warn' : ((!colWant && unprofiledCols > 0) ? 'warn' : 'pass')),
+        detail: !checkedCols
+          ? (colWant ? ('No matching column "' + chk.column + '" found in profiled tables' + (unprofiledCols ? (' (' + unprofiledCols + ' column(s) beyond the profile cap were not profiled)') : '') + '.') : 'No profiled tabular columns in current drop.')
+          : (!below.length
+            ? ('All ' + checkedCols + ' checked column(s) across ' + profiledTables + ' table(s) meet >= ' + minPct + '% completeness' + ((!colWant && unprofiledCols > 0) ? (' (' + unprofiledCols + ' wide-table column(s) beyond the profile cap were not profiled)') : '') + '.')
+            : (below.length + ' of ' + checkedCols + ' column(s) are below ' + minPct + '% filled: ' + below.slice(0, 4).map(b => b.fl.name + '.' + b.header + ' (' + b.fillPct + '%)').join(', ') + (below.length > 4 ? (' +' + (below.length - 4) + ' more') : '') + ((!colWant && unprofiledCols > 0) ? (' · ' + unprofiledCols + ' column(s) unprofiled') : '') + '.')),
+        links: dedupLinks
+      });
+    } else if (chk.kind === 'no_duplicate_keys') {
+      const scoped = files.filter(f => matchesLit(f.rel, chk.filePattern) || matchesLit(f.name, chk.filePattern));
+      const dups = scoped.filter(f => f.numericSummary && (Number(f.numericSummary.dupCount) || 0) > 0);
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: dups.length === 0 ? 'pass' : 'warn',
+        detail: dups.length === 0
+          ? ('0 duplicate key rows across ' + scoped.length + ' scanned file(s).')
+          : (dups.length + ' file(s) contain duplicate key values: ' + dups.slice(0, 4).map(f => f.name + ' (' + f.numericSummary.dupCount + ' dup in ' + f.numericSummary.dupCol + ')').join(', ') + '.'),
+        links: dups.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.name }))
+      });
+    } else if (chk.kind === 'spend_under_cap') {
+      const cap = Number(chk.maxCents) || 0;
+      const curC = Number(D.summary && D.summary.costImpact && D.summary.costImpact.monthlyCents) || 0;
+      const ok = curC <= cap;
+      results.push({
+        id: chk.id, kind: chk.kind, label: chk.label,
+        status: ok ? 'pass' : 'fail',
+        detail: ok
+          ? ('Flagged recoverable spend (' + fmtUsd(curC) + '/mo) is within cap (' + fmtUsd(cap) + '/mo).')
+          : ('Flagged recoverable spend (' + fmtUsd(curC) + '/mo) exceeds cap (' + fmtUsd(cap) + '/mo) by ' + fmtUsd(curC - cap) + '/mo.'),
+        links: []
+      });
+    } else if (chk.kind === 'prompt_step') {
+      results.push({ id: chk.id, kind: chk.kind, label: chk.label, status: 'info', detail: chk.prompt, prompt: chk.prompt, links: [] });
+    }
+  }
+  const counts = {
+    pass: results.filter(r => r.status === 'pass').length,
+    warn: results.filter(r => r.status === 'warn').length,
+    fail: results.filter(r => r.status === 'fail').length,
+    info: results.filter(r => r.status === 'info').length
+  };
+  const overallStatus = counts.fail > 0 ? 'fail' : (counts.warn > 0 ? 'warn' : (counts.pass > 0 ? 'pass' : 'info'));
+  const executedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const markdown = [
+    '### Playbook Run — ' + pb.title + ' (' + overallStatus.toUpperCase() + ')',
+    '- **Executed (UTC):** ' + executedAt + ' · **Workspace:** ' + D.rootName + ' (' + files.length + ' files)',
+    '- **Score:** ' + counts.pass + ' pass · ' + counts.warn + ' warn · ' + counts.fail + ' fail · ' + counts.info + ' review prompt(s)',
+    '',
+    ...results.map(r => '- [' + r.status.toUpperCase() + '] **' + r.label + '** — ' + r.detail)
+  ].join('\n');
+  return { playbookId: pb.id, title: pb.title, lens: pb.lens || '', executedAt, overallStatus, counts, results, markdown };
+}
+
+function renderPlaybooksPanel() {
+  if (!showPlaybooksPanel) return '';
+  const canEdit = Boolean(INITIAL.liveToken && !isNonAdminMember());
+  const statusPillCls = st => st === 'pass' ? 'p-sage' : (st === 'fail' ? 'p-danger' : (st === 'warn' ? 'p-amber' : 'p-muted'));
+  return `
+    <section class="pb-panel" id="playbooksPanel" aria-label="Team Playbooks">
+      <div class="row" style="gap:.45rem;flex-wrap:wrap">
+        <span class="sec-lbl" style="margin:0">Team Playbooks (${playbooksList.length})</span>
+        <span class="tiny muted">Repeatable plain-code checklists (0 AI math · 1-click verification on every drop)</span>
+        <div class="spacer"></div>
+        ${canEdit ? '<button class="icon-btn ' + (showPlaybookForm ? 'on' : '') + '" id="btnTogglePlaybookForm">' + (showPlaybookForm ? 'Cancel' : '+ New Playbook') + '</button>' : ''}
+        <button class="icon-btn" id="btnClosePlaybooksPanel" title="Close Playbooks panel">×</button>
+      </div>
+      ${canEdit && showPlaybookForm ? `
+        <form class="pb-form" id="playbookCreateForm">
+          <div class="row" style="gap:.4rem;flex-wrap:wrap">
+            <input class="ai-in" id="pbTitleIn" placeholder="Playbook title (e.g. Q4 Renewal Gate)" maxlength="80" style="flex:1;min-width:12rem" required aria-label="Playbook title">
+            <input class="ai-in" id="pbDescIn" placeholder="Short description (optional)" maxlength="200" style="flex:1.4;min-width:14rem" aria-label="Playbook description">
+          </div>
+          <div class="row" style="gap:.65rem;flex-wrap:wrap;font-size:.79rem">
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkConflicts" checked> No open conflicts</label>
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkStale" checked> Fresh team decisions</label>
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkBaseline" checked> Baseline diff</label>
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkDups"> Zero duplicate keys</label>
+            <label class="row" style="gap:.25rem;cursor:pointer"><input type="checkbox" id="pbChkFill"> Fill rate &ge; 80%</label>
+          </div>
+          <div class="row" style="gap:.4rem;flex-wrap:wrap">
+            <input class="ai-in mono" id="pbFilePatIn" placeholder="Optional required filename substring (e.g. billing)" maxlength="80" style="flex:1;min-width:12rem" aria-label="Required filename substring">
+            <input class="ai-in" id="pbPromptIn" placeholder="Optional 1-click Chat review prompt" maxlength="380" style="flex:1.4;min-width:14rem" aria-label="Optional Chat review prompt">
+            <button type="submit" class="btn primary" id="btnSavePlaybook">Save Playbook</button>
+          </div>
+        </form>
+      ` : ''}
+      <div class="pb-grid">
+        ${playbooksList.map(pb => {
+          const isRunning = playbookRunBusyId === pb.id;
+          const isLast = lastPlaybookRun && lastPlaybookRun.playbookId === pb.id;
+          return `
+            <div class="pb-card ${isLast ? 'active' : ''}">
+              <div class="row" style="gap:.35rem">
+                <strong style="font-size:.84rem;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${h(pb.title)}">${h(pb.title)}</strong>
+                <span class="pill ${pb.builtIn ? 'p-muted' : 'p-amber'}" title="${pb.builtIn ? 'Built-in Common Ground playbook (read-only)' : ('Shared custom playbook in CG_DATA_DIR/playbooks/ (unsigned · authored by ' + h(pb.createdBy || 'Team') + ')')}">${pb.builtIn ? 'Built-in' : 'Shared (unsigned)'}</span>
+              </div>
+              <div class="tiny muted" style="flex:1">${h(pb.description || (pb.checks.length + ' declarative check(s)'))}</div>
+              <div class="row" style="margin-top:.2rem;gap:.35rem">
+                <span class="tiny muted">${pb.checks.length} checks${!pb.builtIn && pb.createdBy ? (' · ' + h(pb.createdBy)) : ''}</span>
+                <div class="spacer"></div>
+                ${canEdit && !pb.builtIn ? '<button type="button" class="icon-btn" data-delete-playbook="' + h(pb.id) + '" title="Delete custom team playbook">Delete</button>' : ''}
+                <button type="button" class="btn primary" data-run-playbook="${h(pb.id)}" ${isRunning ? 'disabled' : ''}>${isRunning ? 'Running…' : 'Run Check'}</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      ${lastPlaybookRun ? `
+        <div class="pb-run" id="playbookRunResult">
+          <div class="row" style="gap:.45rem;flex-wrap:wrap;margin-bottom:.45rem">
+            <span class="pill ${statusPillCls(lastPlaybookRun.overallStatus)}">${h(lastPlaybookRun.overallStatus.toUpperCase())}</span>
+            <strong style="font-size:.86rem">${h(lastPlaybookRun.title)}</strong>
+            <span class="tiny muted">${lastPlaybookRun.counts.pass} pass · ${lastPlaybookRun.counts.warn} warn · ${lastPlaybookRun.counts.fail} fail</span>
+            <div class="spacer"></div>
+            <button type="button" class="icon-btn" id="btnCopyPlaybookRun">Copy Report</button>
+            ${INITIAL.liveToken ? '<button type="button" class="icon-btn" id="btnSavePlaybookRun">Save to outputs/</button>' : ''}
+            <button type="button" class="icon-btn" id="btnClosePlaybookRun" title="Clear run output">×</button>
+          </div>
+          ${lastPlaybookRun.results.map(r => `
+            <div class="pb-chk-row">
+              <span class="pill ${statusPillCls(r.status)} pb-chk-pill">${h(r.status.toUpperCase())}</span>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600">${h(r.label)}</div>
+                <div class="tiny muted" style="margin-top:.12rem">${h(r.detail)}</div>
+                ${(r.links && r.links.length) || r.prompt ? '<div class="row" style="margin-top:.32rem;gap:.3rem;flex-wrap:wrap">' +
+                  (r.links || []).map(l => {
+                    if (l.kind === 'finding') {
+                      const liveFn = (D.findings || []).find(x => x.id === l.id || x.entityKey === l.label);
+                      return liveFn
+                        ? ('<button type="button" class="chip" data-open-finding="' + h(liveFn.id) + '">' + h(l.label) + ' →</button>')
+                        : ('<span class="pill p-muted">' + h(l.label) + '</span>');
+                    }
+                    const liveFl = (D.files || []).find(x => x.id === l.id || x.name === l.label);
+                    return liveFl
+                      ? ('<button type="button" class="chip" data-open-file="' + h(liveFl.id) + '">' + h(l.label) + ' →</button>')
+                      : ('<span class="pill p-muted">' + h(l.label) + '</span>');
+                  }).join('') +
+                  (r.prompt ? ('<button type="button" class="btn primary" data-ask-playbook-prompt="' + h(r.prompt) + '" title="Load this prompt into Chat so you can review and send it yourself">Draft in Chat →</button>') : '') +
+                '</div>' : ''}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+    </section>
+  `;
+}
+
 function renderHomeView() {
   const s = D.summary;
   const vFiles = visibleFiles();
@@ -5350,7 +6180,10 @@ function renderHomeView() {
       <div class="row">
         <h2 style="margin:0">Home</h2>
         <span class="pill p-muted" title="Read-only source folder: ${h(D.rootName)}">${h(D.rootName)}</span>
+        ${currentUser && currentUser.authMode !== 'local-token' ? '<span class="pill p-sage" title="Your private Home layout, pins, and chat history are isolated per user">' + h(currentUser.displayName) + '</span>' : ''}
         <div class="spacer"></div>
+        <button class="icon-btn ${showPlaybooksPanel ? 'on' : ''}" id="btnTogglePlaybooks" aria-expanded="${showPlaybooksPanel ? 'true' : 'false'}" title="Run repeatable plain-code Team Playbook checklists">Playbooks</button>
+        <button class="icon-btn" id="btnOpenLivingBrief" title="Export a Living Reproducible Brief (Markdown or offline HTML) from live pins, team decisions &amp; plain-code totals">Living Brief</button>
         <button class="icon-btn ${showCustomizeHome ? 'on' : ''}" id="btnCustomizeHome" aria-expanded="${showCustomizeHome ? 'true' : 'false'}" title="Pick a starter template or toggle Home widgets">Customize ${showCustomizeHome ? '▴' : '▾'}</button>
         <button class="icon-btn" id="btnSwitchFocus" title="Return to the 1 / 2 / 3 Start Sheet">Start Sheet</button>
       </div>
@@ -5379,6 +6212,9 @@ function renderHomeView() {
       ` : ''}
     </section>
 
+    ${renderPlaybooksPanel()}
+    ${renderChangeDigestCard(false)}
+
     ${homeWidgets.pulse ? `
       <div class="row" style="margin:0 0 .35rem">
         <span class="sec-lbl" style="margin:0">Workspace Pulse</span>
@@ -5400,10 +6236,10 @@ function renderHomeView() {
           <div class="pulse-v" style="color:${s.findingsCount ? 'var(--amber)' : 'var(--sage)'}">${s.findingsCount}</div>
           <div class="pulse-s">${s.costImpact ? (h(s.costImpact.monthlyFormatted) + '/mo flagged') : (s.findingsCount ? 'Inspect findings' : '0 conflicts')}</div>
         </button>
-        <button class="pulse-card" ${INITIAL.liveToken ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
+        <button class="pulse-card" ${INITIAL.liveToken && isLocalOwnerSession() ? 'id="btnOpenOutputsDir"' : 'data-jump-kind="export" data-jump-id="email"'}>
           <div class="pulse-k">Saved Outputs</div>
           <div class="pulse-v" style="color:var(--sage)">${savedOutputs.length}</div>
-          <div class="pulse-s">${INITIAL.liveToken ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
+          <div class="pulse-s">${INITIAL.liveToken && isLocalOwnerSession() ? 'Open outputs/ folder' : 'Action Pack &amp; exports'}</div>
         </button>
       </div>
     ` : ''}
@@ -5502,8 +6338,6 @@ function renderFocusView() {
           <thead><tr><th>Category</th><th>Entity</th><th>Formats</th><th>Cross-Format Evidence</th><th>Status</th></tr></thead>
           <tbody>
             ${list.length ? list.map(fn => {
-              const res = R[fn.id];
-              const isDone = res && res.status === 'resolved';
               const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
               return `
                 <tr class="click-row" data-open-finding="${h(fn.id)}">
@@ -5511,7 +6345,7 @@ function renderFocusView() {
                   <td class="mono">${h(fn.entityKey)}</td>
                   <td><div class="row">${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
                   <td>${h(fn.summary)}</td>
-                  <td>${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : '<span class="cta">Inspect →</span>'}</td>
+                  <td>${renderTeamDecisionPill(fn, '<span class="cta">Inspect →</span>')}</td>
                 </tr>
               `;
             }).join('') : '<tr><td colspan="5" class="muted tiny">No cross-system contradictions flagged in this view — see numeric totals below or click Files in the toolbar to inspect parsed tables.</td></tr>'}
@@ -5541,10 +6375,12 @@ function renderFocusView() {
         <span class="pill p-muted">${list.length} focused item${list.length === 1 ? '' : 's'}</span>
         ${activeFocus === 'spend' && s.costImpact ? '<span class="pill p-amber">' + h(s.costImpact.monthlyFormatted) + '/mo (' + h(s.costImpact.annualizedFormatted) + '/yr)</span>' : ''}
         <div class="spacer"></div>
+        <button class="icon-btn ${showPlaybooksPanel ? 'on' : ''}" id="btnTogglePlaybooks" aria-expanded="${showPlaybooksPanel ? 'true' : 'false'}" title="Run repeatable plain-code Team Playbook checklists">Playbooks</button>
         ${D.findings.length ? '<button class="btn primary" data-jump-kind="export" data-jump-id="' + (activeFocus === 'assets' ? 'tickets' : 'email') + '">' + (activeFocus === 'assets' ? 'ITSM Tickets →' : 'Action Pack →') + '</button>' : ''}
       </div>
       <h2>${h(fm.label)}<span class="tip-i" tabindex="0" title="${h(fm.desc)}${list.length ? ' Click any item to inspect raw records and resolve with a / b / c.' : ''}">?</span></h2>
     </section>
+    ${renderPlaybooksPanel()}
     ${activeFocus === 'spend' ? (renderCostCenterTable() + renderUniversalRollupPanel()) : ''}
     ${renderFindingCards(list)}
     ${(activeFocus !== 'spend' && !list.length) ? renderUniversalRollupPanel() : ''}
@@ -5616,7 +6452,7 @@ function renderMapView() {
                   <div class="node-title">
                     <span class="pill ${badgeCls}">${h(fn.label)}</span>
                     ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : ''}
-                    ${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : ''}
+                    ${renderTeamDecisionPill(fn, '')}
                   </div>
                   <div class="node-sub mono">${h(fn.entityKey)}</div>
                   <div class="node-meta">
@@ -5670,8 +6506,6 @@ function renderFindingsView() {
         <thead><tr><th>Category</th><th>Entity</th><th>Formats</th><th>Cross-Format Finding</th><th>Status</th></tr></thead>
         <tbody>
           ${D.findings.map(fn => {
-            const res = R[fn.id];
-            const isDone = res && res.status === 'resolved';
             const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
             return `
               <tr class="click-row" data-open-finding="${h(fn.id)}">
@@ -5679,7 +6513,7 @@ function renderFindingsView() {
                 <td class="mono">${h(fn.entityKey)}</td>
                 <td><div class="row">${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
                 <td>${h(fn.summary)}</td>
-                <td>${isDone ? '<span class="pill p-sage">✓ ' + h(res.chosen) + '</span>' : '<span class="cta">Resolve →</span>'}</td>
+                <td>${renderTeamDecisionPill(fn, '<span class="cta">Resolve →</span>')}</td>
               </tr>
             `;
           }).join('')}
@@ -5759,19 +6593,20 @@ function renderFilesView() {
     <div class="row" style="margin-bottom:.7rem;gap:.45rem">
       <button class="chip ${isTree ? 'on' : ''}" data-files-view="tree">🌳 Folder Tree (${D.folders.length})</button>
       <button class="chip ${!isTree ? 'on' : ''}" data-files-view="table">☰ Flat Table (${D.files.length})</button>
-      ${INITIAL.liveToken ? '<button class="icon-btn ' + (showFilesFolderAdd ? 'on' : '') + '" id="btnToggleFilesFolder" aria-expanded="' + (showFilesFolderAdd ? 'true' : 'false') + '" title="Connect a read-only local folder, mounted SMB share (/Volumes/...), or OneDrive/SharePoint synced folder">+ Folder / Share</button>' : ''}
-      <button class="icon-btn ${showFilesUrl ? 'on' : ''}" id="btnToggleFilesUrl" aria-expanded="${showFilesUrl ? 'true' : 'false'}" title="Snapshot a public HTTPS webpage as a read-only local source">+ Public URL</button>
+      ${INITIAL.liveToken && !isNonAdminMember() ? '<button class="icon-btn ' + (showFilesFolderAdd ? 'on' : '') + '" id="btnToggleFilesFolder" aria-expanded="' + (showFilesFolderAdd ? 'true' : 'false') + '" title="Connect a read-only local folder, mounted SMB share (/Volumes/...), or OneDrive/SharePoint synced folder">+ Folder / Share</button>' : ''}
+      ${!isNonAdminMember() ? '<button class="icon-btn ' + (showFilesUrl ? 'on' : '') + '" id="btnToggleFilesUrl" aria-expanded="' + (showFilesUrl ? 'true' : 'false') + '" title="Snapshot a public HTTPS webpage as a read-only local source">+ Public URL</button>' : ''}
       <div class="spacer"></div>
       ${isTree ? '<button class="calm-link" id="btnExpandAllTree">Expand all</button><button class="calm-link" id="btnCollapseAllTree">Collapse all</button>' : ''}
     </div>
   `;
   const statusBanner = renderSourceStatusBanner();
+  const changeBanner = renderChangeDigestCard(true);
   const folderRow = showFilesFolderAdd ? renderFilesFolderConnectorPanel() : '';
   const urlRow = showFilesUrl ? renderPublicUrlIntakeRow('filesUrlIn', true) : '';
   if (isTree) {
-    return statusBanner + toolbar + folderRow + urlRow + renderFilesTreeHtml();
+    return statusBanner + changeBanner + toolbar + folderRow + urlRow + renderFilesTreeHtml();
   }
-  return statusBanner + toolbar + folderRow + urlRow + `
+  return statusBanner + changeBanner + toolbar + folderRow + urlRow + `
     <div class="tbl-wrap">
       <table>
         <colgroup><col style="width:5.4rem"><col style="width:28%"><col style="width:16%"><col style="width:5.2rem"><col style="width:26%"><col style="width:6.2rem"></colgroup>
@@ -5806,7 +6641,7 @@ function renderEntitiesView() {
             <tr class="click-row" data-open-entity="${h(en.id)}">
               <td class="mono">${h(en.key)}</td>
               <td><span class="pill p-sky">${h(en.dimension.replace('_', ' '))}</span></td>
-              <td>${en.fileCount} files (${en.sources.length}r)</td>
+              <td>${en.fileCount} ${en.fileCount === 1 ? 'file' : 'files'} (${en.sources.length}r)</td>
               <td><div class="row">${en.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
               <td><span class="cta">Stitch →</span></td>
             </tr>
@@ -5825,9 +6660,9 @@ function renderEvidenceCards(sources) {
           <div class="ev-card-head">
             <div class="row">
               <span class="fmt fmt-${h(src.format)}">${h(src.format)}</span>
-              <button class="ev-link mono" data-open-file="${h(src.fileId)}">${h(src.rel)}</button>
+              <button class="ev-link mono" data-open-file="${h(src.fileId)}" title="${h(src.rel)}">${h(src.rel)}</button>
             </div>
-            <span class="tiny mono muted">line ${src.line}</span>
+            <button type="button" class="md-cite-btn" data-cite-file="${h(src.rel)}" data-cite-line="${Number(src.line) || 1}" title="Jump straight to row ${Number(src.line) || 1} in ${h(src.rel)}">↗ line ${src.line}</button>
           </div>
           <div class="kv">
             ${Object.entries(src.fields || {}).map(([k, v]) => {
@@ -5851,6 +6686,7 @@ function renderFindingDetail(id) {
   const fn = D.findings.find(x => x.id === id);
   if (!fn) return '<div class="panel">Finding not found.</div>';
   const res = R[fn.id];
+  const ov = teamOverlayForFinding(fn);
   const badgeCls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
   const openNext = D.findings.find(x => x.id !== fn.id && x.severity !== 'exception' && R[x.id] && R[x.id].status !== 'resolved');
 
@@ -5861,11 +6697,22 @@ function renderFindingDetail(id) {
         ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo (' + h(fmtUsd(fn.costCents * 12)) + '/yr)</span>' : ''}
         ${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}
         <div class="spacer"></div>
-        ${res.status === 'resolved' ? '<span class="pill p-sage">✓ Resolved (' + h(res.chosen) + ')</span>' : '<span class="pill p-muted">Open</span>'}
+        ${renderTeamDecisionPill(fn, '<span class="pill p-muted">Open</span>')}
       </div>
       <h2 class="mono">${h(fn.entityKey)}</h2>
       <p class="muted" style="margin:.15rem 0 0">${h(fn.summary)}</p>
     </section>
+    ${ov ? `
+      <div class="panel" style="margin-bottom:.75rem;padding:.58rem .78rem;border-color:${ov.stale || ov.hasConflict ? 'rgba(216,162,74,.48)' : 'rgba(94,168,126,.42)'}">
+        <div class="row" style="gap:.45rem">
+          <span class="pill ${ov.stale || ov.hasConflict ? 'p-amber' : 'p-sage'}">${ov.stale ? '⚠ Source Changed Since Decision' : (ov.hasConflict ? '⚠ Differing Team Choices (' + h((ov.conflictChoices || []).join(' vs ')) + ')' : '✓ Shared Team Decision')}</span>
+          <span class="tiny"><strong>${h(ov.decidedBy)}</strong> chose Option <strong>${h(ov.chosen)}</strong>${ov.chosenText ? (': ' + h(ov.chosenText)) : ''}</span>
+          <div class="spacer"></div>
+          <span class="tiny mono muted">${h(ov.decidedAt || '')}</span>
+        </div>
+        ${ov.stale && Array.isArray(ov.changedFiles) && ov.changedFiles.length ? '<div class="tiny muted" style="margin-top:.28rem">Changed source file(s): <span class="mono">' + h(ov.changedFiles.join(', ')) + '</span> — inspect updated evidence and re-confirm below.</div>' : ''}
+      </div>
+    ` : ''}
 
     <div class="sec-lbl">Deconstructed Cross-Format Evidence (${fn.sources.length} records across ${fn.formats.length} architectures)</div>
     ${renderEvidenceCards(fn.sources)}
@@ -5883,6 +6730,7 @@ function renderFindingDetail(id) {
       <div class="tiny muted" id="decisionImpactNote" style="margin-top:.5rem">${res.chosen ? ('Action Pack effect: ' + h(describeDecisionImpact(fn, res.chosen))) : 'Select option a, b, or c above to preview its effect in the Action Pack.'}</div>
       <div class="row" style="margin-top:.65rem">
         <button class="btn primary" id="btnMarkResolved" ${res.chosen ? '' : 'disabled'}>${res.status === 'resolved' ? ('Update Decision (' + h(res.chosen) + ')') : (res.chosen ? ('Confirm Decision (' + h(res.chosen) + ')') : 'Select a, b, or c to Confirm')}</button>
+        ${res.status === 'resolved' ? '<button class="btn" id="btnReopenFinding" title="Clear local confirmation for this item">Reopen</button>' : ''}
         ${openNext ? '<button class="btn" data-open-finding="' + h(openNext.id) + '">Next Open →</button>' : ''}
         <div class="spacer"></div>
         <span class="tiny mono muted">${h(fn.citations.slice(0, 2).join(' '))}</span>
@@ -5891,10 +6739,446 @@ function renderFindingDetail(id) {
   `;
 }
 
+function computeClientColumnProfiles(fl) {
+  if (!fl) return [];
+  if (Array.isArray(fl.columnProfiles) && fl.columnProfiles.length) return fl.columnProfiles;
+  if (Array.isArray(fl._colProfilesCache)) return fl._colProfilesCache;
+  const isDocPseudo = fl.format === 'PDF' || fl.format === 'RTF' || fl.format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(fl.structurePath || ''));
+  if (isDocPseudo || !Array.isArray(fl.headers) || !fl.headers.length) return [];
+  const srcRows = (fl.biData && Array.isArray(fl.biData.rows) && fl.biData.cols && fl.biData.cols.length >= fl.headers.length)
+    ? getBiSourceRows(fl).rows
+    : (Array.isArray(fl.records) ? fl.records.filter(r => !isSummaryRowBi(r && r.fields, fl.headers)) : []);
+  if (!srcRows.length) return [];
+  const totalRows = srcRows.length;
+  const out = [];
+  for (const hd of fl.headers.slice(0, 24)) {
+    const counts = new Map();
+    let filledCount = 0, capped = false;
+    for (const r of srcRows) {
+      const raw = String((r.fields && r.fields[hd]) ?? '').replace(/\s+/g, ' ').trim();
+      if (!raw) continue;
+      filledCount++;
+      const key = raw.length > 160 ? raw.slice(0, 160) : raw;
+      if (counts.has(key)) counts.set(key, counts.get(key) + 1);
+      else if (counts.size < 2500) counts.set(key, 1);
+      else capped = true;
+    }
+    const topValues = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3).map(([rawVal, count]) => ({
+      value: rawVal,
+      label: rawVal.length > 48 ? (rawVal.slice(0, 47) + '…') : rawVal,
+      truncated: rawVal.length >= 160,
+      count
+    }));
+    out.push({
+      header: hd,
+      totalRows,
+      filledCount,
+      nonEmpty: filledCount,
+      fillPct: totalRows ? Math.round((filledCount / totalRows) * 100) : 0,
+      distinctCount: counts.size,
+      distinctCapped: capped,
+      topValues
+    });
+  }
+  fl._colProfilesCache = out;
+  return out;
+}
+
+function ensureFileGridFor(fl) {
+  if (!fl) return;
+  if (fileGridState.fileId !== fl.id) {
+    clearTimeout(fileSearchTimer);
+    if (fileGridAbortCtrl) { try { fileGridAbortCtrl.abort(); } catch {} fileGridAbortCtrl = null; }
+    fileGridReqSeq++;
+    fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', filterPrefix: false, sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
+  }
+}
+
+function scrollHighlightedRowIntoView() {
+  if (!highlightedRow || !highlightedRow.line) return;
+  const targetLine = Number(highlightedRow.line);
+  requestAnimationFrame(() => {
+    const rowEl = document.querySelector('tr[data-row-line="' + targetLine + '"]');
+    if (rowEl && typeof rowEl.scrollIntoView === 'function') {
+      rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+}
+
+function parseSortableNumberClient(raw, decComma) {
+  let s = String(raw ?? '').trim();
+  if (!s || /\d\s+\d/.test(s)) return null;
+  s = s.replace(/[\u2212\u2013]/g, '-');
+  let neg = false;
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = s;
+    s = s.trim();
+    if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
+    if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
+    if (s.endsWith('%')) { s = s.slice(0, -1).trim(); }
+    if (/^[-+]/.test(s)) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
+    if (/^[$€£]/.test(s)) { s = s.slice(1).trim(); }
+    if (/[$€£]$/.test(s)) { s = s.slice(0, -1).trim(); }
+    if (s === prev) break;
+  }
+  if (!s || !/^\d[\d.,]*$/.test(s)) return null;
+  let norm = s;
+  if (decComma === true) {
+    if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(s)) norm = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d+,\d+$/.test(s)) norm = s.replace(',', '.');
+    else if (/^\d{1,3}(?:\.\d{3})+$/.test(s)) norm = s.replace(/\./g, '');
+    else if (s.includes(',')) return null;
+  } else if (decComma === false) {
+    if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s)) norm = s.replace(/,/g, '');
+    else if (s.includes(',')) return null;
+  } else {
+    if (/^\d{1,3}(?:\.\d{3})+,\d+$/.test(s)) norm = s.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(s)) norm = s.replace(/,/g, '');
+    else if (/^\d+,\d{1,2}$/.test(s)) norm = s.replace(',', '.');
+    else if (s.includes(',')) return null;
+  }
+  const n = Number(norm);
+  return Number.isFinite(n) ? (neg ? -n : n) : null;
+}
+
+function parseSortableDateMsClient(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s || s.length < 6 || s.length > 48) return null;
+  if (/^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(s)) {
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : null;
+  }
+  const mdy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (mdy) {
+    const mo = Number(mdy[1]), dy = Number(mdy[2]), yr = Number(mdy[3]);
+    if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) return Date.UTC(yr, mo - 1, dy);
+  }
+  if (/^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+)?(?:\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+\d{1,4}/i.test(s)) {
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : null;
+  }
+  return null;
+}
+
+function buildFileGridTableHtml(fl, grid) {
+  const showStart = grid.matchedRows ? (grid.offset + 1) : 0;
+  const showEnd = Math.min(grid.matchedRows, grid.offset + grid.rows.length);
+  const sortArrow = col => fileGridState.sortCol === col ? (fileGridState.sortDir === 'desc' ? ' ▼' : ' ▲') : '';
+  const ariaSort = col => fileGridState.sortCol === col ? (fileGridState.sortDir === 'desc' ? 'descending' : 'ascending') : 'none';
+  const useWideGrid = fl.headers.length >= 5;
+  const colTags = useWideGrid
+    ? ('<col style="width:4.6rem">' + fl.headers.map(() => '<col style="width:10.5rem">').join(''))
+    : ('<col style="width:4.6rem">' + fl.headers.map(() => '<col style="width:' + Math.max(16, Math.floor(90 / Math.max(1, fl.headers.length))) + '%">').join(''));
+  const pagerHtml = (grid.matchedRows > grid.limit) ? `
+    <div class="row" style="margin-top:.55rem;gap:.45rem">
+      <span class="tiny muted">Showing rows ${showStart}–${showEnd} of ${grid.matchedRows.toLocaleString('en-US')}</span>
+      <div class="spacer"></div>
+      <button class="btn" id="btnGridPrev" ${grid.offset <= 0 || fileGridState.loading ? 'disabled' : ''}>← Prev ${grid.limit}</button>
+      <button class="btn" id="btnGridNext" ${showEnd >= grid.matchedRows || fileGridState.loading ? 'disabled' : ''}>Next ${grid.limit} →</button>
+    </div>
+  ` : '';
+  return '<div class="tbl-wrap"><table class="' + (useWideGrid ? 'wide-grid' : '') + '"><colgroup>' + colTags + '</colgroup><thead><tr>' +
+    '<th class="sort-col" aria-sort="' + ariaSort('__line') + '"><button type="button" class="th-sort-btn ' + (fileGridState.sortCol === '__line' ? 'active' : '') + '" data-grid-sort="__line" title="Sort by source row number"><span class="th-sort-lbl">Line' + sortArrow('__line') + '</span></button></th>' +
+    fl.headers.map(hd => '<th class="sort-col" aria-sort="' + ariaSort(hd) + '"><button type="button" class="th-sort-btn ' + (fileGridState.sortCol === hd ? 'active' : '') + '" data-grid-sort="' + h(hd) + '" title="Sort by ' + h(hd) + '"><span class="th-sort-lbl">' + h(hd) + sortArrow(hd) + '</span></button></th>').join('') +
+    '</tr></thead><tbody>' + (grid.rows.length ? grid.rows.map(r => {
+      const isHl = Boolean(highlightedRow && highlightedRow.fileId === fl.id && Number(r.line) === Number(highlightedRow.line));
+      return '<tr data-row-line="' + Number(r.line) + '"' + (isHl ? ' class="row-cited-hl"' : '') + '><td class="mono muted">' + r.line + '</td>' + fl.headers.map(hd => '<td>' + h(r.fields ? r.fields[hd] : '') + '</td>').join('') + '</tr>';
+    }).join('') : '<tr><td colspan="' + (fl.headers.length + 1) + '" class="muted tiny">No rows match the current filter.</td></tr>') + '</tbody></table></div>' + pagerHtml;
+}
+
+function patchFileGridInPlace(fl) {
+  const resEl = document.getElementById('fileGridResults');
+  if (!resEl || !fl || cur().screen !== 'file' || cur().id !== fl.id) return false;
+  const grid = getDisplayedFileRows(fl);
+  resEl.innerHTML = buildFileGridTableHtml(fl, grid);
+  const pill = document.getElementById('fileGridCountPill');
+  if (pill) pill.textContent = fileGridState.loading ? 'Querying…' : (grid.matchedRows.toLocaleString('en-US') + ' of ' + grid.totalRows.toLocaleString('en-US') + ' rows');
+  const askBtn = document.getElementById('btnAskFilteredRows');
+  if (askBtn) {
+    askBtn.textContent = 'Ask Chat (' + grid.matchedRows + ')';
+    askBtn.title = 'Scope the Chat pane to these ' + grid.matchedRows + ' row(s)';
+  }
+  const hasAct = Boolean(fileGridState.query || (fileGridState.filterCol && fileGridState.filterVal) || fileGridState.sortCol || (highlightedRow && highlightedRow.fileId === fl.id));
+  const clrBtn = document.getElementById('btnClearFileGrid');
+  if (clrBtn) clrBtn.hidden = !hasAct;
+  if (fileGridState.filterCol && grid.distinctValues && Array.isArray(grid.distinctValues)) {
+    const valSel = document.getElementById('fileFilterValSel');
+    if (valSel) {
+      const choices = [...grid.distinctValues];
+      if (fileGridState.filterVal && !choices.includes(fileGridState.filterVal)) choices.unshift(fileGridState.filterVal);
+      valSel.innerHTML = '<option value="">All values (' + choices.length + ')</option>' +
+        choices.map(v => '<option value="' + h(v) + '"' + (fileGridState.filterVal === v ? ' selected' : '') + '>' + h(v) + '</option>').join('');
+    }
+  }
+  if (highlightedRow && highlightedRow.fileId === fl.id) scrollHighlightedRowIntoView();
+  return true;
+}
+
+async function fetchLiveFileRows(fl, extraOpts) {
+  if (!INITIAL.liveToken || !fl) return;
+  ensureFileGridFor(fl);
+  const inPlace = Boolean(extraOpts && extraOpts.inPlace);
+  const jumpToLine = extraOpts && extraOpts.jumpToLine ? Number(extraOpts.jumpToLine) : 0;
+  const reqId = fl.id;
+  const mySeq = ++fileGridReqSeq;
+  if (fileGridAbortCtrl) { try { fileGridAbortCtrl.abort(); } catch {} }
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  fileGridAbortCtrl = ac;
+  fileGridState.loading = true;
+  if (inPlace) {
+    const pill = document.getElementById('fileGridCountPill');
+    if (pill) pill.textContent = 'Querying…';
+  } else {
+    render();
+  }
+  try {
+    const payload = {
+      fileId: fl.id,
+      rolePack: INITIAL.activeRolePack || '',
+      query: fileGridState.query,
+      filterCol: fileGridState.filterCol,
+      filterVal: fileGridState.filterVal,
+      filterPrefix: Boolean(fileGridState.filterPrefix),
+      sortCol: fileGridState.sortCol,
+      sortDir: fileGridState.sortDir,
+      offset: fileGridState.offset,
+      limit: fileGridState.limit,
+      ...(jumpToLine ? { jumpToLine } : {})
+    };
+    const r = await fetch('/api/file-rows', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify(payload),
+      ...(ac ? { signal: ac.signal } : {})
+    });
+    const j = await r.json();
+    if (mySeq !== fileGridReqSeq || fileGridState.fileId !== reqId) return;
+    if (r.ok && j && j.ok) {
+      fileGridState.liveResult = j;
+      fileGridState.offset = Number(j.offset) || 0;
+      if (jumpToLine && j.jumpFound === false) {
+        highlightedRow = null;
+        notify('Row ' + jumpToLine + ' was not found in ' + fl.rel + '.');
+      }
+    } else if (j && j.error) {
+      notify(j.error);
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    if (mySeq === fileGridReqSeq) notify((err && err.message) || 'Could not query rows');
+  } finally {
+    if (mySeq === fileGridReqSeq && fileGridState.fileId === reqId) {
+      fileGridState.loading = false;
+      if (fileGridAbortCtrl === ac) fileGridAbortCtrl = null;
+      if (!inPlace || !patchFileGridInPlace(fl)) {
+        render();
+        if (highlightedRow && highlightedRow.fileId === fl.id) scrollHighlightedRowIntoView();
+      }
+    }
+  }
+}
+
+function jumpToCitedRow(fileRef, lineNum) {
+  const fl = resolveFileByRef(fileRef);
+  if (!fl) {
+    notify('Could not locate "' + fileRef + '" in this workspace.');
+    return;
+  }
+  const targetLine = Math.max(1, Number(lineNum) || 1);
+  stage = 'ready';
+  fileTabMode = 'table';
+  clearTimeout(fileSearchTimer);
+  if (fileGridAbortCtrl) { try { fileGridAbortCtrl.abort(); } catch {} fileGridAbortCtrl = null; }
+  fileGridReqSeq++;
+  highlightedRow = { fileId: fl.id, line: targetLine };
+  fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', filterPrefix: false, sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
+  go({ screen: 'file', id: fl.id });
+  const inPreview = Array.isArray(fl.records) && fl.records.some(r => Number(r.line) === targetLine);
+  if (INITIAL.liveToken && (fl.truncated || !inPreview)) {
+    fetchLiveFileRows(fl, { jumpToLine: targetLine });
+  } else {
+    const g = getDisplayedFileRows(fl);
+    const allSrc = g.allFiltered || g.rows || [];
+    const idx = allSrc.findIndex(r => Number(r.line) === targetLine);
+    if (idx >= 0) {
+      const targetOff = Math.floor(idx / fileGridState.limit) * fileGridState.limit;
+      if (targetOff !== fileGridState.offset) {
+        fileGridState.offset = targetOff;
+        render();
+      }
+      scrollHighlightedRowIntoView();
+    } else {
+      highlightedRow = null;
+      render();
+      notify(fl.truncated
+        ? ('Row ' + targetLine + ' is beyond the offline preview window for ' + fl.rel + '.')
+        : ('Row ' + targetLine + ' was not found in ' + fl.rel + '.'));
+    }
+  }
+}
+
+function getDisplayedFileRows(fl) {
+  ensureFileGridFor(fl);
+  if (fileGridState.liveResult && fileGridState.liveResult.fileId === fl.id) {
+    return {
+      rows: fileGridState.liveResult.rows || [],
+      totalRows: fileGridState.liveResult.totalRows || fl.recordCount,
+      matchedRows: fileGridState.liveResult.matchedRows || 0,
+      offset: fileGridState.liveResult.offset || 0,
+      limit: fileGridState.liveResult.limit || 200,
+      distinctValues: fileGridState.liveResult.distinctValues,
+      isFullServer: true
+    };
+  }
+  const hasFullBi = fl.biData && Array.isArray(fl.biData.cols) && Array.isArray(fl.headers) && fl.headers.every(hd => fl.biData.cols.includes(hd));
+  const baseRows = hasFullBi ? getBiSourceRows(fl).rows : (Array.isArray(fl.records) ? fl.records : []);
+  let filtered = baseRows;
+  const fCol = fileGridState.filterCol;
+  const fVal = String(fileGridState.filterVal || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const q = String(fileGridState.query || '').trim().toLowerCase();
+  if (fCol && fVal) {
+    filtered = filtered.filter(r => {
+      const cell = String((r.fields && r.fields[fCol]) ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+      return fileGridState.filterPrefix ? cell.startsWith(fVal) : (cell === fVal);
+    });
+  }
+  if (q) {
+    filtered = filtered.filter(r => {
+      const flds = r.fields || {};
+      for (const hd of fl.headers || []) {
+        if (String(flds[hd] ?? '').toLowerCase().includes(q)) return true;
+      }
+      return String(r.line || '').includes(q);
+    });
+  }
+  const sCol = fileGridState.sortCol;
+  const sDir = fileGridState.sortDir === 'desc' ? -1 : 1;
+  if (sCol && (sCol === '__line' || (fl.headers || []).includes(sCol))) {
+    if (sCol === '__line') {
+      filtered = [...filtered].sort((a, b) => ((Number(a.line) || 0) - (Number(b.line) || 0)) * sDir);
+    } else {
+      const sampleVals = [];
+      for (let i = 0; i < filtered.length && sampleVals.length < 500; i++) {
+        const v = String((filtered[i].fields && filtered[i].fields[sCol]) ?? '').trim();
+        if (v) sampleVals.push(v);
+      }
+      const dc = detectColDecCommaClient(sampleVals);
+      const keyed = filtered.map((r, idx) => {
+        const raw = String((r.fields && r.fields[sCol]) ?? '').trim();
+        if (!raw) return { r, idx, kind: 3, num: 0, str: '' };
+        const num = parseSortableNumberClient(raw, dc);
+        if (num !== null) return { r, idx, kind: 0, num, str: raw };
+        const dt = parseSortableDateMsClient(raw);
+        if (dt !== null) return { r, idx, kind: 1, num: dt, str: raw };
+        return { r, idx, kind: 2, num: 0, str: raw };
+      });
+      keyed.sort((a, b) => {
+        if (a.kind === 3 && b.kind === 3) return a.idx - b.idx;
+        if (a.kind === 3) return 1;
+        if (b.kind === 3) return -1;
+        if (a.kind !== b.kind) return (a.kind - b.kind) * sDir;
+        if (a.kind <= 1 && a.num !== b.num) return (a.num - b.num) * sDir;
+        const cmp = a.str.localeCompare(b.str, undefined, { numeric: true, sensitivity: 'base' });
+        return cmp !== 0 ? (cmp * sDir) : (a.idx - b.idx);
+      });
+      filtered = keyed.map(x => x.r);
+    }
+  }
+  const off = Math.max(0, Math.min(fileGridState.offset || 0, Math.max(0, filtered.length - 1)));
+  return {
+    rows: filtered.slice(off, off + fileGridState.limit),
+    allFiltered: filtered,
+    totalRows: hasFullBi ? Math.max(baseRows.length, fl.recordCount) : fl.recordCount,
+    matchedRows: filtered.length,
+    offset: off,
+    limit: fileGridState.limit,
+    isFullServer: false
+  };
+}
+
 function renderFileDetail(id) {
   const fl = D.files.find(x => x.id === id);
   if (!fl) return '<div class="panel">File not found.</div>';
+  ensureFileGridFor(fl);
   const relEdges = D.edges.filter(e => e.fromId === fl.id || e.toId === fl.id);
+  const profiles = computeClientColumnProfiles(fl);
+  const grid = getDisplayedFileRows(fl);
+  const hasGridActive = Boolean(fileGridState.query || (fileGridState.filterCol && fileGridState.filterVal) || fileGridState.sortCol || (highlightedRow && highlightedRow.fileId === fl.id));
+  const activeProf = fileGridState.filterCol ? profiles.find(p => p.header === fileGridState.filterCol) : null;
+  const valChoices = [];
+  if (fileGridState.filterCol) {
+    const seenV = new Set();
+    if (Array.isArray(grid.distinctValues) && grid.distinctValues.length) {
+      for (const v of grid.distinctValues) { if (v && !seenV.has(v)) { seenV.add(v); valChoices.push(v); } }
+    } else {
+      if (activeProf && Array.isArray(activeProf.topValues)) {
+        for (const tv of activeProf.topValues) { if (tv.value && !seenV.has(tv.value)) { seenV.add(tv.value); valChoices.push(tv.value); } }
+      }
+      const scanSrc = (fl.biData && Array.isArray(fl.biData.cols) && fl.biData.cols.includes(fileGridState.filterCol)) ? getBiSourceRows(fl).rows : (fl.records || []);
+      for (const r of scanSrc) {
+        const v = String((r.fields && r.fields[fileGridState.filterCol]) ?? '').replace(/\s+/g, ' ').trim();
+        if (v && !seenV.has(v)) { seenV.add(v); valChoices.push(v); if (valChoices.length >= 60) break; }
+      }
+    }
+    if (fileGridState.filterVal && !seenV.has(fileGridState.filterVal)) valChoices.unshift(fileGridState.filterVal);
+  }
+
+  const shownProfN = Math.min(12, profiles.length);
+  const colProfilesHtml = (fileTabMode === 'table' && profiles.length) ? `
+    <section class="col-prof-wrap" id="colProfilesPanel">
+      <div class="row">
+        <span class="sec-lbl" style="margin:0">Plain-Code Column Profiles (${profiles.length > 12 ? (shownProfN + ' of ' + profiles.length) : profiles.length} col${profiles.length === 1 ? '' : 's'} · ${fl.recordCount.toLocaleString('en-US')} rows · 0 AI)</span>
+        <span class="tiny muted">${showColProfiles ? 'Click any top value to filter the grid' : 'Fill rates, distinct counts & top values'}</span>
+        <div class="spacer"></div>
+        <button class="calm-link" id="btnToggleColProfiles" aria-expanded="${showColProfiles ? 'true' : 'false'}">${showColProfiles ? 'Hide ▴' : 'Show ▾'}</button>
+      </div>
+      ${showColProfiles ? `
+        <div class="col-prof-grid">
+          ${profiles.slice(0, 12).map(p => {
+            const filledN = p.filledCount ?? p.nonEmpty ?? 0;
+            const barW = p.fillPct > 0 ? Math.max(2, p.fillPct) : 0;
+            return `
+            <div class="col-prof-card">
+              <div class="col-prof-head"><span title="${h(p.header)}">${h(p.header)}</span><span class="tiny mono muted">${p.fillPct}%</span></div>
+              <div class="col-prof-bar"><div class="col-prof-fill ${p.fillPct > 0 && p.fillPct < 70 ? 'sparse' : ''}" style="width:${barW}%"></div></div>
+              <div class="tiny muted">${p.distinctCount}${p.distinctCapped ? '+' : ''} distinct · ${filledN}/${p.totalRows} filled</div>
+              ${Array.isArray(p.topValues) && p.topValues.length ? `
+                <div class="col-prof-chips">
+                  ${p.topValues.slice(0, 2).map(tv => {
+                    const rawV = String(tv.value ?? '');
+                    const dispLbl = String(tv.label || rawV);
+                    const isAct = fileGridState.filterCol === p.header && fileGridState.filterVal.toLowerCase() === rawV.toLowerCase();
+                    return '<button type="button" class="col-prof-chip ' + (isAct ? 'on' : '') + '" data-grid-quick-col="' + h(p.header) + '" data-grid-quick-val="' + h(rawV) + '"' + (tv.truncated ? ' data-grid-quick-prefix="1"' : '') + ' title="Filter where ' + h(p.header) + ' = ' + h(rawV) + ' (' + tv.count + ' rows)">' + h(dispLbl) + ' (' + tv.count + ')</button>';
+                  }).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `; }).join('')}
+        </div>
+      ` : ''}
+    </section>
+  ` : '';
+
+  const gridToolbarHtml = (fileTabMode === 'table' && fl.headers.length) ? `
+    <div class="grid-bar" aria-label="Search, filter and sort table">
+      <input class="ai-in" id="fileSearchIn" aria-label="Search rows in ${h(fl.name)}" value="${h(fileGridState.query)}" placeholder="Search all ${fl.recordCount.toLocaleString('en-US')} rows…" autocomplete="off">
+      <select class="bi-sel" id="fileFilterColSel" aria-label="Filter column">
+        <option value="">Filter column…</option>
+        ${fl.headers.map(hd => '<option value="' + h(hd) + '"' + (fileGridState.filterCol === hd ? ' selected' : '') + '>' + h(hd) + '</option>').join('')}
+      </select>
+      ${fileGridState.filterCol ? `
+        <select class="bi-sel" id="fileFilterValSel" aria-label="Filter value">
+          <option value="">All values (${valChoices.length})</option>
+          ${valChoices.map(v => '<option value="' + h(v) + '"' + (fileGridState.filterVal === v ? ' selected' : '') + '>' + h(v) + '</option>').join('')}
+        </select>
+      ` : ''}
+      <span class="pill p-muted" id="fileGridCountPill">${fileGridState.loading ? 'Querying…' : (grid.matchedRows.toLocaleString('en-US') + ' of ' + grid.totalRows.toLocaleString('en-US') + ' rows')}</span>
+      <button class="calm-link" id="btnClearFileGrid" ${hasGridActive ? '' : 'hidden'}>Clear</button>
+      <div class="spacer"></div>
+      <button class="btn" id="btnAskFilteredRows" title="Scope the Chat pane to these ${grid.matchedRows} row(s)">Ask Chat (${grid.matchedRows})</button>
+      <button class="btn" id="btnSaveFilteredCsv" title="${INITIAL.liveToken ? 'Save all matching rows as CSV into outputs/ (source untouched)' : 'Download matching rows as CSV'}">${INITIAL.liveToken ? 'Save Filtered CSV' : 'Download Filtered CSV'}</button>
+    </div>
+  ` : '';
 
   return `
     <section class="hero">
@@ -5902,7 +7186,7 @@ function renderFileDetail(id) {
         <span class="fmt fmt-${h(fl.format)}">${h(fl.format)}</span>
         <span class="pill p-muted">${h(fl.role)}</span>
         <span class="pill p-muted">${fl.recordCount} records</span>
-        ${fl.truncated || fl.recordCount > fl.records.length ? '<span class="pill p-amber">Showing first ' + fl.records.length + ' of ' + fl.recordCount + ' rows (totals cover all ' + fl.recordCount + ')</span>' : ''}
+        ${fl.truncated && !grid.isFullServer ? '<span class="pill p-amber">Previewing ' + grid.rows.length + ' of ' + fl.recordCount + ' rows' + (INITIAL.liveToken ? ' · search/filter queries all ' + fl.recordCount : ' · totals cover all ' + fl.recordCount) + '</span>' : ''}
         <span class="mono tiny muted">${h(fl.structurePath)}</span>
         <div class="spacer"></div>
         <button class="btn pin-btn ${homePins.some(p => p.id === 'file:' + fl.rel) ? 'pinned' : ''}" data-pin-file="${h(fl.rel)}" title="Show or hide this file as a live card on your Home screen">${homePins.some(p => p.id === 'file:' + fl.rel) ? '★ On Home' : '☆ Show on Home'}</button>
@@ -5932,9 +7216,11 @@ function renderFileDetail(id) {
         </div>
       </section>
     ` : ''}
+    ${colProfilesHtml}
+    ${gridToolbarHtml}
     ${fileTabMode === 'raw'
       ? '<div class="panel"><div class="sec-lbl">Raw File Preview</div><pre class="code mono">' + h(fl.rawPreview) + '</pre></div>'
-      : '<div class="tbl-wrap"><table><colgroup><col style="width:4.2rem">' + fl.headers.map(() => '<col style="width:' + Math.max(12, Math.floor(92 / Math.max(1, fl.headers.length))) + '%">').join('') + '</colgroup><thead><tr><th>Line</th>' + fl.headers.map(hd => '<th>' + h(hd) + '</th>').join('') + '</tr></thead><tbody>' + fl.records.map(r => '<tr><td class="mono muted">' + r.line + '</td>' + fl.headers.map(hd => '<td>' + h(r.fields[hd]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'
+      : '<div id="fileGridResults">' + buildFileGridTableHtml(fl, grid) + '</div>'
     }
   `;
 }
@@ -5952,7 +7238,7 @@ function renderEntityDetail(id) {
         ${relFindings.map(f => '<button class="btn primary" data-open-finding="' + h(f.id) + '">Resolve: ' + h(f.label) + ' →</button>').join('')}
       </div>
       <h2 class="mono">${h(en.key)}</h2>
-      <p class="muted tiny" style="margin:.15rem 0 0">Stitched across ${en.fileCount} files (${en.sources.length} records) with zero ETL.</p>
+      <p class="muted tiny" style="margin:.15rem 0 0">Stitched across ${en.fileCount} ${en.fileCount === 1 ? 'file' : 'files'} (${en.sources.length} ${en.sources.length === 1 ? 'record' : 'records'}) with zero ETL.</p>
     </section>
     ${renderEvidenceCards(en.sources)}
   `;
@@ -6009,7 +7295,9 @@ function buildOwnerIndex() {
 
 function csvEscapeCell(v) {
   let s = String(v == null ? '' : v);
-  if (/^[\t\r]/.test(s) || (/^[\t\r]*[=+\-@]/.test(s) && !/^-\d+(\.\d+)?$/.test(s))) s = "'" + s;
+  const trimmed = s.trimStart();
+  const isSafeNegNum = /^-\s*[$€£]?\s*\d[\d,]*(?:\.\d+)?$/.test(trimmed);
+  if (/^[\t\r\n]/.test(s) || /^[=+@]/.test(trimmed) || (/^-/.test(trimmed) && !isSafeNegNum)) s = "'" + s;
   return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
@@ -6026,16 +7314,30 @@ function triggerBlobDownload(filename, mime, text) {
 
 function buildActionPack() {
   const owners = buildOwnerIndex();
-  const activeFinds = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved');
-  const previewMode = activeFinds.length === 0;
+  const resolvedEntries = [];
+  let staleCount = 0;
+  for (const f of D.findings) {
+    const ed = effectiveDecision(f);
+    if (ed && ed.status === 'resolved' && ed.chosen) {
+      resolvedEntries.push({ finding: f, chosen: ed.chosen, chosenText: ed.chosenText || (R[f.id] && R[f.id].opts[ed.chosen]) || f.defaultOpts[ed.chosen], decidedBy: ed.decidedBy, decidedAt: ed.decidedAt, isPreview: false });
+    } else if (ed && ed.status === 'stale') {
+      staleCount++;
+    }
+  }
+  const activeFinds = resolvedEntries.map(x => x.finding);
+  const previewMode = resolvedEntries.length === 0;
   const working = previewMode
-    ? D.findings.map(f => ({ finding: f, chosen: 'a', chosenText: f.defaultOpts.a, isPreview: true }))
-    : activeFinds.map(f => ({ finding: f, chosen: R[f.id].chosen, chosenText: R[f.id].opts[R[f.id].chosen], isPreview: false }));
+    ? D.findings.map(f => ({ finding: f, chosen: 'a', chosenText: f.defaultOpts.a, decidedBy: '', decidedAt: '', isPreview: true }))
+    : resolvedEntries;
 
   const seatReclaims = working.filter(w =>
     (w.finding.kind === 'offboarded_billed' || w.finding.kind === 'ghost_seat' || w.finding.kind === 'duplicate_seat') && w.chosen === 'a'
   );
-  const keptExceptions = D.findings.filter(f => f.kind === 'verified_exception' && (!R[f.id] || R[f.id].chosen !== 'b'));
+  const keptExceptions = D.findings.filter(f => {
+    if (f.kind !== 'verified_exception') return false;
+    const ed = effectiveDecision(f);
+    return !ed || ed.status !== 'resolved' || ed.chosen !== 'b';
+  });
   const hwActions = working.filter(w => w.finding.kind === 'hardware_drift' && w.chosen !== 'c');
   const pubActions = working.filter(w => (w.finding.kind === 'stale_public_contact' || w.finding.kind === 'unowned_public_service') && w.chosen !== 'c');
 
@@ -6229,10 +7531,210 @@ function buildActionPack() {
   ).join('\n');
 
   return {
-    previewMode, activeCount: activeFinds.length, totalCount: D.findings.length,
+    previewMode, activeCount: activeFinds.length, staleCount, totalCount: D.findings.length,
     monthlySavedCents, annualSavedCents, seatReclaims, tickets, keptExceptions,
     vendorEmail, billingFile, diffLines, cleanCsvText, execBrief, bundleJson, cliCmds
   };
+}
+
+function collectScopedBriefDecisions() {
+  const out = [];
+  for (const fn of D.findings || []) {
+    const ed = effectiveDecision(fn);
+    if (!ed || ed.status === 'open') continue;
+    out.push({
+      label: fn.label || fn.id,
+      entityKey: fn.entityKey || '',
+      chosen: ed.chosen,
+      chosenText: ed.chosenText || (R[fn.id] && R[fn.id].opts[ed.chosen]) || '',
+      decidedBy: ed.decidedBy || ((currentUser && currentUser.displayName) || 'Local'),
+      decidedAt: ed.decidedAt || '',
+      stale: ed.status === 'stale',
+      changedFiles: Array.isArray(ed.changedFiles) ? ed.changedFiles : [],
+      hasConflict: Boolean(ed.hasConflict),
+      conflictChoices: Array.isArray(ed.conflictChoices) ? ed.conflictChoices : [],
+      source: ed.source
+    });
+  }
+  return out;
+}
+
+function buildLivingBriefMd() {
+  const s = D.summary;
+  const rolls = buildUniversalNumericRollup();
+  const fp = D.workspaceFingerprint || INITIAL.workspaceFingerprint || 'local-snapshot';
+  const generatedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const author = currentUser && currentUser.displayName ? currentUser.displayName : 'Local Workspace';
+  const lines = [
+    '# Common Ground — Living Reproducible Brief (' + D.rootName + ')',
+    '',
+    '- **Generated (UTC):** ' + generatedAt,
+    '- **Prepared By:** ' + author,
+    '- **Workspace Fingerprint:** `' + fp + '` (' + s.filesCount + ' items · ' + s.formats.length + ' formats · ' + s.recordsCount + ' rows · ' + s.linksCount + ' links)',
+    '- **Computed By:** Plain-code deterministic math (0 AI math · source files strictly read-only)',
+    ''
+  ];
+  if (changeDigest && changeDigest.hasBaseline) {
+    lines.push('## Changes Since Baseline', '');
+    lines.push('- **Baseline:** ' + (changeDigest.baseline.label || 'Baseline') + ' (' + changeDigest.baseline.capturedAt + ', by ' + (changeDigest.baseline.capturedBy || 'Local Owner') + ')');
+    lines.push('- **Summary:** ' + changeDigest.headline);
+    if (changeDigest.hasChanges) {
+      lines.push('- **Files:** +' + changeDigest.files.addedCount + ' added · ~' + changeDigest.files.modifiedCount + ' modified · -' + changeDigest.files.removedCount + ' removed · ' + changeDigest.files.unchangedCount + ' unchanged');
+      lines.push('- **Flagged Items:** +' + changeDigest.findings.addedCount + ' newly flagged · ' + changeDigest.findings.resolvedCount + ' cleared · ' + changeDigest.findings.persistingCount + ' persisting');
+      if (changeDigest.spendDelta && changeDigest.spendDelta.deltaMonthlyCents !== 0) {
+        lines.push('- **Recoverable Spend Delta:** ' + changeDigest.spendDelta.prevFormatted + '/mo -> ' + changeDigest.spendDelta.currFormatted + '/mo (' + changeDigest.spendDelta.deltaMonthlyFormatted + '/mo · ' + changeDigest.spendDelta.deltaAnnualizedFormatted + '/yr)');
+      }
+      for (const nd of (changeDigest.numericDeltas || []).slice(0, 8)) {
+        lines.push('- **Numeric Delta** (`' + nd.rel + '` · ' + nd.header + '): ' + nd.prevFormatted + ' -> ' + nd.currFormatted + ' (' + nd.deltaFormatted + ')');
+      }
+    }
+    lines.push('');
+  }
+  if (homePins.length) {
+    lines.push('## Live Pinned Cards (' + homePins.length + ')', '');
+    for (const pin of homePins) {
+      if (pin.kind === 'file') {
+        const fl = (D.files || []).find(f => f.rel === pin.fileRel) || (D.files || []).find(f => f.name === pin.fileName);
+        if (fl) {
+          const topCol = fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols[0];
+          const topStr = topCol ? (' · ' + topCol.header + ': ' + (topCol.isMoney ? fmtUsd(topCol.sumCents) : Math.round(topCol.sumCents / 100))) : '';
+          lines.push('- **' + fl.name + '** (`' + fl.rel + '`, ' + fl.format + ', ' + fl.recordCount + ' rows' + topStr + ')');
+        }
+      } else {
+        const ev = evaluateBiPin(pin);
+        if (ev) {
+          const topBits = ev.top.map(g => g.name + ': ' + g.val + ' (' + g.pct + '%)').join(' · ');
+          lines.push('- **' + pin.title + '** (`' + ev.fl.rel + '`, ' + ev.used + ' rows) — **' + ev.totalText + '**' + (topBits ? (' · Top: ' + topBits) : ''));
+        }
+      }
+    }
+    lines.push('');
+  }
+  const scopedDecs = collectScopedBriefDecisions();
+  if (scopedDecs.length) {
+    lines.push('## Attributed Decisions & Freshness', '');
+    for (const d of scopedDecs) {
+      const tag = d.stale
+        ? '[STALE — source changed: ' + (d.changedFiles.join(', ') || 'modified') + ']'
+        : (d.hasConflict ? '[SPLIT VOTE: ' + d.conflictChoices.join(' vs ') + ']' : (d.source === 'team' ? '[VERIFIED]' : '[LOCAL]'));
+      lines.push('- ' + tag + ' **' + oneLine(d.label) + '** (`' + oneLine(d.entityKey) + '`) → Option **' + d.chosen + '** by **' + oneLine(d.decidedBy) + '**' + (d.decidedAt ? (' (' + d.decidedAt + ')') : '') + ': ' + oneLine(d.chosenText));
+    }
+    lines.push('');
+  }
+  const numRolls = rolls.filter(r => Array.isArray(r.cols) && r.cols.length > 0);
+  if (numRolls.length) {
+    lines.push('## Plain-Code Full-Sheet Numeric Totals', '');
+    for (const r of numRolls.slice(0, 18)) {
+      const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' [doc]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]'))).join(' · ');
+      if (cStr) lines.push('- **' + r.rel + '** (' + r.recordCount + ' rows): ' + cStr);
+    }
+    lines.push('');
+  }
+  if (lastPlaybookRun) {
+    lines.push('## Playbook Verification Run', '');
+    lines.push('- **Playbook:** ' + lastPlaybookRun.title + ' — **' + lastPlaybookRun.overallStatus.toUpperCase() + '** (' + lastPlaybookRun.counts.pass + ' pass · ' + lastPlaybookRun.counts.warn + ' warn · ' + lastPlaybookRun.counts.fail + ' fail)');
+    for (const r of lastPlaybookRun.results || []) {
+      lines.push('- [' + r.status.toUpperCase() + '] **' + oneLine(r.label) + '**: ' + oneLine(r.detail));
+    }
+    lines.push('');
+  }
+  if (homeNotesText && homeNotesText.trim()) {
+    lines.push('## Review Notes', '', homeNotesText.trim(), '');
+  }
+  return lines.join('\n');
+}
+
+function buildLivingBriefHtml() {
+  const s = D.summary;
+  const fp = D.workspaceFingerprint || INITIAL.workspaceFingerprint || 'local-snapshot';
+  const generatedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const author = currentUser && currentUser.displayName ? currentUser.displayName : 'Local Workspace';
+  const curTheme = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset.theme === 'light') ? 'light' : 'dark';
+  const rolls = buildUniversalNumericRollup().filter(r => Array.isArray(r.cols) && r.cols.length > 0);
+  const scopedDecs = collectScopedBriefDecisions();
+  const pinsRows = homePins.map(pin => {
+    if (pin.kind === 'file') {
+      const fl = (D.files || []).find(f => f.rel === pin.fileRel) || (D.files || []).find(f => f.name === pin.fileName);
+      if (!fl) return '';
+      return '<div class="card"><div class="k">Pinned File</div><div class="v">' + h(fl.name) + '</div><div class="m">' + h(fl.rel) + ' · ' + fl.recordCount + ' rows</div></div>';
+    }
+    const ev = evaluateBiPin(pin);
+    if (!ev) return '';
+    return '<div class="card"><div class="k">' + h(pin.title) + '</div><div class="v">' + h(ev.totalText) + '</div><div class="m">' + h(ev.fl.rel) + ' · ' + ev.used + ' rows</div></div>';
+  }).filter(Boolean).join('');
+  const decRows = scopedDecs.map(d => {
+    const cls = d.stale || d.hasConflict ? 'amber' : 'sage';
+    const statusTxt = d.stale ? 'STALE' : (d.hasConflict ? 'SPLIT' : (d.source === 'team' ? 'VERIFIED' : 'LOCAL'));
+    const chgNote = d.stale && d.changedFiles.length ? '<div class="m">Changed: ' + h(d.changedFiles.join(', ')) + '</div>' : '';
+    return '<tr><td><span class="pill ' + cls + '">' + statusTxt + '</span></td><td>' + h(d.label) + '</td><td class="mono">' + h(d.entityKey) + '</td><td><strong>' + h(d.chosen) + '</strong> · ' + h(d.chosenText) + chgNote + '</td><td>' + h(d.decidedBy) + (d.decidedAt ? '<div class="m">' + h(d.decidedAt) + '</div>' : '') + '</td></tr>';
+  }).join('');
+  const rollRows = rolls.slice(0, 18).map(r => {
+    const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' [doc]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]'))).join(' · ');
+    return '<tr><td class="mono">' + h(r.rel) + '</td><td>' + r.recordCount + '</td><td class="mono">' + h(cStr) + '</td></tr>';
+  }).join('');
+  const changeHtml = (changeDigest && changeDigest.hasBaseline) ? (() => {
+    const cd = changeDigest;
+    const baseInfo = (cd.baseline.label || 'Baseline') + ' (' + cd.baseline.capturedAt + ')';
+    if (!cd.hasChanges) {
+      return '<h2>Changes Since Baseline</h2><div class="card"><span class="pill sage">UNCHANGED</span> <span class="m">No changes detected since ' + h(baseInfo) + '.</span></div>';
+    }
+    const rows = [];
+    if (cd.spendDelta && cd.spendDelta.deltaMonthlyCents !== 0) {
+      rows.push('<tr><td><span class="pill ' + (cd.spendDelta.deltaMonthlyCents > 0 ? 'amber' : 'sage') + '">SPEND</span></td><td>Recoverable monthly spend</td><td class="mono">' + h(cd.spendDelta.prevFormatted + '/mo → ' + cd.spendDelta.currFormatted + '/mo (' + cd.spendDelta.deltaMonthlyFormatted + '/mo · ' + cd.spendDelta.deltaAnnualizedFormatted + '/yr)') + '</td></tr>');
+    }
+    for (const mf of (cd.files.modified || []).slice(0, 8)) rows.push('<tr><td><span class="pill amber">MODIFIED</span></td><td class="mono">' + h(mf.rel) + '</td><td>' + mf.prevRows + ' → ' + mf.currRows + ' rows (' + (mf.rowDelta >= 0 ? '+' : '') + mf.rowDelta + ')</td></tr>');
+    for (const af of (cd.files.added || []).slice(0, 6)) rows.push('<tr><td><span class="pill sage">ADDED</span></td><td class="mono">' + h(af.rel) + '</td><td>' + af.recordCount + ' rows (' + h(af.format) + ')</td></tr>');
+    for (const rf of (cd.files.removed || []).slice(0, 6)) rows.push('<tr><td><span class="pill danger">REMOVED</span></td><td class="mono">' + h(rf.rel) + '</td><td>was ' + rf.recordCount + ' rows</td></tr>');
+    for (const nf of (cd.findings.added || []).slice(0, 8)) rows.push('<tr><td><span class="pill danger">NEW ITEM</span></td><td>' + h(nf.label + ' · ' + nf.entityKey) + '</td><td>' + h(nf.summary || (nf.costCents ? (fmtUsd(nf.costCents) + '/mo') : 'Newly flagged')) + '</td></tr>');
+    for (const rf of (cd.findings.resolved || []).slice(0, 8)) rows.push('<tr><td><span class="pill sage">CLEARED</span></td><td>' + h(rf.label + ' · ' + rf.entityKey) + '</td><td>' + h(rf.summary || (rf.costCents ? (fmtUsd(rf.costCents) + '/mo cleared') : 'No longer flagged')) + '</td></tr>');
+    for (const nd of (cd.numericDeltas || []).slice(0, 8)) rows.push('<tr><td><span class="pill ' + (nd.deltaCents > 0 ? 'amber' : 'sage') + '">TOTAL</span></td><td class="mono">' + h(nd.rel + ' · ' + nd.header) + '</td><td class="mono">' + h(nd.prevFormatted + ' → ' + nd.currFormatted + ' (' + nd.deltaFormatted + ')') + '</td></tr>');
+    return '<h2>Changes Since Baseline</h2><div class="meta">' + h(cd.headline) + ' · Baseline: ' + h(baseInfo) + '</div>' +
+      (rows.length ? ('<table><colgroup><col style="width:16%"><col style="width:44%"><col style="width:40%"></colgroup><thead><tr><th>Type</th><th>File / Item</th><th>Delta (Plain Code)</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>') : '');
+  })() : '';
+  const briefPillCls = st => st === 'pass' ? 'sage' : (st === 'fail' ? 'danger' : (st === 'warn' ? 'amber' : 'muted'));
+  const pbRunHtml = lastPlaybookRun ? (
+    '<h2>Playbook Verification Run — ' + h(lastPlaybookRun.title) + '</h2>' +
+    '<div class="meta"><span class="pill ' + briefPillCls(lastPlaybookRun.overallStatus) + '">' + h(lastPlaybookRun.overallStatus.toUpperCase()) + '</span> ' +
+    lastPlaybookRun.counts.pass + ' pass · ' + lastPlaybookRun.counts.warn + ' warn · ' + lastPlaybookRun.counts.fail + ' fail' +
+    (lastPlaybookRun.counts.info ? (' · ' + lastPlaybookRun.counts.info + ' prompt(s)') : '') +
+    (lastPlaybookRun.executedAt ? (' · Executed ' + h(lastPlaybookRun.executedAt)) : '') + '</div>' +
+    '<table><colgroup><col style="width:14%"><col style="width:30%"><col style="width:56%"></colgroup><thead><tr><th>Status</th><th>Check</th><th>Plain-Code Result</th></tr></thead><tbody>' +
+    (lastPlaybookRun.results || []).map(r => '<tr><td><span class="pill ' + briefPillCls(r.status) + '">' + h(r.status.toUpperCase()) + '</span></td><td>' + h(r.label) + '</td><td>' + h(r.detail) + '</td></tr>').join('') +
+    '</tbody></table>'
+  ) : '';
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="en" data-theme="' + curTheme + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; font-src \'none\'; base-uri \'none\'; form-action \'none\'">',
+    '<title>Common Ground — Living Brief (' + h(D.rootName) + ')</title>',
+    '<style>',
+    ':root{--bg:#0b0d0e;--surface:#141718;--head:#1a1d1f;--border:rgba(255,255,255,.11);--text:#eaeeec;--muted:#98a29d;--muted-bg:rgba(152,162,157,.16);--sage:#5ea87e;--sage-bg:rgba(94,168,126,.18);--amber:#d8a24a;--amber-bg:rgba(216,162,74,.2);--danger:#e06c65;--danger-bg:rgba(224,108,101,.2)}',
+    'html[data-theme="light"]{--bg:#f6f5f0;--surface:#ffffff;--head:#eeede6;--border:rgba(0,0,0,.12);--text:#1b2320;--muted:#4f5a55;--muted-bg:rgba(79,90,85,.12);--sage:#215b3b;--sage-bg:rgba(33,91,59,.12);--amber:#7a4d0e;--amber-bg:rgba(122,77,14,.12);--danger:#9e2a2b;--danger-bg:rgba(158,42,43,.12)}',
+    '@media (prefers-color-scheme:light){html:not([data-theme="dark"]){--bg:#f6f5f0;--surface:#ffffff;--head:#eeede6;--border:rgba(0,0,0,.12);--text:#1b2320;--muted:#4f5a55;--muted-bg:rgba(79,90,85,.12);--sage:#215b3b;--sage-bg:rgba(33,91,59,.12);--amber:#7a4d0e;--amber-bg:rgba(122,77,14,.12);--danger:#9e2a2b;--danger-bg:rgba(158,42,43,.12)}}',
+    'html{scrollbar-gutter:stable;background:var(--bg);color:var(--text);font:400 .9375rem/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}',
+    'body{margin:0;padding:2rem 1.2rem;max-width:60rem;margin-inline:auto}',
+    'h1{margin:0 0 .3rem;font-size:1.45rem}h2{margin:1.4rem 0 .5rem;font-size:1.02rem;border-bottom:1px solid var(--border);padding-bottom:.25rem}',
+    '.meta{color:var(--muted);font-size:.82rem;margin-bottom:1.1rem}.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem}',
+    '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.65rem}',
+    '.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:.75rem .85rem}',
+    '.k{font-size:.72rem;text-transform:uppercase;color:var(--muted)}.v{font-size:1.08rem;font-weight:700;color:var(--text);margin:.18rem 0}.m{font-size:.75rem;color:var(--muted)}',
+    'table{width:100%;border-collapse:collapse;table-layout:fixed;background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:hidden}',
+    'th,td{padding:.48rem .6rem;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;font-size:.82rem;word-wrap:break-word}',
+    'th{background:var(--head);font-size:.7rem;text-transform:uppercase;color:var(--muted)}',
+    '.pill{display:inline-block;padding:.08rem .4rem;border-radius:999px;font-size:.7rem;font-weight:700}',
+    '.sage{background:var(--sage-bg);color:var(--sage)}.amber{background:var(--amber-bg);color:var(--amber)}.danger{background:var(--danger-bg);color:var(--danger)}.muted{background:var(--muted-bg);color:var(--muted)}',
+    '@media print{html,body{background:#fff!important;color:#111!important}.card,table,th{background:#fff!important;border-color:#ccc!important;color:#111!important}.meta,.k,.m,th{color:#3f4844!important}.v{color:#111!important}.sage{background:#e7f3ec!important;color:#174c2f!important}.amber{background:#fdf2dc!important;color:#6b4108!important}.danger{background:#fde8e8!important;color:#8a1c1c!important}.muted{background:#eef0ef!important;color:#3f4844!important}}',
+    '</style></head><body>',
+    '<h1>Common Ground — Living Brief (' + h(D.rootName) + ')</h1>',
+    '<div class="meta">Generated ' + h(generatedAt) + ' · Prepared by ' + h(author) + ' · Fingerprint <span class="mono">' + h(fp) + '</span> · ' + s.filesCount + ' items · ' + s.recordsCount + ' rows · Plain-code math (0 AI math)</div>',
+    changeHtml,
+    pinsRows ? ('<h2>Live Pinned Cards</h2><div class="grid">' + pinsRows + '</div>') : '',
+    decRows ? ('<h2>Attributed Decisions &amp; Freshness</h2><table><colgroup><col style="width:12%"><col style="width:18%"><col style="width:18%"><col style="width:34%"><col style="width:18%"></colgroup><thead><tr><th>Status</th><th>Item</th><th>Entity</th><th>Decision</th><th>Author</th></tr></thead><tbody>' + decRows + '</tbody></table>') : '',
+    rollRows ? ('<h2>Plain-Code Full-Sheet Numeric Totals</h2><table><colgroup><col style="width:34%"><col style="width:12%"><col style="width:54%"></colgroup><thead><tr><th>File</th><th>Rows</th><th>Column Totals</th></tr></thead><tbody>' + rollRows + '</tbody></table>') : '',
+    pbRunHtml,
+    homeNotesText && homeNotesText.trim() ? ('<h2>Review Notes</h2><div class="card">' + h(homeNotesText.trim()).replace(/\n/g, '<br>') + '</div>') : '',
+    '</body></html>'
+  ].filter(Boolean).join('\n');
 }
 
 function renderExportView() {
@@ -6309,16 +7811,24 @@ function renderExportView() {
       </div>
     `;
   } else if (actionTab === 'brief') {
+    const isLiving = briefViewMode !== 'action';
+    const briefText = isLiving ? buildLivingBriefMd() : pk.execBrief;
+    const outKey = isLiving ? 'livingBrief' : 'execBrief';
+    const dlName = isLiving ? 'common-ground-living-brief.md' : 'common-ground-exec-brief.md';
     bodyHtml = `
       <div class="panel">
         <div class="row" style="margin-bottom:.55rem">
-          <span class="sec-lbl" style="margin:0">Executive Action Brief (Markdown · Slack / Teams / Slide Ready)</span>
+          <div class="seg" role="tablist" aria-label="Brief format">
+            <button class="${isLiving ? 'on' : ''}" data-brief-mode="living">Living Brief</button>
+            <button class="${!isLiving ? 'on' : ''}" data-brief-mode="action">Action Summary</button>
+          </div>
           <div class="spacer"></div>
-          <button class="btn primary" data-copy-text="execBrief">Copy Brief</button>
-          <button class="btn" data-dl-text="execBrief" data-dl-name="common-ground-exec-brief.md">Download .md</button>
-          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="execBrief" data-save-out-name="common-ground-exec-brief.md">Save to outputs/</button>' : ''}
+          <button class="btn primary" data-copy-text="${outKey}">Copy Brief</button>
+          ${isLiving ? '<button class="btn" id="btnDlLivingBriefHtml">Download Offline .html</button>' : ''}
+          <button class="btn" data-dl-text="${outKey}" data-dl-name="${dlName}">Download .md</button>
+          ${INITIAL.liveToken ? '<button class="btn" data-save-out-text="' + outKey + '" data-save-out-name="' + dlName + '">Save to outputs/</button>' : ''}
         </div>
-        <pre class="code mono" id="out-execBrief">${h(pk.execBrief)}</pre>
+        <pre class="code mono" id="out-${outKey}">${h(briefText)}</pre>
       </div>
     `;
   } else {
@@ -6342,14 +7852,14 @@ function renderExportView() {
     `;
   }
 
-  const firstOpen = D.findings.find(f => R[f.id] && R[f.id].status !== 'resolved');
+  const firstOpen = D.findings.find(f => { const ed = effectiveDecision(f); return !ed || ed.status !== 'resolved'; });
   const savedOutputsPanel = INITIAL.liveToken ? `
     <section class="panel" style="margin-bottom:.8rem">
       <div class="row" style="margin-bottom:.4rem">
         <span class="sec-lbl" style="margin:0">Saved Drafts in outputs/ (${savedOutputs.length})</span>
         <span class="tiny muted">Write-safe · source files untouched</span>
         <div class="spacer"></div>
-        <button class="btn" id="btnOpenOutputsDir">Open outputs/ folder</button>
+        ${!isNonAdminMember() ? '<button class="btn" id="btnOpenOutputsDir">Open outputs/ folder</button>' : ''}
       </div>
       ${savedOutputs.length
         ? '<div class="threads-list">' + savedOutputs.slice(0, 12).map(o => '<span class="thread-pill mono">' + h(o.name || o.fileName || o) + '</span>').join('') + '</div>'
@@ -6363,6 +7873,7 @@ function renderExportView() {
         ${pk.previewMode
           ? '<span class="pill p-amber">Draft Preview (Option a) · Review items to lock</span>'
           : '<span class="pill p-sage">' + pk.activeCount + ' / ' + pk.totalCount + ' Decisions Confirmed</span>'}
+        ${pk.staleCount ? '<span class="pill p-amber">⚠ ' + pk.staleCount + ' Stale — re-verify</span>' : ''}
         <div class="spacer"></div>
         ${firstOpen ? '<button class="btn primary" data-open-finding="' + h(firstOpen.id) + '">Review Open Items →</button>' : ''}
         ${firstOpen ? '<button class="btn" id="btnApplyAllOptA" title="Apply option (a) across all remaining open items in one step">Apply Option (a) to All Open</button>' : ''}
@@ -6441,7 +7952,7 @@ function renderChatPane() {
 
   let modelControl = '';
   if (isLive) {
-    modelControl = '<select class="ai-sel" id="liveModelSel" data-model-sel="1" aria-label="Select default AI model" title="Default model (sticks across sessions)">' + buildModelOptionsHtml('') + '</select>';
+    modelControl = '<select class="ai-sel" id="liveModelSel" data-model-sel="1" aria-label="Select AI model" title="' + (isNonAdminMember() ? 'Session chat model (resets on reload)' : 'Default model (sticks across sessions)') + '">' + buildModelOptionsHtml('') + '</select>';
   }
 
   let aiDrawerHtml = '';
@@ -6500,7 +8011,7 @@ node app/mcp.mjs --http</pre>
               <span class="mono">${tokLabel} / 32k (${ctxPct}%)</span>
             </div>
             <div class="menu-sep"></div>
-            <button class="menu-item" id="btnAiPanel" role="menuitem"><span>${isLive ? 'Model &amp; Proxy…' : 'Connect AI / MCP…'}</span><span class="tiny muted">${showAiPanel ? 'open' : '›'}</span></button>
+            ${!isNonAdminMember() ? '<button class="menu-item" id="btnAiPanel" role="menuitem"><span>' + (isLive ? 'Model &amp; Proxy…' : 'Connect AI / MCP…') + '</span><span class="tiny muted">' + (showAiPanel ? 'open' : '›') + '</span></button>' : ''}
             <button class="menu-item" id="btnCompactChat" role="menuitem" ${compactBusy || messages.length <= 4 ? 'disabled' : ''}><span>${compactBusy ? 'Compacting…' : 'Compact older turns'}</span><span class="tiny muted">${messages.length} msgs</span></button>
             <button class="menu-item" id="btnExportSession" role="menuitem" ${messages.length <= 1 && !compactedSummary ? 'disabled' : ''}><span>Export Session (.md)</span></button>
             <div class="menu-sep"></div>
@@ -6537,7 +8048,7 @@ node app/mcp.mjs --http</pre>
         <div class="msg ${m.role}${m.pending ? ' thinking' : ''}">
           ${m.modelTag ? '<div class="tiny muted mono" style="margin-bottom:.28rem">' + h(m.modelTag) + (m.mode === 'draft' ? ' · 🛠 Draft' : '') + '</div>' : ''}
           ${m.statusNote ? '<div class="ai-note-pill"><span>' + h(m.statusNote) + '</span>' + (m.retryPrompt ? '<button class="msg-jump" data-retry-prompt="' + h(m.retryPrompt) + '" ' + (liveState.busy ? 'disabled' : '') + ' title="Retry this question with your AI model">↻ Retry AI</button>' : '') + '</div>' : ''}
-          ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text) + '</div>' : '<div>' + h(m.text) + '</div>'}
+          ${m.role === 'ai' ? '<div class="md-body">' + renderChatMarkdown(m.text, (Array.isArray(m.retrievedFiles) && m.retrievedFiles.length === 1) ? m.retrievedFiles[0] : '') + '</div>' : '<div>' + h(m.text) + '</div>'}
           ${Array.isArray(m.retrievedFiles) && m.retrievedFiles.length ? '<div class="msg-sources"><span>' + (m.coverage ? ('Sampled ' + m.coverage.sampledFilesCount + ' of ' + m.coverage.totalFiles + ' files' + (m.coverage.directoryListedCount < m.coverage.totalFiles ? (' · index ' + m.coverage.directoryListedCount + '/' + m.coverage.totalFiles) : '')) : ('Searched ' + D.files.length + ' files')) + ' · grounded in:</span>' + m.retrievedFiles.slice(0, 4).map(rf => {
             const meta = Array.isArray(m.retrievedMeta) ? m.retrievedMeta.find(x => x && x.rel === rf) : null;
             const aud = Array.isArray(m.evidenceAudit) ? m.evidenceAudit.find(x => x && x.rel === rf) : null;
@@ -6554,7 +8065,7 @@ node app/mcp.mjs --http</pre>
             return '<span class="pill ' + (isPin ? 'p-sage' : (omittedN ? 'p-amber' : 'p-muted')) + ' mono"' + (tipParts.length ? (' title="' + h(tipParts.join(' · ')) + '"') : '') + '>' + (isPin ? '★ ' : '') + h(rf.split('/').pop()) + (omittedN ? (' · ' + omittedN + ' cols cut') : '') + '</span>';
           }).join('') + (m.retrievedFiles.length > 4 ? ('<span>+' + (m.retrievedFiles.length - 4) + ' more</span>') : '') + '</div>' : ''}
           ${!m.pending && ((m.links && m.links.length) || (m.role === 'ai' && idx > 0)) ? '<div class="msg-links">' +
-            (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + h(l.label) + ' →</button>').join('') +
+            (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + (String(l.label || '').trim().endsWith('→') ? h(l.label) : (h(l.label) + ' →')) + '</button>').join('') +
             (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
             (isLive && m.role === 'ai' && idx > 0 ? (() => {
               const csvMatches = [...String(m.text || '').matchAll(/```csv\s*\r?\n([\s\S]*?)```/gi)].filter(x => x[1] && x[1].trim());
@@ -6650,6 +8161,12 @@ function downloadOfflineCopy() {
   try {
     const parsed = JSON.parse(dataEl.textContent);
     parsed.liveToken = null;
+    parsed.currentUser = null;
+    parsed.teamDecisions = { overlays: [], byFindingId: {}, allByFindingId: {} };
+    parsed.changeDigest = null;
+    parsed.snapshotHistory = [];
+    parsed.playbooks = [];
+    parsed.sourceStatuses = [];
     safePayloadText = JSON.stringify(parsed)
       .replace(/</g, '\\u003c')
       .replace(/>/g, '\\u003e')
@@ -6657,7 +8174,11 @@ function downloadOfflineCopy() {
       .replace(/\u2028/g, '\\u2028')
       .replace(/\u2029/g, '\\u2029');
   } catch {}
-  const cleanHead = document.head.innerHTML.replace(/connect-src\s+'self'/gi, "connect-src 'none'");
+  const cleanHead = document.head.innerHTML
+    .replace(/connect-src\s+'self'/gi, "connect-src 'none'")
+    .replace(/manifest-src\s+'self'/gi, "manifest-src 'none'")
+    .replace(/img-src\s+'self'\s+data:/gi, 'img-src data:')
+    .replace(/<link[^>]+rel=["'](?:manifest|icon)["'][^>]*>/gi, '');
   const html = [
     '<!DOCTYPE html>',
     '<html lang="en" data-theme="dark">',
@@ -6675,7 +8196,7 @@ function downloadOfflineCopy() {
     '    <main class="pane-main" id="paneMain"><div class="pane-inner" id="app"></div></main>',
     '  </div>',
     '</div>',
-    '<div class="toast" id="toast" hidden></div>',
+    '<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>',
     '<script id="cg-deconstruct-data" type="application/json">' + safePayloadText + '<' + '/script>',
     '<script>' + appScript.textContent + '<' + '/script>',
     '</body>',
@@ -6688,7 +8209,7 @@ function downloadOfflineCopy() {
 /* ==================== Event Delegation ==================== */
 document.addEventListener('click', e => {
   const t = e.target;
-  if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; renderNavRail(); }
+  if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; lastCreatedInvite = null; renderNavRail(); }
   if (showChatMenu && !t.closest('.chat-menu-wrap')) { showChatMenu = false; renderChatPane(); }
   if (showBiExportMenu && !t.closest('.bi-export-wrap')) { showBiExportMenu = false; render(); }
 
@@ -6759,11 +8280,40 @@ document.addEventListener('click', e => {
     const fid = dlFileBtn.dataset.saveFileOut || dlFileBtn.dataset.dlFileCsv;
     const fl = D.files.find(x => x.id === fid);
     if (fl && fl.headers.length) {
-      const lines = [fl.headers.map(csvEscapeCell).join(','), ...fl.records.map(r => fl.headers.map(hd => csvEscapeCell(r.fields[hd])).join(','))];
-      const fn = (fl.name || 'table').replace(/[^a-z0-9._-]+/gi, '-') + '.csv';
-      const csvText = lines.join('\n') + '\n';
-      if (isSaveOut) saveOutputToDisk(fn, csvText);
-      else { triggerBlobDownload(fn, 'text/csv;charset=utf-8', csvText); notify('Downloaded ' + fn + '.'); }
+      const base = String(fl.name || 'table').replace(/[^a-z0-9._-]+/gi, '-');
+      const fn = base.toLowerCase().endsWith('.csv') ? base : (base + '.csv');
+      if (INITIAL.liveToken) {
+        fetch('/api/file-rows', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+          body: JSON.stringify({ fileId: fl.id, rolePack: INITIAL.activeRolePack || '', format: 'csv' })
+        }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+          if (!ok || !j || typeof j.csv !== 'string') throw new Error((j && j.error) || 'Could not export CSV');
+          if (isSaveOut) {
+            saveOutputToDisk(fn, j.csv);
+            if (j.truncatedExport) notify('Saved first 25,000 of ' + j.matchedRows.toLocaleString('en-US') + ' rows to outputs/.');
+          } else {
+            triggerBlobDownload(fn, 'text/csv;charset=utf-8', j.csv);
+            notify(j.truncatedExport
+              ? ('Downloaded ' + fn + ' (first 25,000 of ' + j.matchedRows.toLocaleString('en-US') + ' rows).')
+              : ('Downloaded ' + fn + ' (' + j.matchedRows.toLocaleString('en-US') + ' rows).'));
+          }
+        }).catch(err => notify((err && err.message) || 'Could not export CSV'));
+      } else {
+        const biHasAll = Boolean(fl.biData && Array.isArray(fl.biData.cols) && fl.headers.every(hd => fl.biData.cols.includes(hd)));
+        const biRows = biHasAll ? getBiSourceRows(fl).rows : null;
+        const srcRows = (biRows && biRows.length >= (fl.records || []).length) ? biRows : (fl.records || []);
+        const isPartial = (fl.recordCount || srcRows.length) > srcRows.length;
+        const lines = [fl.headers.map(csvEscapeCell).join(','), ...srcRows.map(r => fl.headers.map(hd => csvEscapeCell(r.fields ? r.fields[hd] : '')).join(','))];
+        const csvText = lines.join('\n') + '\n';
+        if (isSaveOut) saveOutputToDisk(fn, csvText);
+        else {
+          triggerBlobDownload(fn, 'text/csv;charset=utf-8', csvText);
+          notify(isPartial
+            ? ('Downloaded ' + fn + ' (' + srcRows.length + ' of ' + fl.recordCount + ' rows — open via live server for full export).')
+            : ('Downloaded ' + fn + ' (' + srcRows.length + ' rows).'));
+        }
+      }
     }
     return;
   }
@@ -7234,6 +8784,7 @@ document.addEventListener('click', e => {
         headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
         body: JSON.stringify({ rootName: '', chatMode: 'explore', compactedSummary: '', messages: [] })
       }).catch(() => {});
+      syncUserPrefsToServer({ homeWidgets: { ...DEFAULT_HOME_WIDGETS }, homePins: [], homeNotes: '', roleLens: '' });
     }
     notify('Reset UI preferences & chat history for a fresh first-run view (files, outputs/, and model/proxy keys untouched).');
     render();
@@ -7324,7 +8875,56 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.closest('#btnClearCtx')) { activeCtx = null; renderChatPane(); return; }
-  if (t.closest('#btnDisplay')) { showDisplayPop = !showDisplayPop; renderNavRail(); return; }
+  if (t.closest('#btnDisplay')) {
+    showDisplayPop = !showDisplayPop;
+    if (!showDisplayPop) lastCreatedInvite = null;
+    else if (showTeamAccess) loadTeamUsersList();
+    renderNavRail();
+    return;
+  }
+  if (t.closest('#btnToggleTeamAccess')) {
+    showTeamAccess = !showTeamAccess;
+    if (showTeamAccess) loadTeamUsersList();
+    else { lastCreatedInvite = null; renderNavRail(); }
+    return;
+  }
+  if (t.closest('#btnCopyTeamInvite') && lastCreatedInvite) {
+    const link = lastCreatedInvite.link;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(link).then(() => notify('Copied 1-time invite link to clipboard.')).catch(() => {
+        const inp = document.getElementById('teamInviteLinkOut');
+        if (inp) { inp.focus(); inp.select(); }
+        notify('Select and copy the invite link above.');
+      });
+    } else {
+      const inp = document.getElementById('teamInviteLinkOut');
+      if (inp) { inp.focus(); inp.select(); }
+      notify('Select and copy the invite link above.');
+    }
+    return;
+  }
+  if (t.closest('#btnDismissTeamInvite')) {
+    lastCreatedInvite = null;
+    renderNavRail();
+    return;
+  }
+  const revUserBtn = t.closest('[data-revoke-team-user]');
+  if (revUserBtn) {
+    if (!INITIAL.liveToken || isNonAdminMember()) return;
+    const uid = revUserBtn.dataset.revokeTeamUser;
+    fetch('/api/team-users/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ userId: uid })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not revoke teammate');
+      if (Array.isArray(j.users)) teamUsersList = j.users;
+      if (lastCreatedInvite && lastCreatedInvite.user && lastCreatedInvite.user.id === uid) lastCreatedInvite = null;
+      notify('Revoked access immediately.');
+      renderNavRail();
+    }).catch(err => notify((err && err.message) || 'Could not revoke teammate'));
+    return;
+  }
   if (t.closest('#themeBtn')) {
     document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
     renderNavRail(); requestAnimationFrame(() => drawWires()); return;
@@ -7368,6 +8968,281 @@ document.addEventListener('click', e => {
     const fp = fBtn.dataset.clickFolder;
     folderFilter = folderFilter === fp ? null : fp;
     hoverTarget = null; render(); return;
+  }
+
+  const citeBtn = t.closest('[data-cite-file]');
+  if (citeBtn) {
+    jumpToCitedRow(citeBtn.dataset.citeFile, Number(citeBtn.dataset.citeLine || 1));
+    return;
+  }
+  if (t.closest('#btnTogglePlaybooks')) { showPlaybooksPanel = !showPlaybooksPanel; render(); return; }
+  if (t.closest('#btnClosePlaybooksPanel')) { showPlaybooksPanel = false; showPlaybookForm = false; render(); return; }
+  if (t.closest('#btnTogglePlaybookForm')) { showPlaybookForm = !showPlaybookForm; render(); return; }
+  if (t.closest('#btnClosePlaybookRun')) { lastPlaybookRun = null; render(); return; }
+  if (t.closest('#btnCopyPlaybookRun') && lastPlaybookRun) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(lastPlaybookRun.markdown).then(() => notify('Copied Playbook report to clipboard.')).catch(() => notify('Could not access clipboard.'));
+    }
+    return;
+  }
+  if (t.closest('#btnSavePlaybookRun') && lastPlaybookRun) {
+    const slug = slugWordBounded('playbook-' + lastPlaybookRun.title, 44) + '.md';
+    saveOutputToDisk(slug, lastPlaybookRun.markdown + '\n');
+    return;
+  }
+  const askPbBtn = t.closest('[data-ask-playbook-prompt]');
+  if (askPbBtn) {
+    const q = askPbBtn.dataset.askPlaybookPrompt;
+    if (q && !liveState.busy) {
+      stage = 'ready';
+      if (!messages.length) seedChatWelcome(activeFocus);
+      chatOpen = true;
+      chatDraftText = q;
+      render();
+      setTimeout(() => {
+        const inp = document.getElementById('chatInput');
+        if (inp) {
+          autoSizeChatInput(inp);
+          inp.focus();
+          try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {}
+        }
+      }, 40);
+      notify('Loaded playbook review prompt into Chat — review and press Enter to ask.');
+    }
+    return;
+  }
+  const runPbBtn = t.closest('[data-run-playbook]');
+  if (runPbBtn) {
+    const pbId = runPbBtn.dataset.runPlaybook;
+    const pb = playbooksList.find(p => p.id === pbId);
+    if (!pb || playbookRunBusyId) return;
+    if (INITIAL.liveToken && !INITIAL.activeRolePack) {
+      playbookRunBusyId = pbId;
+      render();
+      fetch('/api/playbooks/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+        body: JSON.stringify({ playbookId: pbId, rolePack: '' })
+      }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+        if (!ok || !j || !j.run) throw new Error((j && j.error) || 'Could not run playbook');
+        if (j.workspaceFingerprint && INITIAL.workspaceFingerprint && j.workspaceFingerprint !== INITIAL.workspaceFingerprint) {
+          notify('Workspace files updated on disk — refreshing…');
+          setTimeout(() => window.location.reload(), 350);
+          return;
+        }
+        lastPlaybookRun = j.run;
+        notify('Playbook "' + j.run.title + '" finished (' + j.run.overallStatus.toUpperCase() + ').');
+      }).catch(err => notify((err && err.message) || 'Could not run playbook')).finally(() => {
+        playbookRunBusyId = '';
+        render();
+      });
+    } else {
+      lastPlaybookRun = runPlaybookClient(pb);
+      notify('Playbook "' + pb.title + '" finished (' + lastPlaybookRun.overallStatus.toUpperCase() + ').');
+      render();
+    }
+    return;
+  }
+  const delPbBtn = t.closest('[data-delete-playbook]');
+  if (delPbBtn) {
+    if (!INITIAL.liveToken || isNonAdminMember()) return;
+    const pbId = delPbBtn.dataset.deletePlaybook;
+    fetch('/api/playbooks/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ playbookId: pbId })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not delete playbook');
+      if (Array.isArray(j.playbooks)) playbooksList = j.playbooks;
+      if (lastPlaybookRun && lastPlaybookRun.playbookId === pbId) lastPlaybookRun = null;
+      notify('Deleted custom playbook.');
+      render();
+    }).catch(err => notify((err && err.message) || 'Could not delete playbook'));
+    return;
+  }
+  if (t.closest('#btnToggleChangeDetails')) { showChangeDetails = !showChangeDetails; render(); return; }
+  if (t.closest('#btnDismissChangeBanner')) { dismissChangeBanner = true; render(); return; }
+  if (t.closest('#btnSetBaseline')) {
+    if (!INITIAL.liveToken || isNonAdminMember() || INITIAL.activeRolePack || baselineSaveBusy) return;
+    baselineSaveBusy = true;
+    render();
+    const defLbl = 'Review ' + new Date().toISOString().slice(0, 10);
+    fetch('/api/snapshots/baseline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ label: defLbl })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not save baseline snapshot');
+      if (j.workspaceFingerprint && INITIAL.workspaceFingerprint && j.workspaceFingerprint !== INITIAL.workspaceFingerprint) {
+        notify('Saved new baseline snapshot (' + defLbl + ') — refreshing updated workspace…');
+        setTimeout(() => window.location.reload(), 350);
+        return;
+      }
+      changeDigest = j.changeDigest || changeDigest;
+      snapshotHistory = Array.isArray(j.snapshotHistory) ? j.snapshotHistory : snapshotHistory;
+      lastPlaybookRun = null;
+      dismissChangeBanner = false;
+      notify('Saved new baseline snapshot (' + defLbl + '). Future re-scans will diff against this checkpoint.');
+    }).catch(err => notify((err && err.message) || 'Could not save baseline snapshot')).finally(() => {
+      baselineSaveBusy = false;
+      render();
+    });
+    return;
+  }
+  if (t.closest('#btnToggleColProfiles')) { showColProfiles = !showColProfiles; render(); return; }
+  const quickColBtn = t.closest('[data-grid-quick-col]');
+  if (quickColBtn) {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
+      const c = quickColBtn.dataset.gridQuickCol;
+      const v = quickColBtn.dataset.gridQuickVal;
+      const isPrefix = quickColBtn.dataset.gridQuickPrefix === '1';
+      if (fileGridState.filterCol === c && fileGridState.filterVal.toLowerCase() === v.toLowerCase()) {
+        fileGridState.filterCol = '';
+        fileGridState.filterVal = '';
+        fileGridState.filterPrefix = false;
+      } else {
+        fileGridState.filterCol = c;
+        fileGridState.filterVal = v;
+        fileGridState.filterPrefix = isPrefix;
+      }
+      fileGridState.offset = 0;
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: false });
+      else render();
+    }
+    return;
+  }
+  const sortTh = t.closest('[data-grid-sort]');
+  if (sortTh) {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
+      const col = sortTh.dataset.gridSort;
+      if (fileGridState.sortCol === col) {
+        if (fileGridState.sortDir === 'asc') fileGridState.sortDir = 'desc';
+        else { fileGridState.sortCol = ''; fileGridState.sortDir = 'asc'; }
+      } else {
+        fileGridState.sortCol = col;
+        fileGridState.sortDir = 'asc';
+      }
+      fileGridState.offset = 0;
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: true });
+      else if (!patchFileGridInPlace(fl)) render();
+    }
+    return;
+  }
+  if (t.closest('#btnClearFileGrid')) {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      clearTimeout(fileSearchTimer);
+      if (fileGridAbortCtrl) { try { fileGridAbortCtrl.abort(); } catch {} fileGridAbortCtrl = null; }
+      fileGridReqSeq++;
+      fileGridState = { fileId: fl.id, query: '', filterCol: '', filterVal: '', filterPrefix: false, sortCol: '', sortDir: 'asc', offset: 0, limit: 200, loading: false, liveResult: null };
+      highlightedRow = null;
+      render();
+    }
+    return;
+  }
+  if (t.closest('#btnGridPrev') || t.closest('#btnGridNext')) {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
+      const dir = t.closest('#btnGridNext') ? 1 : -1;
+      fileGridState.offset = Math.max(0, fileGridState.offset + dir * fileGridState.limit);
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: true });
+      else if (!patchFileGridInPlace(fl)) render();
+    }
+    return;
+  }
+  if (t.closest('#btnSaveFilteredCsv')) {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      ensureFileGridFor(fl);
+      const slug = slugWordBounded((fl.name || 'filtered') + (fileGridState.filterVal ? ('-' + fileGridState.filterVal) : '') + (fileGridState.query ? ('-' + fileGridState.query) : ''), 44) + '-filtered.csv';
+      if (INITIAL.liveToken) {
+        fetch('/api/file-rows', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+          body: JSON.stringify({
+            fileId: fl.id,
+            rolePack: INITIAL.activeRolePack || '',
+            query: fileGridState.query,
+            filterCol: fileGridState.filterCol,
+            filterVal: fileGridState.filterVal,
+            filterPrefix: Boolean(fileGridState.filterPrefix),
+            sortCol: fileGridState.sortCol,
+            sortDir: fileGridState.sortDir,
+            format: 'csv'
+          })
+        }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+          if (!ok || !j || typeof j.csv !== 'string') throw new Error((j && j.error) || 'Could not export filtered CSV');
+          saveOutputToDisk(slug, j.csv);
+          if (j.truncatedExport) notify('Saved first 25,000 of ' + j.matchedRows.toLocaleString('en-US') + ' matching rows to outputs/.');
+        }).catch(err => notify((err && err.message) || 'Could not export filtered CSV'));
+      } else {
+        const g = getDisplayedFileRows(fl);
+        const rowsSrc = g.allFiltered || g.rows || [];
+        const lines = [fl.headers.map(csvEscapeCell).join(','), ...rowsSrc.map(r => fl.headers.map(hd => csvEscapeCell(r.fields ? r.fields[hd] : '')).join(','))];
+        triggerBlobDownload(slug, 'text/csv;charset=utf-8', lines.join('\n') + '\n');
+        notify(g.truncated
+          ? ('Downloaded ' + slug + ' (' + rowsSrc.length + ' rows from offline preview).')
+          : ('Downloaded ' + slug + ' (' + rowsSrc.length + ' rows).'));
+      }
+    }
+    return;
+  }
+  if (t.closest('#btnAskFilteredRows')) {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      const g = getDisplayedFileRows(fl);
+      const parts = [fl.rel];
+      if (fileGridState.filterCol && fileGridState.filterVal) parts.push(fileGridState.filterCol + '=' + fileGridState.filterVal);
+      if (fileGridState.query) parts.push('search:"' + fileGridState.query + '"');
+      parts.push(g.matchedRows + ' matched rows');
+      activeCtx = {
+        label: parts.join(' · '),
+        kind: 'file-filter',
+        id: fl.id,
+        filter: {
+          fileId: fl.id,
+          rel: fl.rel,
+          filterCol: fileGridState.filterCol,
+          filterVal: fileGridState.filterVal,
+          filterPrefix: Boolean(fileGridState.filterPrefix),
+          query: fileGridState.query
+        }
+      };
+      stage = 'ready';
+      if (!messages.length) seedChatWelcome(activeFocus);
+      chatOpen = true;
+      render();
+      setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
+    }
+    return;
+  }
+  if (t.closest('#btnOpenLivingBrief')) {
+    stage = 'ready';
+    actionTab = 'brief';
+    briefViewMode = 'living';
+    if (!messages.length) seedChatWelcome(activeFocus);
+    go({ screen: 'export' });
+    return;
+  }
+  const briefModeBtn = t.closest('[data-brief-mode]');
+  if (briefModeBtn) {
+    briefViewMode = briefModeBtn.dataset.briefMode === 'action' ? 'action' : 'living';
+    render();
+    return;
+  }
+  if (t.closest('#btnDlLivingBriefHtml')) {
+    const htmlDoc = buildLivingBriefHtml();
+    triggerBlobDownload('common-ground-living-brief.html', 'text/html;charset=utf-8', htmlDoc);
+    notify('Downloaded standalone offline Living Brief (.html).');
+    return;
   }
 
   const openFile = t.closest('[data-open-file]');
@@ -7427,18 +9302,67 @@ document.addEventListener('click', e => {
   const actTab = t.closest('[data-action-tab]');
   if (actTab) { actionTab = actTab.dataset.actionTab; render(); return; }
   if (t.closest('#btnApplyAllOptA')) {
-    let applied = 0;
+    const targets = [];
     for (const f of D.findings) {
-      if (R[f.id] && R[f.id].status !== 'resolved') { R[f.id].chosen = 'a'; R[f.id].status = 'resolved'; applied++; }
+      const ed = effectiveDecision(f);
+      if (R[f.id] && (!ed || ed.status !== 'resolved')) targets.push(f);
+    }
+    if (!targets.length) {
+      notify('All items already have a confirmed decision.');
+      return;
+    }
+    if (INITIAL.liveToken && !INITIAL.activeRolePack) {
+      const canSign = Boolean(!currentUser || currentUser.authMode === 'local-token');
+      notify('Saving option (a) for ' + targets.length + ' item' + (targets.length === 1 ? '' : 's') + '…');
+      Promise.allSettled(targets.map(f => fetch('/api/team-decisions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+        body: JSON.stringify({
+          findingId: f.id,
+          chosen: 'a',
+          chosenText: R[f.id].opts.a,
+          rationale: R[f.id].rationale || '',
+          signEd25519: canSign
+        })
+      }).then(r => r.json().then(j => ({ ok: r.ok, j, f }))))).then(results => {
+        let saved = 0;
+        let failed = 0;
+        for (const resItem of results) {
+          if (resItem.status === 'fulfilled' && resItem.value && resItem.value.ok && resItem.value.j && resItem.value.j.ok) {
+            const f = resItem.value.f;
+            R[f.id].chosen = 'a';
+            R[f.id].status = 'resolved';
+            R[f.id].reopenedLocal = false;
+            if (resItem.value.j.teamDecisions) teamDecisions = resItem.value.j.teamDecisions;
+            saved++;
+          } else {
+            failed++;
+          }
+        }
+        localReceiptDigest = null;
+        lastPlaybookRun = null;
+        notify(failed
+          ? ('Saved option (a) on ' + saved + ' item(s); ' + failed + ' failed to persist.')
+          : ('Saved option (a) to ' + saved + ' open item' + (saved === 1 ? '' : 's') + '.'));
+        render();
+      });
+      return;
+    }
+    for (const f of targets) {
+      R[f.id].chosen = 'a';
+      R[f.id].status = 'resolved';
+      R[f.id].reopenedLocal = false;
     }
     localReceiptDigest = null;
-    notify('Applied option (a) to ' + applied + ' open item' + (applied === 1 ? '' : 's') + '.');
+    lastPlaybookRun = null;
+    notify('Applied option (a) to ' + targets.length + ' open item' + (targets.length === 1 ? '' : 's') + (INITIAL.activeRolePack ? ' (Role Pack local preview).' : '.'));
     render(); return;
   }
   if (t.closest('#btnClearResolved')) {
-    initResolutions(D);
+    initResolutions(D, true);
     localReceiptDigest = null;
-    notify('Reset all decisions back to open.');
+    lastPlaybookRun = null;
+    notify('Reset local decisions back to open.');
     render(); return;
   }
   if (t.closest('#btnHashBundle')) {
@@ -7502,15 +9426,67 @@ document.addEventListener('click', e => {
 
   const pickOpt = t.closest('[data-pick-opt]');
   if (pickOpt) { selectOptionInPlace(pickOpt.dataset.pickOpt); return; }
+  if (t.closest('#btnReopenFinding')) {
+    const st = cur();
+    if (st.screen === 'finding' && R[st.id]) {
+      R[st.id].status = 'open';
+      R[st.id].chosen = '';
+      R[st.id].reopenedLocal = true;
+      localReceiptDigest = null;
+      lastPlaybookRun = null;
+      notify('Reopened locally — select a new choice to confirm.');
+      render();
+    }
+    return;
+  }
   if (t.closest('#btnMarkResolved')) {
     const st = cur();
     if (st.screen === 'finding' && R[st.id] && R[st.id].chosen) {
-      R[st.id].status = 'resolved';
-      localReceiptDigest = null;
       const fn = D.findings.find(x => x.id === st.id);
-      const doneN = D.findings.filter(f => R[f.id] && R[f.id].status === 'resolved').length;
-      const impact = describeDecisionImpact(fn, R[st.id].chosen);
-      notify('Decision (' + R[st.id].chosen + ') recorded · ' + impact + ' (' + doneN + '/' + D.findings.length + ' decided).');
+      const chosenKey = R[st.id].chosen;
+      const chosenTxt = R[st.id].opts[chosenKey];
+      const ratTxt = R[st.id].rationale || '';
+      if (INITIAL.liveToken && !INITIAL.activeRolePack && fn) {
+        const btnEl = document.getElementById('btnMarkResolved');
+        if (btnEl) btnEl.disabled = true;
+        const canSign = Boolean(!currentUser || currentUser.authMode === 'local-token');
+        fetch('/api/team-decisions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+          body: JSON.stringify({
+            findingId: fn.id,
+            chosen: chosenKey,
+            chosenText: chosenTxt,
+            rationale: ratTxt,
+            signEd25519: canSign
+          })
+        }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+          if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not save team decision');
+          if (R[st.id]) {
+            R[st.id].chosen = chosenKey;
+            R[st.id].status = 'resolved';
+            R[st.id].reopenedLocal = false;
+          }
+          if (j.teamDecisions) teamDecisions = j.teamDecisions;
+          localReceiptDigest = null;
+          lastPlaybookRun = null;
+          const doneN = D.findings.filter(f => { const ed = effectiveDecision(f); return ed && ed.status === 'resolved'; }).length;
+          const impact = describeDecisionImpact(fn, chosenKey);
+          notify('Decision (' + chosenKey + ') saved · ' + impact + ' (' + doneN + '/' + D.findings.length + ' decided).');
+          render();
+        }).catch(err => {
+          if (btnEl) btnEl.disabled = false;
+          notify('Decision NOT saved: ' + ((err && err.message) || 'request failed'));
+        });
+        return;
+      }
+      R[st.id].status = 'resolved';
+      R[st.id].reopenedLocal = false;
+      localReceiptDigest = null;
+      lastPlaybookRun = null;
+      const doneN = D.findings.filter(f => { const ed = effectiveDecision(f); return ed && ed.status === 'resolved'; }).length;
+      const impact = describeDecisionImpact(fn, chosenKey);
+      notify('Decision (' + chosenKey + ') recorded' + (INITIAL.activeRolePack ? ' (local preview)' : '') + ' · ' + impact + ' (' + doneN + '/' + D.findings.length + ' decided).');
       render();
     }
     return;
@@ -7530,6 +9506,74 @@ document.addEventListener('submit', e => {
     render();
     if (q) submitChat(q);
     else setTimeout(() => { const el = document.getElementById('chatInput'); if (el) el.focus(); }, 60);
+    return;
+  }
+  if (e.target && e.target.id === 'playbookCreateForm') {
+    e.preventDefault();
+    if (!INITIAL.liveToken || isNonAdminMember()) return;
+    const titleEl = document.getElementById('pbTitleIn');
+    const descEl = document.getElementById('pbDescIn');
+    const filePatEl = document.getElementById('pbFilePatIn');
+    const promptEl = document.getElementById('pbPromptIn');
+    const title = titleEl ? titleEl.value.trim() : '';
+    if (!title) { notify('Enter a playbook title.'); return; }
+    const checks = [];
+    if (document.getElementById('pbChkConflicts')?.checked) checks.push({ kind: 'no_open_conflicts', label: 'No undecided cross-file conflicts' });
+    if (document.getElementById('pbChkStale')?.checked) checks.push({ kind: 'no_stale_decisions', label: 'Prior team decisions still fresh' });
+    if (document.getElementById('pbChkBaseline')?.checked) checks.push({ kind: 'baseline_changes', label: 'Check delta since saved baseline' });
+    if (document.getElementById('pbChkDups')?.checked) checks.push({ kind: 'no_duplicate_keys', label: 'Zero duplicate key rows', filePattern: '' });
+    if (document.getElementById('pbChkFill')?.checked) checks.push({ kind: 'column_fill_rate', label: 'Full-sheet column completeness >= 80%', filePattern: '', column: '', minFillPct: 80 });
+    const reqPat = filePatEl ? filePatEl.value.trim() : '';
+    if (reqPat) checks.push({ kind: 'file_present', label: 'Required source matching "' + reqPat + '" present', pattern: reqPat, minRows: 1 });
+    const customPrompt = promptEl ? promptEl.value.trim() : '';
+    if (customPrompt) checks.push({ kind: 'prompt_step', label: 'Team review prompt', prompt: customPrompt });
+    if (!checks.length) { notify('Select at least one check or add a required file / review prompt.'); return; }
+    const btnEl = document.getElementById('btnSavePlaybook');
+    if (btnEl) btnEl.disabled = true;
+    fetch('/api/playbooks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ title, description: descEl ? descEl.value.trim() : '', checks })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not save playbook');
+      if (Array.isArray(j.playbooks)) playbooksList = j.playbooks;
+      showPlaybookForm = false;
+      notify('Saved team playbook "' + j.playbook.title + '".');
+      render();
+    }).catch(err => {
+      if (btnEl) btnEl.disabled = false;
+      notify((err && err.message) || 'Could not save playbook');
+    });
+    return;
+  }
+  if (e.target && e.target.id === 'teamAddUserForm') {
+    e.preventDefault();
+    if (!INITIAL.liveToken || isNonAdminMember()) return;
+    const nameEl = document.getElementById('teamAddNameIn');
+    const roleEl = document.getElementById('teamAddRoleSel');
+    const displayName = nameEl ? nameEl.value.trim() : '';
+    const role = (roleEl && roleEl.value === 'admin') ? 'admin' : 'member';
+    if (!displayName) { notify('Enter a display name first (e.g. Budget Lead).'); return; }
+    const btnEl = document.getElementById('btnTeamAddUser');
+    if (btnEl) btnEl.disabled = true;
+    fetch('/api/team-users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ displayName, role })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok || !j.token) throw new Error((j && j.error) || 'Could not create invite');
+      if (Array.isArray(j.users)) teamUsersList = j.users;
+      lastCreatedInvite = {
+        user: j.user,
+        token: j.token,
+        link: window.location.origin + '/deconstruct#cg_token=' + j.token
+      };
+      notify('Created 1-time invite link for ' + j.user.displayName + '.');
+      renderNavRail();
+    }).catch(err => {
+      if (btnEl) btnEl.disabled = false;
+      notify((err && err.message) || 'Could not create invite');
+    });
     return;
   }
   if (e.target && e.target.id === 'cgUnlockForm') {
@@ -7572,16 +9616,28 @@ document.addEventListener('mouseleave', () => {
   if (hoverTarget) { hoverTarget = null; applyHoverStyles(); }
 });
 
-document.addEventListener('focusin', e => {
-  if (stage === 'ready' && cur().screen === 'finding' && e.target.dataset && e.target.dataset.editOpt) {
-    selectOptionInPlace(e.target.dataset.editOpt);
-  }
-});
-
 document.addEventListener('input', e => {
   if (e.target && e.target.id === 'chatInput') {
     chatDraftText = e.target.value;
     autoSizeChatInput(e.target);
+    return;
+  }
+  if (e.target && e.target.id === 'fileSearchIn') {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      ensureFileGridFor(fl);
+      fileGridState.query = e.target.value;
+      fileGridState.offset = 0;
+      clearTimeout(fileSearchTimer);
+      const targetId = fl.id;
+      fileSearchTimer = setTimeout(() => {
+        if (cur().screen !== 'file' || cur().id !== targetId) return;
+        const curFl = D.files.find(x => x.id === targetId);
+        if (!curFl) return;
+        if (INITIAL.liveToken) fetchLiveFileRows(curFl, { inPlace: true });
+        else patchFileGridInPlace(curFl);
+      }, INITIAL.liveToken ? 220 : 90);
+    }
     return;
   }
   if (e.target && e.target.id === 'homeNotesPad') {
@@ -7619,12 +9675,62 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (showChatMenu) { showChatMenu = false; renderChatPane(); return; }
     if (showBiExportMenu) { showBiExportMenu = false; render(); return; }
-    if (showDisplayPop) { showDisplayPop = false; renderNavRail(); return; }
+    if (showDisplayPop) { showDisplayPop = false; lastCreatedInvite = null; renderNavRail(); return; }
     if (cur().screen !== 'root') { goBack(); return; }
   }
 });
 
 document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'baselineSelect') {
+    const sid = String(e.target.value || '').trim();
+    if (!sid || !INITIAL.liveToken || INITIAL.activeRolePack) return;
+    if (isNonAdminMember()) {
+      notify('Only an admin can change the shared baseline checkpoint.');
+      render();
+      return;
+    }
+    fetch('/api/snapshots/baseline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ snapshotId: sid })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j || !j.ok) throw new Error((j && j.error) || 'Could not switch baseline');
+      changeDigest = j.changeDigest || changeDigest;
+      snapshotHistory = Array.isArray(j.snapshotHistory) ? j.snapshotHistory : snapshotHistory;
+      lastPlaybookRun = null;
+      dismissChangeBanner = false;
+      notify('Comparing against selected baseline snapshot.');
+      render();
+    }).catch(err => { notify((err && err.message) || 'Could not switch baseline'); render(); });
+    return;
+  }
+  if (e.target && e.target.id === 'fileFilterColSel') {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
+      fileGridState.filterCol = e.target.value;
+      fileGridState.filterVal = '';
+      fileGridState.filterPrefix = false;
+      fileGridState.offset = 0;
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: false });
+      else render();
+    }
+    return;
+  }
+  if (e.target && e.target.id === 'fileFilterValSel') {
+    const fl = cur().screen === 'file' ? D.files.find(x => x.id === cur().id) : null;
+    if (fl) {
+      ensureFileGridFor(fl);
+      clearTimeout(fileSearchTimer);
+      fileGridState.filterVal = e.target.value;
+      fileGridState.filterPrefix = false;
+      fileGridState.offset = 0;
+      if (INITIAL.liveToken) fetchLiveFileRows(fl, { inPlace: true });
+      else if (!patchFileGridInPlace(fl)) render();
+    }
+    return;
+  }
   if (e.target && e.target.id === 'biFilterColSel') {
     biFilterCol = e.target.value;
     biFilterVal = '';
@@ -7727,15 +9833,40 @@ window.addEventListener('focus', () => {
   const forceCheck = watchDropOnFocus;
   watchDropOnFocus = false;
   if (!forceCheck && !INITIAL.workspaceFingerprint) return;
-  fetch('/api/deconstruct', { headers: { 'x-cg-token': INITIAL.liveToken } })
+  const metaUrl = '/api/deconstruct?metaOnly=1' + (INITIAL.activeRolePack ? ('&pack=' + encodeURIComponent(INITIAL.activeRolePack)) : '');
+  fetch(metaUrl, { headers: { 'x-cg-token': INITIAL.liveToken } })
     .then(r => r.ok ? r.json() : null)
     .then(j => {
-      if (!j || !Array.isArray(j.files)) return;
+      if (!j || typeof j.filesCount !== 'number') return;
       const fpChanged = Boolean(j.workspaceFingerprint && INITIAL.workspaceFingerprint && j.workspaceFingerprint !== INITIAL.workspaceFingerprint);
-      const countChanged = (INITIAL.isDemo !== false && j.files.length > 0) || (INITIAL.isDemo === false && j.files.length !== D.files.length);
+      const countChanged = (INITIAL.isDemo !== false && j.filesCount > 0) || (INITIAL.isDemo === false && j.filesCount !== D.files.length);
       if (fpChanged || countChanged) {
-        notify('Workspace files changed (' + j.files.length + ' file(s)) — refreshing…');
+        notify('Workspace files changed (' + j.filesCount + ' file(s)) — refreshing…');
         setTimeout(() => window.location.reload(), 350);
+        return;
+      }
+      if (j.teamDecisions) {
+        const prevSig = JSON.stringify((teamDecisions && teamDecisions.overlays) || []);
+        const nextSig = JSON.stringify(j.teamDecisions.overlays || []);
+        if (prevSig !== nextSig) {
+          teamDecisions = j.teamDecisions;
+          lastPlaybookRun = null;
+          syncTeamDecisionsIntoResolutions(D);
+          render();
+        }
+      }
+      const curBaseId = (changeDigest && changeDigest.baseline && changeDigest.baseline.id) || null;
+      if (j.baselineId && j.baselineId !== curBaseId) {
+        fetch('/api/snapshots', { headers: { 'x-cg-token': INITIAL.liveToken } })
+          .then(r2 => r2.ok ? r2.json() : null)
+          .then(s2 => {
+            if (s2 && s2.ok) {
+              changeDigest = s2.changeDigest || changeDigest;
+              snapshotHistory = Array.isArray(s2.snapshotHistory) ? s2.snapshotHistory : snapshotHistory;
+              lastPlaybookRun = null;
+              render();
+            }
+          }).catch(() => {});
       }
     }).catch(() => {});
 });
@@ -7792,11 +9923,15 @@ window.addEventListener('resize', () => {
 })();
 
 render();
-if (INITIAL.authRequired) {
+function consumeHashToken() {
   const hm = String(window.location.hash || '').match(/cg_token=([a-f0-9]{16,128})/i);
   if (hm) {
     try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
-    submitAuthToken(hm[1]);
+    if (INITIAL.authRequired || hm[1] !== INITIAL.liveToken) {
+      submitAuthToken(hm[1]);
+    }
   }
 }
+consumeHashToken();
+window.addEventListener('hashchange', consumeHashToken);
 }

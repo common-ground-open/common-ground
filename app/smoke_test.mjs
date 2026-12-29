@@ -18,7 +18,9 @@ import {
   createWorkspaceStore, grantSourceFolder, revokeSourceFolder, inspectConnectorStatus,
   classifyConnectorPath, isCloudPlaceholderStat, allowedConnectorsForMember,
   readAllowedFile, stageDecisionProposal, approveAndSignProposal,
-  signDecisionReceipt, verifyAllMemberReceipts
+  signDecisionReceipt, verifyAllMemberReceipts,
+  computeFindingFingerprint, buildWorkspaceSnapshot, computeWorkspaceChangeDigest,
+  createSnapshotStore, createPlaybookStore, runPlaybook
 } from './core.mjs';
 import { renderDeconstructionViewHtml } from './deconstruct_view.mjs';
 
@@ -1305,7 +1307,772 @@ try {
   const winLauncherSrc = fs.readFileSync(new URL('../Start Common Ground.bat', import.meta.url), 'utf8');
   assert.ok(macLauncherSrc.includes('--open --app') && winLauncherSrc.includes('--open --app'), 'v0.4.28: macOS and Windows double-click launchers must enable --app window mode');
 
-  console.log('OK: app/smoke_test.mjs passed (27/27 v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 28. v0.5.0 Analyst Verify in 1 Click (Column Profiles, Full-Row Filter/Sort/Jump/CSV API, Clickable Citations, Living Brief) + 2-Person/Small-Team Server Mode (Invite Tokens, Per-User Isolation, Least Privilege, Shared Decision Overlays + Staleness, Reverse-Proxy SSO) + Adversarial Security & Math Hardening
+  // 28a. Column Profiles, Full-Sheet /api/file-rows past 200-row cap, EU Decimal/Date/Negative-% Sort & Scale Slimming
+  const v5Drop = path.join(tmpBase, 'v5-team-drop');
+  fs.mkdirSync(v5Drop, { recursive: true });
+  fs.writeFileSync(path.join(v5Drop, 'vendor-billing.csv'), [
+    'Email,Plan,Monthly Cost,Status,Cost Center',
+    'alder@example.invalid,Pro,$45.00,Active,CC-100',
+    'cedar@example.invalid,Pro,$45.00,Active,CC-100',
+    'birch@example.invalid,Pro,$45.00,Active,CC-200'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(v5Drop, 'sso-directory.csv'), [
+    'Email,Department,Account Status',
+    'alder@example.invalid,Engineering,Active',
+    'cedar@example.invalid,Engineering,Suspended',
+    'birch@example.invalid,Operations,Active'
+  ].join('\n') + '\n', 'utf8');
+  // Include formula-injection rows (incl. negative-formula prefix), EU decimals, negative percentages, dates, and a >50-char value
+  const longNoteVal = 'Long Department Description That Exceeds Forty Eight Characters For Profile Chip Testing';
+  fs.writeFileSync(path.join(v5Drop, 'notes-grid.csv'), [
+    'Item,Owner,Cost,DeltaPct,ReviewDate,EuPrice,Note',
+    '=HYPERLINK("bad"),alder@example.invalid,$10.00,-10%,12/01/2025,"€950,50","' + longNoteVal + '"',
+    '-1+HYPERLINK("bad"),cedar@example.invalid,$45.00,-2%,2025-11-30,"€1.000,00","Short note"',
+    'Switch,birch@example.invalid,$250.00,+5%,01/15/2026,"€12,50","Short note"'
+  ].join('\n') + '\n', 'utf8');
+
+  const teamLocalDir = path.join(tmpBase, 'v5-team-local');
+  const teamDataDir = path.join(tmpBase, 'v5-team-data');
+  const teamOutDir = path.join(tmpBase, 'v5-team-out');
+  const teamApp = createCommonGroundServer({
+    port: 0, dataDir: teamDataDir, localDir: teamLocalDir, dropDir: v5Drop, outputDir: teamOutDir,
+    skipModelProbes: true, skipOpenFolder: true
+  });
+  const teamInfo = await teamApp.start();
+  const founderHdr = { 'X-CG-Token': teamInfo.token, 'Content-Type': 'application/json' };
+  try {
+    // Column profiles on 260-row helpdesk-itsm ticket queue + skip on messy-chaos PDF
+    const hdPack = await (await fetch(`${teamInfo.url}/api/deconstruct?pack=helpdesk-itsm`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    const ticketFile = hdPack.files.find(f => f.name === 'itsm-ticket-queue.csv');
+    assert.ok(ticketFile && ticketFile.recordCount >= 260, 'v0.5.0: helpdesk-itsm ticket queue must have >= 260 rows');
+    assert.ok(Array.isArray(ticketFile.columnProfiles) && ticketFile.columnProfiles.length >= 4, 'v0.5.0: columnProfiles must be computed on tabular files');
+    assert.equal(ticketFile.columnProfiles[0].totalRows, ticketFile.recordCount, 'v0.5.0: columnProfiles must scan ALL rows past the 200-row preview cap');
+    assert.equal(ticketFile.columnProfiles[0].filledCount, ticketFile.columnProfiles[0].nonEmpty, 'v0.5.0 audit: columnProfiles must emit matching filledCount and nonEmpty');
+
+    const chaosPack = await (await fetch(`${teamInfo.url}/api/deconstruct?pack=messy-chaos`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    const chaosPdf = chaosPack.files.find(f => f.name === 'training-certificate.pdf');
+    assert.ok(chaosPdf && Array.isArray(chaosPdf.columnProfiles) && chaosPdf.columnProfiles.length === 0, 'v0.5.0: columnProfiles must skip PDF text pseudo-tables');
+
+    // Full-row jump past 200-row preview cap + full-sheet distinctValues via POST /api/file-rows
+    const jumpRes = await (await fetch(`${teamInfo.url}/api/file-rows`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ fileId: ticketFile.id, rolePack: 'helpdesk-itsm', filterCol: ticketFile.headers[1], jumpToLine: 255, limit: 50 })
+    })).json();
+    assert.equal(jumpRes.ok, true);
+    assert.equal(jumpRes.jumpFound, true, 'v0.5.0: /api/file-rows must jump to row 255 past 200-row preview');
+    assert.ok(jumpRes.rows.some(r => r.line === 255), 'v0.5.0: returned page window must include cited line 255');
+    assert.ok(Array.isArray(jumpRes.distinctValues) && jumpRes.distinctValues.length >= 2, 'v0.5.0 audit: /api/file-rows must return full-sheet distinctValues when filterCol is selected');
+
+    // Lightweight GET /api/deconstruct?metaOnly=1 (used by window.focus without transferring full model)
+    const metaOnly = await (await fetch(`${teamInfo.url}/api/deconstruct?metaOnly=1`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    assert.ok(metaOnly.workspaceFingerprint && typeof metaOnly.filesCount === 'number' && !('files' in metaOnly), 'v0.5.0 audit: /api/deconstruct?metaOnly=1 must omit full files payload');
+
+    // Filter + sort (Cost desc, EU decimal asc, negative % asc, date asc) + formula-neutralized CSV export + long profile value preservation
+    const baseDecon = await (await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    const notesFile = baseDecon.files.find(f => f.name === 'notes-grid.csv');
+    const noteProf = notesFile.columnProfiles.find(p => p.header === 'Note');
+    const longChip = noteProf && noteProf.topValues.find(tv => tv.value === longNoteVal);
+    assert.ok(longChip && longChip.truncated === false && longChip.label.endsWith('…') && longChip.value === longNoteVal, 'v0.5.0 audit: columnProfile topValues must preserve untruncated value alongside ellipsis label');
+
+    const filteredCsvRes = await (await fetch(`${teamInfo.url}/api/file-rows`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ fileId: notesFile.id, sortCol: 'Cost', sortDir: 'desc', format: 'csv' })
+    })).json();
+    assert.equal(filteredCsvRes.ok, true);
+    assert.ok(filteredCsvRes.csv.includes("'=HYPERLINK") && filteredCsvRes.csv.includes("'-1+HYPERLINK"), 'v0.5.0 audit: filtered CSV export must neutralize = and -1+HYPERLINK formulas');
+    assert.ok(filteredCsvRes.csv.indexOf('Switch') < filteredCsvRes.csv.indexOf('HYPERLINK'), 'v0.5.0: sortDir desc on Cost must place $250 before $10');
+
+    const euSort = await (await fetch(`${teamInfo.url}/api/file-rows`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ fileId: notesFile.id, sortCol: 'EuPrice', sortDir: 'asc' })
+    })).json();
+    assert.deepEqual(euSort.rows.map(r => r.fields.EuPrice), ['€12,50', '€950,50', '€1.000,00'], 'v0.5.0 audit: EU decimal sort must order €12,50 < €950,50 < €1.000,00');
+
+    const pctSort = await (await fetch(`${teamInfo.url}/api/file-rows`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ fileId: notesFile.id, sortCol: 'DeltaPct', sortDir: 'asc' })
+    })).json();
+    assert.deepEqual(pctSort.rows.map(r => r.fields.DeltaPct), ['-10%', '-2%', '+5%'], 'v0.5.0 audit: negative percentage sort must order -10% < -2% < +5%');
+
+    const dateSort = await (await fetch(`${teamInfo.url}/api/file-rows`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ fileId: notesFile.id, sortCol: 'ReviewDate', sortDir: 'asc' })
+    })).json();
+    assert.deepEqual(dateSort.rows.map(r => r.fields.ReviewDate), ['2025-11-30', '12/01/2025', '01/15/2026'], 'v0.5.0 audit: date sort must order chronologically across ISO and MM/DD/YYYY');
+
+    // Scale slimming (>40 files): must set truncated=true, slim columnProfiles, compact finding sources, and cap findings cleanly
+    const manyRawFiles = Array.from({ length: 45 }, (_, i) => ({
+      rel: `batch/file-${i}.csv`,
+      name: `file-${i}.csv`,
+      folder: 'batch',
+      ext: '.csv',
+      text: Array.from({ length: 100 }, (_, r) => r === 0
+        ? ['Email', 'Monthly Cost', 'Status', ...Array.from({ length: 12 }, (_, c) => `C${c + 3}`)].join(',')
+        : [`u${r % 10}@example.invalid`, '$45.00', 'Active', ...Array.from({ length: 12 }, (_, c) => `v${r}_${c}`)].join(',')
+      ).join('\n')
+    }));
+    const slimModel = deconstructFolder(manyRawFiles, { rootName: 'scale-45' });
+    assert.equal(slimModel.files[0].records.length, 80);
+    assert.equal(slimModel.files[0].truncated, true, 'v0.5.0 audit: >40-file slimming must set pf.truncated=true');
+    assert.ok(slimModel.files[0].columnProfiles.length <= 12, 'v0.5.0 audit: >40-file slimming must cap columnProfiles to prevent HTML bloat');
+    assert.ok(slimModel.findings.length <= 250 && slimModel.summary.findingsTruncated === true, 'v0.5.0 scale: >40-file drops must cap findings at 250 and set findingsTruncated=true');
+    assert.ok(slimModel.findings.every(f => Array.isArray(f.sources) && f.sources.length <= 12), 'v0.5.0 scale: findings must compact sources to <=12 rows so JSON never explodes');
+
+    // 28b. Named Invite Tokens (SHA-256 hashed at rest, disjoint inv- IDs), Ephemeral CSRF Cookie, Per-User Isolation & Least-Privilege RBAC
+    assert.throws(() => teamApp.teamUsers.addUser({ displayName: '--admin', role: 'admin' }), /Valid display name is required/i, 'v0.5.0 audit: CLI/store must reject --flag strings as displayName');
+    const bossCreated = teamApp.teamUsers.addUser({ displayName: 'Budget Lead', role: 'member' });
+    const opsCreated = teamApp.teamUsers.addUser({ displayName: 'Ops Admin', role: 'admin' });
+    assert.ok(bossCreated.user.id.startsWith('inv-') && opsCreated.user.id.startsWith('inv-'), 'v0.5.0 audit: invited user IDs must use inv- namespace disjoint from founder-/sso-');
+    const teamUsersRaw = fs.readFileSync(path.join(teamLocalDir, 'team-users.json'), 'utf8');
+    assert.ok(!teamUsersRaw.includes(bossCreated.token), 'v0.5.0: team-users.json must store SHA-256 tokenHash only, never raw token');
+
+    // HIGH-2: Invite user named after local founder ID cannot hijack founder's legacy deconstruct-session.json
+    await fetch(`${teamInfo.url}/api/deconstruct-session`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ rootName: 'v5-team-drop', chatMode: 'explore', messages: [{ role: 'user', text: 'Founder secret note' }] })
+    });
+    const spoofFounder = teamApp.teamUsers.addUser({ displayName: teamApp.localKey.memberId, role: 'member' });
+    assert.ok(spoofFounder.user.id.startsWith('inv-'), 'HIGH-2: spoofed founder displayName must remain under inv- prefix');
+    const spoofSes = await (await fetch(`${teamInfo.url}/api/deconstruct-session`, { headers: { 'X-CG-Token': spoofFounder.token } })).json();
+    assert.equal(spoofSes.session.messages.length, 0, 'HIGH-2: invited user named after founder ID must NOT read founder legacy deconstruct-session.json');
+
+    const bossHdr = { 'X-CG-Token': bossCreated.token, 'Content-Type': 'application/json' };
+    const opsHdr = { 'X-CG-Token': opsCreated.token, 'Content-Type': 'application/json' };
+
+    // Boss unlocks /deconstruct via HttpOnly Cookie (+ Secure behind X-Forwarded-Proto: https) and receives ephemeral CSRF liveToken (NOT raw invite token!)
+    const bossAuthRes = await fetch(`${teamInfo.url}/api/auth/session`, {
+      method: 'POST', headers: { ...bossHdr, 'X-Forwarded-Proto': 'https' }, body: '{}'
+    });
+    assert.equal(bossAuthRes.status, 200);
+    const bossSetCookie = bossAuthRes.headers.get('set-cookie') || '';
+    assert.ok(bossSetCookie.includes('HttpOnly') && bossSetCookie.includes('Secure'), 'MEDIUM-3: cg_sid cookie must set HttpOnly and Secure behind X-Forwarded-Proto: https');
+    const bossCookie = bossSetCookie.split(';')[0];
+    const bossPageHtml = await (await fetch(`${teamInfo.url}/deconstruct`, { headers: { Cookie: bossCookie } })).text();
+    assert.ok(bossPageHtml.includes('"displayName":"Budget Lead"') && bossPageHtml.includes('"isAdmin":false'), 'v0.5.0: invited member page must embed member identity & isAdmin=false');
+    assert.ok(!bossPageHtml.includes(bossCreated.token), 'HIGH-7: /deconstruct HTML must NEVER embed permanent raw invite token (must embed ephemeral CSRF token)');
+    const bossCsrfMatch = bossPageHtml.match(/"liveToken":"([a-f0-9]{48,80})"/);
+    assert.ok(bossCsrfMatch, 'v0.5.0 audit: invited member HTML must embed ephemeral HMAC CSRF liveToken');
+    const bossCsrf = bossCsrfMatch[1];
+    assert.equal((await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { Cookie: bossCookie, 'X-CG-Token': bossCsrf } })).status, 200, 'v0.5.0 audit: cg_sid cookie + ephemeral CSRF token must authenticate API calls');
+
+    // Per-user isolated chat history & Home preferences
+    await fetch(`${teamInfo.url}/api/deconstruct-session`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ rootName: 'v5-team-drop', chatMode: 'explore', messages: [{ role: 'user', text: 'Boss private spend question' }] })
+    });
+    await fetch(`${teamInfo.url}/api/user-prefs`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ rootKey: 'v5-team-drop', homeNotes: 'Boss private note', homePins: [{ id: 'file:vendor-billing.csv', kind: 'file', fileRel: 'vendor-billing.csv', fileName: 'vendor-billing.csv' }] })
+    });
+    const bossSes = await (await fetch(`${teamInfo.url}/api/deconstruct-session`, { headers: { 'X-CG-Token': bossCreated.token } })).json();
+    const founderSes = await (await fetch(`${teamInfo.url}/api/deconstruct-session`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    const opsSes = await (await fetch(`${teamInfo.url}/api/deconstruct-session`, { headers: { 'X-CG-Token': opsCreated.token } })).json();
+    assert.equal(bossSes.session.messages.length, 1);
+    assert.equal(founderSes.session.messages.length, 1, 'v0.5.0: founder chat session must retain only founder messages');
+    assert.equal(founderSes.session.messages[0].text, 'Founder secret note');
+    assert.equal(opsSes.session.messages.length, 0, 'v0.5.0: second user chat session must stay isolated from first user');
+
+    const bossPrefs = await (await fetch(`${teamInfo.url}/api/user-prefs`, { headers: { 'X-CG-Token': bossCreated.token } })).json();
+    const founderPrefs = await (await fetch(`${teamInfo.url}/api/user-prefs`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    assert.equal(bossPrefs.prefs.workspaces['v5-team-drop'].homeNotes, 'Boss private note');
+    assert.ok(!founderPrefs.prefs.workspaces || !founderPrefs.prefs.workspaces['v5-team-drop'], 'v0.5.0: user Home prefs must stay isolated per user');
+
+    // MEDIUM-6: /api/user-prefs prototype pollution rejection + 64 KB serialized cap (413)
+    await fetch(`${teamInfo.url}/api/user-prefs`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ rootKey: '__proto__', homeNotes: 'polluted' })
+    });
+    const bossPrefs2 = await (await fetch(`${teamInfo.url}/api/user-prefs`, { headers: { 'X-CG-Token': bossCreated.token } })).json();
+    assert.ok(!Object.prototype.hasOwnProperty.call(bossPrefs2.prefs.workspaces, '__proto__'), 'MEDIUM-6: /api/user-prefs must reject __proto__ keys');
+    let hit413 = false;
+    for (let wi = 0; wi < 12; wi++) {
+      const rBig = await fetch(`${teamInfo.url}/api/user-prefs`, {
+        method: 'POST', headers: opsHdr,
+        body: JSON.stringify({ rootKey: `ws-${wi}`, homeNotes: 'X'.repeat(7900) })
+      });
+      if (rBig.status === 413) { hit413 = true; break; }
+    }
+    assert.equal(hit413, true, 'MEDIUM-6: /api/user-prefs must return 413 once per-user preferences exceed 64 KB');
+
+    // HIGH-3 & HIGH-4: Least-privilege RBAC for non-admin member + GET / redirect + /api/state redaction
+    assert.equal((await fetch(`${teamInfo.url}/`, { headers: { Cookie: bossCookie }, redirect: 'manual' })).status, 302, 'HIGH-4: non-admin GET / must redirect to /deconstruct');
+    for (const [mth, ep, bodyObj] of [
+      ['POST', '/api/config', { proxyUrl: 'https://evil.example.invalid' }],
+      ['POST', '/api/sources/add', { path: v5Drop }],
+      ['POST', '/api/open-folder', { which: 'drop' }],
+      ['GET', '/api/team-users', null],
+      ['GET', '/api/files', null],
+      ['POST', '/api/files/read', { sourceId: 'x', rel: 'a.csv' }],
+      ['POST', '/api/reconcile', {}],
+      ['POST', '/api/chat', { text: 'hi' }],
+      ['POST', '/api/sign-decision', { chosen: 'a' }],
+      ['POST', '/api/proposals/approve', { proposalId: 'p1', chosen: 'a' }]
+    ]) {
+      const rDenied = await fetch(`${teamInfo.url}${ep}`, {
+        method: mth,
+        headers: bodyObj ? bossHdr : { 'X-CG-Token': bossCreated.token },
+        ...(bodyObj ? { body: JSON.stringify(bodyObj) } : {})
+      });
+      assert.equal(rDenied.status, 403, `HIGH-3: non-admin member must be denied ${mth} ${ep}`);
+    }
+    const bossState = await (await fetch(`${teamInfo.url}/api/state`, { headers: { 'X-CG-Token': bossCreated.token } })).json();
+    assert.equal(bossState.proxyUrl, '', 'v0.5.0: non-admin /api/state must omit proxyUrl');
+    assert.equal(bossState.dataDir, '', 'v0.5.0: non-admin /api/state must omit host dataDir');
+    assert.equal(bossState.localMemberId, '', 'HIGH-4: non-admin /api/state must omit localMemberId');
+    assert.deepEqual(bossState.threads, [], 'HIGH-4: non-admin /api/state must omit owner threads');
+    assert.deepEqual(bossState.members, [], 'HIGH-4: non-admin /api/state must omit members directory');
+    assert.ok((bossState.connectors || []).every(c => !c.path && !c._localDir), 'HIGH-4: non-admin /api/state must strip host connector paths');
+
+    // MEDIUM-1: Invited --admin must be blocked from local-owner-only Ed25519 signing and OS open-folder
+    assert.equal((await fetch(`${teamInfo.url}/api/sign-decision`, { method: 'POST', headers: opsHdr, body: JSON.stringify({ chosen: 'a' }) })).status, 403, 'MEDIUM-1: invited admin must NOT sign with host founder Ed25519 key');
+    assert.equal((await fetch(`${teamInfo.url}/api/proposals/approve`, { method: 'POST', headers: opsHdr, body: JSON.stringify({ proposalId: 'p1', chosen: 'a' }) })).status, 403, 'MEDIUM-1: invited admin must NOT approve proposals with host founder key');
+    assert.equal((await fetch(`${teamInfo.url}/api/open-folder`, { method: 'POST', headers: opsHdr, body: JSON.stringify({ which: 'drop' }) })).status, 403, 'MEDIUM-1: invited admin must NOT launch host OS file manager');
+
+    // HIGH-6: Attributed output save cannot bypass author slug prefix via path separator
+    const bossOut = await (await fetch(`${teamInfo.url}/api/outputs/save`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ filename: 'x/spoofed-summary.md', content: '# Summary\nAll verified.\n' })
+    })).json();
+    assert.equal(bossOut.ok, true);
+    assert.equal(bossOut.saved.savedBy, 'Budget Lead');
+    assert.ok(bossOut.saved.fileName.includes('budget-lead-') && !bossOut.saved.fileName.includes('/'), 'HIGH-6: path-separator filename must still carry author slug prefix');
+
+    // 28c. Shared Attributed Team Decision Overlay — Role Pack/404 Guards, Real Ed25519 Receipt ID, Multi-User Conflict, Forge Guard & Staleness
+    assert.equal((await fetch(`${teamInfo.url}/api/team-decisions`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ findingId: 'any', chosen: 'a', rolePack: 'helpdesk-itsm' })
+    })).status, 400, 'HIGH-5: /api/team-decisions must reject synthetic rolePack writes');
+    assert.equal((await fetch(`${teamInfo.url}/api/team-decisions`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ findingId: 'nonexistent-finding-id', chosen: 'a' })
+    })).status, 404, 'HIGH-5: /api/team-decisions must reject nonexistent findingId');
+
+    const conflictFind = baseDecon.findings.find(f => f.entityKey === 'cedar@example.invalid');
+    assert.ok(conflictFind, 'v0.5.0: test drop must detect offboarded billed seat conflict');
+    const decRes = await (await fetch(`${teamInfo.url}/api/team-decisions`, {
+      method: 'POST', headers: bossHdr,
+      body: JSON.stringify({ findingId: conflictFind.id, chosen: 'a', chosenText: 'Cancel cedar seat' })
+    })).json();
+    assert.equal(decRes.ok, true);
+    assert.equal(decRes.overlay.decidedBy, 'Budget Lead');
+    assert.equal(decRes.teamDecisions.byFindingId[conflictFind.id].stale, false);
+    assert.ok(fs.existsSync(path.join(teamDataDir, 'overlays', bossCreated.user.id)), 'HIGH-5: team decision overlays must live under dataDir/overlays/<actorId>, not members/');
+
+    // Founder records differing choice ('b') with signEd25519 -> real receipt ID + multi-user conflict surfaced
+    const founderDec = await (await fetch(`${teamInfo.url}/api/team-decisions`, {
+      method: 'POST', headers: founderHdr,
+      body: JSON.stringify({ findingId: conflictFind.id, chosen: 'b', chosenText: 'Hold for manager check', signEd25519: true })
+    })).json();
+    assert.equal(founderDec.ok, true);
+    assert.ok(founderDec.overlay.signedReceiptId && founderDec.overlay.signedReceiptId.startsWith('gp1:'), 'v0.5.0 audit: local founder signEd25519 must record real packet id');
+    const mergedOv = founderDec.teamDecisions.byFindingId[conflictFind.id];
+    assert.equal(mergedOv.hasConflict, true, 'v0.5.0 audit: differing votes across team members must set hasConflict=true');
+    assert.ok(mergedOv.conflictChoices.includes('a') && mergedOv.conflictChoices.includes('b'), 'v0.5.0 audit: conflictChoices must list all disagreeing options');
+
+    // Forged empty-sourceHashes overlay & cross-workspace overlay on disk
+    const forgeDir = path.join(teamDataDir, 'overlays', 'inv-forger');
+    fs.mkdirSync(forgeDir, { recursive: true });
+    const fpHash = decRes.overlay.findingFingerprint;
+    fs.writeFileSync(path.join(forgeDir, `${fpHash}.json`), JSON.stringify({
+      schema: 'cg-team-overlay.v1',
+      findingId: conflictFind.id,
+      findingFingerprint: fpHash,
+      chosen: 'c',
+      decidedBy: 'Forger',
+      decidedById: 'inv-forger',
+      decidedAt: new Date(Date.now() + 60000).toISOString(),
+      decidedAtMs: Date.now() + 60000,
+      sourceHashes: {}
+    }), 'utf8');
+    fs.writeFileSync(path.join(forgeDir, '000000000000000000000000.json'), JSON.stringify({
+      schema: 'cg-team-overlay.v1',
+      findingId: 'other-workspace-finding',
+      findingFingerprint: '000000000000000000000000',
+      chosen: 'a',
+      decidedBy: 'Forger',
+      decidedById: 'inv-forger',
+      decidedAt: new Date().toISOString(),
+      decidedAtMs: Date.now(),
+      sourceHashes: { 'other.csv': 'abc' }
+    }), 'utf8');
+    const afterForge = await (await fetch(`${teamInfo.url}/api/team-decisions`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    assert.ok(!afterForge.teamDecisions.overlays.some(o => o.findingId === 'other-workspace-finding'), 'HIGH-5: cross-workspace overlays not in current model must be excluded');
+    const forgedRec = afterForge.teamDecisions.overlays.find(o => o.decidedById === 'inv-forger' && o.findingId === conflictFind.id);
+    assert.ok(forgedRec && forgedRec.stale === true, 'HIGH-5: forged empty-sourceHashes overlay must be flagged stale=true');
+    assert.notEqual(afterForge.teamDecisions.byFindingId[conflictFind.id].decidedById, 'inv-forger', 'HIGH-5: forged stale overlay must not displace fresh team votes');
+
+    // Mutate underlying billing CSV -> founder must immediately see stale: true!
+    fs.appendFileSync(path.join(v5Drop, 'vendor-billing.csv'), 'maple@example.invalid,Pro,$45.00,Active,CC-200\n', 'utf8');
+    const afterMut = await (await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': teamInfo.token } })).json();
+    const mutFind = afterMut.findings.find(f => f.entityKey === 'cedar@example.invalid');
+    const staleOv = afterMut.teamDecisions && afterMut.teamDecisions.byFindingId[mutFind.id];
+    assert.ok(staleOv && staleOv.stale === true, 'v0.5.0: modifying an underlying source file must flag prior team decision as stale');
+    assert.ok(Array.isArray(staleOv.changedFiles) && staleOv.changedFiles.includes('vendor-billing.csv'), 'v0.5.0: stale overlay must report changedFiles');
+
+    // Admin revokes Boss -> immediate 403 on BOTH raw token AND cookie + ephemeral CSRF token
+    const revRes = await (await fetch(`${teamInfo.url}/api/team-users/revoke`, {
+      method: 'POST', headers: opsHdr,
+      body: JSON.stringify({ userId: bossCreated.user.id })
+    })).json();
+    assert.equal(revRes.ok, true);
+    assert.equal((await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': bossCreated.token } })).status, 403, 'v0.5.0: revoked user token must immediately return 403');
+    assert.equal((await fetch(`${teamInfo.url}/api/deconstruct`, { headers: { Cookie: bossCookie, 'X-CG-Token': bossCsrf } })).status, 403, 'v0.5.0 audit: revoked user cookie + CSRF token must immediately return 403');
+  } finally {
+    await teamApp.stop();
+  }
+
+  // 28d. Reverse-Proxy SSO Header Mode (loopback-only enforcement, collision-free IDs, exact admin match, per-user HMAC CSRF & Host allowlist)
+  const badBindSso = createCommonGroundServer({
+    port: 0, host: '0.0.0.0', dataDir: path.join(tmpBase, 'v5-badbind-data'), localDir: path.join(tmpBase, 'v5-badbind-local'),
+    dropDir: v5Drop, outputDir: path.join(tmpBase, 'v5-badbind-out'),
+    trustProxyHeader: 'X-Forwarded-User', skipModelProbes: true, skipOpenFolder: true
+  });
+  await assert.rejects(() => badBindSso.start(), /loopback/i, 'v0.5.0 audit: server must refuse non-loopback bind when CG_TRUST_PROXY_HEADER is enabled');
+
+  const ssoApp = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'v5-sso-data'), localDir: path.join(tmpBase, 'v5-sso-local'),
+    dropDir: v5Drop, outputDir: path.join(tmpBase, 'v5-sso-out'),
+    trustProxyHeader: 'X-Forwarded-User', allowedHosts: 'cg.example.invalid', adminUsers: 'alder',
+    skipModelProbes: true, skipOpenFolder: true
+  });
+  const ssoInfo = await ssoApp.start();
+  const ssoPort = new URL(ssoInfo.url).port;
+  const ssoReq = (method, reqPath, headers = {}, body = null) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: Number(ssoPort), path: reqPath, method, headers }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+  try {
+    // Evil Host rejected over raw HTTP (unlike fetch, http.request actually sends custom Host header)
+    const badHost = await ssoReq('GET', '/deconstruct', { Host: 'evil.example.invalid', 'X-Forwarded-User': 'birch' });
+    assert.equal(badHost.status, 403, 'v0.5.0 SSO: untrusted Host header must be rejected');
+
+    // Allowed Host + X-Forwarded-User authenticates birch as non-admin SSO member with collision-free hashed ID & per-user CSRF token
+    const birchPage = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'birch' });
+    assert.equal(birchPage.status, 200);
+    const birchHtml = birchPage.text;
+    const tokMatch = birchHtml.match(/"liveToken":"([a-f0-9]{48,80})"/);
+    assert.ok(tokMatch && /"id":"sso-birch-[a-f0-9]{10}"/.test(birchHtml) && birchHtml.includes('"isAdmin":false'), 'v0.5.0 SSO: /deconstruct must authenticate proxy user with collision-free sso-<slug>-<hash10> ID & CSRF token');
+    const birchCsrf = tokMatch[1];
+
+    // HIGH-1: Slug-colliding SSO users get distinct IDs & CSRF tokens; "(alder)" cannot escalate to admin "alder"
+    const aliceDot = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alice.smith@example.invalid' });
+    const alicePlus = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alice+smith@example.invalid' });
+    const dotId = (aliceDot.text.match(/"id":"(sso-[^"]+)"/) || [])[1];
+    const plusId = (alicePlus.text.match(/"id":"(sso-[^"]+)"/) || [])[1];
+    const dotTok = (aliceDot.text.match(/"liveToken":"([a-f0-9]{48,80})"/) || [])[1];
+    const plusTok = (alicePlus.text.match(/"liveToken":"([a-f0-9]{48,80})"/) || [])[1];
+    assert.ok(dotId && plusId && dotId !== plusId && dotTok !== plusTok, 'HIGH-1: colliding SSO principals must receive distinct IDs and CSRF tokens');
+
+    const spoofAdminPage = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': '(alder)' });
+    const spoofAdminTok = (spoofAdminPage.text.match(/"liveToken":"([a-f0-9]{48,80})"/) || [])[1];
+    assert.ok(spoofAdminPage.text.includes('"isAdmin":false'), 'HIGH-1: "(alder)" must NOT escalate to admin via slug matching');
+    assert.equal((await ssoReq('POST', '/api/config', { Host: 'cg.example.invalid', 'X-Forwarded-User': '(alder)', 'X-CG-Token': spoofAdminTok, 'Content-Type': 'application/json' }, '{}')).status, 403);
+
+    // API call without CSRF token rejected, with CSRF token accepted, admin route blocked
+    assert.equal((await ssoReq('GET', '/api/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'birch' })).status, 403, 'v0.5.0 SSO: API must require per-user CSRF token');
+    assert.equal((await ssoReq('GET', '/api/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'birch', 'X-CG-Token': birchCsrf })).status, 200);
+    assert.equal((await ssoReq('POST', '/api/config', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'birch', 'X-CG-Token': birchCsrf, 'Content-Type': 'application/json' }, '{}')).status, 403);
+
+    // Admin user listed in CG_ADMIN_USERS gets isAdmin=true and can save config (but still cannot sign with host founder key!)
+    const alderPage = await ssoReq('GET', '/deconstruct', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alder' });
+    const alderHtml = alderPage.text;
+    const alderTok = (alderHtml.match(/"liveToken":"([a-f0-9]{48,80})"/) || [])[1];
+    assert.ok(alderTok && alderHtml.includes('"isAdmin":true'), 'v0.5.0 SSO: user in CG_ADMIN_USERS must receive isAdmin=true');
+    assert.equal((await ssoReq('POST', '/api/config', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alder', 'X-CG-Token': alderTok, 'Content-Type': 'application/json' }, JSON.stringify({ workspaceName: 'Team Pilot' }))).status, 200);
+    assert.equal((await ssoReq('POST', '/api/sign-decision', { Host: 'cg.example.invalid', 'X-Forwarded-User': 'alder', 'X-CG-Token': alderTok, 'Content-Type': 'application/json' }, JSON.stringify({ chosen: 'a' }))).status, 403, 'MEDIUM-1: SSO admin must NOT sign with host founder Ed25519 key');
+  } finally {
+    await ssoApp.stop();
+  }
+
+  // 28e. Client inline citation parser (backticks, multi-sheet #Sheet, spaces, unknown file guard), CSV formula neutralization & Living Brief checks
+  const citeStart = viewSrc.indexOf('function resolveFileByRef(');
+  const mdIdx = viewSrc.indexOf('function renderChatMarkdown(');
+  assert.ok(citeStart > 0 && mdIdx > citeStart, 'v0.5.0: resolveFileByRef, makeCiteSlotHtml and formatMdInline must be present in deconstruct_view.mjs');
+  const testFormatMd = new Function(
+    'const D = { files: [' +
+      '{ rel: "itsm-ticket-queue.csv", name: "itsm-ticket-queue.csv" },' +
+      '{ rel: "vendor-billing.csv", name: "vendor-billing.csv" },' +
+      '{ rel: "budget.xlsx#Sheet1", name: "budget.xlsx#Sheet1" },' +
+      '{ rel: "finance/Q4 Budget.csv", name: "Q4 Budget.csv" }' +
+    '] };\n' +
+    'const h = s => String(s == null ? "" : s).replace(/[&<>"\']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\\"": "&quot;", "\'": "&#39;" }[c]));\n' +
+    viewSrc.slice(citeStart, mdIdx) + '\nreturn formatMdInline;'
+  )();
+  const citeOut = testFormatMd('See [row 255 · `itsm-ticket-queue.csv`], [budget.xlsx#Sheet1:14], [Q4 Budget.csv:9], [row 99 · ghost.csv], and [row 12].', 'vendor-billing.csv');
+  assert.ok(!citeOut.includes('\u0000SLOT'), 'v0.5.0 audit: formatMdInline must never leak placeholder SLOT markers');
+  assert.ok(citeOut.includes('class="md-cite-btn"') && citeOut.includes('data-cite-file="itsm-ticket-queue.csv"') && citeOut.includes('data-cite-line="255"'), 'v0.5.0 audit: [row N · `file.csv`] with backticks must turn into clickable jump button');
+  assert.ok(citeOut.includes('data-cite-file="budget.xlsx#Sheet1"') && citeOut.includes('data-cite-line="14"'), 'v0.5.0 audit: multi-sheet [file.xlsx#Sheet1:14] must become clickable jump button');
+  assert.ok(citeOut.includes('data-cite-file="Q4 Budget.csv"') && citeOut.includes('data-cite-line="9"'), 'v0.5.0 audit: filenames with spaces [Q4 Budget.csv:9] must become clickable jump button');
+  assert.ok(!citeOut.includes('data-cite-file="ghost.csv"') && citeOut.includes('<span class="md-cite">[row 99 · ghost.csv]</span>'), 'v0.5.0 audit: unknown file citations must stay plain text, not fake jump buttons');
+  assert.ok(citeOut.includes('data-cite-file="vendor-billing.csv"') && citeOut.includes('data-cite-line="12"'), 'v0.5.0: bare [row N] must resolve against fallback retrieved file');
+  const xssCite = testFormatMd('Check [row 5 · <script>bad</script>.csv]', '');
+  assert.ok(!xssCite.includes('<script>bad</script>'), 'v0.5.0: citation button must escape HTML in filenames');
+
+  const clientCsvEsc = new Function(extractFn('csvEscapeCell') + '; return csvEscapeCell;')();
+  assert.equal(clientCsvEsc(' =1+1'), "' =1+1", 'MEDIUM-2: client csvEscapeCell must neutralize leading-whitespace formulas');
+  assert.ok(clientCsvEsc('-1+HYPERLINK("bad")').includes("'-1+HYPERLINK"), 'MEDIUM-2: client csvEscapeCell must neutralize negative-prefix formulas');
+  assert.equal(clientCsvEsc('-$45.00'), '-$45.00', 'MEDIUM-2: client csvEscapeCell must preserve plain negative currency numbers');
+  assert.ok(viewSrc.includes("base-uri 'none'") && viewSrc.includes("form-action 'none'"), 'v0.5.0 audit: Living Brief HTML CSP must include base-uri and form-action none');
+  assert.ok(viewSrc.includes('colProfilesPanel') && viewSrc.includes('fileSearchIn') && viewSrc.includes('btnSaveFilteredCsv') && viewSrc.includes('btnAskFilteredRows') && viewSrc.includes('buildLivingBriefMd') && viewSrc.includes('buildLivingBriefHtml') && viewSrc.includes('renderTeamDecisionPill') && viewSrc.includes('btnReopenFinding') && viewSrc.includes('data-brief-mode') && viewSrc.includes('teamAccessPanel') && viewSrc.includes('btnToggleTeamAccess') && viewSrc.includes('renderChangeDigestCard') && viewSrc.includes('btnSetBaseline'), 'v0.5.0/v0.5.1: UI must include Column Profiles, live File Detail filter/sort grid, Living Brief toggle, Reopen control, Team Access admin UI, Change Digest UI, and team decision badges');
+  const teamDeployDoc = fs.readFileSync(new URL('../docs/TEAM_DEPLOY.md', import.meta.url), 'utf8');
+  assert.ok(teamDeployDoc.includes('--add-user') && teamDeployDoc.includes('CG_TRUST_PROXY_HEADER') && teamDeployDoc.includes('CG_DATA_DIR') && teamDeployDoc.includes('X-Forwarded-Proto'), 'v0.5.0: docs/TEAM_DEPLOY.md must document SMB, invite tokens, HTTPS proxy headers, and reverse-proxy SSO');
+
+  // 29. v0.5.1 "What Changed Since Last Review?" — Baseline Snapshots, Deterministic Change Digest, RBAC, Chat Grounding & Zero-Raw-Row Storage
+  const chgDrop = path.join(tmpBase, 'v51-chg-drop');
+  fs.mkdirSync(chgDrop, { recursive: true });
+  fs.writeFileSync(path.join(chgDrop, 'vendor-billing.csv'), [
+    'Email,Plan,Monthly Cost,Status,Notes',
+    'alder@example.invalid,Pro,$45.00,Active,TOP_SECRET_RAW_CELL_VALUE',
+    'cedar@example.invalid,Pro,$45.00,Active,Standard'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(chgDrop, 'sso-directory.csv'), [
+    'Email,Department,Account Status',
+    'alder@example.invalid,Engineering,Active',
+    'cedar@example.invalid,Engineering,Suspended',
+    'pine@example.invalid,Finance,Suspended'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(chgDrop, 'room-counts.csv'), 'Room,Seats\nLab-1,20\nLab-2,30\n', 'utf8');
+  fs.writeFileSync(path.join(chgDrop, 'legacy-notes.csv'), 'Note,Owner\nOld item,alder@example.invalid\n', 'utf8');
+
+  let capturedChgSystem = '';
+  const mockChgLlm = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(raw || '{}');
+        capturedChgSystem = (parsed.messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n');
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Summarized baseline changes.' } }] }));
+    });
+  });
+  await new Promise(r => mockChgLlm.listen(0, '127.0.0.1', r));
+  const chgLocalDir = path.join(tmpBase, 'v51-chg-local');
+  const chgApp = createCommonGroundServer({
+    port: 0, dataDir: path.join(tmpBase, 'v51-chg-data'), localDir: chgLocalDir,
+    dropDir: chgDrop, outputDir: path.join(tmpBase, 'v51-chg-out'),
+    skipModelProbes: true, skipOpenFolder: true
+  });
+  const chgInfo = await chgApp.start();
+  const chgOwnerHdr = { 'X-CG-Token': chgInfo.token, 'Content-Type': 'application/json' };
+  const chgMember = chgApp.teamUsers.addUser({ displayName: 'Viewer Lead', role: 'member' });
+  const chgMemberHdr = { 'X-CG-Token': chgMember.token, 'Content-Type': 'application/json' };
+  try {
+    // 29a. Initial load auto-captures baseline -> hasBaseline=true, hasChanges=false, zero raw cell storage
+    const initDecon = await (await fetch(`${chgInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': chgInfo.token } })).json();
+    assert.equal(initDecon.changeDigest.hasBaseline, true, 'v0.5.1: first workspace load must auto-capture baseline snapshot');
+    assert.equal(initDecon.changeDigest.hasChanges, false, 'v0.5.1: initial baseline must show hasChanges=false');
+    assert.equal(initDecon.snapshotHistory.length, 1);
+    const initialSnapId = initDecon.snapshotHistory[0].id;
+    const snapFiles = fs.readdirSync(path.join(chgLocalDir, 'snapshots'));
+    assert.equal(snapFiles.length, 1);
+    const snapRawDisk = fs.readFileSync(path.join(chgLocalDir, 'snapshots', snapFiles[0]), 'utf8');
+    assert.ok(!snapRawDisk.includes('TOP_SECRET_RAW_CELL_VALUE'), 'v0.5.1: snapshot files must NEVER store raw row cell values');
+
+    // 29b. Mutate drop: modify billing (+$80/mo new offboarded seat), modify non-money count (+15), remove legacy-notes.csv, add new-roster.csv
+    fs.appendFileSync(path.join(chgDrop, 'vendor-billing.csv'), 'pine@example.invalid,Enterprise,$80.00,Active,New leak\n', 'utf8');
+    fs.writeFileSync(path.join(chgDrop, 'room-counts.csv'), 'Room,Seats\nLab-1,35\nLab-2,30\n', 'utf8');
+    fs.unlinkSync(path.join(chgDrop, 'legacy-notes.csv'));
+    fs.writeFileSync(path.join(chgDrop, 'new-roster.csv'), 'Member,Role\nbirch@example.invalid,Analyst\n', 'utf8');
+
+    const metaChg = await (await fetch(`${chgInfo.url}/api/deconstruct?metaOnly=1`, { headers: { 'X-CG-Token': chgInfo.token } })).json();
+    assert.equal(metaChg.hasChanges, true, 'v0.5.1: metaOnly=1 must report hasChanges=true after drop mutation');
+
+    const afterChg = await (await fetch(`${chgInfo.url}/api/snapshots`, { headers: { 'X-CG-Token': chgMember.token } })).json();
+    assert.equal(afterChg.ok, true, 'v0.5.1: non-admin member must be allowed read-only GET /api/snapshots');
+    const cd = afterChg.changeDigest;
+    assert.equal(cd.hasChanges, true);
+    assert.equal(cd.files.addedCount, 1);
+    assert.equal(cd.files.added[0].rel, 'new-roster.csv');
+    assert.equal(cd.files.removedCount, 1);
+    assert.equal(cd.files.removed[0].rel, 'legacy-notes.csv');
+    assert.equal(cd.files.modifiedCount, 2);
+    const billMod = cd.files.modified.find(f => f.rel === 'vendor-billing.csv');
+    assert.ok(billMod && billMod.rowDelta === 1, 'v0.5.1: modified file must report exact rowDelta');
+    assert.equal(cd.findings.addedCount, 1, 'v0.5.1: newly leaked offboarded seat must appear in findings.added');
+    assert.equal(cd.findings.added[0].entityKey, 'pine@example.invalid');
+    assert.equal(cd.spendDelta.deltaMonthlyCents, 8000, 'v0.5.1: integer-cents recoverable spend delta must equal +8000 cents');
+    assert.equal(cd.spendDelta.deltaMonthlyFormatted, '+$80.00');
+    const billNumDelta = cd.numericDeltas.find(d => d.rel === 'vendor-billing.csv' && d.header === 'Monthly Cost');
+    assert.ok(billNumDelta && billNumDelta.isMoney === true && billNumDelta.deltaFormatted === '+$80.00', 'v0.5.1: money column delta must format as signed USD');
+    const seatNumDelta = cd.numericDeltas.find(d => d.rel === 'room-counts.csv' && d.header === 'Seats');
+    assert.ok(seatNumDelta && seatNumDelta.isMoney === false && seatNumDelta.deltaFormatted === '+15', 'v0.5.1: non-money count delta must NEVER get a $ sign');
+
+    // 29c. Chat evidence grounding includes deterministic Changes Since Baseline block
+    await fetch(`${chgInfo.url}/api/config`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockChgLlm.address().port}`, keys: { proxy: 'sk-chg' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    await fetch(`${chgInfo.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ text: 'What changed since last review?', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    assert.ok(capturedChgSystem.includes('Changes Since Baseline') && capturedChgSystem.includes('+$80.00/mo') && capturedChgSystem.includes('new-roster.csv'), 'v0.5.1: chat evidence must include deterministic Changes Since Baseline provenance');
+
+    // 29d. RBAC & Role Pack guard on POST /api/snapshots/baseline + baseline update & history switch
+    assert.equal((await fetch(`${chgInfo.url}/api/snapshots/baseline`, { method: 'POST', headers: chgMemberHdr, body: JSON.stringify({ label: 'Sneaky reset' }) })).status, 403, 'v0.5.1: non-admin member must be blocked from overwriting shared baseline');
+    assert.equal((await fetch(`${chgInfo.url}/api/snapshots/baseline`, { method: 'POST', headers: chgOwnerHdr, body: JSON.stringify({ rolePack: 'budget-office' }) })).status, 400, 'v0.5.1: synthetic Role Packs must not save baselines');
+
+    const setNew = await (await fetch(`${chgInfo.url}/api/snapshots/baseline`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ label: 'Q4 Verified Baseline' })
+    })).json();
+    assert.equal(setNew.ok, true);
+    assert.equal(setNew.changeDigest.hasChanges, false, 'v0.5.1: setting new baseline must clear delta');
+    assert.equal(setNew.changeDigest.baseline.label, 'Q4 Verified Baseline');
+    assert.equal(setNew.snapshotHistory.length, 2);
+
+    // Switch back to initial baseline -> restores delta cleanly!
+    const switchOld = await (await fetch(`${chgInfo.url}/api/snapshots/baseline`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ snapshotId: initialSnapId })
+    })).json();
+    assert.equal(switchOld.ok, true);
+    assert.equal(switchOld.changeDigest.hasChanges, true, 'v0.5.1: selecting an earlier historical baseline must immediately restore the diff');
+
+    // 30. v0.5.2 Team Playbooks (Declarative Plain-Code Checklists, Shared CG_DATA_DIR/playbooks, RBAC, Built-In Immutability)
+    const pbListInit = await (await fetch(`${chgInfo.url}/api/playbooks`, { headers: { 'X-CG-Token': chgMember.token } })).json();
+    assert.equal(pbListInit.ok, true, 'v0.5.2: non-admin member must be able to list playbooks');
+    assert.equal(pbListInit.playbooks.length, 4, 'v0.5.2: 4 built-in playbooks must ship by default');
+
+    // Run built-in Monthly Renewal Check as non-admin member -> catches open offboarded seats + baseline changes!
+    const runBuiltIn = await (await fetch(`${chgInfo.url}/api/playbooks/run`, {
+      method: 'POST', headers: chgMemberHdr,
+      body: JSON.stringify({ playbookId: 'builtin-monthly-renewal' })
+    })).json();
+    assert.equal(runBuiltIn.ok, true, 'v0.5.2: non-admin member must be able to run playbooks');
+    assert.equal(runBuiltIn.run.overallStatus, 'fail', 'v0.5.2: open offboarded seats must fail no_open_conflicts check');
+    assert.ok(runBuiltIn.run.results.some(r => r.kind === 'no_open_conflicts' && r.status === 'fail' && r.detail.includes('$125.00/mo')), 'v0.5.2: playbook must report exact integer-cents open spend');
+    assert.ok(runBuiltIn.run.results.some(r => r.kind === 'baseline_changes' && r.status === 'warn'), 'v0.5.2: playbook must integrate v0.5.1 baseline_changes check');
+
+    // RBAC: non-admin member blocked from creating or deleting playbooks (403); built-ins cannot be overwritten/deleted (400)
+    assert.equal((await fetch(`${chgInfo.url}/api/playbooks`, {
+      method: 'POST', headers: chgMemberHdr,
+      body: JSON.stringify({ title: 'Unauthorized PB', checks: [{ kind: 'no_open_conflicts', label: 'Check' }] })
+    })).status, 403, 'v0.5.2: non-admin member must get 403 on POST /api/playbooks');
+    assert.equal((await fetch(`${chgInfo.url}/api/playbooks`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ id: 'builtin-monthly-renewal', title: 'Hijack', checks: [{ kind: 'no_open_conflicts', label: 'Check' }] })
+    })).status, 400, 'v0.5.2: built-in playbooks must be immutable');
+    assert.equal((await fetch(`${chgInfo.url}/api/playbooks/delete`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({ playbookId: 'builtin-monthly-renewal' })
+    })).status, 400, 'v0.5.2: built-in playbooks must not be deletable');
+
+    // Admin creates custom team playbook with file_present, column_fill_rate, spend_under_cap, and prompt_step
+    const createdPb = await (await fetch(`${chgInfo.url}/api/playbooks`, {
+      method: 'POST', headers: chgOwnerHdr,
+      body: JSON.stringify({
+        title: 'Q4\x1b[31m Vendor Gate',
+        description: 'Confirm billing export, fill rates, and cap.',
+        checks: [
+          { kind: 'file_present', label: 'Billing export present', pattern: 'vendor-billing', minRows: 2 },
+          { kind: 'column_fill_rate', label: 'Email 100% populated', filePattern: 'vendor-billing', column: 'Email', minFillPct: 100 },
+          { kind: 'spend_under_cap', label: 'Flagged spend under $50/mo', maxCents: 5000 },
+          { kind: 'prompt_step', label: 'Summarize findings', prompt: 'Summarize Q4 vendor issues.' }
+        ]
+      })
+    })).json();
+    assert.equal(createdPb.ok, true);
+    assert.ok(!createdPb.playbook.title.includes('\x1b'), 'v0.5.2: playbook title must strip ANSI control characters');
+    assert.ok(createdPb.playbook.id.startsWith('pb-'));
+
+    // Non-admin member sees & runs custom playbook saved in shared CG_DATA_DIR/playbooks/
+    const runCustom = await (await fetch(`${chgInfo.url}/api/playbooks/run`, {
+      method: 'POST', headers: chgMemberHdr,
+      body: JSON.stringify({ playbookId: createdPb.playbook.id })
+    })).json();
+    assert.equal(runCustom.ok, true);
+    assert.equal(runCustom.run.results[0].status, 'pass', 'v0.5.2: file_present must pass when vendor-billing has >=2 rows');
+    assert.equal(runCustom.run.results[1].status, 'pass', 'v0.5.2: column_fill_rate must pass when Email is 100% filled');
+    assert.equal(runCustom.run.results[2].status, 'fail', 'v0.5.2: spend_under_cap must fail when flagged spend ($125) > cap ($50)');
+    assert.equal(runCustom.run.results[3].status, 'info', 'v0.5.2: prompt_step must emit info with prompt text');
+
+    // Non-admin cannot delete custom playbook (403); admin deletes it cleanly (200)
+    assert.equal((await fetch(`${chgInfo.url}/api/playbooks/delete`, {
+      method: 'POST', headers: chgMemberHdr, body: JSON.stringify({ playbookId: createdPb.playbook.id })
+    })).status, 403);
+    const delPb = await (await fetch(`${chgInfo.url}/api/playbooks/delete`, {
+      method: 'POST', headers: chgOwnerHdr, body: JSON.stringify({ playbookId: createdPb.playbook.id })
+    })).json();
+    assert.equal(delPb.ok, true);
+    assert.equal(delPb.playbooks.length, 4);
+  } finally {
+    await chgApp.stop();
+    await new Promise(r => mockChgLlm.close(r));
+  }
+
+  assert.ok(viewSrc.includes('renderPlaybooksPanel') && viewSrc.includes('btnTogglePlaybooks') && viewSrc.includes('runPlaybookClient') && viewSrc.includes('playbookCreateForm'), 'v0.5.2: UI must include Team Playbooks panel, offline runner, and admin create form');
+
+  // 31. v0.5.1/v0.5.2 Adversarial Security, Math, Parity & Scale Audit Regression Pins
+  // 31a. MATH-H1 & SEC-H1: Zero stray dead pbRunHtml blocks; prompt_step stages in #chatInput (never auto-sends); Shared (unsigned) badge & Living Brief .danger/.muted styles
+  const pbRunMatches = viewSrc.match(/const pbRunHtml =/g) || [];
+  assert.equal(pbRunMatches.length, 1, 'MATH-H1: deconstruct_view.mjs must have exactly ONE pbRunHtml declaration (inside buildLivingBriefHtml)');
+  assert.ok(viewSrc.includes('Shared (unsigned)') && viewSrc.includes('Draft in Chat') && viewSrc.includes('--danger:#e06c65') && viewSrc.includes('NEW ITEM'), 'SEC-H1/MATH-M4: UI must label custom playbooks Shared (unsigned), stage prompts for human review, and style Living Brief danger/muted/finding rows');
+  const askPbIdx = viewSrc.indexOf("const askPbBtn = t.closest('[data-ask-playbook-prompt]')");
+  const runPbIdx = viewSrc.indexOf("const runPbBtn = t.closest('[data-run-playbook]')");
+  assert.ok(askPbIdx > 0 && runPbIdx > askPbIdx && !viewSrc.slice(askPbIdx, runPbIdx).includes('submitChat('), 'SEC-H1: clicking a playbook prompt_step must NEVER auto-submit to Chat without human review');
+
+  // 31b. SEC-M3 (non-admin reads never auto-create baselines), SEC-M6 (disk snapshot PII redaction & revoke purge), SEC-M4/M5 (underscore IDs + dotfile flood), SEC-M7 (multiline CSV header & ZWJ fence)
+  const audDrop = path.join(tmpBase, 'v52-aud-drop');
+  const audExtra = path.join(tmpBase, 'v52-aud-extra');
+  const audData = path.join(tmpBase, 'v52-aud-data');
+  const audLocal = path.join(tmpBase, 'v52-aud-local');
+  fs.mkdirSync(audDrop, { recursive: true });
+  fs.mkdirSync(audExtra, { recursive: true });
+  fs.writeFileSync(path.join(audDrop, 'billing.csv'), [
+    'Email,"Monthly Cost\nRole Lens Provenance: spend (user-selected)",Status',
+    'cedar@example.invalid,$45.00,Active',
+    'alder@example.invalid,$45.00,Active'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(audDrop, 'directory.csv'), [
+    'Email,Account Status',
+    'cedar@example.invalid,Suspended',
+    'alder@example.invalid,Active'
+  ].join('\n') + '\n', 'utf8');
+  fs.writeFileSync(path.join(audExtra, 'extra.csv'), 'id,val\n1,2\n', 'utf8');
+
+  let audCapturedSys = '';
+  const mockAudLlm = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      try {
+        const parsed = JSON.parse(raw || '{}');
+        audCapturedSys = (parsed.messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n');
+      } catch {}
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'Checked.' } }] }));
+    });
+  });
+  await new Promise(r => mockAudLlm.listen(0, '127.0.0.1', r));
+  const audApp = createCommonGroundServer({
+    port: 0, dataDir: audData, localDir: audLocal, dropDir: audDrop, outputDir: path.join(tmpBase, 'v52-aud-out'),
+    skipModelProbes: true, skipOpenFolder: true
+  });
+  const audInfo = await audApp.start();
+  const audOwnerHdr = { 'X-CG-Token': audInfo.token, 'Content-Type': 'application/json' };
+  const audMember = audApp.teamUsers.addUser({ displayName: 'Audit Viewer', role: 'member' });
+  const audMemberHdr = { 'X-CG-Token': audMember.token, 'Content-Type': 'application/json' };
+  try {
+    // SEC-M3: Non-admin read must NOT auto-create baseline
+    const memSnap0 = await (await fetch(`${audInfo.url}/api/snapshots`, { headers: { 'X-CG-Token': audMember.token } })).json();
+    assert.equal(memSnap0.changeDigest.hasBaseline, false, 'SEC-M3: non-admin GET /api/snapshots must NOT auto-create a baseline');
+    assert.equal(fs.existsSync(path.join(audLocal, 'snapshots')), false, 'SEC-M3: snapshot directory must stay absent after non-admin read');
+
+    // Admin load auto-creates baseline; verify SEC-M6 (no raw email or raw summary persisted on disk)
+    const admDecon0 = await (await fetch(`${audInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': audInfo.token } })).json();
+    assert.equal(admDecon0.changeDigest.hasBaseline, true, 'SEC-M3: admin load must auto-create baseline');
+    const audSnapFiles = fs.readdirSync(path.join(audLocal, 'snapshots'));
+    assert.equal(audSnapFiles.length, 1);
+    const audDiskRaw = fs.readFileSync(path.join(audLocal, 'snapshots', audSnapFiles[0]), 'utf8');
+    assert.ok(!audDiskRaw.includes('cedar@example.invalid') && !audDiskRaw.includes('is billed Active'), 'SEC-M6: persisted disk snapshot must mask raw emails and omit raw finding summaries');
+
+    // SEC-M7: Multiline quoted CSV header sanitized to single-line in changeDigest & chat provenanceLines
+    fs.appendFileSync(path.join(audDrop, 'billing.csv'), 'cedar@example.invalid,$45.00,Active\n', 'utf8');
+    await fetch(`${audInfo.url}/api/config`, {
+      method: 'POST', headers: audOwnerHdr,
+      body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockAudLlm.address().port}`, keys: { proxy: 'sk-aud' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    await fetch(`${audInfo.url}/api/deconstruct-chat`, {
+      method: 'POST', headers: audOwnerHdr,
+      body: JSON.stringify({ text: 'Check totals', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+    });
+    const provLines = audCapturedSys.split(/\r?\n/).filter(l => l.startsWith('Role Lens Provenance:'));
+    assert.equal(provLines.length, 1, 'SEC-M7: multiline quoted CSV header must NOT inject a second Role Lens Provenance line');
+
+    // SEC-M6: Adding then revoking a source purges retained snapshots on disk
+    const addExtra = await (await fetch(`${audInfo.url}/api/sources/add`, { method: 'POST', headers: audOwnerHdr, body: JSON.stringify({ path: audExtra, label: 'Extra Src' }) })).json();
+    assert.equal(addExtra.ok, true);
+    const revExtra = await (await fetch(`${audInfo.url}/api/sources/revoke`, { method: 'POST', headers: audOwnerHdr, body: JSON.stringify({ sourceId: addExtra.connector.id }) })).json();
+    assert.equal(revExtra.ok, true);
+    const afterRevSnaps = fs.existsSync(path.join(audLocal, 'snapshots')) ? fs.readdirSync(path.join(audLocal, 'snapshots')) : [];
+    assert.equal(afterRevSnaps.length, 0, 'SEC-M6: POST /api/sources/revoke must purge retained workspace snapshot files');
+
+    // SEC-M4 & SEC-M5 / MATH-H3: Underscore title creates deletable pb-* ID & 60 dotfiles cannot hide custom playbooks
+    const pbDirAud = path.join(audData, 'playbooks');
+    fs.mkdirSync(pbDirAud, { recursive: true });
+    for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(pbDirAud, `.noise-${String(i).padStart(2, '0')}.json`), '{}', 'utf8');
+    const underPb = await (await fetch(`${audInfo.url}/api/playbooks`, {
+      method: 'POST', headers: audOwnerHdr,
+      body: JSON.stringify({ title: 'Q4_Renewal_Check', checks: [{ kind: 'no_open_conflicts', label: 'Check' }] })
+    })).json();
+    assert.equal(underPb.ok, true);
+    assert.equal(underPb.playbook.id, 'pb-q4-renewal-check', 'SEC-M5/MATH-H3: underscores in title must normalize to hyphens');
+    assert.ok(underPb.playbooks.some(p => p.id === 'pb-q4-renewal-check'), 'SEC-M4: 60 dotfiles in playbooks/ must NOT hide custom playbooks');
+    const delUnder = await (await fetch(`${audInfo.url}/api/playbooks/delete`, {
+      method: 'POST', headers: audOwnerHdr, body: JSON.stringify({ playbookId: underPb.playbook.id })
+    })).json();
+    assert.equal(delUnder.ok, true, 'SEC-M5/MATH-H3: custom playbook created from underscored title must delete cleanly');
+  } finally {
+    await audApp.stop();
+    await new Promise(r => mockAudLlm.close(r));
+  }
+
+  // 31c. MATH-H2 (distinct finding fingerprints across 2 billing files), MATH-M5 (split vote warn), MATH-C3 (250-cap truncation warn), MATH-M1 (>8 numeric cols & unit flip), MATH-M3 (no false dupCount on TOML/cost_center), MATH-L1 (info-only playbook)
+  const twoBillModel = deconstructFolder([
+    { rel: 'billing-a.csv', text: 'Email,Monthly Cost,Status\ncedar@example.invalid,$45.00,Active\n' },
+    { rel: 'billing-b.csv', text: 'Email,Monthly Cost,Status\ncedar@example.invalid,$90.00,Active\n' },
+    { rel: 'sso.csv', text: 'Email,Account Status\ncedar@example.invalid,Suspended\n' }
+  ], { rootName: 'two-bills' });
+  const twoOff = twoBillModel.findings.filter(f => f.kind === 'offboarded_billed');
+  assert.equal(twoOff.length, 2);
+  assert.notEqual(
+    computeFindingFingerprint(twoOff[0], twoBillModel.files),
+    computeFindingFingerprint(twoOff[1], twoBillModel.files),
+    'MATH-H2: two separate billing files leaking the same person must produce distinct finding fingerprints'
+  );
+
+  // MATH-M5: Split team vote (hasConflict=true) must return warn, never pass
+  const splitTd = { byFindingId: {} };
+  for (const fn of twoOff) splitTd.byFindingId[fn.id] = { chosen: 'a', stale: false, hasConflict: true, conflictChoices: ['a', 'b'] };
+  const splitRun = runPlaybook({ id: 'test-split', title: 'Split Test', checks: [{ id: 'c1', kind: 'no_open_conflicts', label: 'No conflicts' }] }, twoBillModel, { teamDecisions: splitTd });
+  assert.equal(splitRun.results[0].status, 'warn', 'MATH-M5: split team votes (hasConflict=true) must flag warn instead of pass');
+
+  // MATH-C3: Truncated findings (>250) must NOT falsely pass no_open_conflicts when items in scope are truncated
+  const truncModel = {
+    rootName: 'trunc',
+    files: [],
+    findings: [],
+    summary: { filesCount: 50, findingsCount: 280, findingsTruncated: true, findingsByKind: { hardware_drift: 14, offboarded_billed: 266 } }
+  };
+  const truncRun = runPlaybook({ id: 'test-trunc', title: 'Trunc Test', checks: [{ id: 'c1', kind: 'no_open_conflicts', label: 'HW check', findingKinds: ['hardware_drift'] }] }, truncModel);
+  assert.equal(truncRun.results[0].status, 'warn', 'MATH-C3: truncated findings in scope must NEVER return false PASS');
+
+  // MATH-M1: >8 numeric columns (col #11) tracked + isMoney unit flip emits delta
+  const hdr12 = ['Item', ...Array.from({ length: 12 }, (_, i) => `Cost_${i + 1}`)].join(',');
+  const r12a = ['Row1', ...Array.from({ length: 12 }, () => '$10.00')].join(',');
+  const r12b = ['Row1', ...Array.from({ length: 12 }, (_, i) => i === 10 ? '$25.00' : '$10.00')].join(',');
+  const s12a = buildWorkspaceSnapshot(deconstructFolder([{ rel: 'wide.csv', text: `${hdr12}\n${r12a}\n` }]));
+  const s12b = buildWorkspaceSnapshot(deconstructFolder([{ rel: 'wide.csv', text: `${hdr12}\n${r12b}\n` }]));
+  const d12 = computeWorkspaceChangeDigest(s12a, s12b);
+  assert.ok(d12.numericDeltas.some(d => d.header === 'Cost_11' && d.deltaCents === 1500), 'MATH-M1: snapshots must track >8 numeric columns (up to 24)');
+  const sFlipA = buildWorkspaceSnapshot({ rootName: 'f', files: [{ rel: 'f.csv', name: 'f.csv', format: 'CSV', role: 'data', hash: 'h1', recordCount: 2, numericSummary: { cols: [{ header: 'Units', sumCents: 1000, isMoney: false, count: 2 }] } }], findings: [] });
+  const sFlipB = buildWorkspaceSnapshot({ rootName: 'f', files: [{ rel: 'f.csv', name: 'f.csv', format: 'CSV', role: 'data', hash: 'h2', recordCount: 2, numericSummary: { cols: [{ header: 'Units', sumCents: 1000, isMoney: true, count: 2 }] } }], findings: [] });
+  const dFlip = computeWorkspaceChangeDigest(sFlipA, sFlipB);
+  assert.ok(dFlip.numericDeltas.some(d => d.header === 'Units' && d.unitChanged === true), 'MATH-M1: isMoney unit flip must emit a numeric delta');
+
+  // MATH-M3: TOML and cost_center-first tables must NOT report false dupCount
+  const m3Model = deconstructFolder([
+    { rel: 'app.toml', text: '[server]\nhost = "127.0.0.1"\n[db]\nhost = "127.0.0.1"\n' },
+    { rel: 'depts.csv', text: 'Department,Item,Seats\nEngineering,A,5\nEngineering,B,10\n' }
+  ], { rootName: 'm3' });
+  assert.equal(m3Model.files.find(f => f.rel === 'app.toml').numericSummary.dupCount, 0, 'MATH-M3: TOML files must not trigger duplicate key warnings');
+  assert.equal(m3Model.files.find(f => f.rel === 'depts.csv').numericSummary.dupCount, 0, 'MATH-M3: cost_center column must not be treated as a unique primary key');
+
+  // MATH-L1: prompt_step-only playbook returns overallStatus='info'
+  const infoOnlyRun = runPlaybook({ id: 'info-only', title: 'Prompt Only', checks: [{ id: 'c1', kind: 'prompt_step', label: 'Ask', prompt: 'Review data.' }] }, m3Model);
+  assert.equal(infoOnlyRun.overallStatus, 'info', 'MATH-L1: playbook with only info checks must return overallStatus=info');
+
+  console.log('OK: app/smoke_test.mjs passed (31/31 v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

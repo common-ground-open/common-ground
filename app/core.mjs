@@ -922,7 +922,7 @@ function pickKeyColumn(leftHeaders, rightHeaders, requestedKey) {
   return preferred || shared[0];
 }
 
-function detectColumnDecimalComma(values) {
+export function detectColumnDecimalComma(values) {
   let euHits = 0, usHits = 0;
   for (const raw of values || []) {
     const s = String(raw ?? '').trim().replace(/^[\s(\-+−–$€£]+|[\s)\-$€£]+$/g, '');
@@ -1984,6 +1984,45 @@ export function readAllowedFile(connectors, sourceId, relPath, opts = {}) {
   throw Object.assign(new Error('Unsupported file type'), { status: 415 });
 }
 
+export function readGrantedFilesSafe(connectors, opts = {}) {
+  const maxFiles = Math.max(1, Number(opts.maxFiles) || 2000);
+  const maxTotalBytes = Math.max(1024, Number(opts.maxTotalBytes) || (120 * 1024 * 1024));
+  const maxDepth = Math.max(1, Number(opts.maxDepth) || 10);
+  const list = Array.isArray(connectors) ? connectors : [];
+  const loaded = [];
+  const skipped = [];
+  if (!list.length) return { files: loaded, skipped };
+  const multiSource = list.length > 1;
+  const listed = listAllowedFiles(list, '', { maxFilesPerSource: maxFiles, maxDepth })
+    .filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext));
+  let totalBytes = 0;
+  let capNoted = false;
+  for (const f of listed) {
+    if (loaded.length >= maxFiles || totalBytes >= maxTotalBytes) {
+      if (!capNoted) {
+        capNoted = true;
+        skipped.push({ name: f.sourceLabel || 'granted-sources', ext: '', reason: 'folder-budget-cap' });
+      }
+      break;
+    }
+    try {
+      const r = readAllowedFile(list, f.sourceId, f.rel);
+      if (typeof r.text === 'string' || Array.isArray(r.sheets)) {
+        const cleanRel = String(r.rel || f.rel || r.name).replace(/\\/g, '/');
+        const scopedRel = multiSource ? `${f.sourceId}/${cleanRel}` : cleanRel;
+        totalBytes += Number(r.size || 0);
+        loaded.push({ ...r, rel: scopedRel });
+      }
+    } catch (err) {
+      const reason = err && err.code === 'E_CLOUD_PLACEHOLDER'
+        ? 'cloud-placeholder'
+        : (err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable'));
+      skipped.push({ name: f.rel || f.name, ext: f.ext, reason });
+    }
+  }
+  return { files: loaded, skipped };
+}
+
 /* ===================== Multi-Format Deconstruction Engine (Zero AI, Zero Deps) ===================== */
 
 function flattenObject(obj, prefix = '', out = {}, depth = 0) {
@@ -2672,8 +2711,13 @@ function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRe
     }
   }
   let dupCount = 0, dupCol = '';
-  const keyCol = (joinFields && (joinFields.person || joinFields.asset || joinFields.cost_center)) || (headers && headers[0]);
-  if (keyCol && format !== 'EML' && format !== 'INI' && format !== 'LOG') {
+  const nonDupFormats = format === 'EML' || format === 'INI' || format === 'TOML' || format === 'LOG' || format === 'TEXT' || isDocPseudo || String(structurePath || '') === 'html:outline';
+  let keyCol = (joinFields && (joinFields.person || joinFields.asset)) || '';
+  if (!keyCol && headers && headers[0]) {
+    const h0Dim = fieldDims && fieldDims[headers[0]];
+    if (h0Dim !== 'cost_center' && h0Dim !== 'status' && h0Dim !== 'money') keyCol = headers[0];
+  }
+  if (keyCol && !nonDupFormats) {
     const seen = new Set();
     for (const r of dataRows) {
       const v = String(r.fields[keyCol] ?? '').trim().toLowerCase();
@@ -3001,6 +3045,22 @@ function stripRowMeta(rec) {
   return out;
 }
 
+export function extractAllFileRecords(fileList, targetRel) {
+  const want = String(targetRel || '').replace(/\\/g, '/');
+  if (!want) return null;
+  for (const f of fileList || []) {
+    const baseRel = String(f.rel || f.name || '').replace(/\\/g, '/');
+    if (baseRel !== want && !want.startsWith(baseRel + '#')) continue;
+    for (const item of parseFileToEntries(f)) {
+      if (item.rel === want) {
+        return (item.parsed && Array.isArray(item.parsed.records) ? item.parsed.records : [])
+          .map(r => ({ line: r.__row, fields: stripRowMeta(r) }));
+      }
+    }
+  }
+  return null;
+}
+
 export function deconstructFolder(fileList, options = {}) {
   const rootName = String(options.rootName || 'workspace-drop');
   const parsedFiles = [];
@@ -3036,6 +3096,7 @@ export function deconstructFolder(fileList, options = {}) {
 
       const allRecs = parsed.records.map(r => ({ line: r.__row, fields: stripRowMeta(r) }));
       const numericSummary = computeFileNumericSummary(parsed.headers, fieldDims, joinFields, format, allRecs, parsed.structurePath);
+      const columnProfiles = computeColumnProfiles(parsed.headers, allRecs, format, parsed.structurePath);
       const biData = buildCompactBiData(parsed.headers, fieldDims, numericSummary, allRecs);
 
       const entry = {
@@ -3057,6 +3118,10 @@ export function deconstructFolder(fileList, options = {}) {
         moneyField,
         statusField,
         numericSummary,
+        columnProfiles,
+        unprofiledColumnsCount: !isDocPseudo && Array.isArray(parsed.headers) && Array.isArray(columnProfiles)
+          ? Math.max(0, parsed.headers.length - columnProfiles.length)
+          : 0,
         biData,
         _allRecords: allRecs,
         records: allRecs.slice(0, 200),
@@ -3081,11 +3146,13 @@ export function deconstructFolder(fileList, options = {}) {
   // Build value sets per file & dimension + unified entity index
   const fileDimValues = new Map();
   const entityMap = new Map();
+  const isVeryLargeDrop = parsedFiles.length > 40;
 
   for (const pf of parsedFiles) {
     const dimSets = {};
     for (const [dim, field] of Object.entries(pf.joinFields)) {
       const vals = new Set();
+      const perFileEntCount = isVeryLargeDrop ? new Map() : null;
       for (const rec of pf._allRecords) {
         const rawVal = String(rec.fields[field] ?? '').trim();
         if (!rawVal) continue;
@@ -3093,16 +3160,27 @@ export function deconstructFolder(fileList, options = {}) {
         if (!normVal) continue;
         vals.add(normVal);
         const eKey = `${dim}:${normVal}`;
-        if (!entityMap.has(eKey)) {
-          entityMap.set(eKey, {
+        let ent = entityMap.get(eKey);
+        if (!ent) {
+          ent = {
             id: `ent-${entityMap.size + 1}`,
             key: dim === 'person' ? normVal : rawVal,
             normKey: normVal,
             dimension: dim,
-            sources: []
-          });
+            sources: [],
+            _fileIdSet: new Set(),
+            _fmtSet: new Set()
+          };
+          entityMap.set(eKey, ent);
         }
-        entityMap.get(eKey).sources.push({
+        ent._fileIdSet.add(pf.id);
+        ent._fmtSet.add(pf.format);
+        if (isVeryLargeDrop) {
+          const fc = perFileEntCount.get(eKey) || 0;
+          if (fc >= 2 || ent.sources.length >= 48) continue;
+          perFileEntCount.set(eKey, fc + 1);
+        }
+        ent.sources.push({
           fileId: pf.id,
           rel: pf.rel,
           folder: pf.folder,
@@ -3247,10 +3325,11 @@ export function deconstructFolder(fileList, options = {}) {
 
   // Unified entities sorted by richness (most cross-format links first); slim source copies on large drops
   const entities = [...entityMap.values()].map(e => {
-    const fileSet = new Set(e.sources.map(s => s.fileId));
-    const fmtSet = new Set(e.sources.map(s => s.format));
+    const fileSet = e._fileIdSet || new Set(e.sources.map(s => s.fileId));
+    const fmtSet = e._fmtSet || new Set(e.sources.map(s => s.format));
+    const { _fileIdSet, _fmtSet, ...cleanEnt } = e;
     return {
-      ...e,
+      ...cleanEnt,
       fileCount: fileSet.size,
       formats: [...fmtSet],
       fileIds: [...fileSet]
@@ -3261,10 +3340,25 @@ export function deconstructFolder(fileList, options = {}) {
     for (const pf of parsedFiles) {
       if (pf.rawPreview && pf.rawPreview.length > 600) pf.rawPreview = pf.rawPreview.slice(0, 600);
       if (pf.biData && pf.biData.rows) {
-        if (cumBiRows + pf.biData.rows.length > 120000) pf.biData = null;
+        if (pf.biData.rows.length > 3000) {
+          pf.biData = { ...pf.biData, rows: pf.biData.rows.slice(0, 3000), truncatedBi: true };
+        }
+        if (cumBiRows + pf.biData.rows.length > 30000) pf.biData = null;
         else cumBiRows += pf.biData.rows.length;
       }
-      if (pf.records && pf.records.length > 80) pf.records = pf.records.slice(0, 80);
+      if (pf.records && pf.records.length > 80) {
+        pf.records = pf.records.slice(0, 80);
+        pf.truncated = true;
+      }
+      if (Array.isArray(pf.columnProfiles) && pf.columnProfiles.length) {
+        pf.columnProfiles = pf.columnProfiles.slice(0, 12).map(cp => ({
+          ...cp,
+          topValues: Array.isArray(cp.topValues) ? cp.topValues.slice(0, 2) : []
+        }));
+        if (Array.isArray(pf.headers)) {
+          pf.unprofiledColumnsCount = Math.max(0, pf.headers.length - pf.columnProfiles.length);
+        }
+      }
     }
     const maxEntities = 600;
     if (entities.length > maxEntities) entities.length = maxEntities;
@@ -3314,14 +3408,47 @@ export function deconstructFolder(fileList, options = {}) {
     }
   }
 
-  function personSources(email) {
+  function compactFindingSources(srcs, priorityFileIds = []) {
+    if (!Array.isArray(srcs) || !srcs.length) return [];
+    if (!isVeryLargeDrop && srcs.length <= 16) return srcs;
+    const prio = new Set((priorityFileIds || []).filter(Boolean));
+    const ordered = prio.size
+      ? [...srcs.filter(s => prio.has(s.fileId)), ...srcs.filter(s => !prio.has(s.fileId))]
+      : srcs;
+    const out = [];
+    const perFile = new Map();
+    for (const s of ordered) {
+      if (out.length >= 12) break;
+      const cnt = perFile.get(s.fileId) || 0;
+      if (cnt >= 2) continue;
+      perFile.set(s.fileId, cnt + 1);
+      if (isVeryLargeDrop && s.fields && typeof s.fields === 'object') {
+        const slimFields = {};
+        let kCount = 0;
+        for (const [k, v] of Object.entries(s.fields)) {
+          if (kCount >= 10) break;
+          const sv = String(v ?? '').trim();
+          if (!sv) continue;
+          slimFields[k] = sv.length > 160 ? sv.slice(0, 160) : sv;
+          kCount++;
+        }
+        out.push({ ...s, fields: slimFields });
+      } else {
+        out.push(s);
+      }
+    }
+    return out;
+  }
+
+  function personSources(email, priorityFileIds = []) {
     const ent = entityMap.get(`person:${email}`);
-    return ent ? ent.sources : [];
+    return compactFindingSources(ent ? ent.sources : [], priorityFileIds);
   }
 
   // 1. Billing vs Identity + Offboarding + Markdown Exceptions + Duplicate lines
   for (const bf of billingFiles) {
     const seenCounts = new Map();
+    const dupFindingByPerson = new Map();
     for (const rec of bf._allRecords) {
       if (isSummaryRow(rec.fields, bf.headers)) continue;
       const person = extractEmailKey(rec.fields[bf.joinFields.person]);
@@ -3332,27 +3459,38 @@ export function deconstructFolder(fileList, options = {}) {
       seenCounts.set(person, count);
 
       if (count >= 2) {
-        const srcs = personSources(person);
         if (cents !== null) recoverableMonthlyCents += cents;
-        findings.push({
+        const existingDup = dupFindingByPerson.get(person);
+        if (existingDup) {
+          if (cents !== null) existingDup.costCents = (existingDup.costCents || 0) + cents;
+          existingDup.summary = `${person} is billed ${count} times in ${bf.rel}${existingDup.costCents ? ` (+${fmtUsd(existingDup.costCents)}/mo extra)` : ''}`;
+          existingDup.defaultOpts.a = `Remove duplicate seat lines for ${person} and request ${existingDup.costCents ? fmtUsd(existingDup.costCents) + '/mo ' : ''}credit`;
+          if (existingDup.citations.length < 12) existingDup.citations.push(`[line ${rec.line} · ${bf.rel}]`);
+          continue;
+        }
+        const srcs = personSources(person, [bf.id]);
+        const dupFinding = {
           id: `find-${findings.length + 1}`,
           kind: 'duplicate_seat',
           severity: 'conflict',
           label: 'Duplicate Billing Line',
           entityKey: person,
+          primaryRel: bf.rel,
           dimension: 'person',
           costCents: cents,
           summary: `${person} is billed ${count === 2 ? 'twice' : count + ' times'} in ${bf.rel}${cents ? ` (+${fmtUsd(cents)}/mo extra)` : ''}`,
-          fileIds: [...new Set(srcs.map(s => s.fileId))],
-          formats: [...new Set(srcs.map(s => s.format))],
-          citations: srcs.filter(s => s.fileId === bf.id).map(s => s.citation),
+          fileIds: [...new Set([bf.id, ...srcs.map(s => s.fileId)])],
+          formats: [...new Set([bf.format, ...srcs.map(s => s.format)])],
+          citations: srcs.filter(s => s.fileId === bf.id).map(s => s.citation).slice(0, 12),
           sources: srcs,
           defaultOpts: {
             a: `Remove duplicate seat line for ${person} and request ${cents ? fmtUsd(cents) + '/mo ' : ''}credit`,
             b: `Keep both lines (intentional dual allocation for ${person})`,
             c: `Defer — confirm with department cost-center owner`
           }
-        });
+        };
+        dupFindingByPerson.set(person, dupFinding);
+        findings.push(dupFinding);
         continue;
       }
 
@@ -3362,7 +3500,7 @@ export function deconstructFolder(fileList, options = {}) {
       const isBilledActive = !seatStatus || activeRe.test(seatStatus);
 
       if (isBilledActive && ((idEntry && inactiveRe.test(idEntry.status)) || offEntry)) {
-        const srcs = personSources(person);
+        const srcs = personSources(person, [bf.id, idEntry && idEntry.file.id, offEntry && offEntry.file.id]);
         if (cents !== null) recoverableMonthlyCents += cents;
         const whyParts = [];
         if (idEntry && inactiveRe.test(idEntry.status)) whyParts.push(`${idEntry.file.format} ${idEntry.status}`);
@@ -3373,6 +3511,7 @@ export function deconstructFolder(fileList, options = {}) {
           severity: 'conflict',
           label: 'Offboarded Account Billed Active',
           entityKey: person,
+          primaryRel: bf.rel,
           dimension: 'person',
           costCents: cents,
           summary: `${person} is billed ${seatStatus || 'Active'} in ${bf.format} (${cents ? fmtUsd(cents) + '/mo' : 'seat'}) while ${whyParts.join(' & ')}`,
@@ -3387,7 +3526,7 @@ export function deconstructFolder(fileList, options = {}) {
           }
         });
       } else if (identityFiles.length > 0 && !idEntry) {
-        const srcs = personSources(person);
+        const srcs = personSources(person, [bf.id, excEntry && excEntry.file.id]);
         if (excEntry) {
           findings.push({
             id: `find-${findings.length + 1}`,
@@ -3395,6 +3534,7 @@ export function deconstructFolder(fileList, options = {}) {
             severity: 'exception',
             label: 'Documented Exception',
             entityKey: person,
+            primaryRel: bf.rel,
             dimension: 'person',
             costCents: null,
             summary: `${person} is absent from ${identityFiles[0].format} directory, but excused in ${excEntry.file.rel} (${excEntry.rec.fields['Exception Type'] || 'approved exception'})`,
@@ -3416,6 +3556,7 @@ export function deconstructFolder(fileList, options = {}) {
             severity: 'conflict',
             label: 'Ghost Billed Seat',
             entityKey: person,
+            primaryRel: bf.rel,
             dimension: 'person',
             costCents: cents,
             summary: `${person} is billed in ${bf.format} (${cents ? fmtUsd(cents) + '/mo' : 'seat'}) with no record in ${identityFiles[0].format} SSO or exception notes`,
@@ -3446,18 +3587,20 @@ export function deconstructFolder(fileList, options = {}) {
       if ((idEntry && inactiveRe.test(idEntry.status)) || offEntry) {
         const assetEnt = entityMap.get(`asset:${asset.toUpperCase()}`);
         const combined = [...(assetEnt ? assetEnt.sources : []), ...(person ? personSources(person) : [])];
-        const dedup = [];
         const seenCit = new Set();
-        for (const s of combined) {
+        const dedup = compactFindingSources(combined.filter(s => {
           const k = `${s.fileId}:${s.line}`;
-          if (!seenCit.has(k)) { seenCit.add(k); dedup.push(s); }
-        }
+          if (seenCit.has(k)) return false;
+          seenCit.add(k);
+          return true;
+        }), [inv.id, idEntry && idEntry.file.id, offEntry && offEntry.file.id]);
         findings.push({
           id: `find-${findings.length + 1}`,
           kind: 'hardware_drift',
           severity: 'drift',
           label: 'Unreturned Hardware',
           entityKey: `${asset}${person ? ' · ' + person : ''}`,
+          primaryRel: inv.rel,
           dimension: 'asset',
           costCents: null,
           summary: `${asset} (${rec.fields.model || 'device'}) is still marked ${status} in ${inv.format} even though ${person} is offboarded/suspended`,
@@ -3500,6 +3643,7 @@ export function deconstructFolder(fileList, options = {}) {
           severity: 'drift',
           label: 'Stale Public Web Listing',
           entityKey: person,
+          primaryRel: pf.rel,
           dimension: 'person',
           costCents: null,
           summary: `${person} is still listed publicly in ${pf.rel} (${sectionVal}) even though ${whyParts.join(' & ')}`,
@@ -3568,6 +3712,7 @@ export function deconstructFolder(fileList, options = {}) {
             severity: 'drift',
             label: 'Unowned Public Service',
             entityKey: svcRaw,
+            primaryRel: pf.rel,
             dimension: 'service',
             costCents: null,
             summary: `${svcRaw} is advertised publicly in ${pf.rel} (${sectionVal}) with ${isBlankContact ? 'no listed contact' : `unmatched contact ${contactRaw}`} and no owner in internal service catalog (${catalogFiles.map(c => c.name).slice(0, 2).join(', ')})`,
@@ -3683,8 +3828,28 @@ export function deconstructFolder(fileList, options = {}) {
   for (const pf of parsedFiles) delete pf._allRecords;
 
   const formats = [...new Set(parsedFiles.map(f => f.format))];
-  const conflictFindings = findings.filter(f => f.severity !== 'exception');
-  const exceptionFindings = findings.filter(f => f.severity === 'exception');
+  const conflictFindingsAll = findings.filter(f => f.severity !== 'exception');
+  const exceptionFindingsAll = findings.filter(f => f.severity === 'exception');
+  const findingsByKind = {};
+  for (const fn of conflictFindingsAll) {
+    const k = String(fn.kind || 'finding');
+    findingsByKind[k] = (findingsByKind[k] || 0) + 1;
+  }
+  const totalFindingsCount = findings.length;
+  let finalFindings = findings;
+  let findingsTruncated = false;
+  if (isVeryLargeDrop && findings.length > 250) {
+    finalFindings = [...findings]
+      .sort((a, b) =>
+        (a.severity === 'exception' ? 1 : 0) - (b.severity === 'exception' ? 1 : 0)
+        || (Number(b.costCents) || 0) - (Number(a.costCents) || 0)
+        || String(a.kind || '').localeCompare(String(b.kind || ''))
+        || String(a.entityKey || '').localeCompare(String(b.entityKey || ''))
+        || String(a.primaryRel || '').localeCompare(String(b.primaryRel || ''))
+      )
+      .slice(0, 250);
+    findingsTruncated = true;
+  }
   const annualizedCents = recoverableMonthlyCents * 12;
 
   const summary = {
@@ -3696,8 +3861,11 @@ export function deconstructFolder(fileList, options = {}) {
     linksCount: edges.length,
     totalEdgesInferred,
     entitiesCount: entities.length,
-    findingsCount: conflictFindings.length,
-    exceptionsCount: exceptionFindings.length,
+    findingsCount: conflictFindingsAll.length,
+    findingsByKind,
+    totalFindingsCount,
+    findingsTruncated,
+    exceptionsCount: exceptionFindingsAll.length,
     costImpact: recoverableMonthlyCents > 0 ? {
       monthlyCents: recoverableMonthlyCents,
       annualizedCents,
@@ -3715,7 +3883,8 @@ export function deconstructFolder(fileList, options = {}) {
       : `- **Cross-Format Findings:** ${summary.findingsCount} flagged items (${summary.exceptionsCount} documented exception)`,
     '',
     '#### Flagged Findings & Exceptions',
-    ...findings.map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary} — ${f.citations.slice(0, 3).join(' ')}`)
+    ...finalFindings.slice(0, 80).map(f => `- **${f.label}** (\`${f.entityKey}\`): ${f.summary} — ${f.citations.slice(0, 3).join(' ')}`),
+    ...(finalFindings.length > 80 ? [`- *…and ${finalFindings.length - 80} more flagged item(s) in the interactive view.*`] : [])
   ].join('\n');
 
   return {
@@ -3726,7 +3895,7 @@ export function deconstructFolder(fileList, options = {}) {
     files: parsedFiles,
     edges,
     entities,
-    findings,
+    findings: finalFindings,
     costCenterRollup,
     markdown: md
   };
@@ -4065,5 +4234,1372 @@ export async function snapshotPublicUrl(store, rawUrl, options = {}) {
     connector: granted.connector,
     connectors: granted.connectors,
     files: granted.files
+  };
+}
+
+/* ===================== v0.5.0 Full-Sheet Column Profiles, Team Decision Overlays & Invite Tokens ===================== */
+
+export function computeColumnProfiles(headers, allRecs, format = '', structurePath = '') {
+  if (!Array.isArray(headers) || !headers.length || !Array.isArray(allRecs) || !allRecs.length) return [];
+  if (isDocPseudoTableFormat(format, structurePath)) return [];
+  const dataRows = [];
+  for (const r of allRecs) {
+    if (isSummaryRow(r && r.fields, headers)) continue;
+    dataRows.push(r);
+  }
+  const totalRows = dataRows.length;
+  if (!totalRows) return [];
+  const profiles = [];
+  for (const hd of headers.slice(0, 24)) {
+    let filledCount = 0;
+    let distinctCapped = false;
+    const freq = new Map();
+    for (let i = 0; i < totalRows; i++) {
+      const flds = dataRows[i] && dataRows[i].fields;
+      const raw = flds ? flds[hd] : '';
+      const val = String(raw ?? '').replace(/\s+/g, ' ').trim();
+      if (!val) continue;
+      filledCount++;
+      const key = val.length > 160 ? val.slice(0, 160) : val;
+      if (freq.has(key)) {
+        freq.set(key, freq.get(key) + 1);
+      } else if (freq.size < 2500) {
+        freq.set(key, 1);
+      } else {
+        distinctCapped = true;
+      }
+    }
+    const fillPct = Math.round((filledCount / totalRows) * 100);
+    const topValues = [...freq.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 3)
+      .map(([rawVal, count]) => ({
+        value: rawVal,
+        label: rawVal.length > 48 ? (rawVal.slice(0, 47) + '…') : rawVal,
+        truncated: rawVal.length >= 160,
+        count,
+        pct: filledCount ? Math.round((count / filledCount) * 100) : 0
+      }));
+    profiles.push({
+      header: hd,
+      totalRows,
+      filledCount,
+      nonEmpty: filledCount,
+      fillPct,
+      distinctCount: freq.size,
+      distinctCapped,
+      topValues
+    });
+  }
+  return profiles;
+}
+
+export function computeFindingFingerprint(finding, filesList = []) {
+  const kind = String((finding && finding.kind) || 'finding').trim().toLowerCase();
+  const key = String((finding && finding.entityKey) || '').trim().toLowerCase();
+  const prim = finding && finding.primaryRel ? String(finding.primaryRel).trim().toLowerCase() : '';
+  const byId = new Map((filesList || []).map(f => [f.id, f]));
+  const rels = [...new Set(((finding && finding.fileIds) || []).map(fid => {
+    const fl = byId.get(fid);
+    return fl ? fl.rel : '';
+  }).filter(Boolean))].sort();
+  const rawKey = prim ? `${kind}|${key}|${rels.join(',')}|${prim}` : `${kind}|${key}|${rels.join(',')}`;
+  return sha256(Buffer.from(rawKey, 'utf8')).toString('hex').slice(0, 24);
+}
+
+export function saveTeamDecisionOverlay(store, actor, input = {}) {
+  if (!store || !store.dataDir) throw Object.assign(new Error('Workspace dataDir unavailable'), { status: 500 });
+  const chosen = String(input.chosen || '').trim().toLowerCase();
+  if (!['a', 'b', 'c'].includes(chosen)) {
+    throw Object.assign(new Error('chosen must be a, b, or c'), { status: 400 });
+  }
+  const fp = String(input.findingFingerprint || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{12,64}$/.test(fp)) {
+    throw Object.assign(new Error('Valid findingFingerprint is required'), { status: 400 });
+  }
+  const actorId = safeSlug(String((actor && actor.id) || 'member')).slice(0, 48) || 'member';
+  const actorName = sanitizeDecisionText((actor && actor.displayName) || actorId, 80) || actorId;
+  const findingId = sanitizeDecisionText(input.findingId || '', 48);
+  const chosenText = sanitizeDecisionText(input.chosenText || '', 400);
+  const entityKey = sanitizeDecisionText(input.entityKey || '', 140);
+  const kind = sanitizeDecisionText(input.kind || 'finding', 64);
+  const label = sanitizeDecisionText(input.label || '', 120);
+  const sourceHashes = {};
+  if (input.sourceHashes && typeof input.sourceHashes === 'object') {
+    for (const [k, v] of Object.entries(input.sourceHashes).slice(0, 24)) {
+      const ck = String(k || '').replace(/\\/g, '/').trim().slice(0, 180);
+      const cv = String(v || '').trim().slice(0, 96);
+      if (ck && cv) sourceHashes[ck] = cv;
+    }
+  }
+  if (!Object.keys(sourceHashes).length) {
+    throw Object.assign(new Error('At least one verified source file hash is required for team decisions'), { status: 400 });
+  }
+  const overlaysRoot = path.join(store.dataDir, 'overlays');
+  const ovDir = path.join(overlaysRoot, actorId);
+  fs.mkdirSync(ovDir, { recursive: true });
+  if (fs.lstatSync(overlaysRoot).isSymbolicLink() || fs.lstatSync(ovDir).isSymbolicLink()) {
+    throw Object.assign(new Error('Refusing to write into symlinked overlays directory'), { status: 403 });
+  }
+  const dataReal = fs.realpathSync(store.dataDir);
+  const ovReal = fs.realpathSync(ovDir);
+  if (!isPathInsideDir(ovReal, dataReal)) {
+    throw Object.assign(new Error('Overlays directory escaped workspace dataDir'), { status: 403 });
+  }
+  const record = {
+    schema: 'cg-team-overlay.v1',
+    findingFingerprint: fp,
+    findingId,
+    kind,
+    label,
+    entityKey,
+    chosen,
+    chosenText,
+    decidedBy: actorName,
+    decidedById: actorId,
+    decidedAt: nowISO(),
+    decidedAtMs: Date.now(),
+    sourceHashes,
+    signedReceiptId: input.signedReceiptId ? String(input.signedReceiptId).slice(0, 96) : null
+  };
+  const dest = path.join(ovReal, `${fp}.json`);
+  if (fs.existsSync(dest) && fs.lstatSync(dest).isSymbolicLink()) {
+    throw Object.assign(new Error('Refusing to overwrite symlinked overlay file'), { status: 403 });
+  }
+  const tmp = `${dest}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmp, dest);
+  return record;
+}
+
+export function loadTeamDecisionOverlays(store, model) {
+  const empty = { overlays: [], byFindingId: {}, allByFindingId: {} };
+  const overlaysRoot = store && store.dataDir ? path.join(store.dataDir, 'overlays') : '';
+  if (!overlaysRoot || !fs.existsSync(overlaysRoot) || !model || !Array.isArray(model.findings)) return empty;
+  try {
+    if (fs.lstatSync(overlaysRoot).isSymbolicLink()) return empty;
+  } catch { return empty; }
+
+  const dataReal = fs.realpathSync(store.dataDir);
+  const rootReal = fs.realpathSync(overlaysRoot);
+  if (!isPathInsideDir(rootReal, dataReal)) return empty;
+
+  const currentHashes = new Map();
+  for (const fl of model.files || []) {
+    if (fl && fl.rel && fl.hash) currentHashes.set(fl.rel, fl.hash);
+  }
+  const currentFindingsByFp = new Map();
+  for (const fn of model.findings || []) {
+    const fp = computeFindingFingerprint(fn, model.files || []);
+    if (!currentFindingsByFp.has(fp)) currentFindingsByFp.set(fp, []);
+    currentFindingsByFp.get(fp).push(fn);
+  }
+
+  const overlays = [];
+  let actorDirs = [];
+  try { actorDirs = fs.readdirSync(rootReal, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch { actorDirs = []; }
+  for (const ent of actorDirs) {
+    if (!ent.isDirectory() || ent.isSymbolicLink() || ent.name.startsWith('.')) continue;
+    const ovDir = path.join(rootReal, ent.name);
+    let ovReal;
+    try {
+      if (fs.lstatSync(ovDir).isSymbolicLink()) continue;
+      ovReal = fs.realpathSync(ovDir);
+      if (!isPathInsideDir(ovReal, rootReal)) continue;
+    } catch { continue; }
+    let files = [];
+    try { files = fs.readdirSync(ovReal).sort(); } catch { continue; }
+    for (const fn of files) {
+      if (!fn.endsWith('.json') || fn.startsWith('.')) continue;
+      const expectedFp = path.basename(fn, '.json').toLowerCase();
+      if (!currentFindingsByFp.has(expectedFp)) continue; // Strictly scope overlays to current workspace findings
+      const fullPath = path.join(ovReal, fn);
+      try {
+        if (fs.lstatSync(fullPath).isSymbolicLink()) continue;
+        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+        if (!parsed || parsed.schema !== 'cg-team-overlay.v1' || !['a', 'b', 'c'].includes(parsed.chosen)) continue;
+        if (String(parsed.decidedById || '') !== ent.name) continue;
+        if (String(parsed.findingFingerprint || '').toLowerCase() !== expectedFp) continue;
+        const changedFiles = [];
+        const hashEntries = (parsed.sourceHashes && typeof parsed.sourceHashes === 'object') ? Object.entries(parsed.sourceHashes) : [];
+        let stale = hashEntries.length === 0;
+        for (const [rel, expectedHash] of hashEntries) {
+          const curH = currentHashes.get(rel);
+          if (!curH || curH !== expectedHash) { changedFiles.push(rel); stale = true; }
+        }
+        overlays.push({
+          ...parsed,
+          stale,
+          changedFiles
+        });
+      } catch { /* ignore malformed overlay */ }
+    }
+  }
+  overlays.sort((a, b) =>
+    ((Number(b.decidedAtMs) || 0) - (Number(a.decidedAtMs) || 0))
+    || String(b.decidedAt || '').localeCompare(String(a.decidedAt || ''))
+    || String(a.decidedById || '').localeCompare(String(b.decidedById || ''))
+  );
+
+  const groupedByFp = new Map();
+  for (const ov of overlays) {
+    if (!groupedByFp.has(ov.findingFingerprint)) groupedByFp.set(ov.findingFingerprint, []);
+    groupedByFp.get(ov.findingFingerprint).push(ov);
+  }
+  const byFindingId = {};
+  const allByFindingId = {};
+  for (const fn of model.findings || []) {
+    const fp = computeFindingFingerprint(fn, model.files || []);
+    const list = groupedByFp.get(fp);
+    if (!list || !list.length) continue;
+    allByFindingId[fn.id] = list;
+    const freshVotes = list.filter(x => !x.stale);
+    const validStaleVotes = list.filter(x => x.stale && x.sourceHashes && Object.keys(x.sourceHashes).length > 0);
+    const distinctFreshChoices = new Set(freshVotes.map(x => x.chosen));
+    const latest = freshVotes[0] || validStaleVotes[0] || list[0];
+    byFindingId[fn.id] = {
+      ...latest,
+      votesCount: list.length,
+      hasConflict: distinctFreshChoices.size > 1,
+      conflictChoices: distinctFreshChoices.size > 1 ? [...distinctFreshChoices].sort() : []
+    };
+  }
+  return { overlays, byFindingId, allByFindingId };
+}
+
+export function createTeamUserStore(localDir) {
+  const filePath = path.join(localDir, 'team-users.json');
+  function readAll(strict = false) {
+    if (!fs.existsSync(filePath)) return [];
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (!Array.isArray(parsed)) {
+        if (strict) throw Object.assign(new Error('team-users.json is corrupted (expected JSON array)'), { status: 500 });
+        return [];
+      }
+      return parsed;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return [];
+      if (strict) throw err;
+      return [];
+    }
+  }
+  function saveAll(users) {
+    fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+    const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(users, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  }
+  function addUser({ displayName, role = 'member' } = {}) {
+    const cleanName = sanitizeDecisionText(displayName || '', 64);
+    if (!cleanName || cleanName.startsWith('--')) throw Object.assign(new Error('Valid display name is required'), { status: 400 });
+    const cleanRole = role === 'admin' ? 'admin' : 'member';
+    const users = readAll(true);
+    const baseSlug = safeSlug(cleanName).slice(0, 28) || 'user';
+    const baseId = `inv-${baseSlug}`;
+    let id = baseId;
+    let n = 2;
+    while (users.some(u => u.id === id)) id = `${baseId}-${n++}`;
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = sha256(Buffer.from(rawToken, 'utf8')).toString('hex');
+    const record = { id, displayName: cleanName, role: cleanRole, tokenHash, createdAt: nowISO(), active: true };
+    users.push(record);
+    saveAll(users);
+    return { user: { id: record.id, displayName: record.displayName, role: record.role, createdAt: record.createdAt, active: true }, token: rawToken };
+  }
+  function listUsers() {
+    return readAll(false).map(u => ({ id: u.id, displayName: u.displayName, role: u.role, createdAt: u.createdAt, active: u.active !== false }));
+  }
+  function revokeUser(userId) {
+    const id = String(userId || '').trim();
+    const users = readAll(true);
+    const target = users.find(u => u.id === id);
+    if (!target) throw Object.assign(new Error(`User not found: ${id}`), { status: 404 });
+    target.active = false;
+    target.revokedAt = nowISO();
+    saveAll(users);
+    return { revokedId: id };
+  }
+  function verifyToken(candidate) {
+    const raw = String(candidate || '').trim();
+    if (!raw || raw.length < 16 || raw.length > 256) return null;
+    const candHash = Buffer.from(sha256(Buffer.from(raw, 'utf8')).toString('hex'), 'utf8');
+    for (const u of readAll(false)) {
+      if (u.active === false || !u.tokenHash) continue;
+      const exp = Buffer.from(String(u.tokenHash), 'utf8');
+      if (exp.length === candHash.length && crypto.timingSafeEqual(candHash, exp)) {
+        return { id: u.id, displayName: u.displayName, role: u.role === 'admin' ? 'admin' : 'member', authMode: 'invite-token' };
+      }
+    }
+    return null;
+  }
+  return { filePath, addUser, listUsers, revokeUser, verifyToken };
+}
+
+/* ===================== v0.5.1 Workspace Baseline Snapshots & Change Digest (0 AI Math) ===================== */
+
+function fmtSignedUsd(deltaCents) {
+  const n = Number(deltaCents) || 0;
+  if (n === 0) return '$0.00';
+  return (n > 0 ? '+' : '-') + fmtUsd(Math.abs(n));
+}
+
+function fmtPlainNumFromCents(cents) {
+  const v = (Number(cents) || 0) / 100;
+  return Number.isInteger(v)
+    ? v.toLocaleString('en-US')
+    : v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtSignedPlainNumFromCents(deltaCents) {
+  const n = Number(deltaCents) || 0;
+  if (n === 0) return '0';
+  return (n > 0 ? '+' : '-') + fmtPlainNumFromCents(Math.abs(n));
+}
+
+function maskEmailInText(raw) {
+  return String(raw || '').replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, m => {
+    const at = m.indexOf('@');
+    if (at <= 0) return '***';
+    const local = m.slice(0, at);
+    const dom = m.slice(at + 1);
+    return (local.length <= 2 ? '*' : (local.slice(0, 2) + '***')) + '@' + dom;
+  });
+}
+
+function redactSnapshotForDisk(snap) {
+  if (!snap || snap.schema !== 'cg-workspace-snapshot.v1') return snap;
+  return {
+    ...snap,
+    findings: (snap.findings || []).map(f => ({
+      fingerprint: f.fingerprint,
+      id: f.id,
+      kind: f.kind,
+      severity: f.severity,
+      label: f.label,
+      entityKey: maskEmailInText(f.entityKey || ''),
+      costCents: f.costCents == null ? null : (Number(f.costCents) || 0),
+      summary: ''
+    }))
+  };
+}
+
+export function canonicalSnapshotKey(store, sourceId = '') {
+  const ws = store && typeof store.getWorkspace === 'function' ? store.getWorkspace() : null;
+  const wsId = (ws && ws.id)
+    ? String(ws.id).trim().slice(0, 64)
+    : sha256(Buffer.from(String((store && store.dataDir) || 'workspace'), 'utf8')).toString('hex').slice(0, 12);
+  const sid = String(sourceId || '').trim().slice(0, 80);
+  return sid ? `${wsId}::source:${sid}` : `${wsId}::workspace:all`;
+}
+
+export function buildWorkspaceSnapshot(model, opts = {}) {
+  const m = model || {};
+  const filesArr = Array.isArray(m.files) ? m.files : [];
+  const findingsArr = Array.isArray(m.findings) ? m.findings : [];
+  const rootName = sanitizeDecisionText(opts.rootName || m.rootName || 'workspace', 120) || 'workspace';
+  const capturedAt = sanitizeDecisionText(opts.capturedAt || nowISO(), 32) || nowISO();
+  const capturedBy = sanitizeDecisionText(opts.capturedBy || 'Local Owner', 80) || 'Local Owner';
+  const capturedById = sanitizeDecisionText(opts.capturedById || 'local', 64) || 'local';
+  const label = sanitizeDecisionText(opts.label || '', 80);
+
+  const compactFiles = [...filesArr]
+    .sort((a, b) => String(a.rel || '').localeCompare(String(b.rel || '')))
+    .slice(0, 2000)
+    .map(fl => {
+      const cols = (fl.numericSummary && Array.isArray(fl.numericSummary.cols))
+        ? fl.numericSummary.cols.slice(0, 24).map(c => ({
+            header: sanitizeDecisionText(c.header || '', 80),
+            sumCents: Number(c.sumCents) || 0,
+            isMoney: Boolean(c.isMoney),
+            count: Number(c.count) || 0
+          })).filter(c => c.header)
+        : [];
+      return {
+        rel: sanitizeDecisionText(fl.rel || '', 240),
+        name: sanitizeDecisionText(fl.name || '', 120),
+        format: sanitizeDecisionText(fl.format || '', 24),
+        role: sanitizeDecisionText(fl.role || '', 32),
+        hash: sanitizeDecisionText(fl.hash || '', 64),
+        recordCount: Number(fl.recordCount) || 0,
+        numericCols: cols
+      };
+    });
+
+  const compactFindings = findingsArr
+    .slice(0, 500)
+    .map(fn => ({
+      fingerprint: computeFindingFingerprint(fn, filesArr),
+      id: sanitizeDecisionText(fn.id || '', 48),
+      kind: sanitizeDecisionText(fn.kind || '', 48),
+      severity: sanitizeDecisionText(fn.severity || 'conflict', 24) || 'conflict',
+      label: sanitizeDecisionText(fn.label || '', 96),
+      entityKey: sanitizeDecisionText(fn.entityKey || '', 120),
+      costCents: fn.costCents == null ? null : (Number(fn.costCents) || 0),
+      summary: sanitizeDecisionText(fn.summary || '', 240)
+    }))
+    .sort((a, b) => a.fingerprint.localeCompare(b.fingerprint));
+
+  let workspaceFingerprint = sanitizeDecisionText(opts.workspaceFingerprint || '', 64);
+  if (!workspaceFingerprint) {
+    const fpSrc = compactFiles.map(f => `${f.rel}:${f.hash}:${f.recordCount}`).join('\n');
+    workspaceFingerprint = sha256(Buffer.from(fpSrc, 'utf8')).toString('hex').slice(0, 16);
+  }
+
+  const recoverableMonthlyCents = Number(m.summary && m.summary.costImpact && m.summary.costImpact.monthlyCents) || 0;
+  const nonce = crypto.randomBytes(4).toString('hex');
+  const id = `snap-${sha256(Buffer.from(`${capturedAt}|${workspaceFingerprint}|${label}|${nonce}`, 'utf8')).toString('hex').slice(0, 12)}`;
+
+  const findingsByKind = {};
+  if (m.summary && m.summary.findingsByKind && typeof m.summary.findingsByKind === 'object') {
+    for (const [k, v] of Object.entries(m.summary.findingsByKind)) {
+      const ck = sanitizeDecisionText(k, 48);
+      if (ck) findingsByKind[ck] = Number(v) || 0;
+    }
+  }
+
+  return {
+    schema: 'cg-workspace-snapshot.v1',
+    id,
+    rootName,
+    workspaceFingerprint,
+    capturedAt,
+    capturedBy,
+    capturedById,
+    label,
+    summary: {
+      filesCount: Number(m.summary && m.summary.filesCount) || filesArr.length,
+      foldersCount: Number(m.summary && m.summary.foldersCount) || (Array.isArray(m.folders) ? m.folders.length : 0),
+      recordsCount: Number(m.summary && m.summary.recordsCount) || compactFiles.reduce((a, f) => a + f.recordCount, 0),
+      findingsCount: Number(m.summary && m.summary.findingsCount) || compactFindings.filter(f => f.severity !== 'exception').length,
+      exceptionsCount: Number(m.summary && m.summary.exceptionsCount) || compactFindings.filter(f => f.severity === 'exception').length,
+      findingsTruncated: Boolean(m.summary && m.summary.findingsTruncated),
+      findingsByKind,
+      recoverableMonthlyCents,
+      annualizedCents: recoverableMonthlyCents * 12
+    },
+    files: compactFiles,
+    findings: compactFindings
+  };
+}
+
+export function computeWorkspaceChangeDigest(baselineSnap, currentSnap, teamDecisions = null) {
+  const cur = currentSnap || buildWorkspaceSnapshot({});
+  if (!baselineSnap || baselineSnap.schema !== 'cg-workspace-snapshot.v1') {
+    return {
+      hasBaseline: false,
+      hasChanges: false,
+      baseline: null,
+      current: {
+        capturedAt: cur.capturedAt,
+        workspaceFingerprint: cur.workspaceFingerprint,
+        ...cur.summary
+      },
+      files: { added: [], removed: [], modified: [], addedCount: 0, removedCount: 0, modifiedCount: 0, unchangedCount: cur.files.length },
+      findings: { added: [], resolved: [], addedCount: 0, resolvedCount: 0, persistingCount: cur.findings.length, staleDecisionsCount: 0, truncated: Boolean(cur.summary && cur.summary.findingsTruncated) },
+      spendDelta: {
+        prevMonthlyCents: cur.summary.recoverableMonthlyCents,
+        currMonthlyCents: cur.summary.recoverableMonthlyCents,
+        deltaMonthlyCents: 0,
+        deltaAnnualizedCents: 0,
+        prevFormatted: fmtUsd(cur.summary.recoverableMonthlyCents),
+        currFormatted: fmtUsd(cur.summary.recoverableMonthlyCents),
+        deltaMonthlyFormatted: '$0.00',
+        deltaAnnualizedFormatted: '$0.00'
+      },
+      numericDeltas: [],
+      totalNumericDeltas: 0,
+      headline: 'No baseline snapshot saved yet.',
+      markdown: 'No baseline snapshot saved yet.'
+    };
+  }
+
+  const baseFiles = new Map((baselineSnap.files || []).map(f => [f.rel, f]));
+  const currFiles = new Map((cur.files || []).map(f => [f.rel, f]));
+  const addedFiles = [];
+  const removedFiles = [];
+  const modifiedFiles = [];
+  let unchangedCount = 0;
+  const numericDeltasAll = [];
+
+  for (const [rel, cf] of currFiles.entries()) {
+    const cfRows = Number(cf.recordCount) || 0;
+    const bf = baseFiles.get(rel);
+    if (!bf) {
+      addedFiles.push({ rel: cf.rel, name: cf.name, format: cf.format, recordCount: cfRows });
+      continue;
+    }
+    const bfRows = Number(bf.recordCount) || 0;
+    const prevColMap = new Map((bf.numericCols || []).map(c => [c.header, c]));
+    const currColMap = new Map((cf.numericCols || []).map(c => [c.header, c]));
+    let colChanged = false;
+    for (const cc of cf.numericCols || []) {
+      const bc = prevColMap.get(cc.header);
+      const currSum = Number(cc.sumCents) || 0;
+      if (bc) {
+        const prevSum = Number(bc.sumCents) || 0;
+        if (Boolean(bc.isMoney) !== Boolean(cc.isMoney)) {
+          colChanged = true;
+          numericDeltasAll.push({
+            rel: cf.rel,
+            header: cc.header,
+            isMoney: Boolean(cc.isMoney),
+            unitChanged: true,
+            prevCents: prevSum,
+            currCents: currSum,
+            deltaCents: currSum - prevSum,
+            prevFormatted: bc.isMoney ? fmtUsd(prevSum) : fmtPlainNumFromCents(prevSum),
+            currFormatted: cc.isMoney ? fmtUsd(currSum) : fmtPlainNumFromCents(currSum),
+            deltaFormatted: cc.isMoney ? 'unit: count->USD' : 'unit: USD->count'
+          });
+        } else if (prevSum !== currSum) {
+          colChanged = true;
+          const deltaCents = currSum - prevSum;
+          numericDeltasAll.push({
+            rel: cf.rel,
+            header: cc.header,
+            isMoney: Boolean(cc.isMoney),
+            prevCents: prevSum,
+            currCents: currSum,
+            deltaCents,
+            prevFormatted: cc.isMoney ? fmtUsd(prevSum) : fmtPlainNumFromCents(prevSum),
+            currFormatted: cc.isMoney ? fmtUsd(currSum) : fmtPlainNumFromCents(currSum),
+            deltaFormatted: cc.isMoney ? fmtSignedUsd(deltaCents) : fmtSignedPlainNumFromCents(deltaCents)
+          });
+        }
+      } else if (currSum !== 0) {
+        colChanged = true;
+        numericDeltasAll.push({
+          rel: cf.rel,
+          header: cc.header,
+          isMoney: Boolean(cc.isMoney),
+          prevCents: 0,
+          currCents: currSum,
+          deltaCents: currSum,
+          prevFormatted: cc.isMoney ? '$0.00' : '0',
+          currFormatted: cc.isMoney ? fmtUsd(currSum) : fmtPlainNumFromCents(currSum),
+          deltaFormatted: cc.isMoney ? fmtSignedUsd(currSum) : fmtSignedPlainNumFromCents(currSum)
+        });
+      }
+    }
+    for (const bc of bf.numericCols || []) {
+      if (!currColMap.has(bc.header)) {
+        const prevSum = Number(bc.sumCents) || 0;
+        if (prevSum !== 0) {
+          colChanged = true;
+          numericDeltasAll.push({
+            rel: cf.rel,
+            header: bc.header,
+            isMoney: Boolean(bc.isMoney),
+            prevCents: prevSum,
+            currCents: 0,
+            deltaCents: -prevSum,
+            prevFormatted: bc.isMoney ? fmtUsd(prevSum) : fmtPlainNumFromCents(prevSum),
+            currFormatted: bc.isMoney ? '$0.00' : '0',
+            deltaFormatted: bc.isMoney ? fmtSignedUsd(-prevSum) : fmtSignedPlainNumFromCents(-prevSum)
+          });
+        }
+      }
+    }
+    if (bf.hash !== cf.hash || bfRows !== cfRows || colChanged) {
+      modifiedFiles.push({
+        rel: cf.rel,
+        name: cf.name,
+        format: cf.format,
+        prevRows: bfRows,
+        currRows: cfRows,
+        rowDelta: cfRows - bfRows
+      });
+    } else {
+      unchangedCount++;
+    }
+  }
+  for (const [rel, bf] of baseFiles.entries()) {
+    if (!currFiles.has(rel)) {
+      removedFiles.push({ rel: bf.rel, name: bf.name, format: bf.format, recordCount: Number(bf.recordCount) || 0 });
+    }
+  }
+  modifiedFiles.sort((a, b) => Math.abs(b.rowDelta) - Math.abs(a.rowDelta) || a.rel.localeCompare(b.rel));
+  numericDeltasAll.sort((a, b) => (b.isMoney ? 1 : 0) - (a.isMoney ? 1 : 0) || Math.abs(b.deltaCents) - Math.abs(a.deltaCents) || a.rel.localeCompare(b.rel));
+
+  const baseFindings = new Map((baselineSnap.findings || []).map(f => [f.fingerprint, f]));
+  const currFindings = new Map((cur.findings || []).map(f => [f.fingerprint, f]));
+  const addedFindings = [];
+  const resolvedFindings = [];
+  let persistingCount = 0;
+
+  for (const [fp, cf] of currFindings.entries()) {
+    if (!baseFindings.has(fp)) addedFindings.push(cf);
+    else persistingCount++;
+  }
+  for (const [fp, bf] of baseFindings.entries()) {
+    if (!currFindings.has(fp)) resolvedFindings.push(bf);
+  }
+  addedFindings.sort((a, b) => (Number(b.costCents) || 0) - (Number(a.costCents) || 0) || String(a.entityKey || '').localeCompare(String(b.entityKey || '')));
+  resolvedFindings.sort((a, b) => (Number(b.costCents) || 0) - (Number(a.costCents) || 0) || String(a.entityKey || '').localeCompare(String(b.entityKey || '')));
+
+  const staleDecisionsCount = Object.values((teamDecisions && teamDecisions.byFindingId) || {}).filter(o => o && o.stale).length;
+  const findingsTruncated = Boolean((baselineSnap.summary && baselineSnap.summary.findingsTruncated) || (cur.summary && cur.summary.findingsTruncated));
+
+  const prevMonthlyCents = Number(baselineSnap.summary && baselineSnap.summary.recoverableMonthlyCents) || 0;
+  const currMonthlyCents = Number(cur.summary && cur.summary.recoverableMonthlyCents) || 0;
+  const deltaMonthlyCents = currMonthlyCents - prevMonthlyCents;
+  const deltaAnnualizedCents = deltaMonthlyCents * 12;
+
+  const spendDelta = {
+    prevMonthlyCents,
+    currMonthlyCents,
+    deltaMonthlyCents,
+    deltaAnnualizedCents,
+    prevFormatted: fmtUsd(prevMonthlyCents),
+    currFormatted: fmtUsd(currMonthlyCents),
+    deltaMonthlyFormatted: fmtSignedUsd(deltaMonthlyCents),
+    deltaAnnualizedFormatted: fmtSignedUsd(deltaAnnualizedCents)
+  };
+
+  const hasChanges = Boolean(
+    addedFiles.length || removedFiles.length || modifiedFiles.length
+    || addedFindings.length || resolvedFindings.length
+    || deltaMonthlyCents !== 0 || numericDeltasAll.length
+  );
+
+  const baseDateShort = String(baselineSnap.capturedAt || '').slice(0, 10) || 'baseline';
+  const headlineParts = [];
+  if (addedFiles.length) headlineParts.push(`+${addedFiles.length} added`);
+  if (modifiedFiles.length) headlineParts.push(`~${modifiedFiles.length} modified`);
+  if (removedFiles.length) headlineParts.push(`-${removedFiles.length} removed`);
+  if (addedFindings.length) headlineParts.push(`+${addedFindings.length} newly flagged`);
+  if (resolvedFindings.length) headlineParts.push(`${resolvedFindings.length} cleared`);
+  if (deltaMonthlyCents !== 0) headlineParts.push(`Spend ${spendDelta.deltaMonthlyFormatted}/mo`);
+  if (!headlineParts.length && numericDeltasAll.length) headlineParts.push(`${numericDeltasAll.length} numeric total(s) changed`);
+  const headline = hasChanges
+    ? `${headlineParts.join(' · ')} since ${baselineSnap.label ? `${baselineSnap.label} (${baseDateShort})` : baseDateShort}`
+    : `No changes since ${baselineSnap.label ? `${baselineSnap.label} (${baseDateShort})` : baseDateShort}`;
+
+  const mdLines = [
+    `### Changes Since Baseline — ${baselineSnap.label || 'Baseline'} (${baselineSnap.capturedAt})`,
+    `- **Summary:** ${headline}`,
+    `- **Files:** ${addedFiles.length} added · ${modifiedFiles.length} modified · ${removedFiles.length} removed · ${unchangedCount} unchanged`,
+    `- **Flagged Items:** +${addedFindings.length} newly flagged · ${resolvedFindings.length} cleared · ${persistingCount} persisting${staleDecisionsCount ? ` · ${staleDecisionsCount} stale team decision(s)` : ''}${findingsTruncated ? ' · *(truncated at 250-finding cap)*' : ''}`,
+    `- **Recoverable Spend:** ${spendDelta.prevFormatted}/mo -> ${spendDelta.currFormatted}/mo (${spendDelta.deltaMonthlyFormatted}/mo · ${spendDelta.deltaAnnualizedFormatted}/yr)`
+  ];
+  if (addedFiles.length) {
+    mdLines.push('', '**Added Files:**', ...addedFiles.slice(0, 12).map(f => `- \`${f.rel}\` (${f.format} · ${f.recordCount.toLocaleString('en-US')} rows)`));
+  }
+  if (modifiedFiles.length) {
+    mdLines.push('', '**Modified Files:**', ...modifiedFiles.slice(0, 12).map(f => `- \`${f.rel}\` (${f.prevRows.toLocaleString('en-US')} -> ${f.currRows.toLocaleString('en-US')} rows, ${f.rowDelta >= 0 ? '+' : ''}${f.rowDelta.toLocaleString('en-US')})`));
+  }
+  if (removedFiles.length) {
+    mdLines.push('', '**Removed Files:**', ...removedFiles.slice(0, 12).map(f => `- \`${f.rel}\` (was ${f.recordCount.toLocaleString('en-US')} rows)`));
+  }
+  if (addedFindings.length) {
+    mdLines.push('', '**Newly Flagged Items:**', ...addedFindings.slice(0, 10).map(f => `- **${f.label}** (\`${f.entityKey}\`)${f.summary ? `: ${f.summary}` : (f.costCents ? ` (${fmtUsd(f.costCents)}/mo)` : '')}`));
+  }
+  if (resolvedFindings.length) {
+    mdLines.push('', '**Cleared Since Baseline:**', ...resolvedFindings.slice(0, 10).map(f => `- **${f.label}** (\`${f.entityKey}\`)${f.summary ? `: ${f.summary}` : (f.costCents ? ` (${fmtUsd(f.costCents)}/mo)` : '')}`));
+  }
+  if (numericDeltasAll.length) {
+    mdLines.push('', '**Full-Sheet Numeric Total Deltas (Plain Code):**', ...numericDeltasAll.slice(0, 10).map(d => `- \`${d.rel}\` · **${d.header}**: ${d.prevFormatted} -> ${d.currFormatted} (${d.deltaFormatted})`));
+  }
+
+  return {
+    hasBaseline: true,
+    hasChanges,
+    baseline: {
+      id: baselineSnap.id,
+      capturedAt: baselineSnap.capturedAt,
+      capturedBy: baselineSnap.capturedBy,
+      label: baselineSnap.label || 'Baseline',
+      workspaceFingerprint: baselineSnap.workspaceFingerprint,
+      ...baselineSnap.summary
+    },
+    current: {
+      capturedAt: cur.capturedAt,
+      workspaceFingerprint: cur.workspaceFingerprint,
+      ...cur.summary
+    },
+    files: {
+      added: addedFiles.slice(0, 50),
+      removed: removedFiles.slice(0, 50),
+      modified: modifiedFiles.slice(0, 50),
+      addedCount: addedFiles.length,
+      removedCount: removedFiles.length,
+      modifiedCount: modifiedFiles.length,
+      unchangedCount
+    },
+    findings: {
+      added: addedFindings.slice(0, 50),
+      resolved: resolvedFindings.slice(0, 50),
+      addedCount: addedFindings.length,
+      resolvedCount: resolvedFindings.length,
+      persistingCount,
+      staleDecisionsCount,
+      truncated: findingsTruncated
+    },
+    spendDelta,
+    numericDeltas: numericDeltasAll.slice(0, 15),
+    totalNumericDeltas: numericDeltasAll.length,
+    headline,
+    markdown: mdLines.join('\n')
+  };
+}
+
+export function createSnapshotStore(localDir) {
+  const snapsDir = path.join(localDir, 'snapshots');
+
+  function isSymlinkSafe(p) {
+    try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
+  }
+
+  function ensureSafeDir() {
+    if (isSymlinkSafe(snapsDir)) {
+      throw Object.assign(new Error('Refusing symlinked snapshots directory'), { status: 403 });
+    }
+    fs.mkdirSync(snapsDir, { recursive: true, mode: 0o700 });
+    const localReal = fs.realpathSync(localDir);
+    const snapsReal = fs.realpathSync(snapsDir);
+    if (!isPathInsideDir(snapsReal, localReal)) {
+      throw Object.assign(new Error('Snapshots directory escaped localDir'), { status: 403 });
+    }
+    return snapsReal;
+  }
+
+  function fileForRoot(rootKey) {
+    const norm = String(rootKey || 'workspace').trim().toLowerCase().slice(0, 160) || 'workspace';
+    const slug = safeSlug(norm).replace(/_/g, '-').slice(0, 40) || 'workspace';
+    const h10 = sha256(Buffer.from(norm, 'utf8')).toString('hex').slice(0, 10);
+    return `${slug}-${h10}.json`;
+  }
+
+  function readState(rootKey) {
+    const empty = { activeBaselineId: null, activeBaseline: null, history: [] };
+    try {
+      if (!fs.existsSync(snapsDir) || isSymlinkSafe(snapsDir)) return empty;
+      const snapsReal = fs.realpathSync(snapsDir);
+      const localReal = fs.realpathSync(localDir);
+      if (!isPathInsideDir(snapsReal, localReal)) return empty;
+      const p = path.join(snapsReal, fileForRoot(rootKey));
+      if (isSymlinkSafe(p) || !fs.existsSync(p)) return empty;
+      const lst = fs.lstatSync(p);
+      if (!lst.isFile() || lst.size > 4 * 1024 * 1024) return empty;
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      const history = Array.isArray(parsed && parsed.history)
+        ? parsed.history.filter(s => s && s.schema === 'cg-workspace-snapshot.v1' && typeof s.id === 'string').slice(0, 10)
+        : [];
+      const activeId = parsed && typeof parsed.activeBaselineId === 'string' ? parsed.activeBaselineId : (history[0] ? history[0].id : null);
+      const activeBaseline = history.find(s => s.id === activeId) || history[0] || null;
+      return { activeBaselineId: activeBaseline ? activeBaseline.id : null, activeBaseline, history };
+    } catch {
+      return empty;
+    }
+  }
+
+  function writeState(rootKey, activeBaselineId, history) {
+    const snapsReal = ensureSafeDir();
+    const p = path.join(snapsReal, fileForRoot(rootKey));
+    if (isSymlinkSafe(p)) {
+      throw Object.assign(new Error('Refusing symlinked snapshot file'), { status: 403 });
+    }
+    const list = (history || []).slice(0, 10).map(redactSnapshotForDisk);
+    let payload = JSON.stringify({ schema: 'cg-snapshot-store.v1', activeBaselineId, history: list }) + '\n';
+    while (Buffer.byteLength(payload, 'utf8') > 2 * 1024 * 1024 && list.length > 1) {
+      let dropIdx = -1;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].id !== activeBaselineId) { dropIdx = i; break; }
+      }
+      if (dropIdx < 0) break;
+      list.splice(dropIdx, 1);
+      payload = JSON.stringify({ schema: 'cg-snapshot-store.v1', activeBaselineId, history: list }) + '\n';
+    }
+    const tmp = `${p}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, p);
+    const activeBaseline = list.find(s => s.id === activeBaselineId) || list[0] || null;
+    return { activeBaselineId: activeBaseline ? activeBaseline.id : null, activeBaseline, history: list };
+  }
+
+  function listHistory(rootKey) {
+    const st = readState(rootKey);
+    return st.history.map(s => ({
+      id: s.id,
+      capturedAt: s.capturedAt,
+      capturedBy: s.capturedBy,
+      label: s.label || 'Baseline',
+      workspaceFingerprint: s.workspaceFingerprint,
+      filesCount: s.summary ? (Number(s.summary.filesCount) || 0) : 0,
+      recordsCount: s.summary ? (Number(s.summary.recordsCount) || 0) : 0,
+      findingsCount: s.summary ? (Number(s.summary.findingsCount) || 0) : 0,
+      recoverableMonthlyCents: s.summary ? (Number(s.summary.recoverableMonthlyCents) || 0) : 0,
+      isActive: s.id === st.activeBaselineId
+    }));
+  }
+
+  function ensureAutoBaseline(rootKey, snap) {
+    const st = readState(rootKey);
+    if (st.activeBaseline || !snap || !snap.summary || (Number(snap.summary.filesCount) || 0) <= 0) return st;
+    const initialSnap = { ...snap, label: snap.label || 'Initial baseline' };
+    return writeState(rootKey, initialSnap.id, [initialSnap]);
+  }
+
+  function setBaseline(rootKey, snap, opts = {}) {
+    if (!snap || snap.schema !== 'cg-workspace-snapshot.v1') {
+      throw Object.assign(new Error('Valid workspace snapshot is required'), { status: 400 });
+    }
+    const st = readState(rootKey);
+    const cleanLabel = sanitizeDecisionText(opts.label || snap.label || 'Manual baseline', 80) || 'Manual baseline';
+    const nextId = `snap-${sha256(Buffer.from(`${snap.capturedAt || nowISO()}|${snap.workspaceFingerprint || ''}|${cleanLabel}|${crypto.randomBytes(4).toString('hex')}`, 'utf8')).toString('hex').slice(0, 12)}`;
+    const nextSnap = { ...snap, id: nextId, label: cleanLabel };
+    const filtered = st.history.filter(s => s.id !== nextSnap.id);
+    const nextHistory = [nextSnap, ...filtered].slice(0, 10);
+    return writeState(rootKey, nextSnap.id, nextHistory);
+  }
+
+  function selectBaseline(rootKey, snapshotId) {
+    const want = String(snapshotId || '').trim();
+    const st = readState(rootKey);
+    const found = st.history.find(s => s.id === want);
+    if (!found) throw Object.assign(new Error(`Baseline snapshot not found: ${want}`), { status: 404 });
+    return writeState(rootKey, found.id, st.history);
+  }
+
+  function clearScope(rootKey) {
+    try {
+      if (!fs.existsSync(snapsDir) || isSymlinkSafe(snapsDir)) return false;
+      const snapsReal = fs.realpathSync(snapsDir);
+      const localReal = fs.realpathSync(localDir);
+      if (!isPathInsideDir(snapsReal, localReal)) return false;
+      const p = path.join(snapsReal, fileForRoot(rootKey));
+      if (isSymlinkSafe(p) || !fs.existsSync(p)) return false;
+      fs.unlinkSync(p);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return { snapsDir, readState, listHistory, ensureAutoBaseline, setBaseline, selectBaseline, clearScope };
+}
+
+/* ===================== v0.5.2 Team Playbooks (Declarative Plain-Code Checklists) ===================== */
+
+export const VALID_PLAYBOOK_CHECK_KINDS = new Set([
+  'no_open_conflicts',
+  'no_stale_decisions',
+  'baseline_changes',
+  'file_present',
+  'column_fill_rate',
+  'no_duplicate_keys',
+  'spend_under_cap',
+  'prompt_step'
+]);
+
+const VALID_PLAYBOOK_LENSES = new Set(['', 'spend', 'access', 'assets', 'architecture', 'executive']);
+
+export const BUILTIN_PLAYBOOKS = Object.freeze([
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-monthly-renewal',
+    title: 'Monthly Renewal Check',
+    description: 'Verify billing vs. directory seat leaks, fresh team decisions, and baseline spend changes before renewing.',
+    lens: 'spend',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'no_open_conflicts', label: 'No undecided billing or seat conflicts', findingKinds: ['offboarded_billed', 'duplicate_seat', 'ghost_seat'] },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'All prior team decisions still match source hashes' },
+      { id: 'chk-3', kind: 'baseline_changes', label: 'Review files and spend totals changed since baseline' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Draft renewal summary with row citations', prompt: 'List every open renewal seat leak with [row N · file] citations and exact monthly and annualized reclaimable spend.' }
+    ]
+  },
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-offboarding-sweep',
+    title: 'Offboarding & Access Sweep',
+    description: 'Catch offboarded accounts still active in billing, unreturned hardware inventories, or public web pages.',
+    lens: 'access',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'no_open_conflicts', label: 'No open offboarding, hardware, or stale public listing items', findingKinds: ['offboarded_billed', 'hardware_drift', 'stale_public_contact'] },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'Prior access decisions still fresh' },
+      { id: 'chk-3', kind: 'baseline_changes', label: 'Check for new or modified directory/inventory exports' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Summarize offboarded accounts across all sources', prompt: 'Summarize every offboarded or suspended account that still appears active in billing, hardware inventory, or public pages with [row N · file] citations.' }
+    ]
+  },
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-change-review',
+    title: 'Weekly Change & Hygiene Check',
+    description: 'Spot files added, modified, or removed since your last baseline plus duplicate key rows.',
+    lens: '',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'baseline_changes', label: 'Diff current folder against saved baseline snapshot' },
+      { id: 'chk-2', kind: 'no_stale_decisions', label: 'Re-check any decisions invalidated by edited files' },
+      { id: 'chk-3', kind: 'no_duplicate_keys', label: 'Zero duplicate keys in parsed tables', filePattern: '' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Explain what shifted since last review', prompt: 'What changed since our last baseline snapshot, and which modified files or new findings need attention first?' }
+    ]
+  },
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-data-quality',
+    title: 'Data Quality & Completeness Gate',
+    description: 'Verify full-sheet column fill rates (>=80%), duplicate keys, and cross-file contradictions before reporting.',
+    lens: 'architecture',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'column_fill_rate', label: 'Full-sheet column completeness >= 80%', filePattern: '', column: '', minFillPct: 80 },
+      { id: 'chk-2', kind: 'no_duplicate_keys', label: 'Zero duplicate key rows across tables', filePattern: '' },
+      { id: 'chk-3', kind: 'no_open_conflicts', label: 'No unresolved cross-file contradictions' },
+      { id: 'chk-4', kind: 'prompt_step', label: 'Flag tables needing cleanup', prompt: 'Which spreadsheets have low fill rates, missing columns, or duplicate keys that should be cleaned up before sharing a report?' }
+    ]
+  }
+]);
+
+const BUILTIN_PLAYBOOK_IDS = new Set(BUILTIN_PLAYBOOKS.map(p => p.id));
+
+function sanitizePlaybookCheck(raw, idx) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = String(raw.kind || '').trim();
+  if (!VALID_PLAYBOOK_CHECK_KINDS.has(kind)) return null;
+  const label = sanitizeDecisionText(raw.label || kind.replace(/_/g, ' '), 120) || kind.replace(/_/g, ' ');
+  const out = { id: `chk-${idx + 1}`, kind, label };
+  if (kind === 'no_open_conflicts' && Array.isArray(raw.findingKinds)) {
+    const allowed = raw.findingKinds.map(x => String(x || '').trim()).filter(x => /^[a-z0-9_]{2,40}$/.test(x)).slice(0, 10);
+    if (allowed.length) out.findingKinds = allowed;
+  }
+  if (kind === 'file_present') {
+    out.pattern = sanitizeDecisionText(raw.pattern || '', 80);
+    out.minRows = Math.max(0, Math.min(1000000, Math.floor(Number(raw.minRows) || 0)));
+  }
+  if (kind === 'column_fill_rate') {
+    out.filePattern = sanitizeDecisionText(raw.filePattern || '', 80);
+    out.column = sanitizeDecisionText(raw.column || '', 80);
+    out.minFillPct = Math.max(1, Math.min(100, Math.round(Number(raw.minFillPct) || 80)));
+  }
+  if (kind === 'no_duplicate_keys') {
+    out.filePattern = sanitizeDecisionText(raw.filePattern || '', 80);
+  }
+  if (kind === 'spend_under_cap') {
+    out.maxCents = Math.max(0, Math.min(100000000000, Math.round(Number(raw.maxCents) || 0)));
+  }
+  if (kind === 'prompt_step') {
+    out.prompt = sanitizeDecisionText(raw.prompt || '', 400);
+    if (!out.prompt) return null;
+  }
+  return out;
+}
+
+const PLAYBOOK_ID_RE = /^pb-[a-z0-9-]{1,48}$/;
+const PLAYBOOK_FILE_RE = /^pb-[a-z0-9-]{1,48}\.json$/;
+
+export function createPlaybookStore(dataDir) {
+  const pbDir = path.join(dataDir, 'playbooks');
+
+  function isSymlinkSafe(p) {
+    try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
+  }
+
+  function ensureSafeDir() {
+    if (isSymlinkSafe(pbDir)) {
+      throw Object.assign(new Error('Refusing symlinked playbooks directory'), { status: 403 });
+    }
+    fs.mkdirSync(pbDir, { recursive: true, mode: 0o700 });
+    const dataReal = fs.realpathSync(dataDir);
+    const pbReal = fs.realpathSync(pbDir);
+    if (!isPathInsideDir(pbReal, dataReal)) {
+      throw Object.assign(new Error('Playbooks directory escaped dataDir'), { status: 403 });
+    }
+    return pbReal;
+  }
+
+  function listCustomPlaybooks() {
+    const out = [];
+    try {
+      if (!fs.existsSync(pbDir) || isSymlinkSafe(pbDir)) return out;
+      const dataReal = fs.realpathSync(dataDir);
+      const pbReal = fs.realpathSync(pbDir);
+      if (!isPathInsideDir(pbReal, dataReal)) return out;
+      const files = fs.readdirSync(pbReal)
+        .filter(fn => PLAYBOOK_FILE_RE.test(fn))
+        .sort()
+        .slice(0, 40);
+      for (const fn of files) {
+        const full = path.join(pbReal, fn);
+        try {
+          const lst = fs.lstatSync(full);
+          if (lst.isSymbolicLink() || !lst.isFile() || lst.size > 65536) continue;
+          const realFull = fs.realpathSync(full);
+          if (!isPathInsideDir(realFull, pbReal)) continue;
+          const parsed = JSON.parse(fs.readFileSync(realFull, 'utf8'));
+          if (!parsed || parsed.schema !== 'cg-playbook.v1' || typeof parsed.id !== 'string' || !PLAYBOOK_ID_RE.test(parsed.id) || BUILTIN_PLAYBOOK_IDS.has(parsed.id)) continue;
+          if (path.basename(fn, '.json') !== parsed.id) continue;
+          const checks = Array.isArray(parsed.checks)
+            ? parsed.checks.slice(0, 32).map((c, idx) => sanitizePlaybookCheck(c, idx)).filter(Boolean).slice(0, 12)
+            : [];
+          if (!checks.length) continue;
+          out.push({
+            schema: 'cg-playbook.v1',
+            id: parsed.id,
+            title: sanitizeDecisionText(parsed.title || parsed.id, 80),
+            description: sanitizeDecisionText(parsed.description || '', 220),
+            lens: VALID_PLAYBOOK_LENSES.has(String(parsed.lens || '')) ? String(parsed.lens || '') : '',
+            builtIn: false,
+            createdBy: sanitizeDecisionText(parsed.createdBy || 'Team', 80) || 'Team',
+            createdById: sanitizeDecisionText(parsed.createdById || '', 64),
+            updatedAt: sanitizeDecisionText(parsed.updatedAt || '', 32),
+            checks
+          });
+        } catch { /* ignore malformed playbook */ }
+      }
+    } catch {}
+    return out;
+  }
+
+  function listPlaybooks() {
+    return [...BUILTIN_PLAYBOOKS.map(p => ({ ...p, checks: p.checks.map(c => ({ ...c })) })), ...listCustomPlaybooks()];
+  }
+
+  function getPlaybook(id) {
+    const want = String(id || '').trim();
+    if (!want) return null;
+    return listPlaybooks().find(p => p.id === want) || null;
+  }
+
+  function savePlaybook(raw, actor = {}) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw Object.assign(new Error('Valid playbook payload is required'), { status: 400 });
+    }
+    const title = sanitizeDecisionText(raw.title || '', 80);
+    if (!title) throw Object.assign(new Error('Playbook title is required'), { status: 400 });
+    const description = sanitizeDecisionText(raw.description || '', 220);
+    const lens = VALID_PLAYBOOK_LENSES.has(String(raw.lens || '').trim()) ? String(raw.lens || '').trim() : '';
+    const checks = Array.isArray(raw.checks)
+      ? raw.checks.slice(0, 32).map((c, idx) => sanitizePlaybookCheck(c, idx)).filter(Boolean).slice(0, 12)
+      : [];
+    if (!checks.length) throw Object.assign(new Error('At least one valid playbook check is required'), { status: 400 });
+
+    const reqId = String(raw.id || '').trim();
+    if (reqId && BUILTIN_PLAYBOOK_IDS.has(reqId)) {
+      throw Object.assign(new Error('Built-in playbooks are read-only and cannot be overwritten'), { status: 400 });
+    }
+    const cleanPbSlug = s => safeSlug(s).replace(/_/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'custom';
+    const existing = listCustomPlaybooks();
+    let id = reqId ? `pb-${cleanPbSlug(reqId.replace(/^pb-/, ''))}` : `pb-${cleanPbSlug(title)}`;
+    if (!reqId) {
+      let n = 2;
+      const base = id;
+      while (existing.some(p => p.id === id)) id = `${base}-${n++}`;
+    }
+    if (!PLAYBOOK_ID_RE.test(id)) {
+      throw Object.assign(new Error('Invalid playbook ID'), { status: 400 });
+    }
+    if (!existing.some(p => p.id === id) && existing.length >= 40) {
+      throw Object.assign(new Error('Custom playbook limit reached (40 max)'), { status: 400 });
+    }
+
+    const pbReal = ensureSafeDir();
+    const record = {
+      schema: 'cg-playbook.v1',
+      id,
+      title,
+      description,
+      lens,
+      builtIn: false,
+      createdBy: sanitizeDecisionText((actor && actor.displayName) || 'Local Owner', 80) || 'Local Owner',
+      createdById: sanitizeDecisionText((actor && actor.id) || 'local', 64) || 'local',
+      updatedAt: nowISO(),
+      checks
+    };
+    const serialized = JSON.stringify(record, null, 2) + '\n';
+    if (Buffer.byteLength(serialized, 'utf8') > 65536) {
+      throw Object.assign(new Error('Playbook exceeds 64 KB size limit'), { status: 413 });
+    }
+    const target = path.join(pbReal, `${id}.json`);
+    if (isSymlinkSafe(target)) {
+      throw Object.assign(new Error('Refusing symlinked playbook file'), { status: 403 });
+    }
+    const tmp = `${target}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, serialized, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, target);
+    return record;
+  }
+
+  function deletePlaybook(playbookId) {
+    const id = String(playbookId || '').trim();
+    if (!id || BUILTIN_PLAYBOOK_IDS.has(id)) {
+      throw Object.assign(new Error('Built-in playbooks cannot be deleted'), { status: 400 });
+    }
+    if (!PLAYBOOK_ID_RE.test(id)) {
+      throw Object.assign(new Error('Invalid playbook ID'), { status: 400 });
+    }
+    const pbReal = ensureSafeDir();
+    const target = path.join(pbReal, `${id}.json`);
+    if (isSymlinkSafe(target)) throw Object.assign(new Error('Refusing symlinked playbook file'), { status: 403 });
+    if (!fs.existsSync(target)) throw Object.assign(new Error(`Playbook not found: ${id}`), { status: 404 });
+    fs.unlinkSync(target);
+    return { deletedId: id };
+  }
+
+  return { pbDir, listPlaybooks, getPlaybook, savePlaybook, deletePlaybook };
+}
+
+export function runPlaybook(playbook, model, opts = {}) {
+  if (!playbook || !Array.isArray(playbook.checks)) {
+    throw Object.assign(new Error('Valid playbook is required'), { status: 400 });
+  }
+  const m = model || {};
+  const files = Array.isArray(m.files) ? m.files : [];
+  const findings = Array.isArray(m.findings) ? m.findings : [];
+  const td = (opts.teamDecisions && opts.teamDecisions.byFindingId) ? opts.teamDecisions.byFindingId : {};
+  const cd = opts.changeDigest || null;
+  const executedAt = nowISO();
+
+  const matchesLiteral = (haystack, needle) => {
+    const n = String(needle || '').trim().toLowerCase();
+    if (!n) return true;
+    return String(haystack || '').toLowerCase().includes(n);
+  };
+
+  const results = [];
+  for (const chk of playbook.checks) {
+    if (chk.kind === 'no_open_conflicts') {
+      const kindSet = Array.isArray(chk.findingKinds) && chk.findingKinds.length ? new Set(chk.findingKinds) : null;
+      const scoped = findings.filter(f => f.severity !== 'exception' && (!kindSet || kindSet.has(f.kind)));
+      const splitVotes = [];
+      const open = [];
+      for (const f of scoped) {
+        const ov = td[f.id];
+        if (ov && !ov.stale && ['a', 'b', 'c'].includes(ov.chosen)) {
+          if (ov.hasConflict) splitVotes.push(f);
+        } else {
+          open.push(f);
+        }
+      }
+      let totalInScope = scoped.length;
+      if (m.summary && m.summary.findingsTruncated) {
+        if (kindSet && m.summary.findingsByKind && typeof m.summary.findingsByKind === 'object') {
+          let sumK = 0;
+          for (const k of kindSet) sumK += Number(m.summary.findingsByKind[k]) || 0;
+          totalInScope = Math.max(scoped.length, sumK);
+        } else {
+          totalInScope = Math.max(scoped.length, Number(m.summary.findingsCount) || scoped.length);
+        }
+      }
+      const hiddenInScope = Math.max(0, totalInScope - scoped.length);
+      const openCents = open.reduce((acc, f) => acc + (Number(f.costCents) || 0), 0);
+      const status = open.length > 0 ? 'fail' : ((splitVotes.length > 0 || hiddenInScope > 0) ? 'warn' : 'pass');
+      let detail;
+      if (open.length > 0) {
+        detail = `${open.length} open item(s) remaining${openCents ? ` (${fmtUsd(openCents)}/mo · ${fmtUsd(openCents * 12)}/yr)` : ''}: ${open.slice(0, 3).map(f => `${f.label} (${f.entityKey})`).join('; ')}${open.length > 3 ? ` +${open.length - 3} more` : ''}${splitVotes.length ? ` · plus ${splitVotes.length} split team vote(s)` : ''}${hiddenInScope ? ` · +${hiddenInScope} truncated at 250-finding cap` : ''}.`;
+      } else if (splitVotes.length > 0) {
+        detail = `${splitVotes.length} item(s) have conflicting team votes awaiting consensus: ${splitVotes.slice(0, 3).map(f => `${f.label} (${f.entityKey})`).join('; ')}${hiddenInScope ? ` · +${hiddenInScope} truncated at 250-finding cap` : ''}.`;
+      } else if (hiddenInScope > 0) {
+        detail = `All ${scoped.length} loaded item(s) are decided, but ${hiddenInScope} additional item(s) in scope were truncated at the 250-finding cap — narrow your folder drop to verify every item.`;
+      } else {
+        detail = scoped.length ? `All ${scoped.length} matched item(s) have fresh team decisions.` : '0 open conflicts detected in plain code.';
+      }
+      const linkTargets = open.length ? open : splitVotes;
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status,
+        detail,
+        links: linkTargets.slice(0, 4).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey }))
+      });
+    } else if (chk.kind === 'no_stale_decisions') {
+      const stale = Object.entries(td).filter(([, ov]) => ov && ov.stale);
+      const status = stale.length === 0 ? 'pass' : 'warn';
+      const detail = stale.length === 0
+        ? 'All recorded team decisions match current source file hashes.'
+        : `${stale.length} prior team decision(s) are stale because underlying source files changed.`;
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status,
+        detail,
+        links: stale.slice(0, 4).map(([fid, ov]) => ({ kind: 'finding', id: fid, label: ov.entityKey || fid }))
+      });
+    } else if (chk.kind === 'baseline_changes') {
+      if (!cd || !cd.hasBaseline) {
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'info',
+          detail: 'No baseline snapshot active for this view.',
+          links: []
+        });
+      } else if (!cd.hasChanges) {
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'pass',
+          detail: cd.headline,
+          links: []
+        });
+      } else {
+        const changedRels = [
+          ...(cd.files.modified || []).map(x => x.rel),
+          ...(cd.files.added || []).map(x => x.rel)
+        ];
+        const chgLinks = [];
+        const seenLink = new Set();
+        for (const rel of changedRels) {
+          if (chgLinks.length >= 3) break;
+          const fl = files.find(x => x.rel === rel);
+          if (fl && !seenLink.has(fl.id)) {
+            seenLink.add(fl.id);
+            chgLinks.push({ kind: 'file', id: fl.id, label: fl.name });
+          }
+        }
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'warn',
+          detail: cd.headline,
+          links: chgLinks
+        });
+      }
+    } else if (chk.kind === 'file_present') {
+      const matched = files.filter(f => matchesLiteral(f.rel, chk.pattern) || matchesLiteral(f.name, chk.pattern) || matchesLiteral(f.role, chk.pattern));
+      const minRows = Number(chk.minRows) || 0;
+      const enoughRows = matched.filter(f => (Number(f.recordCount) || 0) >= minRows);
+      const ok = enoughRows.length > 0;
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status: ok ? 'pass' : 'fail',
+        detail: ok
+          ? `Found ${enoughRows.length} matching file(s): ${enoughRows.slice(0, 3).map(f => `${f.rel} (${f.recordCount} rows)`).join(', ')}.`
+          : (matched.length
+            ? `Found ${matched.length} file(s) matching "${chk.pattern}", but none met >= ${minRows} rows.`
+            : `No file matching "${chk.pattern}" found in current workspace drop.`),
+        links: enoughRows.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.name }))
+      });
+    } else if (chk.kind === 'column_fill_rate') {
+      const minPct = Number(chk.minFillPct) || 80;
+      const colWant = String(chk.column || '').trim().toLowerCase();
+      const scopedFiles = files.filter(f => Array.isArray(f.columnProfiles) && f.columnProfiles.length && (matchesLiteral(f.rel, chk.filePattern) || matchesLiteral(f.name, chk.filePattern)));
+      const below = [];
+      let checkedCols = 0;
+      let unprofiledCols = 0;
+      for (const fl of scopedFiles) {
+        unprofiledCols += Number(fl.unprofiledColumnsCount) || 0;
+        for (const cp of fl.columnProfiles) {
+          if (colWant && String(cp.header || '').trim().toLowerCase() !== colWant) continue;
+          checkedCols++;
+          if ((Number(cp.fillPct) || 0) < minPct) {
+            below.push({ fl, header: cp.header, fillPct: cp.fillPct });
+          }
+        }
+      }
+      if (!checkedCols) {
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: colWant ? 'fail' : 'info',
+          detail: colWant
+            ? `No matching column "${chk.column}" found in profiled tables${unprofiledCols ? ` (${unprofiledCols} column(s) beyond the profile cap were not profiled)` : ''}.`
+            : 'No profiled tabular columns in current drop.',
+          links: []
+        });
+      } else if (!below.length) {
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: (!colWant && unprofiledCols > 0) ? 'warn' : 'pass',
+          detail: `All ${checkedCols} checked column(s) across ${scopedFiles.length} table(s) meet >= ${minPct}% completeness${(!colWant && unprofiledCols > 0) ? ` (${unprofiledCols} wide-table column(s) beyond the profile cap were not profiled)` : ''}.`,
+          links: []
+        });
+      } else {
+        below.sort((a, b) => a.fillPct - b.fillPct);
+        const dedupLinks = [];
+        const seenFl = new Set();
+        for (const b of below) {
+          if (dedupLinks.length >= 3) break;
+          if (!seenFl.has(b.fl.id)) {
+            seenFl.add(b.fl.id);
+            dedupLinks.push({ kind: 'file', id: b.fl.id, label: b.fl.name });
+          }
+        }
+        results.push({
+          id: chk.id,
+          kind: chk.kind,
+          label: chk.label,
+          status: 'warn',
+          detail: `${below.length} of ${checkedCols} column(s) are below ${minPct}% filled: ${below.slice(0, 4).map(b => `${b.fl.name}.${b.header} (${b.fillPct}%)`).join(', ')}${below.length > 4 ? ` +${below.length - 4} more` : ''}${(!colWant && unprofiledCols > 0) ? ` · ${unprofiledCols} column(s) unprofiled` : ''}.`,
+          links: dedupLinks
+        });
+      }
+    } else if (chk.kind === 'no_duplicate_keys') {
+      const scopedFiles = files.filter(f => matchesLiteral(f.rel, chk.filePattern) || matchesLiteral(f.name, chk.filePattern));
+      const dups = scopedFiles.filter(f => f.numericSummary && (Number(f.numericSummary.dupCount) || 0) > 0);
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status: dups.length === 0 ? 'pass' : 'warn',
+        detail: dups.length === 0
+          ? `0 duplicate key rows across ${scopedFiles.length} scanned file(s).`
+          : `${dups.length} file(s) contain duplicate key values: ${dups.slice(0, 4).map(f => `${f.name} (${f.numericSummary.dupCount} dup in ${f.numericSummary.dupCol})`).join(', ')}.`,
+        links: dups.slice(0, 3).map(f => ({ kind: 'file', id: f.id, label: f.name }))
+      });
+    } else if (chk.kind === 'spend_under_cap') {
+      const capCents = Number(chk.maxCents) || 0;
+      const curCents = Number(m.summary && m.summary.costImpact && m.summary.costImpact.monthlyCents) || 0;
+      const ok = curCents <= capCents;
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status: ok ? 'pass' : 'fail',
+        detail: ok
+          ? `Flagged recoverable spend (${fmtUsd(curCents)}/mo) is within cap (${fmtUsd(capCents)}/mo).`
+          : `Flagged recoverable spend (${fmtUsd(curCents)}/mo) exceeds cap (${fmtUsd(capCents)}/mo) by ${fmtUsd(curCents - capCents)}/mo.`,
+        links: []
+      });
+    } else if (chk.kind === 'prompt_step') {
+      results.push({
+        id: chk.id,
+        kind: chk.kind,
+        label: chk.label,
+        status: 'info',
+        detail: chk.prompt,
+        prompt: chk.prompt,
+        links: []
+      });
+    }
+  }
+
+  const counts = {
+    pass: results.filter(r => r.status === 'pass').length,
+    warn: results.filter(r => r.status === 'warn').length,
+    fail: results.filter(r => r.status === 'fail').length,
+    info: results.filter(r => r.status === 'info').length
+  };
+  const overallStatus = counts.fail > 0 ? 'fail' : (counts.warn > 0 ? 'warn' : (counts.pass > 0 ? 'pass' : 'info'));
+  const mdLines = [
+    `### Playbook Run — ${playbook.title} (${overallStatus.toUpperCase()})`,
+    `- **Executed (UTC):** ${executedAt} · **Workspace:** ${m.rootName || 'workspace'} (${files.length} files)`,
+    `- **Score:** ${counts.pass} pass · ${counts.warn} warn · ${counts.fail} fail · ${counts.info} review prompt(s)`,
+    '',
+    ...results.map(r => `- [${r.status.toUpperCase()}] **${r.label}** — ${r.detail}`)
+  ];
+
+  return {
+    playbookId: playbook.id,
+    title: playbook.title,
+    lens: playbook.lens || '',
+    executedAt,
+    overallStatus,
+    counts,
+    results,
+    markdown: mdLines.join('\n')
   };
 }
