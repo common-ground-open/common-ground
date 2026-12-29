@@ -1,0 +1,23 @@
+From: Rowan Pierce <rowan@example.invalid>
+To: birch@example.invalid
+Date: Tue, 15 Dec 2026 14:20:00 +0000
+Subject: Re: Print queue migration notes
+
+Hi Birch,
+
+Thanks for sending the migration notes. I read through them over the weekend and most of it looks fine to me.
+
+The new queue naming makes sense, and the schedule you proposed works for the front office.
+
+Two things I could not find in the notes: who owns the final cutover sign-off, and does the maintenance window on the 22nd conflict with the registrar's close-out?
+
+Can you also tell me whether the old queue gets deleted or just disabled?
+
+Thanks,
+Rowan
+
+This message and any attachments are confidential and intended solely for the addressee. If you are not the intended recipient, please notify the sender immediately.
+
+On Mon, Dec 14, 2026 at 4:10 PM Birch Moreno <birch@example.invalid> wrote:
+> Here are the notes. Please review before the meeting.
+> The old queue stays up for two weeks after cutover.

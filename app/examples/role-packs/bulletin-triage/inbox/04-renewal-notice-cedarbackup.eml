@@ -1,0 +1,27 @@
+From: Vendor Renewals <renewals@example.invalid>
+To: cedar@example.invalid
+Date: Wed, 16 Dec 2026 08:15:00 +0000
+Subject: CedarBackup renewal quote
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="cedar-mixed-01"
+
+--cedar-mixed-01
+Content-Type: text/plain; charset=utf-8
+
+Hello,
+
+Your CedarBackup 2.8 subscription for cost center CC-202 renews on 2027-02-01. The quote for 24 seats is $4,200.00 and is attached.
+
+Please reply with a purchase order number once the renewal is approved.
+
+Regards,
+Vendor Renewals
+
+--cedar-mixed-01
+Content-Type: application/pdf; name="cedarbackup-renewal-quote.pdf"
+Content-Disposition: attachment; filename="cedarbackup-renewal-quote.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSBzeW50aGV0aWMgcXVvdGUgZm9yIHRlc3Rpbmcgb25seQolJUVPRgo=
+
+--cedar-mixed-01--

@@ -1,0 +1,25 @@
+Asset Tag,Hostname,Owner,Cost Center,Software,Version,Status
+WS-1001,ws-1001,alder@example.invalid,CC-201,BirchVPN,4.1.2,Deployed
+WS-1002,ws-1002,birch@example.invalid,CC-202,BirchVPN,4.1.2,Deployed
+WS-1003,ws-1003,cedar@example.invalid,CC-203,BirchVPN,4.1.2,Deployed
+WS-1004,ws-1004,dogwood@example.invalid,CC-204,BirchVPN,4.1.2,Deployed
+WS-1005,ws-1005,elm@example.invalid,CC-201,BirchVPN,4.1.2,Deployed
+WS-1006,ws-1006,fir@example.invalid,CC-202,BirchVPN,4.1.9,Deployed
+WS-1007,ws-1007,alder@example.invalid,CC-203,BirchVPN,4.1.9,Deployed
+WS-1008,ws-1008,birch@example.invalid,CC-204,BirchVPN,4.2.0,Deployed
+WS-1009,ws-1009,cedar@example.invalid,CC-201,CedarBackup,2.8,Deployed
+WS-1010,ws-1010,dogwood@example.invalid,CC-202,CedarBackup,2.8,Deployed
+WS-1011,ws-1011,elm@example.invalid,CC-203,CedarBackup,2.8,Deployed
+WS-1012,ws-1012,fir@example.invalid,CC-204,CedarBackup,2.8,Deployed
+WS-1013,ws-1013,alder@example.invalid,CC-201,CedarBackup,2.7,Deployed
+WS-1014,ws-1014,birch@example.invalid,CC-202,CedarBackup,2.8,Deployed
+WS-1015,ws-1015,cedar@example.invalid,CC-203,MaplePrint,1.4,Deployed
+WS-1016,ws-1016,dogwood@example.invalid,CC-204,MaplePrint,1.4,Deployed
+WS-1017,ws-1017,elm@example.invalid,CC-201,MaplePrint,1.4,Deployed
+WS-1018,ws-1018,fir@example.invalid,CC-202,MaplePrint,1.3,Deployed
+WS-1019,ws-1019,alder@example.invalid,CC-203,OakBrowser,118,Deployed
+WS-1020,ws-1020,birch@example.invalid,CC-204,OakBrowser,118,Deployed
+WS-1021,ws-1021,cedar@example.invalid,CC-201,OakBrowser,118,Deployed
+WS-1022,ws-1022,dogwood@example.invalid,CC-202,OakBrowser,117,Deployed
+WS-1023,ws-1023,elm@example.invalid,CC-203,OakBrowser,118,Deployed
+WS-1024,ws-1024,fir@example.invalid,CC-204,OakBrowser,118,Deployed

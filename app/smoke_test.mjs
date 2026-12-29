@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { createCommonGroundServer, detectStandaloneAppLauncher, jcs } from './server.mjs';
 import {
@@ -1842,7 +1843,7 @@ try {
     // 30. v0.5.2 Team Playbooks (Declarative Plain-Code Checklists, Shared CG_DATA_DIR/playbooks, RBAC, Built-In Immutability)
     const pbListInit = await (await fetch(`${chgInfo.url}/api/playbooks`, { headers: { 'X-CG-Token': chgMember.token } })).json();
     assert.equal(pbListInit.ok, true, 'v0.5.2: non-admin member must be able to list playbooks');
-    assert.equal(pbListInit.playbooks.length, 4, 'v0.5.2: 4 built-in playbooks must ship by default');
+    assert.equal(pbListInit.playbooks.length, 5, 'v0.5.3: 5 built-in playbooks must ship by default');
 
     // Run built-in Monthly Renewal Check as non-admin member -> catches open offboarded seats + baseline changes!
     const runBuiltIn = await (await fetch(`${chgInfo.url}/api/playbooks/run`, {
@@ -1905,7 +1906,7 @@ try {
       method: 'POST', headers: chgOwnerHdr, body: JSON.stringify({ playbookId: createdPb.playbook.id })
     })).json();
     assert.equal(delPb.ok, true);
-    assert.equal(delPb.playbooks.length, 4);
+    assert.equal(delPb.playbooks.length, 5);
   } finally {
     await chgApp.stop();
     await new Promise(r => mockChgLlm.close(r));
@@ -2282,7 +2283,209 @@ try {
     assert.ok(Date.now() - tMisc < 1500, 'DOS-E2: DOCX/XLSX/PPTX/PDF linear scanners must stay linear on adversarial payloads');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (31/31 v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 6 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 32. v0.5.3 Whole-Message .eml MIME/Charset/HTML/Forward/Footer Parser, Bounded DoS Resilience & Backward Compatibility
+  {
+    const win1252Raw = Buffer.concat([
+      Buffer.from('From: Notice <notice@example.invalid>\r\nSubject: =?UTF-8?Q?Action=20Needed=3A=20BirchVPN?=\r\nContent-Type: text/plain; charset=windows-1252\r\n\r\nPlease update BirchVPN by Friday '),
+      Buffer.from([0x97, 0x20, 0x80, 0x35, 0x30, 0x0d, 0x0a, 0x0d, 0x0a]),
+      Buffer.from('> Quoted line from earlier thread\r\n\r\nCONFIDENTIALITY NOTICE: This email and any attachments are confidential and intended solely for the addressee.\r\n')
+    ]);
+    const mWin = deconstructFolder([{ name: 'win.eml', rel: 'win.eml', text: win1252Raw.toString('utf8'), rawBuf: win1252Raw }], { rootName: 'eml-charset' });
+    const fWin = mWin.files[0];
+    assert.ok(fWin && fWin.messageMeta, 'v0.5.3: .eml file must carry messageMeta sidecar');
+    assert.equal(fWin.messageMeta.subject, 'Action Needed: BirchVPN', 'v0.5.3: RFC 2047 Q-encoded Subject must decode cleanly');
+    assert.ok(fWin.messageMeta.paragraphs.some(p => p.zone === 'body' && p.text.includes('€50')), 'v0.5.3: windows-1252 rawBuf must decode Euro sign losslessly');
+    assert.ok(fWin.messageMeta.paragraphs.some(p => p.zone === 'quoted'), 'v0.5.3: > quoted reply lines must be classified as zone=quoted');
+    assert.ok(fWin.messageMeta.paragraphs.some(p => p.zone === 'footer'), 'v0.5.3: confidentiality footer must be classified as zone=footer');
+
+    // Deeply nested MIME + oversized >64KB body cap -> linear time, bodyTruncated=true
+    const hugeBody = 'From: Bulk <bulk@example.invalid>\r\nSubject: Big Bulletin\r\nList-Id: <bulk.example.invalid>\r\n\r\n' + 'Paragraph line with words. '.repeat(3500);
+    const tEmlDos = Date.now();
+    const mBig = deconstructFolder([{ name: 'big.eml', rel: 'big.eml', text: hugeBody }], { rootName: 'eml-dos' });
+    assert.ok(Date.now() - tEmlDos < 1000, 'v0.5.3: oversized .eml parsing must finish quickly');
+    assert.equal(mBig.files[0].messageMeta.bodyTruncated, true, 'v0.5.3: >64KB .eml body must set bodyTruncated=true');
+    assert.equal(mBig.messageTriage.items[0].bucket, 'needs-review', 'v0.5.3: truncated broadcast must NEVER be classified as likely-skip');
+
+    // Backward-compat: multi-format-org links/findings/totals unchanged
+    const multiLoaded = loadFolderFiles(fileURLToPath(new URL('./examples/multi-format-org', import.meta.url)));
+    const multiModel = deconstructFolder(multiLoaded.files, { rootName: multiLoaded.rootName });
+    assert.equal(multiModel.summary.filesCount, 14);
+    assert.equal(multiModel.summary.costImpact.annualizedCents, 270000);
+    assert.equal(multiModel.summary.exceptionsCount, 1);
+  }
+
+  // 33. v0.5.3 Conservative Receiver Triage on bulletin-triage Role Pack + Server/Browser Parity
+  {
+    const btDir = fileURLToPath(new URL('./examples/role-packs/bulletin-triage', import.meta.url));
+    const btLoaded = loadFolderFiles(btDir);
+    const btModel = deconstructFolder(btLoaded.files, { rootName: 'role-pack:bulletin-triage' });
+    const tri = btModel.messageTriage;
+    assert.equal(tri.messageCount, 10, 'v0.5.3: bulletin-triage must parse all 10 .eml files');
+    assert.deepEqual(tri.counts, { applies: 3, needsReview: 2, likelySkip: 5 }, 'v0.5.3: conservative triage counts must match 3 applies / 2 needs-review / 5 likely-skip');
+    const byName = s => tri.items.find(x => x.rel.includes(s));
+    assert.ok(byName('01-sec-bulletin') && byName('01-sec-bulletin').bucket === 'applies' && byName('01-sec-bulletin').priority === 'high' && byName('01-sec-bulletin').ctas.some(c => c.para === 4), 'v0.5.3: 01 must flag applies/high with buried ¶4 CTA');
+    assert.ok(byName('02-sec-bulletin') && byName('02-sec-bulletin').bucket === 'needs-review' && byName('02-sec-bulletin').ctaCount >= 1, 'v0.5.3: 02 multipart/QP/HTML must decode and stay needs-review');
+    assert.ok(byName('03-colleague') && byName('03-colleague').bucket === 'needs-review' && byName('03-colleague').questionCount === 2, 'v0.5.3: 03 must extract 2 buried questions and ignore footer/quote');
+    assert.ok(byName('04-renewal') && byName('04-renewal').bucket === 'applies' && byName('04-renewal').attachmentCount === 1, 'v0.5.3: 04 must detect unread PDF attachment and workspace match');
+    const f04 = btModel.files.find(f => f.rel.includes('04-renewal'));
+    assert.ok(f04 && f04.role === 'email' && f04.numericSummary.cols.length === 0, 'v0.5.3 F1/F3 guard: $4,200 in 04-renewal.eml must NOT classify as billing or money rollup');
+    assert.ok(byName('05-forwarded') && byName('05-forwarded').bucket === 'applies' && byName('05-forwarded').isForwarded === true, 'v0.5.3: 05 forwarded bulletin must retain forwarded body in zone=body');
+    for (const sk of ['06-listserv', '07-listserv', '08-listserv', '09-listserv', '10-listserv']) {
+      assert.equal(byName(sk).bucket, 'likely-skip', `v0.5.3: ${sk} verified broadcast must classify as likely-skip`);
+    }
+
+    // Browser parity check: extract client emlParseMessage + buildMessageTriage from deconstruct_view.mjs and verify identical buckets!
+    const emlIdxStart = viewSrc.indexOf('/* ===================== Whole-Message .eml Parser');
+    const emlIdxEnd = viewSrc.indexOf('function parseHtmlClient(', emlIdxStart);
+    assert.ok(emlIdxStart > 0 && emlIdxEnd > emlIdxStart, 'v0.5.3 parity: shared EML engine must be present in deconstruct_view.mjs');
+    const helperNamesPar = ['findEmails', 'firstEmail', 'isWholeEmail', 'stripAngleTags', 'stripDelimitedBlocks', 'isXmlTagBoundary', 'findNamedTagBlocks', 'stripNamedTagBlocks'];
+    const pickV = n => {
+      const start = viewSrc.indexOf(`function ${n}(`);
+      const end = viewSrc.indexOf('\n}\n', start);
+      assert.ok(start > 0 && end > start, `missing browser helper ${n}`);
+      return viewSrc.slice(start, end + 2);
+    };
+    const brwEml = new Function(helperNamesPar.map(pickV).join('\n') + '\n' + viewSrc.slice(emlIdxStart, emlIdxEnd) + '\nreturn { emlParseMessage, buildMessageTriage };')();
+    const brwFiles = btModel.files.map(fl => {
+      const raw = btLoaded.files.find(rf => String(rf.rel || '').replace(/\\/g, '/') === fl.rel);
+      const mm = fl.format === 'EML' ? brwEml.emlParseMessage(raw.text, raw.rawBuf).messageMeta : null;
+      return { id: fl.id, rel: fl.rel, hash: fl.hash, headers: fl.headers, fieldDims: fl.fieldDims, rows: fl.records, ...(mm ? { messageMeta: mm } : {}) };
+    });
+    const brwTri = brwEml.buildMessageTriage(brwFiles);
+    assert.deepEqual(brwTri.counts, tri.counts, 'v0.5.3 parity: browser buildMessageTriage counts must match server exactly');
+    assert.deepEqual(
+      brwTri.items.map(x => [x.rel, x.bucket, x.priority]),
+      tri.items.map(x => [x.rel, x.bucket, x.priority]),
+      'v0.5.3 parity: browser and server triage buckets/priorities must match 100%'
+    );
+  }
+
+  // 34. v0.5.3 Live Server Triage API, Per-User Local Handled Isolation, Hash-Change Reopen, Playbook fail->pass, Paragraph View & Chat Grounding
+  {
+    const triDrop = path.join(tmpBase, 'v53-tri-drop');
+    const triData = path.join(tmpBase, 'v53-tri-data');
+    const triLocal = path.join(tmpBase, 'v53-tri-local');
+    fs.cpSync(fileURLToPath(new URL('./examples/role-packs/bulletin-triage', import.meta.url)), triDrop, { recursive: true });
+    let capturedTriPrompt = '';
+    const mockTriLlm = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', c => { raw += c; });
+      req.on('end', () => {
+        try {
+          const parsed = JSON.parse(raw || '{}');
+          capturedTriPrompt = (parsed.messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n');
+        } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'See [¶4 · inbox/01-sec-bulletin-birchvpn-buried-cta.eml].' } }] }));
+      });
+    });
+    await new Promise(r => mockTriLlm.listen(0, '127.0.0.1', r));
+    const triApp = createCommonGroundServer({
+      port: 0, dataDir: triData, localDir: triLocal, dropDir: triDrop, outputDir: path.join(tmpBase, 'v53-tri-out'),
+      skipModelProbes: true, skipOpenFolder: true
+    });
+    const triInfo = await triApp.start();
+    const triOwnerHdr = { 'X-CG-Token': triInfo.token, 'Content-Type': 'application/json' };
+    const triPeer = triApp.teamUsers.addUser({ displayName: 'Peer Analyst', role: 'member' });
+    const triPeerHdr = { 'X-CG-Token': triPeer.token, 'Content-Type': 'application/json' };
+    try {
+      const tInit = await (await fetch(`${triInfo.url}/api/message-triage`, { headers: { 'X-CG-Token': triInfo.token } })).json();
+      assert.equal(tInit.ok, true);
+      assert.equal(tInit.isTeamMode, true, 'v0.5.3: server with invited team user must report isTeamMode=true');
+      assert.deepEqual(tInit.triage.counts, { applies: 3, needsReview: 2, likelySkip: 5 });
+      assert.equal(tInit.triage.items.filter(x => x.handled).length, 0);
+
+      // Synthetic rolePack rejected for handled write
+      assert.equal((await fetch(`${triInfo.url}/api/message-triage/handled`, {
+        method: 'POST', headers: triOwnerHdr,
+        body: JSON.stringify({ rel: 'inbox/01-sec-bulletin-birchvpn-buried-cta.eml', hash: 'abc', handled: true, rolePack: 'bulletin-triage' })
+      })).status, 400, 'v0.5.3: synthetic rolePack must reject server-side handled write');
+
+      // Run builtin-bulletin-triage before marking handled -> fail
+      const pbBefore = await (await fetch(`${triInfo.url}/api/playbooks/run`, {
+        method: 'POST', headers: triOwnerHdr,
+        body: JSON.stringify({ playbookId: 'builtin-bulletin-triage' })
+      })).json();
+      assert.equal(pbBefore.run.overallStatus, 'fail', 'v0.5.3: builtin-bulletin-triage must fail while high-priority messages are open');
+
+      // Owner marks all 5 open (applies + needs-review) messages handled -> owner passes, peer still fails!
+      const toHandle = tInit.triage.items.filter(x => x.bucket !== 'likely-skip');
+      assert.equal(toHandle.length, 5);
+      for (const it of toHandle) {
+        const mh = await (await fetch(`${triInfo.url}/api/message-triage/handled`, {
+          method: 'POST', headers: triOwnerHdr,
+          body: JSON.stringify({ rel: it.rel, hash: it.hash, handled: true })
+        })).json();
+        assert.equal(mh.ok, true);
+      }
+
+      // Privacy invariant: triage-handled stored ONLY under triLocal (never triData) with zero email subjects
+      assert.equal(fs.existsSync(path.join(triData, 'triage-handled')), false, 'v0.5.3 privacy: triage-handled must NEVER be written into shared CG_DATA_DIR');
+      const localTriFiles = fs.readdirSync(path.join(triLocal, 'triage-handled'));
+      assert.equal(localTriFiles.length, 1);
+      const localTriDisk = fs.readFileSync(path.join(triLocal, 'triage-handled', localTriFiles[0]), 'utf8');
+      assert.ok(!localTriDisk.includes('BirchVPN') && !localTriDisk.includes('CVE-2026-31337'), 'v0.5.3 privacy: triage-handled store must NOT persist email subjects or snippets');
+
+      const pbOwnerAfter = await (await fetch(`${triInfo.url}/api/playbooks/run`, {
+        method: 'POST', headers: triOwnerHdr,
+        body: JSON.stringify({ playbookId: 'builtin-bulletin-triage' })
+      })).json();
+      assert.equal(pbOwnerAfter.run.overallStatus, 'pass', 'v0.5.3: builtin-bulletin-triage must pass once owner marks all open messages handled');
+
+      const pbPeerAfter = await (await fetch(`${triInfo.url}/api/playbooks/run`, {
+        method: 'POST', headers: triPeerHdr,
+        body: JSON.stringify({ playbookId: 'builtin-bulletin-triage' })
+      })).json();
+      assert.equal(pbPeerAfter.run.overallStatus, 'fail', 'v0.5.3 team isolation: owner handled flags must NOT clear peer teammate triage state');
+
+      // Hash-change auto-reopen: append a note to 01-sec-bulletin -> owner's handled flag clears automatically!
+      fs.appendFileSync(path.join(triDrop, 'inbox', '01-sec-bulletin-birchvpn-buried-cta.eml'), '\nUpdated addendum: confirm completion.\n', 'utf8');
+      const tAfterMut = await (await fetch(`${triInfo.url}/api/message-triage`, { headers: { 'X-CG-Token': triInfo.token } })).json();
+      const it01 = tAfterMut.triage.items.find(x => x.rel.includes('01-sec-bulletin'));
+      assert.equal(it01.handled, false, 'v0.5.3: editing a handled .eml must automatically reopen it via hash mismatch');
+
+      // /api/file-rows with view='paragraphs' returns numbered paragraphs + jumpToLine=4
+      const paraRows = await (await fetch(`${triInfo.url}/api/file-rows`, {
+        method: 'POST', headers: triOwnerHdr,
+        body: JSON.stringify({ rel: it01.rel, view: 'paragraphs', jumpToLine: 4 })
+      })).json();
+      assert.equal(paraRows.ok, true);
+      assert.equal(paraRows.view, 'paragraphs');
+      assert.equal(paraRows.jumpFound, true);
+      assert.ok(paraRows.rows.some(r => Number(r.line) === 4 && r.fields.text.includes('BirchVPN')), 'v0.5.3: paragraph view must serve full decoded ¶4 text');
+
+      // Chat evidence grounding includes [¶4 · ...] and Message Triage Summary
+      await fetch(`${triInfo.url}/api/config`, {
+        method: 'POST', headers: triOwnerHdr,
+        body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockTriLlm.address().port}`, keys: { proxy: 'sk-tri' }, selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+      });
+      await fetch(`${triInfo.url}/api/deconstruct-chat`, {
+        method: 'POST', headers: triOwnerHdr,
+        body: JSON.stringify({ text: 'What is the BirchVPN patch deadline in our bulletins?', selectedModel: { provider: 'proxy', model: 'qwen4:3b' } })
+      });
+      assert.ok(capturedTriPrompt.includes('Message Triage Summary') && capturedTriPrompt.includes('[¶4 · inbox/01-sec-bulletin-birchvpn-buried-cta.eml]'), 'v0.5.3: chat evidence must include Message Triage Summary and [¶N · file.eml] paragraph citations');
+    } finally {
+      await triApp.stop();
+      await new Promise(r => mockTriLlm.close(r));
+    }
+  }
+
+  // 35. v0.5.3 [¶N · file.eml] Citation Parser & UI Markers
+  {
+    const cStart = viewSrc.indexOf('function resolveFileByRef(');
+    const cEnd = viewSrc.indexOf('function renderChatMarkdown(', cStart);
+    const testMd = new Function(
+      'const D = { files: [{ rel: "inbox/01-sec-bulletin-birchvpn-buried-cta.eml", name: "01-sec-bulletin-birchvpn-buried-cta.eml" }] };\n' +
+      'const h = s => String(s == null ? "" : s).replace(/[&<>"\']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\\"": "&quot;", "\'": "&#39;" }[c]));\n' +
+      viewSrc.slice(cStart, cEnd) + '\nreturn formatMdInline;'
+    )();
+    const pOut = testMd('Action buried at [¶4 · inbox/01-sec-bulletin-birchvpn-buried-cta.eml] and [para 2 · `01-sec-bulletin-birchvpn-buried-cta.eml`] and [¶9 · <script>x</script>.eml].', '');
+    assert.ok(pOut.includes('data-cite-file="inbox/01-sec-bulletin-birchvpn-buried-cta.eml"') && pOut.includes('data-cite-line="4"') && pOut.includes('data-cite-para="1"'), 'v0.5.3: [¶4 · file.eml] must render clickable paragraph jump button');
+    assert.ok(pOut.includes('data-cite-line="2"') && !pOut.includes('<script>x</script>'), 'v0.5.3: [para N · `file.eml`] must work and escape HTML');
+    assert.ok(viewSrc.includes('renderTriagePanel') && viewSrc.includes('renderFullMessageReader') && viewSrc.includes('btnToggleTriage') && viewSrc.includes('builtin-bulletin-triage') && viewSrc.includes('cg_triage_handled_v1::'), 'v0.5.3: UI must include Triage Drawer, Full Message Reader, built-in triage playbook, and offline handled storage');
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (35/35 v0.5.3 Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

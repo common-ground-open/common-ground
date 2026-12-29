@@ -1,0 +1,28 @@
+From: Database Services <db-services@example.invalid>
+To: department-leads@example.invalid
+Date: Tue, 15 Dec 2026 11:30:00 +0000
+Subject: =?UTF-8?Q?Notice:_WillowDB_9.1_retirement_=E2=80=94_action_needed?=
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="willow-boundary-01"
+
+--willow-boundary-01
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+This message requires an HTML-capable mail reader.
+
+--willow-boundary-01
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+<html><head><style>p { margin: 0 0 8px 0; }</style></head><body>
+<p>Database Services is retiring WillowDB 9.1 from central hosting. Thanks for=
+ your patience during the transition.</p>
+<p>Owners of departmental instances should export their schemas and contact t=
+he service desk to schedule a cutover.</p>
+<p>The old cluster stops accepting connections on 2027-01-15. Please confirm=
+ your cutover date before 2027-01-08 so we can reserve staff time.</p>
+<p><a href=3D"https://example.invalid/willowdb">Migration guide</a></p>
+</body></html>
+
+--willow-boundary-01--

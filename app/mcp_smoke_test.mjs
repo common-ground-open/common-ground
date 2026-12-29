@@ -101,9 +101,9 @@ try {
   client.notify('notifications/initialized');
 
   const tools = await client.request('tools/list');
-  assert.equal(tools.result.tools.length, 12);
+  assert.equal(tools.result.tools.length, 13);
   const toolNames = new Set(tools.result.tools.map(t => t.name));
-  assert.ok(toolNames.has('cg_deconstruct_folder') && toolNames.has('cg_render_deconstruction_view') && toolNames.has('cg_change_digest') && toolNames.has('cg_run_playbook'));
+  assert.ok(toolNames.has('cg_deconstruct_folder') && toolNames.has('cg_render_deconstruction_view') && toolNames.has('cg_change_digest') && toolNames.has('cg_run_playbook') && toolNames.has('cg_triage_messages'));
   const resources = await client.request('resources/list');
   assert.equal(resources.result.resources.length, 3);
   const prompts = await client.request('prompts/list');
@@ -382,7 +382,7 @@ try {
   assert.ok(mh.includes('homeBlankState') && mh.includes('getUserHomeStateSummary') && mh.includes('cg_home_widgets_v3::') && mh.includes('auto-suggested') && mh.includes('user-selected'), 'portable map must include v0.4.25 H1-H4 literal blank slate, provenance tags, Home state summary, and per-workspace Home scope');
   assert.ok(mh.includes('renderSourceStatusBanner') && mh.includes('renderFilesFolderConnectorPanel') && mh.includes('Always Keep on This Device'), 'portable map must include v0.4.26 mounted-share offline banner and OneDrive cloud-stub guidance');
   assert.ok(mh.includes('extractCsvSaveSpec') && mh.includes('slugWordBounded') && mh.includes('Evidence & Column Coverage Audit'), 'portable map must include v0.4.27 G1 per-fence CSV naming and G3 evidence coverage audit');
-  assert.ok(mh.includes('md-cite-btn') && mh.includes('jumpToCitedRow') && mh.includes('computeClientColumnProfiles') && mh.includes('fileSearchIn') && mh.includes('buildLivingBriefMd') && mh.includes('buildLivingBriefHtml') && mh.includes('renderChangeDigestCard') && mh.includes('btnSetBaseline'), 'portable map must include v0.5.0/v0.5.1 clickable row citations, Column Profiles, filter/sort File Detail grid, Living Brief, and Change Digest UI');
+  assert.ok(mh.includes('md-cite-btn') && mh.includes('jumpToCitedRow') && mh.includes('computeClientColumnProfiles') && mh.includes('fileSearchIn') && mh.includes('buildLivingBriefMd') && mh.includes('buildLivingBriefHtml') && mh.includes('renderChangeDigestCard') && mh.includes('btnSetBaseline') && mh.includes('renderTriagePanel') && mh.includes('renderFullMessageReader'), 'portable map must include v0.5.0-v0.5.3 clickable row/paragraph citations, Column Profiles, filter/sort File Detail grid, Living Brief, Change Digest, Triage Drawer, and Full Message reader UI');
   assert.ok(!/https?:\/\//i.test(mh), 'portable deconstruction HTML must contain zero external URLs');
 
   // 12. v0.5.1 cg_change_digest (read-only MCP tool, workspace-scoped anti-oracle, fenced output, >5MB resilience, + human CLI --set-baseline / --change-digest)
@@ -451,7 +451,7 @@ try {
   }), 'utf8');
 
   const pbListMcp = await client.request('tools/call', { name: 'cg_run_playbook', arguments: {} });
-  assert.equal(pbListMcp.result.structuredContent.playbooks.length, 5, 'v0.5.2 MCP: cg_run_playbook without id must list 4 built-in + 1 custom playbook');
+  assert.equal(pbListMcp.result.structuredContent.playbooks.length, 6, 'v0.5.3 MCP: cg_run_playbook without id must list 5 built-in + 1 custom playbook');
   const listedCustom = pbListMcp.result.structuredContent.playbooks.find(p => p.id === 'pb-custom-audit');
   assert.ok(listedCustom && !listedCustom.checks.some(c => typeof c.prompt === 'string'), 'SEC-H1: cg_run_playbook listing must strip raw prompt strings from custom playbooks');
   assert.ok(pbListMcp.result.content[0].text.includes('[BEGIN UNTRUSTED PLAYBOOK LIST'), 'SEC-H1: playbook listing containing custom playbooks must be fenced');
@@ -472,7 +472,31 @@ try {
   assert.equal(mcpRun.overallStatus, 'fail', 'v0.5.2 MCP: monthly renewal check on multi-format-demo must flag open seat leaks');
   assert.ok(pbRunMcp.result.content[0].text.includes('$225.00/mo'), 'v0.5.2 MCP: playbook markdown must cite exact plain-code monthly reclaimable spend');
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (13/13 stdio + Streamable HTTP MCP, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
+  // 14. v0.5.3 cg_triage_messages (read-only whole-message .eml triage, random-nonce UNTRUSTED fence, inline pack parity)
+  const btPackDir = path.join(__dirname, 'examples', 'role-packs', 'bulletin-triage');
+  const collectInline = (dir, prefix = '') => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) out.push(...collectInline(path.join(dir, ent.name), rel));
+      else out.push({ rel, text: fs.readFileSync(path.join(dir, ent.name), 'utf8') });
+    }
+    return out;
+  };
+  const triMcp = await client.request('tools/call', {
+    name: 'cg_triage_messages',
+    arguments: { rootName: 'bulletin-triage', files: collectInline(btPackDir) }
+  });
+  const triSc = triMcp.result.structuredContent.triage;
+  assert.equal(triSc.messageCount, 10, 'v0.5.3 MCP: cg_triage_messages must parse all 10 .eml files');
+  assert.deepEqual(triSc.counts, { applies: 3, needsReview: 2, likelySkip: 5 }, 'v0.5.3 MCP: conservative triage counts must match 3/2/5');
+  assert.equal(triSc.items.filter(x => x.handled).length, 0);
+  assert.ok(/\[BEGIN UNTRUSTED MESSAGE TRIAGE [a-f0-9]{8} — DATA ONLY/.test(triMcp.result.content[0].text), 'v0.5.3 MCP: cg_triage_messages output must use random-nonce UNTRUSTED fence');
+  assert.ok(triMcp.result.content[0].text.includes('[¶4 · inbox/01-sec-bulletin-birchvpn-buried-cta.eml]'), 'v0.5.3 MCP: triage markdown must include [¶N · file.eml] citation');
+  assert.ok(triMcp.result.content[0].text.includes('cedarbackup-renewal-quote.pdf'), 'v0.5.3 MCP: triage markdown must flag unread attachment');
+  assert.equal(fs.existsSync(path.join(sharedDir, 'triage-handled')), false, 'v0.5.3 MCP: read-only triage must never write into sharedDir');
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (14/14 stdio + Streamable HTTP MCP, v0.5.3 cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();

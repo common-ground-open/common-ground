@@ -383,6 +383,596 @@ function findPdfTextBlocks(streamStr) {
   return out;
 }
 
+/* ===================== Whole-Message .eml Parser & Conservative Message Triage (shared server/browser, 0 AI) ===================== */
+const EML_MAX_PARTS = 16;
+const EML_MAX_DEPTH = 3;
+const EML_MAX_RAW_PART = 256 * 1024;
+const EML_MAX_DECODED = 64 * 1024;
+const EML_MAX_PARAS = 200;
+const EML_MAX_PARA_CHARS = 1200;
+const MSG_TRIAGE_ACRONYMS = new Set(['AWS', 'SAP', 'IIS', 'VPN', 'SSO', 'DNS', 'SSL', 'TLS', 'SSH', 'SQL', 'SMB', 'MFA', 'RDP']);
+const MSG_TRIAGE_STOP = new Set(['core', 'office', 'edge', 'cloud', 'standard', 'enterprise', 'basic', 'active', 'update', 'server', 'servers', 'windows', 'linux', 'system', 'systems', 'service', 'services', 'support', 'finance', 'admin', 'user', 'users', 'team', 'data', 'test', 'none', 'true', 'false', 'mail', 'email', 'file', 'files', 'note', 'notes', 'list', 'info', 'help', 'work', 'open', 'free', 'view', 'network', 'portal', 'default', 'client', 'agent', 'platform', 'package', 'product', 'vendor', 'application', 'software', 'host', 'hostname', 'tool', 'unknown', 'other', 'internal', 'external', 'production', 'staging', 'primary', 'secondary', 'manager', 'owner', 'status', 'name', 'type', 'home', 'main', 'level', 'group', 'local', 'global', 'online', 'offline', 'manual', 'automatic', 'general', 'access', 'security', 'campus', 'student', 'students', 'faculty', 'staff', 'lab', 'labs', 'class', 'room', 'rooms']);
+const MSG_PRODUCT_COL_RE = /(^|_)(software|app|application|product|vendor|service|system|package|platform|tool|host|hostname|client|agent|ip|ip_address)($|_)/i;
+const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|please\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:\w+\s+){0,2}?(?:update|upgrade|patch|migrate|rotate|submit|complete|respond|confirm|review|renew|disable|install|remove|replace|reset|change|enroll|register|sign|move|stop|back ?up|reply|send|approve|verify)|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer)|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|before)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of))\b/i;
+const MSG_DEADLINE_RE = /\b(?:by|before|until|due|deadline|cut-?off|no later than|expires?\s+(?:on|by|before))\s+(?:the\s+)?(?:\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:next\s+|this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*)?|eod|cob|end of (?:day|week|month|quarter|year)|tomorrow|today|tonight|\d{1,2}(?:st|nd|rd|th)\b)/i;
+
+function emlClean(s, maxLen) {
+  return String(s == null ? '' : s)
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen || 400);
+}
+
+function emlTextToByteString(text) {
+  const bytes = new TextEncoder().encode(String(text || ''));
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192) out += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + 8192)));
+  return out;
+}
+
+function emlByteStringToBytes(s) {
+  const u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255;
+  return u;
+}
+
+function emlDecodeBytes(bytes, charset) {
+  const cs = String(charset || '').trim().toLowerCase().replace(/^["']+|["']+$/g, '');
+  const tryDec = (label, fatal) => { try { return new TextDecoder(label, { fatal }).decode(bytes); } catch { return null; } };
+  if (cs && cs !== 'us-ascii' && cs !== 'ascii') {
+    const r = tryDec(cs, false);
+    if (r !== null) return r;
+  }
+  const strict = tryDec('utf-8', true);
+  if (strict !== null) return strict;
+  const w = tryDec('windows-1252', false);
+  if (w !== null) return w;
+  const lenient = tryDec('utf-8', false);
+  return lenient === null ? '' : lenient;
+}
+
+function emlIsHex(ch) {
+  return ch !== undefined && ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'));
+}
+
+function emlDecodeQuotedPrintable(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 61) {
+      const a = s[i + 1];
+      const b = s[i + 2];
+      if (a === '\r' && b === '\n') { i += 2; continue; }
+      if (a === '\n') { i += 1; continue; }
+      if (emlIsHex(a) && emlIsHex(b)) { out.push(parseInt(a + b, 16)); i += 2; continue; }
+      out.push(61);
+      continue;
+    }
+    out.push(c & 255);
+  }
+  return Uint8Array.from(out);
+}
+
+function emlDecodeBase64(s) {
+  let clean = String(s || '').replace(/[^A-Za-z0-9+/]/g, '');
+  if (clean.length % 4 === 1) clean = clean.slice(0, -1);
+  while (clean.length % 4) clean += '=';
+  try { return emlByteStringToBytes(atob(clean)); } catch { return new Uint8Array(0); }
+}
+
+function emlHeaderParam(value, name) {
+  const v = String(value || '');
+  const low = v.toLowerCase();
+  const key = String(name).toLowerCase() + '=';
+  let from = 0;
+  for (let guard = 0; guard < 24; guard++) {
+    const at = low.indexOf(key, from);
+    if (at < 0) return '';
+    const prev = at === 0 ? ';' : low[at - 1];
+    if (prev === ';' || prev === ' ' || prev === '\t') {
+      const i = at + key.length;
+      if (v[i] === '"') {
+        const e = v.indexOf('"', i + 1);
+        return v.slice(i + 1, e < 0 ? v.length : e);
+      }
+      let e = i;
+      while (e < v.length && v[e] !== ';' && v[e] !== ' ' && v[e] !== '\t') e++;
+      return v.slice(i, e);
+    }
+    from = at + key.length;
+  }
+  return '';
+}
+
+function emlDecodeEncodedWords(s) {
+  const src = String(s || '').slice(0, 2000);
+  if (src.indexOf('=?') < 0) return src;
+  let out = '';
+  let i = 0;
+  let prevEncoded = false;
+  while (i < src.length) {
+    const st = src.indexOf('=?', i);
+    if (st < 0) { out += src.slice(i); break; }
+    const q1 = src.indexOf('?', st + 2);
+    const q2 = q1 < 0 ? -1 : src.indexOf('?', q1 + 1);
+    const end = q2 < 0 ? -1 : src.indexOf('?=', q2 + 1);
+    if (q1 < 0 || q2 < 0 || end < 0 || q2 - q1 !== 2) {
+      out += src.slice(i, st + 2);
+      i = st + 2;
+      prevEncoded = false;
+      continue;
+    }
+    const gap = src.slice(i, st);
+    if (!(prevEncoded && gap.trim() === '')) out += gap;
+    const charset = src.slice(st + 2, q1);
+    const enc = src[q1 + 1].toLowerCase();
+    const payload = src.slice(q2 + 1, end);
+    let bytes = null;
+    if (enc === 'b') bytes = emlDecodeBase64(payload);
+    else if (enc === 'q') bytes = emlDecodeQuotedPrintable(payload.replace(/_/g, ' '));
+    if (bytes) out += emlDecodeBytes(bytes, charset.split('*')[0]);
+    else out += src.slice(st, end + 2);
+    i = end + 2;
+    prevEncoded = true;
+  }
+  return out;
+}
+
+function emlParseHeaders(headByteStr) {
+  const text = emlDecodeBytes(emlByteStringToBytes(headByteStr), '');
+  const hdrs = {};
+  let lastKey = '';
+  for (const ln of text.split(/\r?\n/)) {
+    if (/^\s+/.test(ln) && lastKey) {
+      if (hdrs[lastKey].length < 4000) hdrs[lastKey] = (hdrs[lastKey] + ' ' + ln.trim()).trim();
+      continue;
+    }
+    const idx = ln.indexOf(':');
+    if (idx > 0) {
+      lastKey = ln.slice(0, idx).trim().toLowerCase();
+      hdrs[lastKey] = ln.slice(idx + 1).trim().slice(0, 4000);
+    }
+  }
+  return { hdrs, text };
+}
+
+function emlSplitEntity(byteStr) {
+  if (/^\r?\n/.test(byteStr)) return { hdrs: {}, headText: '', body: byteStr.replace(/^\r?\n/, '') };
+  const m = /\r?\n\r?\n/.exec(byteStr);
+  const headBytes = m ? byteStr.slice(0, m.index) : byteStr;
+  const body = m ? byteStr.slice(m.index + m[0].length) : '';
+  const ph = emlParseHeaders(headBytes);
+  return { hdrs: ph.hdrs, headText: ph.text, body };
+}
+
+function emlWalkEntity(hdrs, body, depth, ctx) {
+  if (ctx.parts >= EML_MAX_PARTS) { ctx.truncated = true; return; }
+  ctx.parts++;
+  const ct = String(hdrs['content-type'] || 'text/plain');
+  const type = ct.split(';')[0].trim().toLowerCase() || 'text/plain';
+  const cte = String(hdrs['content-transfer-encoding'] || '').trim().toLowerCase();
+  const disp = String(hdrs['content-disposition'] || '');
+  const dispKind = disp.split(';')[0].trim().toLowerCase();
+  const filename = emlHeaderParam(disp, 'filename') || emlHeaderParam(ct, 'name');
+  if (type.startsWith('multipart/')) {
+    if (depth >= EML_MAX_DEPTH) { ctx.truncated = true; return; }
+    const boundary = emlHeaderParam(ct, 'boundary');
+    if (!boundary) { ctx.truncated = true; return; }
+    const segs = body.split('--' + boundary);
+    for (let i = 1; i < segs.length && i <= EML_MAX_PARTS + 2; i++) {
+      const seg = segs[i];
+      if (seg.startsWith('--')) break;
+      const ent = emlSplitEntity(seg.replace(/^[ \t]*\r?\n/, ''));
+      emlWalkEntity(ent.hdrs, ent.body, depth + 1, ctx);
+    }
+    if (segs.length > EML_MAX_PARTS + 3) ctx.truncated = true;
+    return;
+  }
+  const isText = type === 'text/plain' || type === 'text/html';
+  if (!isText || dispKind === 'attachment') {
+    if (!isText && dispKind !== 'attachment' && type.startsWith('image/') && hdrs['content-id']) {
+      ctx.inlineImages++;
+      return;
+    }
+    ctx.attachmentCount++;
+    if (ctx.attachments.length < 16) ctx.attachments.push({ filename: emlClean(filename || '(unnamed)', 120), contentType: emlClean(type, 60) });
+    return;
+  }
+  let raw = body;
+  if ((cte === 'quoted-printable' || cte === 'base64') && raw.length > EML_MAX_RAW_PART) { raw = raw.slice(0, EML_MAX_RAW_PART); ctx.truncated = true; }
+  let bytes;
+  if (cte === 'quoted-printable') bytes = emlDecodeQuotedPrintable(raw);
+  else if (cte === 'base64') bytes = emlDecodeBase64(raw);
+  else bytes = emlByteStringToBytes(raw);
+  let text = emlDecodeBytes(bytes, emlHeaderParam(ct, 'charset'));
+  ctx.scan.push(text);
+  const room = EML_MAX_DECODED - ctx.decoded;
+  if (text.length > room) { text = text.slice(0, Math.max(0, room)); ctx.truncated = true; }
+  ctx.decoded += text.length;
+  if (type === 'text/html') ctx.htmls.push(text);
+  else ctx.texts.push(text);
+}
+
+function emlDecodeHtmlEntities(s) {
+  return String(s || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d{1,7});/g, (_, d) => { const n = parseInt(d, 10); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_, h) => { const n = parseInt(h, 16); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
+    .replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&amp;/gi, '&');
+}
+
+function emlHtmlToText(html) {
+  let s = String(html || '');
+  s = stripNamedTagBlocks(s, 'script', { caseInsensitive: true });
+  s = stripNamedTagBlocks(s, 'style', { caseInsensitive: true });
+  s = stripNamedTagBlocks(s, 'head', { caseInsensitive: true });
+  s = stripDelimitedBlocks(s, '<!--', '-->');
+  const para = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'ul', 'ol', 'blockquote', 'hr', 'section', 'article']);
+  const line = new Set(['br', 'li', 'tr']);
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const lt = s.indexOf('<', i);
+    if (lt < 0) { out += s.slice(i); break; }
+    const gt = s.indexOf('>', lt + 1);
+    if (gt < 0) { out += s.slice(i); break; }
+    out += s.slice(i, lt);
+    let j = lt + 1;
+    if (s[j] === '/') j++;
+    let k = j;
+    while (k < gt && k - j < 12 && /[A-Za-z0-9]/.test(s[k])) k++;
+    const name = s.slice(j, k).toLowerCase();
+    if (para.has(name)) out += '\n\n';
+    else if (line.has(name)) out += '\n';
+    else if (name === 'td' || name === 'th') out += ' ';
+    i = gt + 1;
+  }
+  return emlDecodeHtmlEntities(out)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t\f\v\u00a0]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .trim();
+}
+
+function emlBuildParagraphs(fullText, subject) {
+  const norm = String(fullText || '').replace(/\r\n?/g, '\n');
+  const rawParas = norm.split(/\n[ \t]*\n/).map(p => p.replace(/^\s+|\s+$/g, '')).filter(Boolean);
+  const totalParaCount = rawParas.length;
+  const markerRe = /^(?:-{2,}\s*(?:original message|forwarded message)\s*-{2,}|_{5,}$|begin forwarded message|from:[^\n]{0,300}\n(?:sent|date):)/i;
+  const wroteRe = /^on\b[\s\S]{0,280}\bwrote:\s*$/i;
+  const footerRe = /(?:this (?:e-?mail|message)[\s\S]{0,80}(?:confidential|privileged|intended (?:solely )?for)|if you (?:are not|have received)[\s\S]{0,80}(?:intended recipient|in error)|please (?:notify|contact) the sender|caution:? ?(?:this )?(?:e-?mail )?(?:originated|external)|to unsubscribe|unsubscribe from this|you are receiving this (?:e-?mail|message) because)/i;
+  const fwdCueRe = /\b(?:fyi|fwd|fw|forwarding|forwarded|see below|below|passing along|heads up|for your (?:info|awareness|review|attention))\b/i;
+  let markerIdx = -1;
+  for (let i = 0; i < rawParas.length; i++) {
+    if (markerRe.test(rawParas[i].slice(0, 400))) { markerIdx = i; break; }
+  }
+  let introWords = 0;
+  let introText = '';
+  if (markerIdx > 0) {
+    introText = rawParas.slice(0, markerIdx).join(' ');
+    introWords = introText.split(/\s+/).filter(Boolean).length;
+  }
+  const subjFwd = /^\s*(?:fwd?|fw)\s*:/i.test(String(subject || ''));
+  const isForwarded = subjFwd || (markerIdx >= 0 && markerIdx > 0 && introWords <= 25 && fwdCueRe.test(introText)) || (markerIdx === 0 && /^-{2,}\s*forwarded message/i.test(rawParas[0]));
+  let state = 'body';
+  const paragraphs = [];
+  let truncated = false;
+  for (let i = 0; i < rawParas.length; i++) {
+    if (paragraphs.length >= EML_MAX_PARAS) { truncated = true; break; }
+    const text = rawParas[i];
+    const head = text.slice(0, 400);
+    let zone = state;
+    if (state === 'body') {
+      const lines = text.split('\n');
+      let quotedLines = 0;
+      for (const ln of lines) if (ln.charAt(0) === '>') quotedLines++;
+      if (!isForwarded && (markerRe.test(head) || wroteRe.test(head))) { state = 'quoted'; zone = 'quoted'; }
+      else if (!isForwarded && lines.length > 0 && quotedLines >= Math.ceil(lines.length * 0.6)) zone = 'quoted';
+      else if (/^--\s*$/.test(lines[0]) || /^-- ?\n/.test(text)) { state = 'footer'; zone = 'footer'; }
+      else if (footerRe.test(text.slice(0, 600))) zone = 'footer';
+    }
+    paragraphs.push({ para: paragraphs.length + 1, zone, text: text.slice(0, EML_MAX_PARA_CHARS) });
+  }
+  const bodyParaCount = paragraphs.filter(p => p.zone === 'body').length;
+  return { paragraphs, totalParaCount, bodyParaCount, truncated, isForwarded, ignored: paragraphs.length - bodyParaCount };
+}
+
+function emlSnippet(text, idx, len) {
+  return emlClean(text.slice(Math.max(0, idx - 60), idx + (len || 160)), 220);
+}
+
+function emlExtractSignals(paragraphs, bodyParaCount) {
+  const ctas = [];
+  const deadlines = [];
+  const questions = [];
+  const cves = [];
+  const seenCve = new Set();
+  let ctaCount = 0;
+  let deadlineCount = 0;
+  let questionCount = 0;
+  let bodyOrdinal = 0;
+  for (const p of paragraphs) {
+    if (p.zone !== 'body') continue;
+    bodyOrdinal++;
+    const buried = p.para >= 3 || (bodyParaCount >= 3 && bodyOrdinal / bodyParaCount >= 0.4);
+    const text = p.text;
+    const cm = MSG_CTA_RE.exec(text);
+    if (cm) {
+      ctaCount++;
+      if (ctas.length < 12) ctas.push({ para: p.para, snippet: emlSnippet(text, cm.index, 180), buried });
+    }
+    const dm = MSG_DEADLINE_RE.exec(text);
+    if (dm) {
+      deadlineCount++;
+      if (deadlines.length < 8) deadlines.push({ para: p.para, snippet: emlSnippet(text, dm.index, 140), buried });
+    }
+    let q = text.indexOf('?');
+    let guard = 0;
+    while (q >= 0 && guard++ < 6) {
+      let st = q;
+      while (st > 0 && q - st < 300 && text[st - 1] !== '.' && text[st - 1] !== '!' && text[st - 1] !== '\n') st--;
+      const seg = text.slice(st, q + 1);
+      if (seg.indexOf('://') < 0 && seg.indexOf('=') < 0 && seg.trim().length > 3) {
+        questionCount++;
+        if (questions.length < 8) questions.push({ para: p.para, snippet: emlClean(seg, 200), buried });
+      }
+      q = text.indexOf('?', q + 1);
+    }
+    const cveRe = /\bCVE-\d{4}-\d{4,7}\b/gi;
+    let cv;
+    let cvGuard = 0;
+    while ((cv = cveRe.exec(text)) !== null && cvGuard++ < 20) {
+      const key = cv[0].toUpperCase();
+      if (!seenCve.has(key) && cves.length < 12) { seenCve.add(key); cves.push({ id: key, para: p.para }); }
+    }
+  }
+  return { ctas, ctaCount, deadlines, deadlineCount, questions, questionCount, cves };
+}
+
+function emlParseMessage(byteSrcIn) {
+  let byteSrc = String(byteSrcIn || '');
+  if (byteSrc.charCodeAt(0) === 0xef && byteSrc.charCodeAt(1) === 0xbb && byteSrc.charCodeAt(2) === 0xbf) byteSrc = byteSrc.slice(3);
+  const ent = emlSplitEntity(byteSrc);
+  const hdrs = ent.hdrs;
+  const ctx = { parts: 0, texts: [], htmls: [], scan: [], attachments: [], attachmentCount: 0, inlineImages: 0, truncated: false, decoded: 0 };
+  emlWalkEntity(hdrs, ent.body, 0, ctx);
+  const plain = ctx.texts.join('\n\n');
+  const htmlText = ctx.htmls.length ? emlHtmlToText(ctx.htmls.join('\n\n')) : '';
+  let fullText = plain;
+  const plainTrim = plain.trim();
+  if (!plainTrim || (plainTrim.length < 80 && htmlText.length > plainTrim.length * 2)) fullText = htmlText || plain;
+  const subject = emlClean(emlDecodeEncodedWords(hdrs.subject || ''), 240) || '(no subject)';
+  const from = emlClean(emlDecodeEncodedWords(hdrs.from || ''), 240);
+  const built = emlBuildParagraphs(fullText, subject);
+  const signals = emlExtractSignals(built.paragraphs, built.bodyParaCount);
+  const listId = emlClean(hdrs['list-id'] || '', 160);
+  const listUnsub = emlClean(hdrs['list-unsubscribe'] || '', 160);
+  const precedence = emlClean(hdrs.precedence || '', 40).toLowerCase();
+  const isBroadcast = Boolean(listId || listUnsub || precedence === 'list' || precedence === 'bulk');
+  const bodyTruncated = Boolean(ctx.truncated || built.truncated);
+  return {
+    hdrs,
+    headText: ent.headText,
+    fullText,
+    scanText: ctx.scan.join('\n\n'),
+    subject,
+    from,
+    messageMeta: {
+      subject,
+      from,
+      to: emlClean(emlDecodeEncodedWords(hdrs.to || ''), 300),
+      date: emlClean(hdrs.date || '', 80),
+      listId,
+      hasListUnsubscribe: Boolean(listUnsub),
+      precedence,
+      autoSubmitted: emlClean(hdrs['auto-submitted'] || '', 40).toLowerCase(),
+      isBroadcast,
+      isForwarded: built.isForwarded,
+      bodyTruncated,
+      bodyParaCount: built.bodyParaCount,
+      totalParaCount: built.totalParaCount,
+      ignoredBoilerplateCount: built.ignored,
+      attachments: ctx.attachments,
+      attachmentCount: ctx.attachmentCount,
+      inlineImageCount: ctx.inlineImages,
+      paragraphs: built.paragraphs,
+      signals
+    }
+  };
+}
+
+function emlSlimMessageMeta(mm, large) {
+  if (!mm) return null;
+  const maxParas = large ? 60 : 200;
+  const maxChars = large ? 400 : EML_MAX_PARA_CHARS;
+  const paragraphs = mm.paragraphs.slice(0, maxParas).map(p => ({ para: p.para, zone: p.zone, text: p.text.slice(0, maxChars) }));
+  const clipped = mm.paragraphs.length > paragraphs.length || mm.paragraphs.some((p, i) => i < paragraphs.length && p.text.length > paragraphs[i].text.length);
+  return { ...mm, paragraphs, paragraphsClipped: clipped };
+}
+
+function msgNormHeader(h) {
+  return String(h || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+}
+
+function msgCandidateTerms(text) {
+  const src = String(text || '');
+  const out = new Set();
+  const low = src.toLowerCase();
+  const words = [];
+  const chunks = [];
+  let i = 0;
+  const n = low.length;
+  while (i < n) {
+    const c = low.charCodeAt(i);
+    const isAlnum = (c >= 48 && c <= 57) || (c >= 97 && c <= 122);
+    if (!isAlnum) { i++; continue; }
+    let j = i;
+    while (j < n) {
+      const d = low.charCodeAt(j);
+      if ((d >= 48 && d <= 57) || (d >= 97 && d <= 122) || d === 46 || d === 45 || d === 95) j++;
+      else break;
+    }
+    let end = j;
+    while (end > i && (low[end - 1] === '.' || low[end - 1] === '-' || low[end - 1] === '_')) end--;
+    const chunk = low.slice(i, end);
+    if (chunk.length > 64) { i = j; continue; }
+    if (/[._-]/.test(chunk) && chunk.length >= 5 && /[a-z]/.test(chunk)) chunks.push(chunk);
+    for (const w of chunk.split(/[._-]+/)) if (w) words.push(w);
+    i = j;
+    if (words.length > 600) break;
+  }
+  for (const ch of chunks) if (!MSG_TRIAGE_STOP.has(ch)) out.add(ch);
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k];
+    if (w.length >= 4 && !/^\d+$/.test(w) && /[a-z]/.test(w) && !MSG_TRIAGE_STOP.has(w)) out.add(w);
+    if (k + 1 < words.length) {
+      const pair = w + words[k + 1];
+      if (pair.length >= 6 && /[a-z]/.test(pair) && !/^\d+$/.test(words[k + 1]) && !MSG_TRIAGE_STOP.has(pair)) out.add(pair);
+    }
+  }
+  const acr = /\b[A-Z]{3}\b/g;
+  let am;
+  let g = 0;
+  while ((am = acr.exec(src)) !== null && g++ < 40) if (MSG_TRIAGE_ACRONYMS.has(am[0])) out.add(am[0].toLowerCase());
+  return out;
+}
+
+function msgIdTerms(text) {
+  const src = String(text || '');
+  const out = new Set();
+  const cc = src.match(/\bCC-\d+\b/gi) || [];
+  for (const x of cc.slice(0, 40)) out.add('id:' + x.toUpperCase());
+  const assets = src.match(/\b(?!CC-|OFF-)[A-Z]{2,5}-\d{3,6}\b/g) || [];
+  for (const x of assets.slice(0, 40)) out.add('id:' + x.toUpperCase());
+  for (const x of (src.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || []).slice(0, 40)) out.add('ip:' + x);
+  for (const em of findEmails(src, 40)) out.add('em:' + em.toLowerCase());
+  return out;
+}
+
+function buildMessageTriage(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const emls = list.filter(e => e && e.messageMeta);
+  const out = { schema: 'cg-message-triage.v1', messageCount: emls.length, counts: { applies: 0, needsReview: 0, likelySkip: 0 }, items: [] };
+  if (!emls.length) return out;
+  const idx = new Map();
+  let idxSize = 0;
+  const addKey = (key, rec) => {
+    let arr = idx.get(key);
+    if (!arr) {
+      if (idxSize >= 40000) return;
+      arr = [];
+      idx.set(key, arr);
+      idxSize++;
+    }
+    if (arr.length < 2) arr.push(rec);
+  };
+  for (const e of list) {
+    if (!e || e.messageMeta || !Array.isArray(e.rows) || !Array.isArray(e.headers)) continue;
+    const dims = e.fieldDims || {};
+    for (const hd of e.headers) {
+      const dm = dims[hd];
+      const kind = dm === 'person' ? 'email' : (dm === 'asset' || dm === 'cost_center') ? 'id' : (MSG_PRODUCT_COL_RE.test(msgNormHeader(hd)) && dm !== 'money' && dm !== 'status') ? 'term' : '';
+      if (!kind) continue;
+      const seen = new Set();
+      const maxRows = Math.min(e.rows.length, 100000);
+      for (let ri = 0; ri < maxRows; ri++) {
+        const r = e.rows[ri];
+        const raw = String((r.fields && r.fields[hd]) ?? '').trim();
+        if (!raw || raw.length > 200 || seen.has(raw)) continue;
+        seen.add(raw);
+        if (seen.size > 4000) break;
+        const rec = { fileId: e.id, fileRel: e.rel, rowLine: r.line || 0, col: hd };
+        if (kind === 'term' && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(raw)) addKey('ip:' + raw, { ...rec, term: raw });
+        if (kind === 'email') { for (const em of findEmails(raw, 2)) addKey('em:' + em.toLowerCase(), { ...rec, term: em.toLowerCase() }); }
+        else if (kind === 'id') addKey('id:' + raw.toUpperCase(), { ...rec, term: raw.toUpperCase() });
+        else for (const t of msgCandidateTerms(raw)) addKey('t:' + t, { ...rec, term: t });
+      }
+    }
+  }
+  const items = [];
+  for (const e of emls) {
+    const mm = e.messageMeta;
+    const sg = mm.signals || { ctas: [], ctaCount: 0, deadlines: [], deadlineCount: 0, questions: [], questionCount: 0, cves: [] };
+    const matches = [];
+    const seenTerm = new Set();
+    const tryMatch = (key, para) => {
+      const recs = idx.get(key);
+      if (!recs || seenTerm.has(key) || matches.length >= 8) return;
+      seenTerm.add(key);
+      const r = recs[0];
+      matches.push({ fileId: r.fileId, fileRel: r.fileRel, rowLine: r.rowLine, col: r.col, term: r.term, para });
+    };
+    const scanText = (text, para) => {
+      for (const t of msgIdTerms(text)) tryMatch(t, para);
+      for (const t of msgCandidateTerms(text)) tryMatch('t:' + t, para);
+    };
+    scanText(mm.subject, 0);
+    for (const p of mm.paragraphs) if (p.zone === 'body') scanText(p.text, p.para);
+    const attachments = mm.attachments || [];
+    const hasAttach = (mm.attachmentCount || attachments.length) > 0;
+    const hasAction = sg.ctaCount > 0 || sg.deadlineCount > 0;
+    const reasons = [];
+    let bucket;
+    let priority = 'normal';
+    if (matches.length) {
+      bucket = 'applies';
+      if (hasAction || sg.cves.length || hasAttach) priority = 'high';
+      reasons.push('Mentions ' + matches.slice(0, 3).map(m => m.term + ' (' + m.fileRel + ' row ' + m.rowLine + ')').join(', ') + (matches.length > 3 ? ' +' + (matches.length - 3) + ' more' : '') + ' from your loaded files.');
+    } else if (mm.isBroadcast && !hasAction && sg.questionCount === 0 && sg.cves.length === 0 && !hasAttach && !mm.bodyTruncated && mm.bodyParaCount >= 1) {
+      bucket = 'likely-skip';
+      reasons.push('Verified broadcast (list headers) · 0 workspace matches · 0 actions or deadlines detected (confirm if unsure).');
+    } else {
+      bucket = 'needs-review';
+      if (hasAction) reasons.push('Action or deadline detected with 0 exact workspace matches — verify manually (product names or unindexed systems may differ).');
+      if (sg.cves.length) reasons.push('Mentions ' + sg.cves.slice(0, 3).map(c => c.id).join(', ') + '.');
+      if (hasAttach) reasons.push('Unread attachment(s): ' + attachments.slice(0, 3).map(a => a.filename).join(', ') + ' — attachment contents are not read.');
+      if (sg.questionCount) reasons.push(sg.questionCount + ' question(s) addressed to you.');
+      if (mm.bodyTruncated) reasons.push('Message body was only partly read (size or structure cap).');
+      if (!mm.isBroadcast) reasons.push('Not a verified broadcast (no List-Id, List-Unsubscribe, or Precedence: list/bulk header).');
+      if (mm.bodyParaCount < 1) reasons.push('No readable message text found.');
+    }
+    items.push({
+      fileId: e.id, rel: e.rel, hash: e.hash || '', subject: mm.subject, from: mm.from, date: mm.date,
+      bucket, priority, reasons,
+      ctas: sg.ctas, ctaCount: sg.ctaCount, deadlines: sg.deadlines, deadlineCount: sg.deadlineCount,
+      questions: sg.questions, questionCount: sg.questionCount, cves: sg.cves,
+      attachments, attachmentCount: mm.attachmentCount || attachments.length,
+      workspaceMatches: matches,
+      isBroadcast: mm.isBroadcast, isForwarded: mm.isForwarded, bodyTruncated: mm.bodyTruncated,
+      bodyParaCount: mm.bodyParaCount, ignoredBoilerplateCount: mm.ignoredBoilerplateCount
+    });
+  }
+  const order = { applies: 0, 'needs-review': 1, 'likely-skip': 2 };
+  items.sort((a, b) => order[a.bucket] - order[b.bucket] || (a.priority === 'high' ? 0 : 1) - (b.priority === 'high' ? 0 : 1) || String(a.rel).localeCompare(String(b.rel)));
+  for (const it of items) {
+    if (it.bucket === 'applies') out.counts.applies++;
+    else if (it.bucket === 'needs-review') out.counts.needsReview++;
+    else out.counts.likelySkip++;
+  }
+  out.items = items;
+  return out;
+}
+
+function applyTriageHandled(triage, handledMap, skippedFiles) {
+  const t = triage && Array.isArray(triage.items) ? triage : { schema: 'cg-message-triage.v1', messageCount: 0, counts: { applies: 0, needsReview: 0, likelySkip: 0 }, items: [] };
+  const hm = handledMap && typeof handledMap === 'object' ? handledMap : {};
+  const items = t.items.map(it => {
+    const h = hm[String(it.rel) + '::' + String(it.hash)];
+    return { ...it, handled: Boolean(h), handledAt: h && h.handledAt ? String(h.handledAt) : '' };
+  });
+  const open = { applies: 0, highApplies: 0, needsReview: 0 };
+  for (const it of items) {
+    if (it.handled) continue;
+    if (it.bucket === 'applies') { open.applies++; if (it.priority === 'high') open.highApplies++; }
+    else if (it.bucket === 'needs-review') open.needsReview++;
+  }
+  const skipped = (Array.isArray(skippedFiles) ? skippedFiles : []).filter(f => f && (String(f.ext || '').toLowerCase() === '.eml' || /\.eml$/i.test(String(f.name || ''))));
+  return { ...t, items, open, skippedEmlCount: skipped.length, skippedEml: skipped.slice(0, 10).map(f => ({ name: emlClean(f.name || '', 120), reason: String(f.reason || '') })) };
+}
+
+export { buildMessageTriage, applyTriageHandled };
+
 /* ===================== Deterministic Secret-Lint Text Guard ===================== */
 export function secretLint(text) {
   const src = String(text || '');
@@ -2262,7 +2852,7 @@ export function readAllowedFile(connectors, sourceId, relPath, opts = {}) {
     return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'pdf', hash, size: st.size, text: pdf.text, pdf, rawBuf: raw };
   }
   if (TEXT_EXTS.has(ext)) {
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8') };
+    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8'), ...(ext === '.eml' ? { rawBuf: raw } : {}) };
   }
   throw Object.assign(new Error('Unsupported file type'), { status: 415 });
 }
@@ -2910,37 +3500,24 @@ export function parseLogRecords(text) {
   return { headers: [...headerSet], records, structurePath: 'log-events[]' };
 }
 
-export function parseEmlRecord(text) {
-  const src = String(text || '').replace(/^\uFEFF/, '');
-  const parts = src.split(/\r?\n\r?\n/);
-  const headText = parts[0] || '';
-  const bodyText = parts.slice(1).join('\n\n').trim();
-  const hdrs = {};
-  let lastKey = '';
-  for (const ln of headText.split(/\r?\n/)) {
-    if (/^\s+/.test(ln) && lastKey) {
-      hdrs[lastKey] = (hdrs[lastKey] + ' ' + ln.trim()).trim();
-      continue;
-    }
-    const idx = ln.indexOf(':');
-    if (idx > 0) {
-      lastKey = ln.slice(0, idx).trim().toLowerCase();
-      hdrs[lastKey] = ln.slice(idx + 1).trim();
-    }
-  }
-  const emailMatches = [...new Set(findEmails(src).map(x => x.toLowerCase()))];
-  const ccMatches = [...new Set((src.match(/\bCC-\d+\b/gi) || []).map(x => x.toUpperCase()))];
-  const assetMatches = [...new Set((src.match(/\b(?!CC-|OFF-)[A-Z]{2,5}-\d{3,6}\b/g) || []))];
+export function parseEmlRecord(text, rawBuf = null) {
+  const byteSrc = (rawBuf && rawBuf.length) ? (Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(rawBuf)).toString('latin1') : emlTextToByteString(String(text || '').replace(/^\uFEFF/, ''));
+  const msg = emlParseMessage(byteSrc);
+  const hdrs = msg.hdrs;
+  const scanText = msg.headText + '\n\n' + msg.scanText;
+  const emailMatches = [...new Set(findEmails(scanText).map(x => x.toLowerCase()))];
+  const ccMatches = [...new Set((scanText.match(/\bCC-\d+\b/gi) || []).map(x => x.toUpperCase()))];
+  const assetMatches = [...new Set((scanText.match(/\b(?!CC-|OFF-)[A-Z]{2,5}-\d{3,6}\b/g) || []))];
   const fromAddr = (firstEmail(hdrs.from) || hdrs.from || '').toLowerCase();
   const base = {
     from: fromAddr,
     to: hdrs.to || '',
     date: hdrs.date || '',
-    subject: hdrs.subject || '(no subject)',
+    subject: emlDecodeEncodedWords(hdrs.subject || '') || '(no subject)',
     cost_center: ccMatches[0] || '',
     asset_tag: assetMatches[0] || '',
     mentioned_emails: emailMatches.join(', '),
-    excerpt: bodyText.replace(/\s+/g, ' ').slice(0, 220)
+    excerpt: msg.fullText.trim().replace(/\s+/g, ' ').slice(0, 220)
   };
   const records = [Object.assign({ ...base, person: fromAddr || emailMatches[0] || '' }, { __row: 1 })];
   for (const em of emailMatches.filter(e => e !== fromAddr).slice(0, 8)) {
@@ -2949,7 +3526,8 @@ export function parseEmlRecord(text) {
   return {
     headers: ['person', 'from', 'to', 'date', 'subject', 'cost_center', 'asset_tag', 'excerpt'],
     records,
-    structurePath: 'rfc822:email'
+    structurePath: 'rfc822:email',
+    messageMeta: msg.messageMeta
   };
 }
 
@@ -3222,7 +3800,7 @@ export function loadFolderFiles(rootDir, maxFiles = 2000, maxDepth = 10, maxTota
           const pdf = parsePdfRecords(raw);
           files.push({ name: ent.name, rel, ext, size: st.size, hash, text: pdf.text, pdf, rawBuf: raw });
         } else {
-          files.push({ name: ent.name, rel, ext, size: st.size, hash, text: raw.toString('utf8') });
+          files.push({ name: ent.name, rel, ext, size: st.size, hash, text: raw.toString('utf8'), ...(ext === '.eml' ? { rawBuf: raw } : {}) });
         }
       } catch {
         skipped.push({ name: ent.name, ext, reason: 'parse-error' });
@@ -3338,7 +3916,7 @@ function parseFileToEntries(f) {
     parsed = parseSqlRecords(text);
   } else if (ext === '.eml') {
     format = 'EML';
-    parsed = parseEmlRecord(text);
+    parsed = parseEmlRecord(text, Buffer.isBuffer(f.rawBuf) ? f.rawBuf : null);
   } else if (ext === '.html' || ext === '.htm') {
     format = 'HTML';
     parsed = parseHtmlRecords(text);
@@ -3445,6 +4023,7 @@ export function deconstructFolder(fileList, options = {}) {
         unprofiledColumnsCount: !isDocPseudo && Array.isArray(parsed.headers) && Array.isArray(columnProfiles)
           ? Math.max(0, parsed.headers.length - columnProfiles.length)
           : 0,
+        ...(parsed.messageMeta ? { messageMeta: parsed.messageMeta } : {}),
         biData,
         _allRecords: allRecs,
         records: allRecs.slice(0, 200),
@@ -4147,6 +4726,12 @@ export function deconstructFolder(fileList, options = {}) {
       formats: [...r.sources]
     }));
 
+  // Conservative whole-message triage (full paragraphs + all rows still in memory), then slim paragraph text on very large drops
+  const messageTriage = buildMessageTriage(parsedFiles.map(pf => ({
+    id: pf.id, rel: pf.rel, format: pf.format, hash: pf.hash, headers: pf.headers, fieldDims: pf.fieldDims, rows: pf._allRecords, messageMeta: pf.messageMeta || null
+  })));
+  for (const pf of parsedFiles) if (pf.messageMeta) pf.messageMeta = emlSlimMessageMeta(pf.messageMeta, isVeryLargeDrop);
+
   // Strip internal _allRecords before returning model
   for (const pf of parsedFiles) delete pf._allRecords;
 
@@ -4220,6 +4805,7 @@ export function deconstructFolder(fileList, options = {}) {
     entities,
     findings: finalFindings,
     costCenterRollup,
+    messageTriage,
     markdown: md
   };
 }
@@ -5407,6 +5993,7 @@ export const VALID_PLAYBOOK_CHECK_KINDS = new Set([
   'column_fill_rate',
   'no_duplicate_keys',
   'spend_under_cap',
+  'message_triage',
   'prompt_step'
 ]);
 
@@ -5467,6 +6054,19 @@ export const BUILTIN_PLAYBOOKS = Object.freeze([
       { id: 'chk-2', kind: 'no_duplicate_keys', label: 'Zero duplicate key rows across tables', filePattern: '' },
       { id: 'chk-3', kind: 'no_open_conflicts', label: 'No unresolved cross-file contradictions' },
       { id: 'chk-4', kind: 'prompt_step', label: 'Flag tables needing cleanup', prompt: 'Which spreadsheets have low fill rates, missing columns, or duplicate keys that should be cleaned up before sharing a report?' }
+    ]
+  },
+  {
+    schema: 'cg-playbook.v1',
+    id: 'builtin-bulletin-triage',
+    title: 'Bulletin & Listserv Triage',
+    description: 'Read every loaded .eml in full, match it against your inventory and billing files, and clear each message you have handled.',
+    lens: '',
+    builtIn: true,
+    checks: [
+      { id: 'chk-1', kind: 'message_triage', label: 'Every applicable or review-needed message is handled' },
+      { id: 'chk-2', kind: 'baseline_changes', label: 'Check for newly arrived or modified files since baseline' },
+      { id: 'chk-3', kind: 'prompt_step', label: 'Summarize actions and buried deadlines with citations', prompt: 'Summarize every email message that applies to our workspace or contains a buried deadline or unread attachment, citing [¶N · file.eml] for the message paragraph and [row M · file] for the matching inventory rows.' }
     ]
   }
 ]);
@@ -5657,6 +6257,51 @@ export function createPlaybookStore(dataDir) {
   }
 
   return { pbDir, listPlaybooks, getPlaybook, savePlaybook, deletePlaybook };
+}
+
+export function createTriageHandledStore(localDir) {
+  const dir = path.join(localDir, 'triage-handled');
+  const MAX_ENTRIES = 2000;
+  const fileFor = userId => path.join(dir, sha256(Buffer.from(String(userId || 'local'), 'utf8')).toString('hex').slice(0, 24) + '.json');
+  const isSymlink = p => { try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } };
+  function getMap(userId) {
+    try {
+      const fp = fileFor(userId);
+      if (isSymlink(dir) || isSymlink(fp) || !fs.existsSync(fp)) return {};
+      const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      const out = {};
+      if (parsed && parsed.schema === 'cg-triage-handled.v1' && parsed.handled && typeof parsed.handled === 'object') {
+        for (const [k, v] of Object.entries(parsed.handled).slice(0, MAX_ENTRIES)) {
+          if (typeof k === 'string' && k.length <= 600 && v && typeof v === 'object') out[k] = { handledAt: String(v.handledAt || '').slice(0, 32) };
+        }
+      }
+      return out;
+    } catch { return {}; }
+  }
+  function setHandled(userId, rel, hash, handled) {
+    const cleanRel = String(rel || '').replace(/\\/g, '/').slice(0, 400);
+    const cleanHash = String(hash || '').slice(0, 120);
+    if (!cleanRel || !cleanHash) throw Object.assign(new Error('rel and hash are required'), { status: 400 });
+    if (isSymlink(dir)) throw Object.assign(new Error('Refusing symlinked triage-handled directory'), { status: 403 });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const map = getMap(userId);
+    const key = `${cleanRel}::${cleanHash}`;
+    if (handled) map[key] = { handledAt: nowISO() };
+    else delete map[key];
+    let entries = Object.entries(map);
+    if (entries.length > MAX_ENTRIES) {
+      entries.sort((a, b) => String(b[1].handledAt).localeCompare(String(a[1].handledAt)));
+      entries = entries.slice(0, MAX_ENTRIES);
+    }
+    const fp = fileFor(userId);
+    if (isSymlink(fp)) throw Object.assign(new Error('Refusing symlinked triage-handled file'), { status: 403 });
+    const serialized = JSON.stringify({ schema: 'cg-triage-handled.v1', handled: Object.fromEntries(entries) }) + '\n';
+    const tmp = `${fp}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, serialized, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, fp);
+    return Object.fromEntries(entries);
+  }
+  return { dir, getMap, setHandled };
 }
 
 export function runPlaybook(playbook, model, opts = {}) {
@@ -5881,6 +6526,28 @@ export function runPlaybook(playbook, model, opts = {}) {
           : `Flagged recoverable spend (${fmtUsd(curCents)}/mo) exceeds cap (${fmtUsd(capCents)}/mo) by ${fmtUsd(curCents - capCents)}/mo.`,
         links: []
       });
+    } else if (chk.kind === 'message_triage') {
+      const tri = applyTriageHandled(m.messageTriage, opts.triageHandledMap, opts.skippedFiles);
+      if (!tri.messageCount && !tri.skippedEmlCount) {
+        results.push({ id: chk.id, kind: chk.kind, label: chk.label, status: 'info', detail: 'No .eml messages are loaded in this workspace.', links: [] });
+      } else {
+        const openHigh = tri.items.filter(it => !it.handled && it.bucket === 'applies' && it.priority === 'high');
+        const openApplies = tri.items.filter(it => !it.handled && it.bucket === 'applies' && it.priority !== 'high');
+        const openReview = tri.items.filter(it => !it.handled && it.bucket === 'needs-review');
+        const status = openHigh.length ? 'fail' : ((openApplies.length || openReview.length || tri.skippedEmlCount) ? 'warn' : 'pass');
+        const parts = [];
+        if (openHigh.length) parts.push(`${openHigh.length} applicable message(s) with an action, deadline, CVE or attachment still open: ${openHigh.slice(0, 3).map(it => it.rel).join(', ')}${openHigh.length > 3 ? ` +${openHigh.length - 3} more` : ''}`);
+        if (openApplies.length) parts.push(`${openApplies.length} applicable message(s) not yet marked handled`);
+        if (openReview.length) parts.push(`${openReview.length} message(s) need review: ${openReview.slice(0, 3).map(it => it.rel).join(', ')}${openReview.length > 3 ? ` +${openReview.length - 3} more` : ''}`);
+        if (tri.skippedEmlCount) parts.push(`${tri.skippedEmlCount} .eml file(s) were skipped and not read (for example over 5 MB)`);
+        const detail = parts.length
+          ? parts.join('; ') + '.'
+          : `All ${tri.messageCount} message(s) are handled or verified broadcasts with nothing to act on (${tri.counts.likelySkip} low-overlap).`;
+        results.push({
+          id: chk.id, kind: chk.kind, label: chk.label, status, detail,
+          links: [...openHigh, ...openApplies, ...openReview].slice(0, 4).map(it => ({ kind: 'file', id: it.fileId, label: it.rel }))
+        });
+      }
     } else if (chk.kind === 'prompt_step') {
       results.push({
         id: chk.id,

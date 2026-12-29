@@ -1,0 +1,8 @@
+[
+  { "service": "AWS", "owner": "alder@example.invalid", "maintenance_window": "Sat 02:00-04:00 UTC", "tier": "1" },
+  { "service": "SSO", "owner": "birch@example.invalid", "maintenance_window": "Sun 03:00-04:00 UTC", "tier": "1" },
+  { "service": "BirchVPN", "owner": "birch@example.invalid", "maintenance_window": "Sat 01:00-02:00 UTC", "tier": "2" },
+  { "service": "CedarBackup", "owner": "cedar@example.invalid", "maintenance_window": "Wed 04:00-05:00 UTC", "tier": "2" },
+  { "service": "MaplePrint", "owner": "dogwood@example.invalid", "maintenance_window": "Tue 22:00-23:00 UTC", "tier": "3" },
+  { "service": "OakPortal", "owner": "elm@example.invalid", "maintenance_window": "Thu 05:00-06:00 UTC", "tier": "2" }
+]
