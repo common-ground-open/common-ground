@@ -44,6 +44,9 @@ import {
   createPlaybookStore,
   createTriageHandledStore,
   applyTriageHandled,
+  parseEmlRecord,
+  MSG_CTA_RE,
+  MSG_DEADLINE_RE,
   runPlaybook,
   sanitizeDecisionText,
   snapshotPublicUrl,
@@ -646,9 +649,36 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
       const parasToShow = (item.matchedParas && item.matchedParas.length)
         ? item.matchedParas.slice(0, 6)
         : mm.paragraphs.filter(p => p.zone === 'body').slice(0, 4);
+      const excerptParaBounded = (rawTxt, qTokens, maxLen = 520) => {
+        const clean = sanitizeDecisionText(rawTxt, 4000);
+        if (clean.length <= maxLen) return clean;
+        const low = clean.toLowerCase();
+        let anchor = -1;
+        const dlM = MSG_DEADLINE_RE.exec(clean);
+        const ctaM = MSG_CTA_RE.exec(clean);
+        if (dlM && ctaM) anchor = Math.min(dlM.index, ctaM.index);
+        else if (dlM) anchor = dlM.index;
+        else if (ctaM) anchor = ctaM.index;
+        else {
+          for (const tk of qTokens || []) {
+            const pos = low.indexOf(tk);
+            if (pos >= 0 && (anchor < 0 || pos < anchor)) anchor = pos;
+          }
+        }
+        if (anchor < 0 || anchor < Math.floor(maxLen * 0.45)) {
+          return clean.slice(0, maxLen - 16).trimEnd() + ' … [truncated]';
+        }
+        const headBudget = 140;
+        const sep = ' … [truncated] … ';
+        const tailBudget = Math.max(160, maxLen - headBudget - sep.length);
+        const winStart = Math.max(headBudget, Math.min(clean.length - tailBudget, anchor - Math.floor(tailBudget * 0.35)));
+        const winEnd = Math.min(clean.length, winStart + tailBudget);
+        const tailSuffix = winEnd < clean.length ? ' … [truncated]' : '';
+        return clean.slice(0, headBudget).trimEnd() + sep + clean.slice(winStart, winEnd).trim() + tailSuffix;
+      };
       if (parasToShow.length) {
         parts.push((item.matchedParas && item.matchedParas.length ? 'Matched Message Paragraphs:\n' : 'Message Paragraphs:\n')
-          + parasToShow.map(p => `  [¶${p.para} · ${fl.rel}] (${p.zone}) ${sanitizeDecisionText(p.text, 420)}`).join('\n'));
+          + parasToShow.map(p => `  [¶${p.para} · ${fl.rel}] (${p.zone}) ${excerptParaBounded(p.text, tokens, 520)}`).join('\n'));
         shownRows += parasToShow.length;
       }
     }
@@ -1041,7 +1071,19 @@ function queryWorkspaceFileRows(snap, opts = {}) {
 
   if (opts.view === 'paragraphs' && fl.messageMeta && Array.isArray(fl.messageMeta.paragraphs)) {
     const pHeaders = ['para', 'zone', 'text'];
-    const allParas = fl.messageMeta.paragraphs.map(p => ({
+    let sourceParas = fl.messageMeta.paragraphs;
+    if (fl.messageMeta.paragraphsClipped && snap && Array.isArray(snap.combined)) {
+      const rawEntry = snap.combined.find(rf => String((rf && (rf.rel || rf.name)) || '').replace(/\\/g, '/') === fl.rel);
+      if (rawEntry) {
+        try {
+          const fullParsed = parseEmlRecord(rawEntry.text || '', rawEntry.rawBuf || null);
+          if (fullParsed && fullParsed.messageMeta && Array.isArray(fullParsed.messageMeta.paragraphs) && fullParsed.messageMeta.paragraphs.length) {
+            sourceParas = fullParsed.messageMeta.paragraphs;
+          }
+        } catch { /* fall back to cached paragraphs */ }
+      }
+    }
+    const allParas = sourceParas.map(p => ({
       line: p.para,
       fields: { para: String(p.para), zone: String(p.zone || 'body'), text: String(p.text || '') }
     }));
@@ -1537,7 +1579,14 @@ export function createCommonGroundServer(options = {}) {
     const dropRes = includeDrop ? loadDropDirFiles(dropDir) : { files: [], skipped: [] };
     const grantedRes = readGrantedFilesSafe(scoped);
     const combined = [...dropRes.files, ...grantedRes.files];
-    const skippedFiles = [...offlineSkipped, ...dropRes.skipped, ...grantedRes.skipped].slice(0, 200);
+    const allSkipped = [...offlineSkipped, ...dropRes.skipped, ...grantedRes.skipped];
+    const prioritySkipped = [];
+    const otherSkipped = [];
+    for (const s of allSkipped) {
+      if (s && (s.reason === 'source-offline' || String(s.ext || '').toLowerCase() === '.eml' || /\.eml$/i.test(String(s.name || '')))) prioritySkipped.push(s);
+      else otherSkipped.push(s);
+    }
+    const skippedFiles = [...prioritySkipped, ...otherSkipped].slice(0, Math.max(200, prioritySkipped.length));
     const hasUserFiles = combined.length > 0;
     const rootName = dropRes.files.length && !grantedRes.files.length
       ? 'drop-files-here'
@@ -2299,6 +2348,9 @@ export function createCommonGroundServer(options = {}) {
         const matchedFile = files.find(f => f.rel === rel);
         if (!matchedFile) {
           return sendJson(res, 404, { error: 'Message file not found in current workspace' });
+        }
+        if (matchedFile.hash && hash !== matchedFile.hash) {
+          return sendJson(res, 409, { ok: false, error: 'Message hash does not match current file — reload and try again', triage: resolveTriageForActor(snap, actor, false), isTeamMode: isTeamModeServer() });
         }
         triageHandledStore.setHandled(actor.id, rel, hash, Boolean(b && b.handled));
         const triage = resolveTriageForActor(snap, actor, false);
