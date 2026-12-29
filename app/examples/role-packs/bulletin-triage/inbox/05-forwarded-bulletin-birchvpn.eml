@@ -1,0 +1,21 @@
+From: Elm Whitaker <elm@example.invalid>
+To: it-ops@example.invalid
+Date: Mon, 14 Dec 2026 10:05:00 +0000
+Subject: Fwd: BirchVPN Patch Advisory
+
+FYI, see below.
+
+-----Original Message-----
+From: vendor-security@example.invalid
+Sent: Friday, December 11, 2026 4:02 PM
+To: Elm Whitaker <elm@example.invalid>
+Subject: BirchVPN Patch Advisory
+
+Hello,
+
+A security update for BirchVPN is now available. It corrects a certificate validation problem in the desktop client.
+
+Administrators should install release 4.2.0 on all managed clients before 2026-12-31.
+
+Regards,
+Vendor Security

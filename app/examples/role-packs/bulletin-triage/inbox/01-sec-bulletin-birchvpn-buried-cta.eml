@@ -1,0 +1,17 @@
+From: Security Office <security-notices@example.invalid>
+To: it-ops@example.invalid
+Date: Mon, 14 Dec 2026 09:00:00 +0000
+Subject: Security Bulletin SB-2026-114: remote access client advisory
+Content-Type: text/plain; charset=utf-8
+
+The Security Office is publishing this bulletin to summarize a recent advisory affecting remote access software used across campus.
+
+Background: researchers described a flaw in the way a popular VPN client validates server certificates. The issue is tracked as CVE-2026-31337 and has been reproduced in a lab setting.
+
+Exposure depends on configuration. Clients that never connect from untrusted networks are at lower risk, and no exploitation has been observed on campus.
+
+Departments that run BirchVPN versions earlier than 4.2 must upgrade to 4.2.0 or later by Friday 18 December. Machines still on 4.1.x after that date will lose access to the campus gateway.
+
+The upgrade package is available from the software portal. Installation typically takes five minutes and does not require a restart.
+
+Thank you for your continued partnership. Details about the advisory process are published on the Security Office site.
