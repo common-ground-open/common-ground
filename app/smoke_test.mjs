@@ -2923,7 +2923,114 @@ try {
     }
   }
 
-  console.log('OK: app/smoke_test.mjs passed (38/38 v0.5.3 Round-3 + Round-1/2 Adversarial Hardening B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 39. v0.5.3 Round-4 Audit Hardening (R4-1 wrapped/quoted action offset mapping, R4-2 clause-scoped negation,
+  //     FOOT legal/external/link-row footers, LEGAL real confidential/privileged instructions,
+  //     LANG proper-name/menu/title English guards, HYPH symmetric hyphenated names, S4 anchored columns, IMG unsized/100%).
+  {
+    const mkR4 = (body, opts = {}) =>
+      `From: news@example.invalid\nTo: all@example.invalid\nDate: Mon, 14 Dec 2026 16:10:00 +0000\nSubject: ${opts.subj || 'Weekly notes'}\nList-Id: <all.example.invalid>\nPrecedence: list\n${opts.ct || ''}\n${body}`;
+    const invR4 = (h, rows) => [{ name: 'i.csv', rel: 'i.csv', ext: '.csv', text: `${h}\n${rows.join('\n')}\n` }];
+    const runR4 = (emlText, extra = []) => {
+      const m = deconstructFolder([{ name: 'm.eml', rel: 'm.eml', ext: '.eml', text: emlText }, ...extra], { rootName: 'x' });
+      return { it: m.messageTriage.items[0], mm: m.files[0].messageMeta };
+    };
+    const spruce4 = invR4('host,software', ['w1,SpruceGate']);
+    const HTML4 = { ct: 'Content-Type: text/html\n' };
+
+    // R4-1: actions split across line breaks (body, HTML, quoted) + snippet offset accuracy
+    const wBody = runR4(mkR4('Hello team.\n\nStaff on the legacy VPN will lose\naccess on Monday.'));
+    assert.equal(wBody.it.bucket, 'needs-review', 'R4-1: wrapped body "will lose\\naccess" flagged');
+    assert.ok(wBody.it.ctas.length > 0 && /lose\s+access/i.test(wBody.it.ctas[0].snippet), 'R4-1: wrapped body snippet retains action');
+    assert.equal(runR4(mkR4('Hello team.\n\nPlease submit your form no\nlater\nthan Friday.')).it.bucket, 'needs-review', 'R4-1: multi-break "no\\nlater\\nthan" flagged');
+    assert.equal(runR4(mkR4('<p>Hello team.</p><p>The old build has reached end\nof\nlife.</p>', HTML4)).it.bucket, 'needs-review', 'R4-1: HTML paragraph newline break flagged');
+    const qPrefix = Array.from({ length: 8 }, (_, idx) => `> Line ${idx + 1} of the earlier thread.`).join('\n');
+    const wQuote = runR4(mkR4(`Hello team.\n\n${qPrefix}\n> Legacy clients will lose\n> access after Friday.`));
+    assert.equal(wQuote.it.bucket, 'needs-review', 'R4-1: quoted multi-line action after 8 ">" lines flagged');
+    assert.ok(wQuote.mm.signals.nonBodyCtas.length > 0 && /lose/i.test(wQuote.mm.signals.nonBodyCtas[0].snippet) && /access/i.test(wQuote.mm.signals.nonBodyCtas[0].snippet), 'R4-1: quoted snippet offset mapping retains "lose access"');
+    assert.equal(runR4(mkR4('Hello team.\n\nVolunteers arranged fresh flowers for the\nwinter reception in the conservatory.')).it.bucket, 'likely-skip', 'R4-1 guard: harmless wrapped prose stays likely-skip');
+
+    // R4-2: negative word in another clause must not cancel a real requirement
+    for (const s of [
+      'No waivers apply, annual safety certification is mandatory.',
+      'Without delay, badge renewal is required.',
+      'The audit is not optional \u2014 completing the checklist is mandatory.',
+      'This is no longer voluntary and is required for all staff.',
+      'Not every office is ready yet, but key rotation is mandatory.'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + s)).it.bucket, 'needs-review', `R4-2: ${s}`);
+    }
+    for (const s of [
+      'No sign-up is required for the tour.',
+      'Participation is not compulsory for interns.'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + s)).it.bucket, 'likely-skip', `R4-2 guard: ${s}`);
+    }
+
+    // Advisory FOOT: unseen legal footer, external-email banner, link row
+    const lib4 = 'Volunteers arranged fresh flowers for the winter reception in the conservatory.\n\n';
+    for (const f of [
+      'If you have received this communication in error, please promptly inform the sender and destroy all copies of this communication.',
+      'External email: do not click on links or open attachments unless you know the sender and are sure the content is safe.',
+      'View this email in your browser | Edit your notification settings | Unsubscribe'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + lib4 + f)).it.bucket, 'likely-skip', `R4 FOOT: ${f}`);
+      const m = runR4(mkR4('Hello team.\n\nSpruceGate appeared in a brief magazine note this spring.\n\n' + f), spruce4).it;
+      assert.equal(`${m.bucket}/${m.priority}`, 'applies/normal', `R4 FOOT normal priority under product mention: ${f}`);
+    }
+    assert.equal(runR4(mkR4('Hello team.\n\nExternal email: do not open the attachment named payroll.pdf.')).it.bucket, 'needs-review', 'R4 FOOT guard: specific attachment warning stays needs-review');
+    assert.equal(runR4(mkR4('Hello team.\n\nView in browser | Update your preferences | Reset your VPN token by Friday')).it.bucket, 'needs-review', 'R4 FOOT guard: link row with real action stays needs-review');
+
+    // Advisory LEGAL: bare confidential/privileged must not strip real instructions
+    for (const s of [
+      'A confidential roster was emailed to the wrong list. Please delete it from your inbox immediately.',
+      'This attachment is privileged. Do not share or forward it outside the office.'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + s)).it.bucket, 'needs-review', `R4 LEGAL: ${s}`);
+    }
+
+    // Advisory LANG: unseen English names/dishes/titles/streets + foreign guards
+    for (const s of [
+      'Welcome to new hires Sof\u00eda Morales, Bj\u00f6rn Lindqvist, and Chlo\u00e9 Beaumont.',
+      'Potluck: empanadas de queso, pasta alla norma, pain de campagne, tarte aux pommes.',
+      'Book club reads El Amor en los Tiempos del C\u00f3lera and Le Petit Prince.',
+      'Place de la Concorde bakery serves morning pastries.'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + s + '\n\nEnjoy your afternoon.')).it.bucket, 'likely-skip', `R4 LANG: ${s}`);
+    }
+    for (const s of [
+      'Ihr Zugang wird am Donnerstag gesperrt.',
+      'Su contrase\u00f1a caduca el lunes.',
+      'Uw toegang verloopt dinsdag.'
+    ]) {
+      assert.equal(runR4(mkR4(s)).it.bucket, 'needs-review', `R4 LANG guard: ${s}`);
+    }
+
+    // Advisory HYPH: symmetric hyphenated product names
+    const hyphInv = invR4('host,software', ['w1,Zero-Trust Gateway 5']);
+    const spInv = invR4('host,software', ['w1,Zero Trust Gateway 5']);
+    assert.equal(runR4(mkR4('Hello team.\n\nZero Trust Gateway was patched.'), hyphInv).it.bucket, 'needs-review', 'R4 HYPH: hyphenated inv vs spaced partial');
+    assert.equal(runR4(mkR4('Hello team.\n\nZero Trust Gateway 5 was patched.'), hyphInv).it.bucket, 'applies', 'R4 HYPH: hyphenated inv vs spaced full name');
+    assert.equal(runR4(mkR4('Hello team.\n\nZero-Trust Gateway 5 was patched.'), spInv).it.bucket, 'applies', 'R4 HYPH: spaced inv vs hyphenated full name');
+
+    // Advisory S4: compound people-table columns never apply
+    for (const [h, r] of [
+      ['name,badge_model', 'April,v2'],
+      ['name,parking_license', 'April,P42'],
+      ['name,jacket_size,qty', 'April,L,1'],
+      ['name,tenure_service', 'April,6']
+    ]) {
+      assert.notEqual(runR4(mkR4('Hello team.\n\nSee you in April for the picnic.'), invR4(h, [r])).it.bucket, 'applies', `R4 S4: ${h} never applies`);
+    }
+    assert.equal(runR4(mkR4('Hello team.\n\nCedarProxy has reached end of support.'), invR4('name,seats,version', ['CedarProxy,12,4.1'])).it.bucket, 'applies', 'R4 S4 guard: name,seats,version still applies');
+
+    // Advisory IMG: unsized non-logo & width:100% vs small/logo guards
+    assert.equal(runR4(mkR4('<p>Check the attached graphic for the revised map.</p><img src="https://cdn.example.invalid/schedule.png" alt="Revised schedule">', HTML4)).it.bucket, 'needs-review', 'R4 IMG: unsized non-logo descriptive alt flagged');
+    assert.equal(runR4(mkR4('<p>Check the attached graphic for the revised map.</p><img src="https://cdn.example.invalid/schedule.png" alt="Revised schedule" style="width:100%">', HTML4)).it.bucket, 'needs-review', 'R4 IMG: width:100% descriptive alt flagged');
+    assert.equal(runR4(mkR4('<img src="https://cdn.example.invalid/dept-logo.png" alt="Dept Digest" width="140" height="40"><p>Volunteers arranged fresh flowers for the winter reception.</p>', HTML4)).it.bucket, 'likely-skip', 'R4 IMG guard: sized dept-logo stays likely-skip');
+    assert.equal(runR4(mkR4('<img src="https://cdn.example.invalid/dept-logo.png" alt="Dept Digest"><p>Volunteers arranged fresh flowers for the winter reception.</p>', HTML4)).it.bucket, 'likely-skip', 'R4 IMG guard: unsized dept-logo stays likely-skip');
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (39/39 v0.5.3 Round-4 + Round-3 + Round-1/2 Adversarial Hardening R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
