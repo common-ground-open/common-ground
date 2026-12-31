@@ -390,11 +390,101 @@ const EML_MAX_RAW_PART = 256 * 1024;
 const EML_MAX_DECODED = 64 * 1024;
 const EML_MAX_PARAS = 200;
 const EML_MAX_PARA_CHARS = 1200;
-const MSG_TRIAGE_ACRONYMS = new Set(['AWS', 'SAP', 'IIS', 'VPN', 'SSO', 'DNS', 'SSL', 'TLS', 'SSH', 'SQL', 'SMB', 'MFA', 'RDP']);
-const MSG_TRIAGE_STOP = new Set(['core', 'office', 'edge', 'cloud', 'standard', 'enterprise', 'basic', 'active', 'update', 'server', 'servers', 'windows', 'linux', 'system', 'systems', 'service', 'services', 'support', 'finance', 'admin', 'user', 'users', 'team', 'data', 'test', 'none', 'true', 'false', 'mail', 'email', 'file', 'files', 'note', 'notes', 'list', 'info', 'help', 'work', 'open', 'free', 'view', 'network', 'portal', 'default', 'client', 'agent', 'platform', 'package', 'product', 'vendor', 'application', 'software', 'host', 'hostname', 'tool', 'unknown', 'other', 'internal', 'external', 'production', 'staging', 'primary', 'secondary', 'manager', 'owner', 'status', 'name', 'type', 'home', 'main', 'level', 'group', 'local', 'global', 'online', 'offline', 'manual', 'automatic', 'general', 'access', 'security', 'campus', 'student', 'students', 'faculty', 'staff', 'lab', 'labs', 'class', 'room', 'rooms']);
-const MSG_PRODUCT_COL_RE = /(^|_)(software|app|application|product|vendor|service|system|package|platform|tool|host|hostname|client|agent|ip|ip_address)($|_)/i;
-const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|please\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:\w+\s+){0,2}?(?:update|upgrade|patch|migrate|rotate|submit|complete|respond|confirm|review|renew|disable|install|remove|replace|reset|change|enroll|register|sign|move|stop|back ?up|reply|send|approve|verify)|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer)|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|before)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of))\b/i;
-const MSG_DEADLINE_RE = /\b(?:by|before|until|due|deadline|cut-?off|no later than|expires?\s+(?:on|by|before))\s+(?:the\s+)?(?:\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:next\s+|this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*)?|eod|cob|end of (?:day|week|month|quarter|year)|tomorrow|today|tonight|\d{1,2}(?:st|nd|rd|th)\b)/i;
+const EML_SLIM_FILE_THRESHOLD = 40;
+const EML_HANDLED_REL_MAX = 1024;
+const MSG_TRIAGE_ACRONYMS = new Set(['AWS', 'SAP', 'IIS', 'VPN', 'SSO', 'DNS', 'SSL', 'TLS', 'SSH', 'SQL', 'SMB', 'MFA', 'RDP', 'GIT', 'PHP', 'JDK', 'JVM', 'NPM', 'CLI', 'API', 'ERP', 'CRM', 'HRIS', 'MDM', 'EDR', 'SIEM', 'SOC']);
+const MSG_TRIAGE_STOP = new Set(['core', 'office', 'edge', 'cloud', 'standard', 'enterprise', 'basic', 'active', 'update', 'server', 'servers', 'windows', 'linux', 'system', 'systems', 'service', 'services', 'support', 'finance', 'admin', 'user', 'users', 'team', 'data', 'test', 'none', 'true', 'false', 'mail', 'email', 'file', 'files', 'note', 'notes', 'list', 'info', 'help', 'work', 'open', 'free', 'view', 'network', 'portal', 'default', 'client', 'agent', 'platform', 'package', 'product', 'vendor', 'application', 'software', 'host', 'hostname', 'tool', 'unknown', 'other', 'internal', 'external', 'production', 'staging', 'primary', 'secondary', 'manager', 'owner', 'status', 'name', 'type', 'home', 'main', 'level', 'group', 'local', 'global', 'online', 'offline', 'manual', 'automatic', 'general', 'access', 'security', 'campus', 'student', 'students', 'faculty', 'staff', 'lab', 'labs', 'class', 'room', 'rooms', 'desktop', 'mobile', 'version']);
+const MSG_SHORT_STOP = new Set(['a', 'an', 'am', 'as', 'at', 'be', 'by', 'do', 'go', 'he', 'hi', 'if', 'in', 'is', 'it', 'me', 'my', 'no', 'of', 'oh', 'ok', 'on', 'or', 'so', 'to', 'up', 'us', 'we', 'all', 'and', 'any', 'are', 'but', 'can', 'day', 'did', 'for', 'get', 'got', 'had', 'has', 'her', 'him', 'his', 'how', 'its', 'let', 'may', 'new', 'not', 'now', 'off', 'old', 'one', 'our', 'out', 'own', 'per', 'put', 'run', 'say', 'see', 'set', 'she', 'the', 'too', 'try', 'two', 'use', 'via', 'was', 'way', 'who', 'why', 'yes', 'yet', 'you', 'pro', 'app', 'box', 'web', 'net', 'org', 'com', 'inc', 'llc', 'ltd', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'end', 'due', 'low', 'top', 'big', 'bad', 'add', 'cut', 'far', 'few', 'fix', 'job', 'key', 'log', 'lot', 'map', 'max', 'min', 'mix', 'pay', 'pre', 'raw', 'red', 'row', 'sub', 'sum', 'tag', 'tax', 'tip', 'url', 'hub', 'kit', 'lab', 'hr', 'it']);
+const MSG_EN_STOP = new Set(['the', 'and', 'for', 'that', 'this', 'with', 'from', 'are', 'our', 'your', 'is', 'was', 'were', 'will', 'have', 'has', 'had', 'not', 'all', 'you', 'we', 'to', 'of', 'in', 'on', 'at', 'by', 'be', 'as', 'it', 'an', 'or', 'can', 'but', 'if', 'they', 'their', 'about', 'more', 'than', 'who', 'what', 'when', 'where', 'how', 'please', 'thank', 'thanks', 'hello', 'warm', 'join', 'new', 'now', 'been', 'being', 'does', 'did', 'into', 'over', 'near', 'here', 'there', 'along', 'through', 'today', 'tomorrow', 'before', 'after', 'its', 'his', 'her', 'she', 'he', 'would', 'should', 'could', 'must', 'may', 'might', 'shall', 'each', 'every', 'some', 'any', 'many', 'much', 'very', 'just', 'also', 'only', 'both', 'such', 'between', 'under', 'during', 'without', 'within', 'across', 'around', 'behind', 'below', 'above', 'against', 'among', 'until', 'while', 'because', 'since', 'although', 'though', 'unless', 'whether', 'am', 'us', 'me', 'my', 'so', 'do', 'no', 'up', 'out', 'off', 'too', 'own', 'get', 'got', 'see', 'say', 'one', 'two', 'yes', 'yet', 'per', 'via', 'why', 'try', 'let', 'way', 'day', 'run', 'put', 'set', 'use']);
+const MSG_EN_LOANWORDS = new Set(['café', 'cafés', 'crème', 'brûlée', 'jalapeño', 'jalapeños', 'résumé', 'résumés', 'naïve', 'façade', 'entrée', 'entrées', 'sauté', 'sautéed', 'éclair', 'éclairs', 'soufflé', 'soufflés', 'purée', 'cliché', 'clichés', 'fiancé', 'fiancée', 'décor', 'soirée', 'protégé', 'attaché', 'exposé', 'pâté', 'matinée', 'consommé', 'flambé', 'risqué', 'déjà', 'piñata', 'piñatas', 'über', 'résume', 'voilà', 'crêpe', 'crêpes', 'garçon', 'niño', 'piña', 'colada', 'siesta', 'fête', 'à', 'vis', 'tête']);
+const MSG_LANG_WORDS = [
+  ['de', new Set(['der', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines', 'und', 'oder', 'aber', 'nicht', 'kein', 'keine', 'keinen', 'ich', 'du', 'wir', 'ihr', 'ihre', 'ihren', 'ihrem', 'ihrer', 'sie', 'sich', 'mich', 'dich', 'uns', 'euch', 'ist', 'sind', 'wird', 'werden', 'wurde', 'kann', 'können', 'muss', 'müssen', 'soll', 'sollen', 'bitte', 'danke', 'sofort', 'dringend', 'heute', 'morgen', 'gestern', 'jetzt', 'hier', 'dort', 'auch', 'noch', 'nur', 'sehr', 'schon', 'wieder', 'alle', 'alles', 'bei', 'bis', 'für', 'mit', 'nach', 'seit', 'über', 'um', 'unter', 'von', 'vom', 'vor', 'zu', 'zum', 'zur', 'auf', 'aus', 'ohne', 'gegen', 'durch', 'montag', 'dienstag', 'mittwoch', 'donnerstag', 'freitag', 'samstag', 'sonntag', 'uhr', 'konto', 'zugang', 'passwort', 'benutzer', 'alten', 'alte', 'neue', 'neuen', 'dieser', 'diese', 'dieses', 'diesem', 'läuft', 'endet', 'aktualisieren', 'ändern', 'prüfen', 'bestätigen'])],
+  ['es', new Set(['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'del', 'al', 'de', 'en', 'por', 'para', 'con', 'sin', 'sobre', 'entre', 'hasta', 'desde', 'hacia', 'según', 'pero', 'sino', 'aunque', 'porque', 'cuando', 'donde', 'como', 'qué', 'quién', 'cual', 'este', 'esta', 'estos', 'estas', 'ese', 'esa', 'su', 'sus', 'tu', 'tus', 'mi', 'mis', 'nuestro', 'nuestra', 'usted', 'ustedes', 'ellos', 'ellas', 'nosotros', 'nos', 'les', 'es', 'son', 'está', 'están', 'fue', 'será', 'tiene', 'tienen', 'debe', 'deben', 'puede', 'pueden', 'muy', 'más', 'menos', 'también', 'tampoco', 'nunca', 'siempre', 'ahora', 'hoy', 'mañana', 'ayer', 'antes', 'después', 'lunes', 'martes', 'miércoles', 'miercoles', 'jueves', 'viernes', 'sábado', 'sabado', 'domingo', 'favor', 'gracias', 'actualizar', 'cambiar', 'cambie', 'verificar', 'confirmar', 'contraseña', 'contrasena', 'clave', 'cuenta', 'acceso', 'usuario', 'servicio', 'sistema', 'noche', 'mismo'])],
+  ['fr', new Set(['le', 'la', 'les', 'un', 'une', 'des', 'du', 'au', 'aux', 'de', 'dans', 'par', 'pour', 'avec', 'sans', 'sur', 'sous', 'chez', 'vers', 'entre', 'jusqu', 'mais', 'donc', 'car', 'ni', 'que', 'qui', 'quoi', 'dont', 'où', 'quand', 'comment', 'si', 'ne', 'pas', 'plus', 'jamais', 'rien', 'tout', 'tous', 'toute', 'toutes', 'je', 'tu', 'il', 'elle', 'nous', 'vous', 'ils', 'elles', 'mon', 'ton', 'son', 'votre', 'vos', 'notre', 'nos', 'leur', 'leurs', 'ce', 'cet', 'cette', 'ces', 'est', 'sont', 'être', 'sera', 'ont', 'avoir', 'doit', 'doivent', 'peut', 'peuvent', 'veuillez', 'merci', 'avant', 'après', 'maintenant', 'demain', 'hier', 'aujourd', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche', 'soir', 'matin', 'mettre', 'jour', 'changer', 'changez', 'mot', 'passe', 'compte', 'accès', 'ferme', 'portail', 'codes'])],
+  ['nl', new Set(['de', 'het', 'een', 'van', 'voor', 'met', 'naar', 'op', 'uit', 'aan', 'bij', 'tot', 'over', 'onder', 'door', 'zonder', 'tegen', 'tussen', 'tijdens', 'maar', 'want', 'dus', 'omdat', 'indien', 'als', 'dat', 'die', 'dit', 'deze', 'niet', 'geen', 'ook', 'nog', 'wel', 'al', 'alle', 'meer', 'zeer', 'heel', 'uw', 'ons', 'onze', 'jullie', 'hun', 'zijn', 'haar', 'wij', 'zij', 'u', 'ik', 'jij', 'wordt', 'worden', 'heeft', 'hebben', 'kan', 'kunnen', 'moet', 'moeten', 'zal', 'zullen', 'alstublieft', 'graag', 'bedankt', 'morgen', 'vandaag', 'gisteren', 'nu', 'hier', 'daar', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag', 'werk', 'bij', 'bijwerken', 'wijzig', 'wijzigen', 'wachtwoord', 'verloopt', 'toegang', 'behouden', 'account'])],
+  ['it', new Set(['il', 'lo', 'la', 'gli', 'le', 'un', 'uno', 'una', 'dei', 'degli', 'delle', 'del', 'dello', 'della', 'nel', 'nella', 'al', 'allo', 'alla', 'alle', 'dal', 'dalla', 'di', 'da', 'per', 'con', 'senza', 'su', 'tra', 'fra', 'non', 'più', 'mai', 'sempre', 'ancora', 'anche', 'molto', 'poco', 'tutto', 'tutti', 'tutte', 'che', 'chi', 'cui', 'dove', 'quando', 'come', 'perché', 'questo', 'questa', 'questi', 'queste', 'quello', 'quella', 'io', 'tu', 'lui', 'lei', 'noi', 'voi', 'loro', 'mio', 'tuo', 'suo', 'nostro', 'vostro', 'sono', 'essere', 'sarà', 'hanno', 'deve', 'devono', 'può', 'possono', 'favore', 'grazie', 'oggi', 'domani', 'ieri', 'subito', 'sera', 'mattina', 'lunedì', 'lunedi', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'venerdi', 'sabato', 'domenica', 'aggiornare', 'cambiare', 'chiude', 'portale', 'vecchio', 'accesso', 'utente', 'otto', 'precise'])],
+  ['pt', new Set(['os', 'as', 'um', 'uma', 'uns', 'umas', 'do', 'da', 'dos', 'das', 'no', 'na', 'nos', 'nas', 'ao', 'aos', 'à', 'às', 'pelo', 'pela', 'de', 'em', 'para', 'por', 'com', 'sem', 'sobre', 'entre', 'até', 'desde', 'mas', 'porém', 'porque', 'quando', 'onde', 'como', 'que', 'quem', 'qual', 'este', 'esta', 'estes', 'estas', 'esse', 'essa', 'seu', 'sua', 'seus', 'suas', 'meu', 'minha', 'nosso', 'nossa', 'você', 'vocês', 'eles', 'elas', 'não', 'nao', 'sim', 'mais', 'menos', 'muito', 'também', 'nunca', 'sempre', 'agora', 'hoje', 'amanhã', 'amanha', 'ontem', 'antes', 'depois', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'feira', 'sábado', 'domingo', 'obrigado', 'favor', 'atualize', 'atualizar', 'altere', 'alterar', 'senha', 'cliente', 'acesso', 'manter', 'conta', 'sistema'])],
+  ['pl', new Set(['i', 'oraz', 'lub', 'albo', 'ale', 'że', 'ze', 'żeby', 'aby', 'dla', 'bez', 'przed', 'po', 'pod', 'nad', 'przy', 'przez', 'między', 'od', 'do', 'w', 'na', 'z', 'o', 'u', 'nie', 'tak', 'już', 'jeszcze', 'tylko', 'bardzo', 'wszystkie', 'wszystkich', 'ten', 'ta', 'to', 'te', 'tego', 'tej', 'tym', 'tych', 'swój', 'swoje', 'twój', 'twoje', 'nasz', 'nasze', 'jest', 'są', 'będzie', 'będą', 'ma', 'mają', 'musi', 'muszą', 'można', 'proszę', 'prosze', 'dziękuję', 'pilne', 'teraz', 'dziś', 'dzisiaj', 'jutro', 'wczoraj', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'piatkiem', 'sobota', 'niedziela', 'zaktualizuj', 'zmień', 'hasło', 'haslo', 'dostęp', 'dostep', 'klienta', 'zachowac', 'zachować', 'konto'])],
+  ['sv', new Set(['och', 'eller', 'men', 'för', 'med', 'utan', 'från', 'till', 'av', 'på', 'hos', 'mot', 'efter', 'före', 'innan', 'under', 'över', 'mellan', 'att', 'som', 'om', 'när', 'var', 'hur', 'inte', 'ej', 'också', 'bara', 'redan', 'nu', 'här', 'där', 'idag', 'imorgon', 'igår', 'alla', 'allt', 'den', 'det', 'de', 'ett', 'en', 'din', 'ditt', 'dina', 'er', 'ert', 'era', 'vår', 'vårt', 'våra', 'min', 'mitt', 'mina', 'sin', 'sitt', 'sina', 'jag', 'vi', 'ni', 'är', 'varit', 'blir', 'kommer', 'måste', 'ska', 'kan', 'annars', 'helt', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag', 'söndag', 'vänligen', 'tack', 'uppdatera', 'klienten', 'lösenord', 'inloggning', 'stoppas', 'konto'])],
+  ['da', new Set(['og', 'eller', 'men', 'med', 'uden', 'fra', 'til', 'på', 'af', 'hos', 'mod', 'efter', 'før', 'inden', 'ikke', 'også', 'kun', 'nu', 'her', 'der', 'i', 'morgen', 'dag', 'alle', 'den', 'det', 'de', 'et', 'en', 'din', 'dit', 'dine', 'jeres', 'vores', 'jeg', 'vi', 'er', 'bliver', 'skal', 'kan', 'må', 'venligst', 'tak', 'mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag', 'lørdag', 'søndag', 'opdater', 'adgangskode', 'konto', 'adgang'])]
+];
+const MSG_LANG_PARTICLES = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'el', 'los', 'las', 'al', 'au', 'aux', 'con', 'di', 'da', 'do', 'dos', 'das', 'del', 'dello', 'della', 'dei', 'degli', 'delle', 'alla', 'alle', 'en', 'et', 'y', 'van', 'von', 'der', 'den', 'dem']);
+const MSG_PROPER_CONN = new Set([...MSG_LANG_PARTICLES, 'of', 'the', 'and', 'in']);
+const MSG_NON_LATIN_RE = /[\u0400-\u052F\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+const MSG_ACCENTED_LATIN_RE = /[\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]/g;
+const MSG_PLACEHOLDER_ALT_RE = /^(?:(?:image|img|photo|pic|picture|screenshot|banner|flyer|poster|notice|attachment|graphic|untitled|clip_image|logo|header|icon|spacer|cid)[\s_-]*\d*(?:\.[a-z0-9]{2,5})?|\S+\.(?:png|jpe?g|gif|webp|bmp|svg|tiff?))$/i;
+const MSG_PRODUCT_COL_RE = /(?:^|_)(?:software|app|application|product|vendor|service|system|package|platform|tool|host|hostname|client|agent|ip|ip_address|os|operating_system|model|serial|serial_number|asset_tag)(?:$|_)|^(?:name|item_name|app_name|service_name|product_name|software_name|system_name|host_name)$/i;
+const MSG_STRICT_PERSON_COL_RE = /^(?:first_?name|last_?name|full_?name|username|user_?name|login|uid|netid|employee_?id|student_?id|hire_?date|term_?date|offboard|job_?title|supervisor)$/i;
+const MSG_AMBIGUOUS_PERSON_COL_RE = /^(?:email|e_?mail|mail|contact_?email|department|dept|role|title|manager|owner|phone|mobile|cell|office|division|team)$/i;
+const MSG_STRICT_PRODUCT_COL_RE = /^(?:software|app|application|product|vendor|vendor_name|product_name|service_name|system_name|package|package_name|tool|version|app_version|software_version|license_type|license_key|license_count|licenses|seats?|seat_count|asset_tag|hostname|host_name|ip_address|operating_system|serial_number|annual_cost|monthly_cost|unit_cost|unit_price|annual_spend|monthly_spend|sku|cve|patch_level|eol_date|support_tier)$/i;
+const MSG_CTA_NEGATION_RE = /(?:^\s*(?:(?:although|though|because|since|while|as|if|that|there\s+is|there\s+are)\s+)?(?:no|neither|none|nothing)\b(?!\s+(?:later|exceptions?)\b)|\b(?:not|never|no\s+longer|neither|nor)\s+(?:[a-z]+ly\s+)?$)/i;
+const MSG_CTA_NEGATABLE_RE = /^(?:(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|needed|due|overdue|enforced)|(?:mandatory|compulsory)\b)/i;
+const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|turn\s+on|turn\s+off|log\s?in|sign\s?in)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change|remove|uninstall|enable)|(?:are|is)\s+(?:asked|requested|instructed|advised|required)\s+to\b|were\s+(?:asked|requested|instructed|advised|required)\s+to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|attend|claim|act|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|uninstall(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act|enable[d]?|turn(?:ed)?\s+on|turn(?:ed)?\s+off)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:log\s?in|sign\s?in|click\s+here|visit|go\s+to|open)\s+to\s+(?:keep|maintain|confirm|verify|complete|update|renew|reset|protect|secure|activate|retain|avoid|prevent)\b|(?:stop|cease|discontinue|avoid)\s+using\b|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down\s+(?:for|from|until|during|on|starting|between|tonight|tomorrow|today|this|next)|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|legacy|old|current|classic|v\d)\b[^.!?\n]{0,30}\bretires?\b|(?:retiring|sunsetting|decommissioning|discontinuing|deprecating|phasing\s+out)\s+(?:the|our|all|legacy|old|v\d|version)|is\s+(?:unsupported|deprecated|obsolete|retired|decommissioned|discontinued)|has\s+(?:reached|entered)\s+(?:end[- ]of[- ](?:life|support|service)|eol|eos)|(?:support|service|access|hosting|maintenance|coverage|compatibility)\s+(?:for\s+[^.!?\n]{1,50}\s+)?(?:ends?|stops?|ceases?|terminates?|will\s+(?:end|stop|cease|terminate))\b|no longer\s+(?:supported|available|active|valid|accessible|working|accepted|maintained)|(?:switching off|turning off|shutting down|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)\s+(?:address|url|domain|server|host|portal|system|platform|service|provider|tool|client|version|drive|share|folder|site|login|sign-?in|sso|mfa|network|gateway|cluster|database|queue|vpn|endpoint|app|account|process|workflow|form|environment|tenant)\b|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full(?!\s+of\b)|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|nominations?|voting|proposals?|bids?|orders?|requests?|surveys?|forms?|portal|access|migration|window)\s+(?:closes?|ends?|locks?|expires?)(?=\s*(?:$|[.,!?;:\n]|on\b|at\b|by\b|today\b|tomorrow\b|tonight\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b|\d))|(?:submission|registration|enrollment|maintenance|application|voting|change|open|renewal|order|feedback)\s+window\s+(?:closes?|ends?)|(?:closes?|closed|closing|shut(?:s|ting)?\s+down|out\s+of\s+service)\b[^.!?\n]{0,36}\bfor\s+(?:repairs?|maintenance|upgrades?|renovations?|construction|service|inspection|testing|patching|work)\b|(?:password|passphrase|credential|token|certificate|cert|key|license|licence|subscription|membership|account|access|badge|permit|session|contract|trial|domain)s?\b[^.!?\n]{0,24}\b(?:has\s+expired|have\s+expired|is\s+expired|expired|expires?|lapsed?|lapses?|expiring|run\s+out|ran\s+out|been\s+(?:revoked|disabled|locked|suspended|deactivated|compromised))|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|exploitation\s+(?:is\s+)?(?:under\s?way|active|ongoing|confirmed)|security advisory|malware|ransomware|spyware|trojan|backdoor|data\s+breach|security\s+breach|unauthorized\s+access|phishing\s+(?:campaign|attack|alert|attempt)|credential\s+theft)|(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|overdue|due|enforced)\b|(?:mandatory|compulsory)\s+(?:update|upgrade|patch|migration|training|review|change|reset|action|compliance|enrollment|registration|attestation|submission|policy)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ](?:life|support|service)|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
+const MSG_CTA_IMP_START_RE = /(?:^|[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)(?:(?:update|upgrade|patch|rotate|reset|change|migrate|install|uninstall|remove|reinstall|enable|disable|turn\s+on|turn\s+off|switch\s+on|switch\s+off|submit|complete|verify|confirm|back\s?up|renew|register|enroll|re-?enroll|review|return|sign|approve|activate|deactivate|revoke|replace|delete|clear|run|download|apply|configure|set\s+up)\s+(?:your|all|any|the|this|these|version\s+\d|v\d|multi-?factor|two-?factor|2fa|mfa|sso|now|immediately)\b|patch\s+now\b)/i;
+const MSG_DEADLINE_RE = /\b(?:(?:by|before|until|due|deadline|cut-?off|no later than|expires?\s+(?:on|by|before)|ends\s+on)\s+(?:the\s+)?(?:\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s+(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?|(?:next\s+|this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*)?|eod|cob|noon|midnight|end of (?:day|week|month|quarter|year)|tomorrow|today|tonight|\d{1,2}(?:st|nd|rd|th)\b)|expires?\s+(?:tomorrow|today|tonight|this week|next week)|within\s+\d+\s+(?:hour|hr|day|week|minute)s?|(?:last|final)\s+day\s+to|(?:registration|enrollment|submission|applications?)\s+(?:closes|ends)\s+(?:on\s+|at\s+)?(?:noon\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}))\b/i;
+
+function emlFindCtaRaw(text) {
+  const s = String(text || '');
+  if (!s) return null;
+  const gRe = new RegExp(MSG_CTA_RE.source, 'gi');
+  let m;
+  let guard = 0;
+  while ((m = gRe.exec(s)) !== null && guard++ < 40) {
+    if (MSG_CTA_NEGATABLE_RE.test(m[0])) {
+      let cStart = Math.max(0, m.index - 60);
+      for (let i = m.index - 1; i >= cStart; i--) {
+        const ch = s[i];
+        if (ch === '.' || ch === '!' || ch === '?' || ch === '\n' || ch === ';' || ch === ':' || ch === ',' || ch === '(' || ch === '/' || ch === '\u2014' || ch === '\u2013') { cStart = i + 1; break; }
+      }
+      const prefix = s.slice(cStart, m.index).split(/\b(?:and|but|so|yet|however|though|because|while|since)\b|\s+-\s+/i).pop();
+      if (MSG_CTA_NEGATION_RE.test(prefix)) continue;
+    }
+    return m;
+  }
+  const imp = MSG_CTA_IMP_START_RE.exec(s);
+  if (imp) {
+    const raw = imp[0];
+    const leadTrim = raw.replace(/^(?:[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)/, '');
+    const off = raw.length - leadTrim.length;
+    const res = [leadTrim];
+    res.index = imp.index + off;
+    res.input = s;
+    return res;
+  }
+  return null;
+}
+
+function emlFindCta(text) {
+  const s0 = String(text || '');
+  if (!s0) return null;
+  const direct = emlFindCtaRaw(s0);
+  if (direct) return direct;
+  if (s0.indexOf('\n') < 0) return null;
+  let flat = '';
+  const map = [];
+  let i = 0;
+  while (i < s0.length) {
+    if (s0[i] === '\n') {
+      map.push(i);
+      flat += ' ';
+      i++;
+      while (i < s0.length && (s0[i] === ' ' || s0[i] === '\t' || s0[i] === '>')) i++;
+    } else {
+      map.push(i);
+      flat += s0[i];
+      i++;
+    }
+  }
+  map.push(s0.length);
+  const m = emlFindCtaRaw(flat);
+  if (!m) return null;
+  const origStart = map[m.index];
+  const origEnd = map[m.index + m[0].length];
+  const mapped = [s0.slice(origStart, origEnd)];
+  mapped.index = origStart;
+  mapped.input = s0;
+  return mapped;
+}
 
 function emlClean(s, maxLen) {
   return String(s == null ? '' : s)
@@ -402,6 +492,55 @@ function emlClean(s, maxLen) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLen || 400);
+}
+
+function emlNormalizeForSignal(s) {
+  return String(s == null ? '' : s)
+    .replace(/[\u200b-\u200d\u00ad\ufeff]/g, '')
+    .replace(/\u00a0/g, ' ');
+}
+
+function emlStripBoilerplateSpans(text) {
+  let s = emlNormalizeForSignal(text).replace(/\r\n?/g, '\n');
+  if (!s.trim()) return '';
+  const MARK = '\n\u0001BP\u0001';
+  const hasLegalAnchor = /\b(?:confidentiality\s+notice|intended\s+(?:solely\s+|only\s+|exclusively\s+)?for\s+(?:the\s+)?(?:addressee|named\s+recipient|intended\s+recipient)|intended\s+recipient|addressee|received\s+this\s+(?:e-?mail|message|communication)(?:\s+or\s+any\s+attachments?)?\s+in\s+error)\b/i.test(s);
+  const strip = re => { s = s.replace(re, MARK); };
+  strip(/\b(?:confidentiality\s+notice|disclaimer)\s*:\s*/gi);
+  strip(/\bthis\s+(?:e-?mail|message|communication)(?:\s+and\s+any\s+(?:files|attachments?|documents?))?\s+(?:is|are)\s+(?:(?:legally\s+)?privileged(?:\s+and\s+confidential)?|confidential(?:\s+and\s+(?:legally\s+)?privileged)?)(?:\s+and\s+intended\s+(?:solely|only|exclusively)\s+for\s+(?:the\s+)?(?:addressee|named\s+recipient|intended\s+recipient)s?)?\.?/gi);
+  strip(/\bthis\s+(?:e-?mail|message|communication)(?:\s+and\s+any\s+(?:files|attachments?|documents?))?\s+(?:is|are)\s+intended\s+(?:solely|only|exclusively)\s+for\s+(?:the\s+)?(?:addressee|named\s+recipient|intended\s+recipient)s?\.?/gi);
+  strip(/\bif\s+you\s+(?:are\s+not\s+the\s+intended\s+recipient|have\s+received\s+this\s+(?:e-?mail|message|communication)(?:\s+or\s+any\s+attachments?)?\s+in\s+error)\s*,?/gi);
+  if (hasLegalAnchor) {
+    strip(/\b(?:you\s+(?:must|may|should)\s+not|do\s+not)\s+(?:copy|forward|disclose|distribute|use|print|read|disseminate)(?:(?:,\s*|\s+or\s+)(?:copy|forward|disclose|distribute|use|print|read|disseminate))*\s+(?:it|this\s+(?:e-?mail|message|communication)|any\s+(?:part\s+of\s+it|attachments?))(?:\s+(?:to\s+anyone|in\s+any\s+way))?\.?/gi);
+    strip(/(?:\bplease\s+)?(?:\b(?:immediately|promptly)\s+)?\b(?:notify|contact|inform|alert|reply\s+to)\s+the\s+sender(?:\s+(?:by\s+(?:e-?mail|reply\s+e-?mail|return\s+e-?mail)|immediately|at\s+once|promptly))?\.?/gi);
+    strip(/(?:\band\s+)?(?:\bthen\s+)?(?:\bpermanently\s+)?(?:\bimmediately\s+)?\b(?:delete|destroy|remove|erase)\s+(?:it|this\s+(?:e-?mail|message|communication)|the\s+original(?:\s+(?:message|e-?mail|communication))?|all\s+copies(?:\s+of\s+(?:it|this\s+(?:e-?mail|message|communication)))?)(?:\s+from\s+your\s+(?:system|computer|mailbox|inbox))?(?:\s+(?:immediately|at\s+once))?\.?/gi);
+  }
+  strip(/\b(?:caution|warning)\s*:?\s*(?:this\s+(?:e-?mail|message)\s+)?(?:originated(?:\s+from)?\s+outside(?:\s+of)?\s+(?:the\s+|our\s+)?(?:organization|org|company|network|university|institution)|is\s+(?:an\s+)?external(?:\s+(?:e-?mail|message))?|external\s+e-?mail)[.!:]?/gi);
+  strip(/(?:\bexternal\s+e-?mail\s*:\s*)?\bdo\s+not\s+(?:click(?:\s+on)?\s+(?:any\s+)?links?(?:\s+or\s+open\s+(?:any\s+)?attachments?)?|open\s+(?:any\s+)?attachments?(?:\s+or\s+click(?:\s+on)?\s+(?:any\s+)?links?)?)\s+unless\s+you\s+(?:recognize|recognise|trust|know)\s+the\s+sender(?:\s+and\s+(?:know|are\s+sure)(?:\s+that)?\s+the\s+content\s+is\s+safe)?\.?/gi);
+  if (/\b(?:unsubscribe|opt\s*out|view\s+(?:this\s+(?:e-?mail|message)\s+)?in\s+(?:your\s+|a\s+)?browser)\b/i.test(s)) {
+    s = s.replace(/(^|[|\u2022\u00b7]|\bor\b)([ \t]*)(?:update|edit|change)\s+(?:your\s+)?(?:e-?mail\s+)?(?:subscriptions?|preferences?|notifications?)(?:\s+(?:settings?|preferences?))?(?=[ \t]*(?:$|[|\u2022\u00b7]|\.\s*$|or\s+(?:unsubscribe|opt\s*out)\b))/gim, (m0, pre) => pre + MARK);
+  }
+  strip(/\b(?:click\s+here\s+to\s+|to\s+)?(?:unsubscribe|opt\s*out)(?:\s+from\s+(?:this|these|our|future)\s+(?:mailing\s+)?(?:lists?|newsletters?|digests?|groups?|e-?mails?|messages?|mailings?))?(?:\s*,?\s*(?:click\s+here|visit\s+(?:the\s+|your\s+|our\s+)?(?:[a-z]+\s+){0,2}(?:page|settings|portal|link|site)|use\s+(?:the\s+)?(?:link(?:\s+in\s+(?:your\s+)?(?:[a-z]+\s+){0,2}settings)?|(?:[a-z]+\s+){0,2}(?:page|link|settings))|reply\s+with\s+unsubscribe))?\.?/gi);
+  strip(/\bmanage\s+(?:your\s+)?(?:e-?mail\s+)?(?:subscriptions?|preferences?|notification\s+settings?)(?:\s+(?:at|on|in|via)\s+(?:the\s+|your\s+|our\s+)?(?:[a-z]+\s+){0,2}(?:page|settings|portal|link|site))?\.?/gi);
+  strip(/\bview\s+(?:this\s+(?:e-?mail|message)\s+)?(?:in\s+(?:your\s+|a\s+)?browser|online)\b\.?/gi);
+  strip(/\byou\s+are\s+receiving\s+this\s+(?:e-?mail|message)\s+because\b/gi);
+  strip(/(?:\bplease\s+)?\bdo\s+not\s+reply\s+to\s+this\s+(?:automated\s+)?(?:e-?mail|message)(?:\s+(?:as\s+)?(?:this\s+(?:mailbox|inbox|address)\s+is\s+(?:not\s+monitored|unmonitored)|replies\s+are\s+not\s+monitored))?\.?/gi);
+  const rawLines = s.split('\n');
+  const kept = [];
+  for (const rawLn of rawLines) {
+    let ln = rawLn;
+    const afterBp = ln.indexOf('\u0001BP\u0001') === 0;
+    if (afterBp) {
+      ln = ln.replace(/\u0001BP\u0001/g, '');
+      ln = ln.replace(/^[\s.,;:|—–\-()[\]]+/, '').replace(/^and\s+/i, '');
+    } else {
+      ln = ln.replace(/\u0001BP\u0001/g, '');
+    }
+    ln = ln.replace(/[\s]+/g, ' ').trim();
+    if (!ln || !/[a-z0-9]/i.test(ln)) continue;
+    kept.push(ln);
+  }
+  return kept.join('\n');
 }
 
 function emlTextToByteString(text) {
@@ -461,27 +600,82 @@ function emlDecodeBase64(s) {
   try { return emlByteStringToBytes(atob(clean)); } catch { return new Uint8Array(0); }
 }
 
-function emlHeaderParam(value, name) {
-  const v = String(value || '');
-  const low = v.toLowerCase();
-  const key = String(name).toLowerCase() + '=';
+function emlDecodePercentBytes(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '%' && emlIsHex(s[i + 1]) && emlIsHex(s[i + 2])) {
+      out.push(parseInt(s.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      out.push(s.charCodeAt(i) & 255);
+    }
+  }
+  return Uint8Array.from(out);
+}
+
+function emlDecodeRfc2231Value(rawVal) {
+  const s = String(rawVal || '').trim().replace(/^["']|["']$/g, '');
+  const q1 = s.indexOf("'");
+  const q2 = q1 >= 0 ? s.indexOf("'", q1 + 1) : -1;
+  if (q1 >= 0 && q2 > q1) {
+    const charset = s.slice(0, q1).trim();
+    const encoded = s.slice(q2 + 1);
+    return emlDecodeBytes(emlDecodePercentBytes(encoded), charset);
+  }
+  return emlDecodeBytes(emlDecodePercentBytes(s), 'utf-8');
+}
+
+function emlRawHeaderParam(v, low, key) {
   let from = 0;
   for (let guard = 0; guard < 24; guard++) {
     const at = low.indexOf(key, from);
     if (at < 0) return '';
     const prev = at === 0 ? ';' : low[at - 1];
     if (prev === ';' || prev === ' ' || prev === '\t') {
-      const i = at + key.length;
+      let i = at + key.length;
+      while (i < v.length && (v[i] === ' ' || v[i] === '\t')) i++;
       if (v[i] === '"') {
         const e = v.indexOf('"', i + 1);
         return v.slice(i + 1, e < 0 ? v.length : e);
       }
       let e = i;
-      while (e < v.length && v[e] !== ';' && v[e] !== ' ' && v[e] !== '\t') e++;
-      return v.slice(i, e);
+      while (e < v.length && v[e] !== ';' && v[e] !== '\r' && v[e] !== '\n') e++;
+      return v.slice(i, e).trim();
     }
     from = at + key.length;
   }
+  return '';
+}
+
+function emlHeaderParam(value, name) {
+  const v = String(value || '');
+  const low = v.toLowerCase();
+  const base = String(name).toLowerCase();
+  const direct = emlRawHeaderParam(v, low, base + '=');
+  if (direct) return direct;
+  const star = emlRawHeaderParam(v, low, base + '*=');
+  if (star) return emlDecodeRfc2231Value(star);
+  let joined = '';
+  let anyEncoded = false;
+  let charset = '';
+  for (let idx = 0; idx < 12; idx++) {
+    const encPart = emlRawHeaderParam(v, low, base + '*' + idx + '*=');
+    const plainPart = encPart ? '' : emlRawHeaderParam(v, low, base + '*' + idx + '=');
+    if (!encPart && !plainPart) break;
+    if (encPart) {
+      anyEncoded = true;
+      let seg = encPart;
+      if (idx === 0) {
+        const q1 = seg.indexOf("'");
+        const q2 = q1 >= 0 ? seg.indexOf("'", q1 + 1) : -1;
+        if (q1 >= 0 && q2 > q1) { charset = seg.slice(0, q1).trim(); seg = seg.slice(q2 + 1); }
+      }
+      joined += seg;
+    } else {
+      joined += plainPart;
+    }
+  }
+  if (joined) return anyEncoded ? emlDecodeBytes(emlDecodePercentBytes(joined), charset || 'utf-8') : joined;
   return '';
 }
 
@@ -546,6 +740,41 @@ function emlSplitEntity(byteStr) {
   return { hdrs: ph.hdrs, headText: ph.text, body };
 }
 
+function emlSplitMultipart(body, boundary) {
+  const delim = '--' + boundary;
+  const parts = [];
+  let pos = 0;
+  let partStart = -1;
+  let closed = false;
+  const n = body.length;
+  while (pos <= n) {
+    const nl = body.indexOf('\n', pos);
+    const lineEnd = nl < 0 ? n : nl;
+    let line = body.slice(pos, lineEnd);
+    if (line.endsWith('\r')) line = line.slice(0, -1);
+    if (line.startsWith(delim)) {
+      const rest = line.slice(delim.length);
+      const isEnd = rest.startsWith('--') && /^[ \t]*$/.test(rest.slice(2));
+      const isSep = /^[ \t]*$/.test(rest);
+      if (isEnd || isSep) {
+        if (partStart >= 0) {
+          let segEnd = pos;
+          if (segEnd > partStart && body[segEnd - 1] === '\n') segEnd--;
+          if (segEnd > partStart && body[segEnd - 1] === '\r') segEnd--;
+          parts.push(body.slice(partStart, segEnd));
+          if (parts.length >= EML_MAX_PARTS + 4) { closed = true; break; }
+        }
+        if (isEnd) { closed = true; break; }
+        partStart = nl < 0 ? n : nl + 1;
+      }
+    }
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+  if (partStart >= 0 && !closed && partStart < n) parts.push(body.slice(partStart));
+  return parts;
+}
+
 function emlWalkEntity(hdrs, body, depth, ctx) {
   if (ctx.parts >= EML_MAX_PARTS) { ctx.truncated = true; return; }
   ctx.parts++;
@@ -554,19 +783,21 @@ function emlWalkEntity(hdrs, body, depth, ctx) {
   const cte = String(hdrs['content-transfer-encoding'] || '').trim().toLowerCase();
   const disp = String(hdrs['content-disposition'] || '');
   const dispKind = disp.split(';')[0].trim().toLowerCase();
-  const filename = emlHeaderParam(disp, 'filename') || emlHeaderParam(ct, 'name');
+  const rawFilename = emlHeaderParam(disp, 'filename') || emlHeaderParam(ct, 'name');
+  const filename = rawFilename ? emlDecodeEncodedWords(rawFilename) : '';
   if (type.startsWith('multipart/')) {
     if (depth >= EML_MAX_DEPTH) { ctx.truncated = true; return; }
     const boundary = emlHeaderParam(ct, 'boundary');
     if (!boundary) { ctx.truncated = true; return; }
-    const segs = body.split('--' + boundary);
-    for (let i = 1; i < segs.length && i <= EML_MAX_PARTS + 2; i++) {
-      const seg = segs[i];
-      if (seg.startsWith('--')) break;
-      const ent = emlSplitEntity(seg.replace(/^[ \t]*\r?\n/, ''));
+    const segs = emlSplitMultipart(body, boundary);
+    let childParts = 0;
+    for (let i = 0; i < segs.length && i < EML_MAX_PARTS + 2; i++) {
+      childParts++;
+      const ent = emlSplitEntity(segs[i]);
       emlWalkEntity(ent.hdrs, ent.body, depth + 1, ctx);
     }
-    if (segs.length > EML_MAX_PARTS + 3) ctx.truncated = true;
+    if (childParts === 0) ctx.truncated = true;
+    if (segs.length > EML_MAX_PARTS + 2) ctx.truncated = true;
     return;
   }
   const isText = type === 'text/plain' || type === 'text/html';
@@ -594,15 +825,135 @@ function emlWalkEntity(hdrs, body, depth, ctx) {
   else ctx.texts.push(text);
 }
 
+const EML_HTML_ENTITIES = {
+  nbsp: ' ', quot: '"', apos: "'", lt: '<', gt: '>', amp: '&',
+  rsquo: '\u2019', lsquo: '\u2018', rdquo: '\u201d', ldquo: '\u201c',
+  mdash: '\u2014', ndash: '\u2013', hellip: '\u2026', bull: '\u2022',
+  middot: '\u00b7', copy: '\u00a9', reg: '\u00ae', trade: '\u2122',
+  euro: '\u20ac', pound: '\u00a3', yen: '\u00a5', times: '\u00d7', minus: '\u2212',
+  aacute: '\u00e1', agrave: '\u00e0', acirc: '\u00e2', auml: '\u00e4', atilde: '\u00e3', aring: '\u00e5', aelig: '\u00e6',
+  ccedil: '\u00e7', eacute: '\u00e9', egrave: '\u00e8', ecirc: '\u00ea', euml: '\u00eb',
+  iacute: '\u00ed', igrave: '\u00ec', icirc: '\u00ee', iuml: '\u00ef', ntilde: '\u00f1',
+  oacute: '\u00f3', ograve: '\u00f2', ocirc: '\u00f4', ouml: '\u00f6', otilde: '\u00f5', oslash: '\u00f8',
+  uacute: '\u00fa', ugrave: '\u00f9', ucirc: '\u00fb', uuml: '\u00fc', yacute: '\u00fd', yuml: '\u00ff', szlig: '\u00df',
+  Aacute: '\u00c1', Agrave: '\u00c0', Acirc: '\u00c2', Auml: '\u00c4', Atilde: '\u00c3', Aring: '\u00c5', AElig: '\u00c6',
+  Ccedil: '\u00c7', Eacute: '\u00c9', Egrave: '\u00c8', Ecirc: '\u00ca', Euml: '\u00cb',
+  Iacute: '\u00cd', Igrave: '\u00cc', Icirc: '\u00ce', Iuml: '\u00cf', Ntilde: '\u00d1',
+  Oacute: '\u00d3', Ograve: '\u00d2', Ocirc: '\u00d4', Ouml: '\u00d6', Otilde: '\u00d5', Oslash: '\u00d8',
+  Uacute: '\u00da', Ugrave: '\u00d9', Ucirc: '\u00db', Uuml: '\u00dc', Yacute: '\u00dd'
+};
+
 function emlDecodeHtmlEntities(s) {
   return String(s || '')
-    .replace(/&nbsp;/gi, ' ')
     .replace(/&#(\d{1,7});/g, (_, d) => { const n = parseInt(d, 10); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
     .replace(/&#x([0-9a-f]{1,6});/gi, (_, h) => { const n = parseInt(h, 16); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; })
-    .replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&amp;/gi, '&');
+    .replace(/&([A-Za-z]{2,8});/g, (m, name) => {
+      const exact = EML_HTML_ENTITIES[name];
+      if (exact !== undefined) return exact;
+      const low = EML_HTML_ENTITIES[name.toLowerCase()];
+      return low !== undefined ? low : m;
+    });
 }
 
-function emlHtmlToText(html) {
+function emlExtractHtmlAttr(tagBody, attrName) {
+  const low = tagBody.toLowerCase();
+  const key = attrName.toLowerCase();
+  let pos = 0;
+  for (let g = 0; g < 16; g++) {
+    const at = low.indexOf(key, pos);
+    if (at < 0) return '';
+    const prev = at === 0 ? ' ' : low[at - 1];
+    if (prev !== ' ' && prev !== '\t' && prev !== '\n' && prev !== '\r') { pos = at + key.length; continue; }
+    let i = at + key.length;
+    while (i < tagBody.length && (tagBody[i] === ' ' || tagBody[i] === '\t')) i++;
+    if (tagBody[i] !== '=') { pos = i; continue; }
+    i++;
+    while (i < tagBody.length && (tagBody[i] === ' ' || tagBody[i] === '\t')) i++;
+    const q = tagBody[i];
+    if (q === '"' || q === "'") {
+      const end = tagBody.indexOf(q, i + 1);
+      return tagBody.slice(i + 1, end < 0 ? tagBody.length : end);
+    }
+    let e = i;
+    while (e < tagBody.length && !/[\s>]/.test(tagBody[e])) e++;
+    return tagBody.slice(i, e);
+  }
+  return '';
+}
+
+function emlParseImageDims(tagAttrs) {
+  const parsePx = raw => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return null;
+    const m = /^(\d+(?:\.\d+)?)(?:px)?$/.exec(s);
+    if (!m) return null;
+    return parseFloat(m[1]);
+  };
+  const parsePct = raw => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return null;
+    const m = /^(\d+(?:\.\d+)?)%$/.exec(s);
+    if (!m) return null;
+    return parseFloat(m[1]);
+  };
+  const rawW = emlExtractHtmlAttr(tagAttrs, 'width');
+  const rawH = emlExtractHtmlAttr(tagAttrs, 'height');
+  let w = parsePx(rawW);
+  let h = parsePx(rawH);
+  let pctW = parsePct(rawW);
+  let pctH = parsePct(rawH);
+  let maxW = null;
+  let minW = null;
+  let hidden = false;
+  const st = emlExtractHtmlAttr(tagAttrs, 'style');
+  if (st) {
+    for (const decl of st.split(';')) {
+      const col = decl.indexOf(':');
+      if (col < 0) continue;
+      const prop = decl.slice(0, col).trim().toLowerCase();
+      const val = decl.slice(col + 1).trim().toLowerCase().replace(/\s*!important\s*$/, '');
+      if (prop === 'display' && val === 'none') hidden = true;
+      else if (prop === 'visibility' && val === 'hidden') hidden = true;
+      else if (prop === 'width') {
+        const n = parsePx(val);
+        const p = parsePct(val);
+        if (n !== null) { w = n; pctW = null; }
+        else if (p !== null) { pctW = p; w = null; }
+      } else if (prop === 'height') {
+        const n = parsePx(val);
+        const p = parsePct(val);
+        if (n !== null) { h = n; pctH = null; }
+        else if (p !== null) { pctH = p; h = null; }
+      } else if (prop === 'max-width') {
+        const n = parsePx(val);
+        if (n !== null) maxW = n;
+        else { const p = parsePct(val); if (p !== null && p >= 50) pctW = Math.max(pctW || 0, p); }
+      } else if (prop === 'min-width') {
+        const n = parsePx(val);
+        if (n !== null) minW = n;
+        else { const p = parsePct(val); if (p !== null && p >= 50) pctW = Math.max(pctW || 0, p); }
+      }
+    }
+  }
+  const isPixel = hidden || (w !== null && h !== null && w <= 1 && h <= 1) || w === 0 || h === 0;
+  const isLarge = (w !== null && w >= 200) || (h !== null && h >= 200) || (maxW !== null && maxW >= 200) || (minW !== null && minW >= 200) || (pctW !== null && pctW >= 50) || (pctH !== null && pctH >= 50);
+  const isSmall = !isPixel && !isLarge && ((w !== null && w < 200) || (h !== null && h < 200));
+  return { isPixel, isLarge, isSmall, width: w, height: h };
+}
+
+function emlStyleHasBgImage(styleStr) {
+  if (!styleStr) return false;
+  for (const decl of styleStr.split(';')) {
+    const col = decl.indexOf(':');
+    if (col < 0) continue;
+    const prop = decl.slice(0, col).trim().toLowerCase();
+    const val = decl.slice(col + 1).trim().toLowerCase();
+    if ((prop === 'background-image' || prop === 'background') && /url\s*\(/.test(val)) return true;
+  }
+  return false;
+}
+
+function emlHtmlToText(html, stats) {
   let s = String(html || '');
   s = stripNamedTagBlocks(s, 'script', { caseInsensitive: true });
   s = stripNamedTagBlocks(s, 'style', { caseInsensitive: true });
@@ -619,13 +970,48 @@ function emlHtmlToText(html) {
     if (gt < 0) { out += s.slice(i); break; }
     out += s.slice(i, lt);
     let j = lt + 1;
-    if (s[j] === '/') j++;
+    const closing = s[j] === '/';
+    if (closing) j++;
     let k = j;
     while (k < gt && k - j < 12 && /[A-Za-z0-9]/.test(s[k])) k++;
     const name = s.slice(j, k).toLowerCase();
-    if (para.has(name)) out += '\n\n';
-    else if (line.has(name)) out += '\n';
-    else if (name === 'td' || name === 'th') out += ' ';
+    const attrs = closing ? '' : s.slice(k, gt);
+    if (!closing && name === 'img') {
+      const alt = emlDecodeHtmlEntities(emlExtractHtmlAttr(attrs, 'alt')).trim();
+      const srcPath = emlExtractHtmlAttr(attrs, 'src').split(/[?#]/)[0];
+      const dims = emlParseImageDims(attrs);
+      const isLikelyLogo = !dims.isLarge && (
+        /(?:^|[/_.-])(?:logo|crest|seal|emblem|brand|wordmark|masthead|icon|avatar|badge|favicon)(?:[._-]|$)/i.test(srcPath) ||
+        /\b(?:logo|wordmark|crest|emblem|masthead|icon)\b/i.test(alt)
+      );
+      if (stats && !dims.isPixel) {
+        stats.imageCount = (stats.imageCount || 0) + 1;
+        if (!alt) stats.imgNoAltCount = (stats.imgNoAltCount || 0) + 1;
+        else if (MSG_PLACEHOLDER_ALT_RE.test(alt)) stats.imgPlaceholderAltCount = (stats.imgPlaceholderAltCount || 0) + 1;
+        else stats.imgDescriptiveAltCount = (stats.imgDescriptiveAltCount || 0) + 1;
+        if (dims.isLarge) stats.largeImgCount = (stats.largeImgCount || 0) + 1;
+        if (!dims.isLarge && !dims.isSmall && !isLikelyLogo) stats.unsizedNonLogoImgCount = (stats.unsizedNonLogoImgCount || 0) + 1;
+        if (alt) stats.altTextChars = (stats.altTextChars || 0) + alt.length;
+      }
+      if (alt) out += ' ' + alt + ' ';
+    } else if (!closing && name === 'input') {
+      const tp = emlExtractHtmlAttr(attrs, 'type').trim().toLowerCase();
+      if (tp === 'submit' || tp === 'button') {
+        const val = emlDecodeHtmlEntities(emlExtractHtmlAttr(attrs, 'value')).trim();
+        if (val) out += ' ' + val + ' ';
+      }
+    } else {
+      if (!closing && stats && name && name !== 'script' && name !== 'style') {
+        const bg = emlExtractHtmlAttr(attrs, 'background').trim();
+        const st = emlExtractHtmlAttr(attrs, 'style');
+        if (bg || emlStyleHasBgImage(st)) {
+          stats.bgImageCount = (stats.bgImageCount || 0) + 1;
+        }
+      }
+      if (para.has(name)) out += '\n\n';
+      else if (line.has(name)) out += '\n';
+      else if (name === 'td' || name === 'th') out += ' ';
+    }
     i = gt + 1;
   }
   return emlDecodeHtmlEntities(out)
@@ -635,45 +1021,158 @@ function emlHtmlToText(html) {
     .trim();
 }
 
+function emlSplitLongChunk(text, maxLen) {
+  const s = String(text || '').trim();
+  if (!s) return [];
+  if (s.length <= maxLen) return [s];
+  const out = [];
+  if (s.indexOf('\n') >= 0) {
+    const lines = s.split('\n');
+    let cur = '';
+    for (const rawLn of lines) {
+      const ln = rawLn.trim();
+      if (!ln) continue;
+      if (ln.length > maxLen) {
+        if (cur) { out.push(cur); cur = ''; }
+        for (const sub of emlSplitLongChunk(ln, maxLen)) out.push(sub);
+        continue;
+      }
+      if (!cur) { cur = ln; continue; }
+      if (cur.length + 1 + ln.length <= maxLen) { cur += '\n' + ln; }
+      else { out.push(cur); cur = ln; }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  let pos = 0;
+  while (pos < s.length) {
+    if (s.length - pos <= maxLen) { out.push(s.slice(pos).trim()); break; }
+    let cut = s.lastIndexOf(' ', pos + maxLen);
+    if (cut <= pos + Math.floor(maxLen * 0.5)) cut = pos + maxLen;
+    const piece = s.slice(pos, cut).trim();
+    if (piece) out.push(piece);
+    pos = cut;
+    while (pos < s.length && s[pos] === ' ') pos++;
+  }
+  return out.filter(Boolean);
+}
+
 function emlBuildParagraphs(fullText, subject) {
   const norm = String(fullText || '').replace(/\r\n?/g, '\n');
-  const rawParas = norm.split(/\n[ \t]*\n/).map(p => p.replace(/^\s+|\s+$/g, '')).filter(Boolean);
-  const totalParaCount = rawParas.length;
-  const markerRe = /^(?:-{2,}\s*(?:original message|forwarded message)\s*-{2,}|_{5,}$|begin forwarded message|from:[^\n]{0,300}\n(?:sent|date):)/i;
+  const rawParas = norm.split(/\n[ \t]*\n/).map(p => p.trim()).filter(Boolean);
+  const fwdMarkerRe = /^(?:-{2,}\s*forwarded message\s*-{2,}|begin forwarded message)/i;
+  const origMarkerRe = /^(?:-{2,}\s*original message\s*-{2,}|_{5,}$|from:[^\n]{0,300}\n(?:sent|date):)/i;
   const wroteRe = /^on\b[\s\S]{0,280}\bwrote:\s*$/i;
-  const footerRe = /(?:this (?:e-?mail|message)[\s\S]{0,80}(?:confidential|privileged|intended (?:solely )?for)|if you (?:are not|have received)[\s\S]{0,80}(?:intended recipient|in error)|please (?:notify|contact) the sender|caution:? ?(?:this )?(?:e-?mail )?(?:originated|external)|to unsubscribe|unsubscribe from this|you are receiving this (?:e-?mail|message) because)/i;
-  const fwdCueRe = /\b(?:fyi|fwd|fw|forwarding|forwarded|see below|below|passing along|heads up|for your (?:info|awareness|review|attention))\b/i;
-  let markerIdx = -1;
+  const footerRe = /(?:this (?:e-?mail|message|communication)[\s\S]{0,100}(?:confidential|privileged|intended (?:solely )?for)|if you (?:are not|have received)[\s\S]{0,140}(?:intended recipient|in error)|please (?:(?:immediately|promptly)\s+)?(?:notify|contact|reply to) the sender|caution:?\s*(?:this )?(?:e-?mail )?(?:originated|is external|external\s*e-?mail)|external\s+e-?mail:\s*do not|\bunsubscribe\b|(?:manage|update|edit|change) your (?:e-?mail )?(?:subscription|preference|notification)|view (?:this (?:e-?mail|message) )?(?:in (?:your |a )?browser|online)|you are receiving this (?:e-?mail|message) because|(?:please\s+)?do not reply to this (?:e-?mail|automated|message))/i;
+  const fwdCueRe = /\b(?:fyi|fwd|fw|forwarding|forwarded|see below|below|passing along|heads up|for your (?:info|awareness|review|attention)|for the team)\b/i;
+  let hasFwdMarker = false;
+  let origMarkerIdx = -1;
   for (let i = 0; i < rawParas.length; i++) {
-    if (markerRe.test(rawParas[i].slice(0, 400))) { markerIdx = i; break; }
+    const head = rawParas[i].slice(0, 400);
+    if (fwdMarkerRe.test(head)) { hasFwdMarker = true; break; }
+    if (origMarkerIdx < 0 && origMarkerRe.test(head)) origMarkerIdx = i;
   }
   let introWords = 0;
   let introText = '';
-  if (markerIdx > 0) {
-    introText = rawParas.slice(0, markerIdx).join(' ');
+  if (origMarkerIdx > 0) {
+    introText = rawParas.slice(0, origMarkerIdx).join(' ');
     introWords = introText.split(/\s+/).filter(Boolean).length;
   }
   const subjFwd = /^\s*(?:fwd?|fw)\s*:/i.test(String(subject || ''));
-  const isForwarded = subjFwd || (markerIdx >= 0 && markerIdx > 0 && introWords <= 25 && fwdCueRe.test(introText)) || (markerIdx === 0 && /^-{2,}\s*forwarded message/i.test(rawParas[0]));
+  const isForwarded = subjFwd || hasFwdMarker || (origMarkerIdx > 0 && introWords <= 60 && fwdCueRe.test(introText));
+  const remCharsAfter = new Array(rawParas.length).fill(0);
+  for (let i = rawParas.length - 2; i >= 0; i--) remCharsAfter[i] = remCharsAfter[i + 1] + rawParas[i + 1].length;
+
   let state = 'body';
   const paragraphs = [];
   let truncated = false;
+  const pushWithZone = (chunkText, zone) => {
+    const parts = emlSplitLongChunk(chunkText, EML_MAX_PARA_CHARS);
+    for (let pi = 0; pi < parts.length; pi++) {
+      if (paragraphs.length >= EML_MAX_PARAS) { truncated = true; return false; }
+      const entry = { para: paragraphs.length + 1, zone, text: parts[pi] };
+      if (pi > 0) entry._splitCont = true;
+      paragraphs.push(entry);
+    }
+    return true;
+  };
   for (let i = 0; i < rawParas.length; i++) {
     if (paragraphs.length >= EML_MAX_PARAS) { truncated = true; break; }
     const text = rawParas[i];
     const head = text.slice(0, 400);
-    let zone = state;
-    if (state === 'body') {
-      const lines = text.split('\n');
-      let quotedLines = 0;
-      for (const ln of lines) if (ln.charAt(0) === '>') quotedLines++;
-      if (!isForwarded && (markerRe.test(head) || wroteRe.test(head))) { state = 'quoted'; zone = 'quoted'; }
-      else if (!isForwarded && lines.length > 0 && quotedLines >= Math.ceil(lines.length * 0.6)) zone = 'quoted';
-      else if (/^--\s*$/.test(lines[0]) || /^-- ?\n/.test(text)) { state = 'footer'; zone = 'footer'; }
-      else if (footerRe.test(text.slice(0, 600))) zone = 'footer';
+    const lines = text.split('\n');
+    let quotedLines = 0;
+    for (const ln of lines) if (ln.charAt(0) === '>') quotedLines++;
+
+    if (state === 'after-wrote') {
+      if (quotedLines > 0) {
+        if (!pushWithZone(text, 'quoted')) break;
+        continue;
+      }
+      state = 'body';
     }
-    paragraphs.push({ para: paragraphs.length + 1, zone, text: text.slice(0, EML_MAX_PARA_CHARS) });
+
+    if (state === 'body') {
+      if (!isForwarded && origMarkerRe.test(head)) {
+        state = 'quoted';
+        if (!pushWithZone(text, 'quoted')) break;
+        continue;
+      }
+      if (!isForwarded && wroteRe.test(head)) {
+        state = 'after-wrote';
+        if (!pushWithZone(text, 'quoted')) break;
+        continue;
+      }
+      if (!isForwarded && lines.length > 0 && quotedLines >= Math.ceil(lines.length * 0.6)) {
+        if (!pushWithZone(text, 'quoted')) break;
+        continue;
+      }
+      const isDashSig = /^--\s*$/.test(lines[0]) || /^-- ?\n/.test(text);
+      const nearEnd = (rawParas.length - 1 - i) <= 1 && remCharsAfter[i] <= 240;
+      if (isDashSig && nearEnd) {
+        state = 'footer';
+        if (!pushWithZone(text, 'footer')) break;
+        continue;
+      }
+      const nonBoiler = emlStripBoilerplateSpans(text);
+      if (footerRe.test(text.slice(0, 1200)) && !nonBoiler) {
+        if (!pushWithZone(text, 'footer')) break;
+        continue;
+      }
+      if (lines.length > 1) {
+        let anyFooterLine = false;
+        let allFooterLines = true;
+        const lineKinds = lines.map(ln => {
+          const lnNonBoiler = emlStripBoilerplateSpans(ln);
+          const isF = footerRe.test(ln.slice(0, 600)) && !lnNonBoiler;
+          if (isF) anyFooterLine = true;
+          else if (ln.trim()) allFooterLines = false;
+          return isF ? 'footer' : 'body';
+        });
+        if (anyFooterLine && !allFooterLines) {
+          let runKind = lineKinds[0];
+          let runLines = [lines[0]];
+          let ok = true;
+          for (let li = 1; li < lines.length; li++) {
+            if (lineKinds[li] === runKind) runLines.push(lines[li]);
+            else {
+              ok = pushWithZone(runLines.join('\n'), runKind);
+              if (!ok) break;
+              runKind = lineKinds[li];
+              runLines = [lines[li]];
+            }
+          }
+          if (!ok) break;
+          if (runLines.length && !pushWithZone(runLines.join('\n'), runKind)) break;
+          continue;
+        }
+      }
+      if (!pushWithZone(text, 'body')) break;
+    } else {
+      if (!pushWithZone(text, state)) break;
+    }
   }
+  const totalParaCount = Math.max(rawParas.length, paragraphs.length);
   const bodyParaCount = paragraphs.filter(p => p.zone === 'body').length;
   return { paragraphs, totalParaCount, bodyParaCount, truncated, isForwarded, ignored: paragraphs.length - bodyParaCount };
 }
@@ -682,30 +1181,173 @@ function emlSnippet(text, idx, len) {
   return emlClean(text.slice(Math.max(0, idx - 60), idx + (len || 160)), 220);
 }
 
+function emlLooksNonEnglish(paragraphs) {
+  const titleRe = /^[A-Z\u00C0-\u00D6\u00D8-\u00DE][a-z\u00DF-\u00F6\u00F8-\u024F]+$/;
+  for (const p of paragraphs) {
+    if (p.zone !== 'body') continue;
+    const t = String(p.text || '');
+    if (MSG_NON_LATIN_RE.test(t)) return true;
+    const tokRe = /[A-Za-z\u00C0-\u024F]{2,}/g;
+    const toks = [];
+    let tm;
+    let prevEnd = 0;
+    while ((tm = tokRe.exec(t)) !== null) {
+      const gap = t.slice(prevEnd, tm.index);
+      const raw = tm[0];
+      toks.push({
+        raw,
+        low: raw.toLowerCase(),
+        isTitle: titleRe.test(raw),
+        gap,
+        sentStart: toks.length === 0 || /[.!?\n]/.test(gap)
+      });
+      prevEnd = tm.index + raw.length;
+    }
+    if (toks.length < 3) continue;
+    const skipWord = new Array(toks.length).fill(false);
+    const skipAcc = new Array(toks.length).fill(false);
+    let i = 0;
+    while (i < toks.length) {
+      if (!toks[i].isTitle) { i++; continue; }
+      let j = i + 1;
+      let titleCount = 1;
+      let hasConn = false;
+      while (j < toks.length) {
+        if (!/^[ \t-]+$/.test(toks[j].gap)) break;
+        if (toks[j].isTitle) {
+          titleCount++;
+          j++;
+          continue;
+        }
+        if (MSG_PROPER_CONN.has(toks[j].low) && j + 1 < toks.length && /^[ \t-]+$/.test(toks[j + 1].gap)) {
+          if (toks[j + 1].isTitle) {
+            hasConn = true;
+            titleCount++;
+            j += 2;
+            continue;
+          }
+          if (MSG_PROPER_CONN.has(toks[j + 1].low) && j + 2 < toks.length && /^[ \t-]+$/.test(toks[j + 2].gap) && toks[j + 2].isTitle) {
+            hasConn = true;
+            titleCount++;
+            j += 3;
+            continue;
+          }
+        }
+        break;
+      }
+      if (titleCount >= 2 && (!toks[i].sentStart || hasConn)) {
+        for (let k = i; k < j; k++) { skipWord[k] = true; skipAcc[k] = true; }
+      } else if (!toks[i].sentStart) {
+        skipAcc[i] = true;
+      }
+      i = j;
+    }
+    let totalCountedWords = 0;
+    let enHits = 0;
+    let nonLoanAcc = 0;
+    const langSets = MSG_LANG_WORDS.map(() => new Set());
+    const langSubSets = MSG_LANG_WORDS.map(() => new Set());
+    for (let k = 0; k < toks.length; k++) {
+      if (skipWord[k]) continue;
+      totalCountedWords++;
+      const w = toks[k].low;
+      if (MSG_EN_STOP.has(w)) { enHits++; continue; }
+      for (let li = 0; li < MSG_LANG_WORDS.length; li++) {
+        if (MSG_LANG_WORDS[li][1].has(w)) {
+          langSets[li].add(w);
+          if (!MSG_LANG_PARTICLES.has(w)) langSubSets[li].add(w);
+        }
+      }
+      if (!skipAcc[k] && !MSG_EN_LOANWORDS.has(w)) {
+        const am = w.match(MSG_ACCENTED_LATIN_RE);
+        if (am) nonLoanAcc += am.length;
+      }
+    }
+    if (totalCountedWords < 3) continue;
+    const enRatio = enHits / totalCountedWords;
+    for (let li = 0; li < MSG_LANG_WORDS.length; li++) {
+      const hits = langSets[li].size;
+      const sub = langSubSets[li].size;
+      if (hits >= 2 && sub >= 1 && (enHits <= 1 || hits > enHits * 2) && (enRatio < 0.15 || (hits >= 3 && enHits <= 1))) return true;
+      if (hits >= 1 && nonLoanAcc >= 1 && enHits === 0) return true;
+    }
+    if (nonLoanAcc >= 3 && enHits === 0 && totalCountedWords >= 4) return true;
+  }
+  return false;
+}
+
 function emlExtractSignals(paragraphs, bodyParaCount) {
   const ctas = [];
   const deadlines = [];
   const questions = [];
   const cves = [];
+  const nonBodyCtas = [];
+  const nonBodyDeadlines = [];
+  const nonBodyCves = [];
   const seenCve = new Set();
+  const seenNbCve = new Set();
   let ctaCount = 0;
   let deadlineCount = 0;
   let questionCount = 0;
+  let nonBodyActionCount = 0;
   let bodyOrdinal = 0;
-  for (const p of paragraphs) {
-    if (p.zone !== 'body') continue;
+  for (let pi = 0; pi < paragraphs.length; pi++) {
+    const p = paragraphs[pi];
+    const rawNorm = emlNormalizeForSignal(p.text);
+    const scanNorm = emlStripBoilerplateSpans(rawNorm);
+    if (p.zone !== 'body') {
+      let cmNb = scanNorm ? emlFindCta(scanNorm) : null;
+      let cmNbFromSeam = false;
+      let dmNb = scanNorm ? MSG_DEADLINE_RE.exec(scanNorm) : null;
+      let seamNb = '';
+      if (p._splitCont && pi > 0 && paragraphs[pi - 1].zone === p.zone) {
+        seamNb = emlStripBoilerplateSpans(paragraphs[pi - 1].text.slice(-140) + ' ' + rawNorm.slice(0, 140).replace(/^>+\s*/, ''));
+        if (!cmNb && seamNb) { cmNb = emlFindCta(seamNb); if (cmNb) cmNbFromSeam = true; }
+        if (!dmNb && seamNb) dmNb = MSG_DEADLINE_RE.exec(seamNb);
+      }
+      if (cmNb) {
+        const src = cmNbFromSeam ? seamNb : scanNorm;
+        nonBodyActionCount++;
+        if (nonBodyCtas.length < 6) nonBodyCtas.push({ para: p.para, zone: p.zone, snippet: emlSnippet(src, cmNb.index, 160) });
+      }
+      if (dmNb) {
+        const src = (scanNorm && MSG_DEADLINE_RE.test(scanNorm)) ? scanNorm : seamNb;
+        nonBodyActionCount++;
+        if (nonBodyDeadlines.length < 6) nonBodyDeadlines.push({ para: p.para, zone: p.zone, snippet: emlSnippet(src, dmNb.index, 140) });
+      }
+      const cveSrcNb = seamNb ? (scanNorm + ' ' + seamNb) : scanNorm;
+      if (cveSrcNb) {
+        const cveReNb = /\bCVE-\d{4}-\d{4,7}\b/gi;
+        let cvNb;
+        let cvGuardNb = 0;
+        while ((cvNb = cveReNb.exec(cveSrcNb)) !== null && cvGuardNb++ < 10) {
+          const key = cvNb[0].toUpperCase();
+          if (!seenNbCve.has(key) && nonBodyCves.length < 6) { seenNbCve.add(key); nonBodyCves.push({ id: key, para: p.para, zone: p.zone }); }
+        }
+      }
+      continue;
+    }
     bodyOrdinal++;
     const buried = p.para >= 3 || (bodyParaCount >= 3 && bodyOrdinal / bodyParaCount >= 0.4);
-    const text = p.text;
-    const cm = MSG_CTA_RE.exec(text);
-    if (cm) {
-      ctaCount++;
-      if (ctas.length < 12) ctas.push({ para: p.para, snippet: emlSnippet(text, cm.index, 180), buried });
+    const text = scanNorm;
+    let cm = text ? emlFindCta(text) : null;
+    let cmFromSeam = false;
+    let dm = text ? MSG_DEADLINE_RE.exec(text) : null;
+    let seamText = '';
+    if (p._splitCont && pi > 0 && paragraphs[pi - 1].zone === 'body') {
+      seamText = emlStripBoilerplateSpans(paragraphs[pi - 1].text.slice(-140) + ' ' + rawNorm.slice(0, 140));
+      if (!cm && seamText) { cm = emlFindCta(seamText); if (cm) cmFromSeam = true; }
+      if (!dm && seamText) dm = MSG_DEADLINE_RE.exec(seamText);
     }
-    const dm = MSG_DEADLINE_RE.exec(text);
+    if (cm) {
+      const srcForSnip = cmFromSeam ? seamText : text;
+      ctaCount++;
+      if (ctas.length < 12) ctas.push({ para: p.para, snippet: emlSnippet(srcForSnip, cm.index, 180), buried });
+    }
     if (dm) {
+      const srcForSnip = (text && MSG_DEADLINE_RE.test(text)) ? text : seamText;
       deadlineCount++;
-      if (deadlines.length < 8) deadlines.push({ para: p.para, snippet: emlSnippet(text, dm.index, 140), buried });
+      if (deadlines.length < 8) deadlines.push({ para: p.para, snippet: emlSnippet(srcForSnip, dm.index, 140), buried });
     }
     let q = text.indexOf('?');
     let guard = 0;
@@ -722,12 +1364,17 @@ function emlExtractSignals(paragraphs, bodyParaCount) {
     const cveRe = /\bCVE-\d{4}-\d{4,7}\b/gi;
     let cv;
     let cvGuard = 0;
-    while ((cv = cveRe.exec(text)) !== null && cvGuard++ < 20) {
+    const cveSrc = seamText ? (text + ' ' + seamText) : text;
+    while ((cv = cveRe.exec(cveSrc)) !== null && cvGuard++ < 20) {
       const key = cv[0].toUpperCase();
       if (!seenCve.has(key) && cves.length < 12) { seenCve.add(key); cves.push({ id: key, para: p.para }); }
     }
   }
-  return { ctas, ctaCount, deadlines, deadlineCount, questions, questionCount, cves };
+  return { ctas, ctaCount, deadlines, deadlineCount, questions, questionCount, cves, nonBodyActionCount, nonBodyCtas, nonBodyDeadlines, nonBodyCves };
+}
+
+function emlSignalWeight(sg) {
+  return (sg.ctaCount || 0) * 3 + (sg.deadlineCount || 0) * 3 + (sg.cves ? sg.cves.length : 0) * 3 + (sg.questionCount || 0) * 2 + (sg.nonBodyActionCount || 0);
 }
 
 function emlParseMessage(byteSrcIn) {
@@ -738,18 +1385,52 @@ function emlParseMessage(byteSrcIn) {
   const ctx = { parts: 0, texts: [], htmls: [], scan: [], attachments: [], attachmentCount: 0, inlineImages: 0, truncated: false, decoded: 0 };
   emlWalkEntity(hdrs, ent.body, 0, ctx);
   const plain = ctx.texts.join('\n\n');
-  const htmlText = ctx.htmls.length ? emlHtmlToText(ctx.htmls.join('\n\n')) : '';
-  let fullText = plain;
-  const plainTrim = plain.trim();
-  if (!plainTrim || (plainTrim.length < 80 && htmlText.length > plainTrim.length * 2)) fullText = htmlText || plain;
+  const htmlStats = { imageCount: 0, imgNoAltCount: 0, imgPlaceholderAltCount: 0, imgDescriptiveAltCount: 0, largeImgCount: 0, unsizedNonLogoImgCount: 0, altTextChars: 0, bgImageCount: 0 };
+  const htmlText = ctx.htmls.length ? emlHtmlToText(ctx.htmls.join('\n\n'), htmlStats) : '';
   const subject = emlClean(emlDecodeEncodedWords(hdrs.subject || ''), 240) || '(no subject)';
   const from = emlClean(emlDecodeEncodedWords(hdrs.from || ''), 240);
-  const built = emlBuildParagraphs(fullText, subject);
-  const signals = emlExtractSignals(built.paragraphs, built.bodyParaCount);
+
+  const plainTrim = plain.trim();
+  const htmlStubRe = /(?:sent in html format|does not display html|does not support html|view (?:this|it) in (?:a |your )?browser|enable html)/i;
+  let fullText = plain;
+  let altText = htmlText;
+  if (!plainTrim || (htmlText && (htmlStubRe.test(plainTrim) || (plainTrim.length < 80 && htmlText.length > plainTrim.length * 2)))) {
+    fullText = htmlText || plain;
+    altText = fullText === htmlText ? plain : htmlText;
+  }
+  let built = emlBuildParagraphs(fullText, subject);
+  let signals = emlExtractSignals(built.paragraphs, built.bodyParaCount);
+  let altPartHasUnreadSignals = false;
+  let altNonEnglish = false;
+  if (altText && altText.trim()) {
+    const altBuilt = emlBuildParagraphs(altText, subject);
+    const altSignals = emlExtractSignals(altBuilt.paragraphs, altBuilt.bodyParaCount);
+    altNonEnglish = emlLooksNonEnglish(altBuilt.paragraphs);
+    const mainW = emlSignalWeight(signals);
+    const altW = emlSignalWeight(altSignals);
+    if (altW > mainW && fullText === plain) {
+      fullText = htmlText;
+      altText = plain;
+      built = altBuilt;
+      signals = altSignals;
+    } else if (altW > 0 && mainW === 0) {
+      altPartHasUnreadSignals = true;
+    }
+  }
+
   const listId = emlClean(hdrs['list-id'] || '', 160);
   const listUnsub = emlClean(hdrs['list-unsubscribe'] || '', 160);
   const precedence = emlClean(hdrs.precedence || '', 40).toLowerCase();
   const isBroadcast = Boolean(listId || listUnsub || precedence === 'list' || precedence === 'bulk');
+  const isReply = Boolean(hdrs['in-reply-to'] || hdrs.references || /^\s*re\s*:/i.test(subject));
+  const nonEnglish = emlLooksNonEnglish(built.paragraphs) || altNonEnglish;
+  const readableBodyChars = built.paragraphs.filter(p => p.zone === 'body').reduce((a, p) => a + p.text.length, 0);
+  const proseBodyChars = Math.max(0, readableBodyChars - (fullText === htmlText ? (htmlStats.altTextChars || 0) : 0));
+  const hasUnreadImages = Boolean(
+    ctx.inlineImages > 0 ||
+    ((htmlStats.imgNoAltCount > 0 || htmlStats.imgPlaceholderAltCount > 0 || htmlStats.largeImgCount > 0 || htmlStats.unsizedNonLogoImgCount > 0 || htmlStats.bgImageCount > 0) && proseBodyChars < 120) ||
+    (htmlStats.imageCount > 0 && proseBodyChars < 30)
+  );
   const bodyTruncated = Boolean(ctx.truncated || built.truncated);
   return {
     hdrs,
@@ -768,7 +1449,12 @@ function emlParseMessage(byteSrcIn) {
       precedence,
       autoSubmitted: emlClean(hdrs['auto-submitted'] || '', 40).toLowerCase(),
       isBroadcast,
+      isReply,
       isForwarded: built.isForwarded,
+      nonEnglish,
+      hasUnreadImages,
+      htmlImageCount: htmlStats.imageCount,
+      altPartHasUnreadSignals,
       bodyTruncated,
       bodyParaCount: built.bodyParaCount,
       totalParaCount: built.totalParaCount,
@@ -777,32 +1463,61 @@ function emlParseMessage(byteSrcIn) {
       attachmentCount: ctx.attachmentCount,
       inlineImageCount: ctx.inlineImages,
       paragraphs: built.paragraphs,
-      signals
+      signals,
+      _altScanText: altText && altText.trim() ? altText : ''
     }
   };
 }
 
-function emlSlimMessageMeta(mm, large) {
+function emlSlimMessageMeta(mm, large, triageItem) {
   if (!mm) return null;
-  const maxParas = large ? 60 : 200;
-  const maxChars = large ? 400 : EML_MAX_PARA_CHARS;
-  const paragraphs = mm.paragraphs.slice(0, maxParas).map(p => ({ para: p.para, zone: p.zone, text: p.text.slice(0, maxChars) }));
-  const clipped = mm.paragraphs.length > paragraphs.length || mm.paragraphs.some((p, i) => i < paragraphs.length && p.text.length > paragraphs[i].text.length);
-  return { ...mm, paragraphs, paragraphsClipped: clipped };
+  const base = { ...mm };
+  delete base._altScanText;
+  const stripMeta = p => ({ para: p.para, zone: p.zone, text: p.text });
+  if (!large) {
+    return { ...base, paragraphs: mm.paragraphs.map(stripMeta), paragraphsClipped: false, omittedParaCount: 0 };
+  }
+  const cited = new Set();
+  const sg = mm.signals || {};
+  for (const list of [sg.ctas, sg.deadlines, sg.questions, sg.cves, sg.nonBodyCtas, sg.nonBodyDeadlines, sg.nonBodyCves]) {
+    if (Array.isArray(list)) for (const x of list) if (x && Number(x.para) > 0) cited.add(Number(x.para));
+  }
+  if (triageItem && Array.isArray(triageItem.workspaceMatches)) {
+    for (const m of triageItem.workspaceMatches) if (m && Number(m.para) > 0) cited.add(Number(m.para));
+  }
+  const maxParas = 60;
+  const maxChars = 400;
+  const kept = [];
+  let textShortened = false;
+  for (let i = 0; i < mm.paragraphs.length; i++) {
+    const p = mm.paragraphs[i];
+    const isCited = cited.has(Number(p.para));
+    if (i < maxParas || isCited) {
+      const lim = isCited ? EML_MAX_PARA_CHARS : maxChars;
+      const txt = p.text.length > lim ? p.text.slice(0, lim) : p.text;
+      if (txt.length < p.text.length) textShortened = true;
+      kept.push({ para: p.para, zone: p.zone, text: txt });
+    }
+  }
+  const omittedParaCount = Math.max(0, mm.paragraphs.length - kept.length);
+  const clipped = omittedParaCount > 0 || textShortened;
+  return { ...base, paragraphs: kept, paragraphsClipped: clipped, omittedParaCount };
 }
 
 function msgNormHeader(h) {
   return String(h || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 }
 
-function msgCandidateTerms(text) {
-  const src = String(text || '');
-  const out = new Set();
-  const low = src.toLowerCase();
+function msgNormValue(v) {
+  return String(v || '').toLowerCase().replace(/[^a-z0-9._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function msgTokenizeWords(text, maxWords = 20000) {
+  const low = String(text || '').toLowerCase();
   const words = [];
-  const chunks = [];
   let i = 0;
   const n = low.length;
+  let capped = false;
   while (i < n) {
     const c = low.charCodeAt(i);
     const isAlnum = (c >= 48 && c <= 57) || (c >= 97 && c <= 122);
@@ -815,120 +1530,409 @@ function msgCandidateTerms(text) {
     }
     let end = j;
     while (end > i && (low[end - 1] === '.' || low[end - 1] === '-' || low[end - 1] === '_')) end--;
-    const chunk = low.slice(i, end);
-    if (chunk.length > 64) { i = j; continue; }
-    if (/[._-]/.test(chunk) && chunk.length >= 5 && /[a-z]/.test(chunk)) chunks.push(chunk);
-    for (const w of chunk.split(/[._-]+/)) if (w) words.push(w);
+    const tok = low.slice(i, end);
+    if (tok && tok.length <= 64) {
+      if (words.length >= maxWords) { capped = true; break; }
+      words.push(tok);
+    }
     i = j;
-    if (words.length > 600) break;
   }
-  for (const ch of chunks) if (!MSG_TRIAGE_STOP.has(ch)) out.add(ch);
+  words._capped = capped;
+  return words;
+}
+
+function msgCandidateTerms(text, wordsIn) {
+  const words = wordsIn || msgTokenizeWords(text);
+  const out = new Set();
   for (let k = 0; k < words.length; k++) {
     const w = words[k];
-    if (w.length >= 4 && !/^\d+$/.test(w) && /[a-z]/.test(w) && !MSG_TRIAGE_STOP.has(w)) out.add(w);
+    if (w.length >= 2 && !/^\d+$/.test(w)) {
+      if (w.length >= 4 || (!MSG_SHORT_STOP.has(w) && /[a-z]/.test(w))) {
+        if (!MSG_TRIAGE_STOP.has(w)) out.add(w);
+      }
+      if (/[._-]/.test(w)) {
+        for (const sub of w.split(/[._-]+/)) {
+          if (sub.length >= 2 && !/^\d+$/.test(sub) && !MSG_TRIAGE_STOP.has(sub) && (sub.length >= 4 || !MSG_SHORT_STOP.has(sub))) {
+            out.add(sub);
+          }
+        }
+      }
+    }
     if (k + 1 < words.length) {
-      const pair = w + words[k + 1];
-      if (pair.length >= 6 && /[a-z]/.test(pair) && !/^\d+$/.test(words[k + 1]) && !MSG_TRIAGE_STOP.has(pair)) out.add(pair);
+      const w2 = words[k + 1];
+      const sp2 = w + ' ' + w2;
+      if (sp2.length >= 5) out.add(sp2);
+      const join2 = w + w2;
+      if (join2.length >= 6 && /[a-z]/.test(join2) && !/^\d+$/.test(w2) && !MSG_TRIAGE_STOP.has(join2)) out.add(join2);
     }
   }
-  const acr = /\b[A-Z]{3}\b/g;
+  const acr = /\b[A-Z][A-Z0-9]{1,3}\b/g;
   let am;
   let g = 0;
-  while ((am = acr.exec(src)) !== null && g++ < 40) if (MSG_TRIAGE_ACRONYMS.has(am[0])) out.add(am[0].toLowerCase());
+  const src = String(text || '');
+  while ((am = acr.exec(src)) !== null && g++ < 60) {
+    const low = am[0].toLowerCase();
+    if (MSG_TRIAGE_ACRONYMS.has(am[0]) || (/[0-9]/.test(am[0]) && /[A-Z]/.test(am[0])) || !MSG_SHORT_STOP.has(low)) {
+      out.add(low);
+    }
+  }
   return out;
 }
 
-function msgIdTerms(text) {
+function msgIdTerms(text, includeEmails = true) {
   const src = String(text || '');
   const out = new Set();
   const cc = src.match(/\bCC-\d+\b/gi) || [];
   for (const x of cc.slice(0, 40)) out.add('id:' + x.toUpperCase());
-  const assets = src.match(/\b(?!CC-|OFF-)[A-Z]{2,5}-\d{3,6}\b/g) || [];
-  for (const x of assets.slice(0, 40)) out.add('id:' + x.toUpperCase());
+  const assets = src.match(/\b(?!CC-|OFF-)[A-Z]{2,6}-\d{2,7}\b/gi) || [];
+  for (const x of assets.slice(0, 60)) out.add('id:' + x.toUpperCase());
+  const serials = src.match(/\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{6,24}\b/gi) || [];
+  for (const x of serials.slice(0, 60)) out.add('id:' + x.toUpperCase());
   for (const x of (src.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g) || []).slice(0, 40)) out.add('ip:' + x);
-  for (const em of findEmails(src, 40)) out.add('em:' + em.toLowerCase());
+  if (includeEmails) for (const em of findEmails(src, 40)) out.add('em:' + em.toLowerCase());
   return out;
+}
+
+function emlSafeEncodeUriComponent(s) {
+  const str = String(s || '');
+  let clean = '';
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+      if (next >= 0xDC00 && next <= 0xDFFF) { clean += str[i] + str[i + 1]; i++; }
+      else clean += '\uFFFD';
+    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+      clean += '\uFFFD';
+    } else {
+      clean += str[i];
+    }
+  }
+  try { return encodeURIComponent(clean); } catch { return clean.replace(/::/g, '%3A%3A'); }
+}
+
+function triageHandledKey(rel, hash) {
+  const cleanRel = String(rel || '').replace(/\\/g, '/').slice(0, EML_HANDLED_REL_MAX);
+  const cleanHash = String(hash || '').slice(0, 120);
+  if (cleanRel.indexOf('::') >= 0 || cleanHash.indexOf('::') >= 0) {
+    return 'enc::' + emlSafeEncodeUriComponent(cleanRel) + '::' + emlSafeEncodeUriComponent(cleanHash);
+  }
+  return cleanRel + '::' + cleanHash;
 }
 
 function buildMessageTriage(entries) {
   const list = Array.isArray(entries) ? entries : [];
   const emls = list.filter(e => e && e.messageMeta);
-  const out = { schema: 'cg-message-triage.v1', messageCount: emls.length, counts: { applies: 0, needsReview: 0, likelySkip: 0 }, items: [] };
+  const out = { schema: 'cg-message-triage.v1', messageCount: emls.length, counts: { applies: 0, needsReview: 0, likelySkip: 0 }, indexCapped: false, items: [] };
   if (!emls.length) return out;
-  const idx = new Map();
-  let idxSize = 0;
-  const addKey = (key, rec) => {
-    let arr = idx.get(key);
+  const exactIdx = new Map();
+  const partialIdx = new Map();
+  const partialPhraseIdx = new Map();
+  const phraseIdx = new Map();
+  let exactSize = 0;
+  let partialSize = 0;
+  let partialPhraseSize = 0;
+  let phraseSize = 0;
+  let indexCapped = false;
+  const MAX_DISTINCT_PER_COL = 20000;
+  const MAX_EXACT_KEYS = 120000;
+  const MAX_PARTIAL_KEYS = 120000;
+  const MAX_PARTIAL_PHRASES = 120000;
+  const MAX_PHRASE_ENTRIES = 60000;
+  const addExact = (key, rec) => {
+    let arr = exactIdx.get(key);
     if (!arr) {
-      if (idxSize >= 40000) return;
+      if (exactSize >= MAX_EXACT_KEYS) { indexCapped = true; return; }
       arr = [];
-      idx.set(key, arr);
-      idxSize++;
+      exactIdx.set(key, arr);
+      exactSize++;
     }
     if (arr.length < 2) arr.push(rec);
+  };
+  const addPartial = (key, rec) => {
+    let arr = partialIdx.get(key);
+    if (!arr) {
+      if (partialSize >= MAX_PARTIAL_KEYS) { indexCapped = true; return; }
+      arr = [];
+      partialIdx.set(key, arr);
+      partialSize++;
+    }
+    if (arr.length < 2) arr.push(rec);
+  };
+  const addPartialPhrase = (key, rec) => {
+    let arr = partialPhraseIdx.get(key);
+    if (!arr) {
+      if (partialPhraseSize >= MAX_PARTIAL_PHRASES) { indexCapped = true; return; }
+      arr = [];
+      partialPhraseIdx.set(key, arr);
+      partialPhraseSize++;
+    }
+    if (arr.length < 2) arr.push(rec);
+  };
+  const addPhrase = (wordsArr, rec) => {
+    if (wordsArr.length < 2) return;
+    const pKey = wordsArr[0] + ' ' + wordsArr[1];
+    let arr = phraseIdx.get(pKey);
+    if (!arr) {
+      if (phraseSize >= MAX_PHRASE_ENTRIES) { indexCapped = true; return; }
+      arr = [];
+      phraseIdx.set(pKey, arr);
+    }
+    if (arr.length >= 512) { indexCapped = true; return; }
+    const sig = wordsArr.join(' ');
+    if (arr.some(x => x.sig === sig)) return;
+    if (phraseSize >= MAX_PHRASE_ENTRIES) { indexCapped = true; return; }
+    arr.push({ words: wordsArr, sig, rec });
+    phraseSize++;
+  };
+  const indexPartialPairs = (parts, rec, allowExactTwoWord) => {
+    for (let pi = 0; pi + 1 < parts.length; pi++) {
+      if (!allowExactTwoWord && parts.length === 2) continue;
+      const w1 = parts[pi];
+      const w2 = parts[pi + 1];
+      if (w1.length < 2 || w2.length < 2 || /^\d+$/.test(w1) || /^\d+$/.test(w2)) continue;
+      if (!/[a-z]/.test(w1) || !/[a-z]/.test(w2)) continue;
+      if (MSG_SHORT_STOP.has(w1) || MSG_SHORT_STOP.has(w2)) continue;
+      const pair = w1 + ' ' + w2;
+      if (pair.length >= 6) addPartialPhrase(pair, { ...rec, matchedWord: pair });
+    }
   };
   for (const e of list) {
     if (!e || e.messageMeta || !Array.isArray(e.rows) || !Array.isArray(e.headers)) continue;
     const dims = e.fieldDims || {};
-    for (const hd of e.headers) {
+    const normHdrs = e.headers.map(h => msgNormHeader(h));
+    const hasStrictPersonCol = e.headers.some((h, idx) => MSG_STRICT_PERSON_COL_RE.test(normHdrs[idx]) || (dims[h] === 'person' && !MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]) && !/email|mail/i.test(normHdrs[idx])));
+    const hasAmbiguousPersonCol = e.headers.some((h, idx) => dims[h] === 'person' || MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]));
+    const hasStrictProductCol = normHdrs.some(nh => MSG_STRICT_PRODUCT_COL_RE.test(nh));
+    for (let hi = 0; hi < e.headers.length; hi++) {
+      const hd = e.headers[hi];
       const dm = dims[hd];
-      const kind = dm === 'person' ? 'email' : (dm === 'asset' || dm === 'cost_center') ? 'id' : (MSG_PRODUCT_COL_RE.test(msgNormHeader(hd)) && dm !== 'money' && dm !== 'status') ? 'term' : '';
+      const nh = normHdrs[hi];
+      let nameKind = '';
+      if (nh === 'name') {
+        if (hasStrictPersonCol && !hasStrictProductCol) continue;
+        if (hasStrictProductCol && !hasStrictPersonCol && !hasAmbiguousPersonCol) nameKind = 'term';
+        else nameKind = 'partialTerm';
+      }
+      const isPersonCol = dm === 'person' || /^(?:full_?name|first_?name|last_?name|employee_?name|user_?name|person|owner|contact|email)$/i.test(nh);
+      const kind = nameKind
+        ? nameKind
+        : isPersonCol ? 'email'
+        : (dm === 'asset' || dm === 'cost_center' || /(?:^|_)(?:asset_tag|serial|serial_number)(?:$|_)/.test(nh)) ? 'id'
+        : (MSG_PRODUCT_COL_RE.test(nh) && dm !== 'money' && dm !== 'status' && dm !== 'date') ? 'term'
+        : '';
       if (!kind) continue;
       const seen = new Set();
       const maxRows = Math.min(e.rows.length, 100000);
+      if (e.rows.length > maxRows) indexCapped = true;
       for (let ri = 0; ri < maxRows; ri++) {
         const r = e.rows[ri];
         const raw = String((r.fields && r.fields[hd]) ?? '').trim();
         if (!raw || raw.length > 200 || seen.has(raw)) continue;
+        if (seen.size >= MAX_DISTINCT_PER_COL) { indexCapped = true; break; }
         seen.add(raw);
-        if (seen.size > 4000) break;
         const rec = { fileId: e.id, fileRel: e.rel, rowLine: r.line || 0, col: hd };
-        if (kind === 'term' && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(raw)) addKey('ip:' + raw, { ...rec, term: raw });
-        if (kind === 'email') { for (const em of findEmails(raw, 2)) addKey('em:' + em.toLowerCase(), { ...rec, term: em.toLowerCase() }); }
-        else if (kind === 'id') addKey('id:' + raw.toUpperCase(), { ...rec, term: raw.toUpperCase() });
-        else for (const t of msgCandidateTerms(raw)) addKey('t:' + t, { ...rec, term: t });
+        if ((kind === 'term' || kind === 'partialTerm') && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(raw)) {
+          if (kind === 'term') addExact('ip:' + raw, { ...rec, term: raw });
+          continue;
+        }
+        if (kind === 'email') {
+          for (const em of findEmails(raw, 2)) addExact('em:' + em.toLowerCase(), { ...rec, term: em.toLowerCase() });
+        } else if (kind === 'id') {
+          addExact('id:' + raw.toUpperCase(), { ...rec, term: raw.toUpperCase() });
+        } else {
+          const parts = msgTokenizeWords(raw, 32);
+          if (!parts.length || (parts.length === 1 && /^\d+$/.test(parts[0]))) continue;
+          const hasHyphen = parts.some(p => p.indexOf('-') >= 0);
+          const splitParts = hasHyphen ? parts.flatMap(p => p.split('-').filter(Boolean)).slice(0, 32) : null;
+          if (kind === 'partialTerm') {
+            if (parts.length === 1 && (!splitParts || splitParts.length === 1)) {
+              const w = parts[0];
+              if (w.length >= 2 && !/^\d+$/.test(w) && /[a-z]/.test(w) && !MSG_TRIAGE_STOP.has(w) && (w.length >= 4 || !MSG_SHORT_STOP.has(w))) {
+                addPartial('p:' + w, { ...rec, term: raw, matchedWord: w });
+              }
+            } else {
+              if (parts.length >= 2) indexPartialPairs(parts, { ...rec, term: raw }, true);
+              if (splitParts && splitParts.length >= 2) indexPartialPairs(splitParts, { ...rec, term: raw }, true);
+              const idxWords = splitParts ? [...parts, ...splitParts] : parts;
+              for (const pw of idxWords) {
+                if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
+                  addPartial('p:' + pw, { ...rec, term: raw, matchedWord: pw });
+                }
+              }
+            }
+          } else if (parts.length === 1) {
+            const w = parts[0];
+            if (w.length >= 2 && !MSG_TRIAGE_STOP.has(w) && (w.length >= 4 || !MSG_SHORT_STOP.has(w))) {
+              addExact('t:' + w, { ...rec, term: raw });
+            }
+            if (splitParts && splitParts.length >= 2) {
+              addPhrase(splitParts, { ...rec, term: raw });
+              indexPartialPairs(splitParts, { ...rec, term: raw }, false);
+              for (const pw of splitParts) {
+                if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
+                  addPartial('p:' + pw, { ...rec, term: raw, matchedWord: pw });
+                }
+              }
+            }
+          } else {
+            addPhrase(parts, { ...rec, term: raw });
+            indexPartialPairs(parts, { ...rec, term: raw }, false);
+            if (splitParts && splitParts.length >= 2) {
+              addPhrase(splitParts, { ...rec, term: raw });
+              indexPartialPairs(splitParts, { ...rec, term: raw }, false);
+            }
+            const joined = parts.join('');
+            if (joined.length >= 6 && !MSG_TRIAGE_STOP.has(joined)) addExact('t:' + joined, { ...rec, term: raw });
+            const idxWords = splitParts ? [...parts, ...splitParts] : parts;
+            for (const pw of idxWords) {
+              if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
+                addPartial('p:' + pw, { ...rec, term: raw, matchedWord: pw });
+              }
+            }
+          }
+        }
       }
     }
   }
+  out.indexCapped = indexCapped;
   const items = [];
   for (const e of emls) {
     const mm = e.messageMeta;
-    const sg = mm.signals || { ctas: [], ctaCount: 0, deadlines: [], deadlineCount: 0, questions: [], questionCount: 0, cves: [] };
+    const sg = mm.signals || { ctas: [], ctaCount: 0, deadlines: [], deadlineCount: 0, questions: [], questionCount: 0, cves: [], nonBodyActionCount: 0, nonBodyCtas: [], nonBodyDeadlines: [], nonBodyCves: [] };
     const matches = [];
+    const partialMatches = [];
+    const nonBodyMatches = [];
     const seenTerm = new Set();
-    const tryMatch = (key, para) => {
-      const recs = idx.get(key);
-      if (!recs || seenTerm.has(key) || matches.length >= 8) return;
-      seenTerm.add(key);
-      const r = recs[0];
-      matches.push({ fileId: r.fileId, fileRel: r.fileRel, rowLine: r.rowLine, col: r.col, term: r.term, para });
+    const seenPartial = new Set();
+    const seenNbMatch = new Set();
+    let scanCapped = false;
+    const pushMatch = (targetArr, seenSet, key, r, para, maxN) => {
+      if (seenSet.has(key) || targetArr.length >= maxN) return;
+      seenSet.add(key);
+      targetArr.push({ fileId: r.fileId, fileRel: r.fileRel, rowLine: r.rowLine, col: r.col, term: r.term, ...(r.matchedWord ? { matchedWord: r.matchedWord } : {}), para });
     };
-    const scanText = (text, para) => {
-      for (const t of msgIdTerms(text)) tryMatch(t, para);
-      for (const t of msgCandidateTerms(text)) tryMatch('t:' + t, para);
+    const scanTextInto = (text, para, isBody) => {
+      const words = msgTokenizeWords(text);
+      if (words._capped) scanCapped = true;
+      for (const idKey of msgIdTerms(text, isBody)) {
+        const recs = exactIdx.get(idKey);
+        if (recs) {
+          if (isBody) pushMatch(matches, seenTerm, idKey, recs[0], para, 8);
+          else if (!seenTerm.has(idKey)) pushMatch(nonBodyMatches, seenNbMatch, idKey, recs[0], para, 6);
+        }
+      }
+      const scanPhraseList = (wList) => {
+        for (let k = 0; k + 1 < wList.length; k++) {
+          const pairKey = wList[k] + ' ' + wList[k + 1];
+          const cands = phraseIdx.get(pairKey);
+          if (cands) {
+            for (const c of cands) {
+              const pl = c.words.length;
+              if (k + pl > wList.length) continue;
+              let ok = true;
+              for (let j = 2; j < pl; j++) if (wList[k + j] !== c.words[j]) { ok = false; break; }
+              if (ok) {
+                const pKey = 'ph:' + c.sig;
+                if (isBody) pushMatch(matches, seenTerm, pKey, c.rec, para, 8);
+                else if (!seenTerm.has(pKey)) pushMatch(nonBodyMatches, seenNbMatch, pKey, c.rec, para, 6);
+              }
+            }
+          }
+          const pp = partialPhraseIdx.get(pairKey);
+          if (pp) {
+            const ppKey = 'pp:' + pairKey;
+            if (isBody) pushMatch(partialMatches, seenPartial, ppKey, pp[0], para, 4);
+            else if (!seenTerm.has('ph:' + pairKey) && !seenPartial.has(ppKey)) pushMatch(nonBodyMatches, seenNbMatch, ppKey, pp[0], para, 6);
+          }
+        }
+      };
+      scanPhraseList(words);
+      if (words.some(w => w.indexOf('-') >= 0)) {
+        const splitWords = [];
+        for (let wi = 0; wi < words.length && splitWords.length < 20000; wi++) {
+          const w = words[wi];
+          if (w.indexOf('-') >= 0) {
+            for (const part of w.split('-')) {
+              if (part && splitWords.length < 20000) splitWords.push(part);
+            }
+          } else {
+            splitWords.push(w);
+          }
+        }
+        scanPhraseList(splitWords);
+      }
+      for (const t of msgCandidateTerms(text, words)) {
+        const ex = exactIdx.get('t:' + t);
+        if (ex) {
+          if (isBody) pushMatch(matches, seenTerm, 't:' + t, ex[0], para, 8);
+          else if (!seenTerm.has('t:' + t)) pushMatch(nonBodyMatches, seenNbMatch, 't:' + t, ex[0], para, 6);
+        }
+        if (t.indexOf(' ') < 0) {
+          const pr = partialIdx.get('p:' + t);
+          if (pr) {
+            if (isBody) pushMatch(partialMatches, seenPartial, 'p:' + t, pr[0], para, 4);
+            else if (!seenTerm.has('t:' + t) && !seenPartial.has('p:' + t)) pushMatch(nonBodyMatches, seenNbMatch, 'p:' + t, pr[0], para, 6);
+          }
+        }
+      }
     };
-    scanText(mm.subject, 0);
-    for (const p of mm.paragraphs) if (p.zone === 'body') scanText(p.text, p.para);
+    scanTextInto(mm.subject, 0, true);
+    for (let pi = 0; pi < mm.paragraphs.length; pi++) {
+      const p = mm.paragraphs[pi];
+      if (p.zone === 'body') {
+        scanTextInto(p.text, p.para, true);
+        if (p._splitCont && pi > 0 && mm.paragraphs[pi - 1].zone === 'body') {
+          scanTextInto(mm.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140), p.para, true);
+        }
+      } else {
+        scanTextInto(p.text, p.para, false);
+        if (p._splitCont && pi > 0 && mm.paragraphs[pi - 1].zone === p.zone) {
+          scanTextInto(mm.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140).replace(/^>+\s*/, ''), p.para, false);
+        }
+      }
+    }
+    if (mm._altScanText) scanTextInto(mm._altScanText, 0, true);
     const attachments = mm.attachments || [];
     const hasAttach = (mm.attachmentCount || attachments.length) > 0;
     const hasAction = sg.ctaCount > 0 || sg.deadlineCount > 0;
+    const hasNonBodyAction = (sg.nonBodyActionCount || 0) > 0 || (Array.isArray(sg.nonBodyCves) && sg.nonBodyCves.length > 0);
     const reasons = [];
     let bucket;
     let priority = 'normal';
     if (matches.length) {
       bucket = 'applies';
-      if (hasAction || sg.cves.length || hasAttach) priority = 'high';
+      if (hasAction || sg.cves.length || hasAttach || hasNonBodyAction) priority = 'high';
       reasons.push('Mentions ' + matches.slice(0, 3).map(m => m.term + ' (' + m.fileRel + ' row ' + m.rowLine + ')').join(', ') + (matches.length > 3 ? ' +' + (matches.length - 3) + ' more' : '') + ' from your loaded files.');
-    } else if (mm.isBroadcast && !hasAction && sg.questionCount === 0 && sg.cves.length === 0 && !hasAttach && !mm.bodyTruncated && mm.bodyParaCount >= 1) {
+    } else if (
+      mm.isBroadcast && !mm.isReply && !mm.nonEnglish && !mm.hasUnreadImages && !mm.altPartHasUnreadSignals && !indexCapped && !scanCapped &&
+      !hasAction && !hasNonBodyAction && sg.questionCount === 0 && sg.cves.length === 0 && !hasAttach && !mm.bodyTruncated &&
+      mm.bodyParaCount >= 1 && partialMatches.length === 0 && nonBodyMatches.length === 0
+    ) {
       bucket = 'likely-skip';
       reasons.push('Verified broadcast (list headers) · 0 workspace matches · 0 actions or deadlines detected (confirm if unsure).');
     } else {
       bucket = 'needs-review';
       if (hasAction) reasons.push('Action or deadline detected with 0 exact workspace matches — verify manually (product names or unindexed systems may differ).');
+      if (hasNonBodyAction) {
+        const nbPara = (sg.nonBodyCtas && sg.nonBodyCtas[0] && sg.nonBodyCtas[0].para) || (sg.nonBodyDeadlines && sg.nonBodyDeadlines[0] && sg.nonBodyDeadlines[0].para) || (sg.nonBodyCves && sg.nonBodyCves[0] && sg.nonBodyCves[0].para) || 0;
+        reasons.push('Action, deadline, or CVE detected in quoted or footer text' + (nbPara ? ' (¶' + nbPara + ')' : '') + ' — verify manually.');
+      }
+      if (nonBodyMatches.length) {
+        reasons.push('Mentions workspace item in quoted or footer text (' + nonBodyMatches.slice(0, 2).map(m => m.term + (m.para ? ' ¶' + m.para : '')).join(', ') + ') — verify manually.');
+      }
+      if (partialMatches.length) {
+        reasons.push('Partial word overlap with multi-word workspace entry (' + partialMatches.slice(0, 2).map(m => m.term + ' via "' + m.matchedWord + '"').join(', ') + ') — verify manually.');
+      }
       if (sg.cves.length) reasons.push('Mentions ' + sg.cves.slice(0, 3).map(c => c.id).join(', ') + '.');
       if (hasAttach) reasons.push('Unread attachment(s): ' + attachments.slice(0, 3).map(a => a.filename).join(', ') + ' — attachment contents are not read.');
+      if (mm.hasUnreadImages) reasons.push('Contains embedded or remote image(s) whose visual contents are not read.');
+      if (mm.altPartHasUnreadSignals) reasons.push('Alternate MIME part (HTML/plain) contains signals not shown in the primary text view.');
       if (sg.questionCount) reasons.push(sg.questionCount + ' question(s) addressed to you.');
-      if (mm.bodyTruncated) reasons.push('Message body was only partly read (size or structure cap).');
+      if (mm.bodyTruncated || scanCapped) reasons.push('Message body was only partly read (size or structure cap).');
+      if (mm.isReply) reasons.push('Message is a reply (In-Reply-To / References / Re:) — verify manually.');
+      if (mm.nonEnglish) reasons.push('Message contains non-English text — keyword action checks are English-only; verify manually.');
+      if (indexCapped) reasons.push('Workspace inventory index hit its distinct-value cap — some inventory items were not indexed; verify manually.');
       if (!mm.isBroadcast) reasons.push('Not a verified broadcast (no List-Id, List-Unsubscribe, or Precedence: list/bulk header).');
       if (mm.bodyParaCount < 1) reasons.push('No readable message text found.');
     }
@@ -938,8 +1942,10 @@ function buildMessageTriage(entries) {
       ctas: sg.ctas, ctaCount: sg.ctaCount, deadlines: sg.deadlines, deadlineCount: sg.deadlineCount,
       questions: sg.questions, questionCount: sg.questionCount, cves: sg.cves,
       attachments, attachmentCount: mm.attachmentCount || attachments.length,
-      workspaceMatches: matches,
-      isBroadcast: mm.isBroadcast, isForwarded: mm.isForwarded, bodyTruncated: mm.bodyTruncated,
+      workspaceMatches: matches, partialMatches, nonBodyMatches,
+      isBroadcast: mm.isBroadcast, isReply: Boolean(mm.isReply), isForwarded: mm.isForwarded,
+      nonEnglish: Boolean(mm.nonEnglish), hasUnreadImages: Boolean(mm.hasUnreadImages),
+      bodyTruncated: Boolean(mm.bodyTruncated || scanCapped),
       bodyParaCount: mm.bodyParaCount, ignoredBoilerplateCount: mm.ignoredBoilerplateCount
     });
   }
@@ -958,7 +1964,9 @@ function applyTriageHandled(triage, handledMap, skippedFiles) {
   const t = triage && Array.isArray(triage.items) ? triage : { schema: 'cg-message-triage.v1', messageCount: 0, counts: { applies: 0, needsReview: 0, likelySkip: 0 }, items: [] };
   const hm = handledMap && typeof handledMap === 'object' ? handledMap : {};
   const items = t.items.map(it => {
-    const h = hm[String(it.rel) + '::' + String(it.hash)];
+    const k = triageHandledKey(it.rel, it.hash);
+    const legacyK = String(it.rel) + '::' + String(it.hash);
+    const h = hm[k] || hm[legacyK];
     return { ...it, handled: Boolean(h), handledAt: h && h.handledAt ? String(h.handledAt) : '' };
   });
   const open = { applies: 0, highApplies: 0, needsReview: 0 };
@@ -971,7 +1979,7 @@ function applyTriageHandled(triage, handledMap, skippedFiles) {
   return { ...t, items, open, skippedEmlCount: skipped.length, skippedEml: skipped.slice(0, 10).map(f => ({ name: emlClean(f.name || '', 120), reason: String(f.reason || '') })) };
 }
 
-export { buildMessageTriage, applyTriageHandled };
+export { buildMessageTriage, applyTriageHandled, triageHandledKey, emlParseMessage, emlFindCta, MSG_CTA_RE, MSG_DEADLINE_RE, EML_SLIM_FILE_THRESHOLD };
 
 /* ===================== Deterministic Secret-Lint Text Guard ===================== */
 export function secretLint(text) {
@@ -4726,11 +5734,13 @@ export function deconstructFolder(fileList, options = {}) {
       formats: [...r.sources]
     }));
 
-  // Conservative whole-message triage (full paragraphs + all rows still in memory), then slim paragraph text on very large drops
+  // Conservative whole-message triage (full paragraphs + all rows still in memory), then slim paragraph text on very large drops while preserving all cited paragraphs
   const messageTriage = buildMessageTriage(parsedFiles.map(pf => ({
     id: pf.id, rel: pf.rel, format: pf.format, hash: pf.hash, headers: pf.headers, fieldDims: pf.fieldDims, rows: pf._allRecords, messageMeta: pf.messageMeta || null
   })));
-  for (const pf of parsedFiles) if (pf.messageMeta) pf.messageMeta = emlSlimMessageMeta(pf.messageMeta, isVeryLargeDrop);
+  const triageByFileId = new Map((messageTriage.items || []).map(it => [it.fileId, it]));
+  const isSlimEmlDrop = parsedFiles.length > EML_SLIM_FILE_THRESHOLD;
+  for (const pf of parsedFiles) if (pf.messageMeta) pf.messageMeta = emlSlimMessageMeta(pf.messageMeta, isSlimEmlDrop, triageByFileId.get(pf.id));
 
   // Strip internal _allRecords before returning model
   for (const pf of parsedFiles) delete pf._allRecords;
@@ -6272,22 +7282,25 @@ export function createTriageHandledStore(localDir) {
       const out = {};
       if (parsed && parsed.schema === 'cg-triage-handled.v1' && parsed.handled && typeof parsed.handled === 'object') {
         for (const [k, v] of Object.entries(parsed.handled).slice(0, MAX_ENTRIES)) {
-          if (typeof k === 'string' && k.length <= 600 && v && typeof v === 'object') out[k] = { handledAt: String(v.handledAt || '').slice(0, 32) };
+          if (typeof k === 'string' && k.length <= 1400 && v && typeof v === 'object') out[k] = { handledAt: String(v.handledAt || '').slice(0, 32) };
         }
       }
       return out;
     } catch { return {}; }
   }
   function setHandled(userId, rel, hash, handled) {
-    const cleanRel = String(rel || '').replace(/\\/g, '/').slice(0, 400);
+    const cleanRel = String(rel || '').replace(/\\/g, '/').slice(0, EML_HANDLED_REL_MAX);
     const cleanHash = String(hash || '').slice(0, 120);
     if (!cleanRel || !cleanHash) throw Object.assign(new Error('rel and hash are required'), { status: 400 });
     if (isSymlink(dir)) throw Object.assign(new Error('Refusing symlinked triage-handled directory'), { status: 403 });
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const map = getMap(userId);
-    const key = `${cleanRel}::${cleanHash}`;
+    const key = triageHandledKey(cleanRel, cleanHash);
     if (handled) map[key] = { handledAt: nowISO() };
-    else delete map[key];
+    else {
+      delete map[key];
+      delete map[`${cleanRel}::${cleanHash}`];
+    }
     let entries = Object.entries(map);
     if (entries.length > MAX_ENTRIES) {
       entries.sort((a, b) => String(b[1].handledAt).localeCompare(String(a[1].handledAt)));

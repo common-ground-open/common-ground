@@ -507,13 +507,31 @@ export function createCommonGroundMcpHandler(options = {}) {
       let skippedFiles = [];
       let isInline = false;
       let displayRoot = sanitizeDecisionText(args.rootName || '', 80);
+      let inlineOmittedCount = 0;
+      let inlineTotalCount = 0;
       if (Array.isArray(args.files) && args.files.length) {
         isInline = true;
-        loadedFiles = args.files.slice(0, 60).map(f => ({
+        inlineTotalCount = args.files.length;
+        const maxInline = 60;
+        loadedFiles = args.files.slice(0, maxInline).map(f => ({
           name: path.basename(String(f.rel || 'message.eml')),
           rel: String(f.rel || 'message.eml'),
           text: String(f.text || '')
         }));
+        if (args.files.length > maxInline) {
+          const omitted = args.files.slice(maxInline);
+          inlineOmittedCount = omitted.length;
+          for (const f of omitted) {
+            const rel = String((f && f.rel) || 'message.eml');
+            const name = path.basename(rel);
+            skippedFiles.push({
+              name,
+              rel,
+              ext: path.extname(name).toLowerCase() || '.eml',
+              reason: 'inline-file-limit (max 60 inline files per call)'
+            });
+          }
+        }
         if (!displayRoot) displayRoot = 'inline-drop';
       } else {
         const sourceId = String(args.sourceId || '').trim();
@@ -535,8 +553,11 @@ export function createCommonGroundMcpHandler(options = {}) {
         `### Whole-Message Triage — ${displayRoot} (${triage.messageCount} .eml parsed)`,
         `- **Applies to Workspace:** ${c.applies || 0} · **Needs Review:** ${c.needsReview || 0} · **Likely Skip (Verified Broadcasts):** ${c.likelySkip || 0} · **Handled:** ${handledN}`
       ];
+      if (inlineOmittedCount > 0) {
+        lines.push(`- **Warning:** Inline file limit reached — only the first 60 of ${inlineTotalCount} inline files were parsed; ${inlineOmittedCount} file(s) were omitted and NOT read.`);
+      }
       if (triage.skippedEmlCount) {
-        lines.push(`- **Warning:** ${triage.skippedEmlCount} .eml file(s) were skipped (e.g. >5 MB) and NOT read.`);
+        lines.push(`- **Warning:** ${triage.skippedEmlCount} .eml file(s) were skipped (e.g. >5 MB or inline file limit) and NOT read.`);
       }
       const fmtItem = it => {
         const tags = [];

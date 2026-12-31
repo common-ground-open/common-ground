@@ -22,6 +22,7 @@ import {
   signDecisionReceipt, verifyAllMemberReceipts,
   computeFindingFingerprint, buildWorkspaceSnapshot, computeWorkspaceChangeDigest,
   createSnapshotStore, createPlaybookStore, runPlaybook,
+  createTriageHandledStore, applyTriageHandled, triageHandledKey,
   parseEmlRecord, parseLogRecords, parseHtmlRecords, parseXmlRecords, parseRtfRecords, secretLint
 } from './core.mjs';
 import { renderDeconstructionViewHtml } from './deconstruct_view.mjs';
@@ -2485,7 +2486,611 @@ try {
     assert.ok(viewSrc.includes('renderTriagePanel') && viewSrc.includes('renderFullMessageReader') && viewSrc.includes('btnToggleTriage') && viewSrc.includes('builtin-bulletin-triage') && viewSrc.includes('cg_triage_handled_v1::'), 'v0.5.3: UI must include Triage Drawer, Full Message Reader, built-in triage playbook, and offline handled storage');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (35/35 v0.5.3 Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 36. v0.5.3 Adversarial Review Hardening Pins (H1-H6, M1-M3, M5, L1-L3 + byte-identical server/browser EML block)
+  {
+    const mkEml = (body, extra = {}) => `From: ${extra.from || 'news@example.invalid'}\nTo: all@example.invalid\nDate: Mon, 14 Dec 2026 16:10:00 +0000\nSubject: ${extra.subj || 'Weekly notes'}\n${extra.hdr ?? 'List-Id: <all.example.invalid>\nPrecedence: list\n'}${extra.ct || ''}\n${body}`;
+    const runE = (text, extra = []) => {
+      const m = deconstructFolder([{ name: 'm.eml', rel: 'm.eml', ext: '.eml', text }, ...extra], { rootName: 'audit-pin' });
+      return { it: m.messageTriage.items[0], mm: m.files.find(f => f.rel === 'm.eml').messageMeta, m };
+    };
+    const inv = (h, rows) => [{ name: 'inv.csv', rel: 'inv.csv', ext: '.csv', text: h + '\n' + rows.join('\n') + '\n' }];
+
+    // Byte-identical server/browser shared EML block parity
+    const coreSrc = fs.readFileSync(new URL('./core.mjs', import.meta.url), 'utf8');
+    const cS = coreSrc.indexOf('/* ===================== Whole-Message .eml Parser');
+    const cE = coreSrc.indexOf('\n}\n', coreSrc.indexOf('function applyTriageHandled(', cS)) + 3;
+    const vS = viewSrc.indexOf('/* ===================== Whole-Message .eml Parser');
+    const vE = viewSrc.indexOf('\n}\n', viewSrc.indexOf('function applyTriageHandled(', vS)) + 3;
+    assert.ok(cS > 0 && vS > 0, 'H5 parity: EML shared block must exist in both core.mjs and deconstruct_view.mjs');
+    assert.equal(coreSrc.slice(cS, cE), viewSrc.slice(vS, vE), 'H5 parity: shared EML parser/triage block must be byte-identical in core.mjs and deconstruct_view.mjs');
+    assert.ok(viewSrc.includes('files.length > EML_SLIM_FILE_THRESHOLD') && coreSrc.includes('parsedFiles.length > EML_SLIM_FILE_THRESHOLD'), 'H5: server and browser must share EML_SLIM_FILE_THRESHOLD');
+
+    // H1: >1200-char paragraph & single-newline body must not clip actions before scanning
+    const filler = 'Community news and photos from the autumn picnic were lovely. ';
+    const h1a = runE(mkEml(filler.repeat(21) + 'You must upgrade BirchVPN by Friday.'), inv('host,software', ['ws-1,BirchVPN']));
+    assert.equal(h1a.it.bucket, 'applies', 'H1: CTA past char 1200 with inventory match must classify as applies');
+    assert.equal(h1a.it.priority, 'high', 'H1: CTA past char 1200 must elevate applies priority to high');
+    assert.ok(h1a.it.ctaCount >= 1 && h1a.it.deadlineCount >= 1, 'H1: CTA and deadline past char 1200 must be extracted');
+    const h1b = runE(mkEml(Array.from({ length: 24 }, () => filler).join('\n') + '\nAction required: rotate your keys by Friday.'));
+    assert.equal(h1b.it.bucket, 'needs-review', 'H1: 25-line single-newline body with CTA on line 25 must not be likely-skip');
+
+    // H2: plain stub + HTML CTA, inline cid image, remote img alt, broken nested multipart boundary -> never likely-skip
+    const h2Stub = runE(mkEml('--B\nContent-Type: text/plain\n\nThis message was sent in HTML format. Your mail program does not display HTML, so open it in a browser.\n--B\nContent-Type: text/html\n\n<p>Action required: rotate your keys by Friday.</p>\n--B--\n', { ct: 'Content-Type: multipart/alternative; boundary="B"\n' }));
+    assert.equal(h2Stub.it.bucket, 'needs-review', 'H2: plain stub >=80 chars with HTML-only CTA must be needs-review');
+    assert.ok(h2Stub.it.ctaCount >= 1, 'H2: HTML-only CTA must be detected');
+    const h2Cid = runE(mkEml('--B\nContent-Type: text/html\n\n<p>See the notice.</p><img src="cid:n1">\n--B\nContent-Type: image/png; name="notice.png"\nContent-ID: <n1>\nContent-Transfer-Encoding: base64\n\niVBORw0KGgo=\n--B--\n', { ct: 'Content-Type: multipart/related; boundary="B"\n' }));
+    assert.equal(h2Cid.it.bucket, 'needs-review', 'H2: inline cid image notice must be needs-review');
+    const h2Alt = runE(mkEml('<p>Hello</p><img src="https://img.example.invalid/n.png" alt="Action required: reset by Friday">', { ct: 'Content-Type: text/html\n' }));
+    assert.equal(h2Alt.it.bucket, 'needs-review', 'H2: remote image alt text CTA must be needs-review');
+    assert.ok(h2Alt.it.ctaCount >= 1, 'H2: img alt text must be extracted and scanned');
+    const h2BadMp = runE(mkEml('--A\nContent-Type: text/plain\n\nHello.\n--A\nContent-Type: multipart/alternative; boundary="ZZ"\n\n--WRONG\nContent-Type: text/plain\n\nAction required by Friday.\n--A--\n', { ct: 'Content-Type: multipart/mixed; boundary="A"\n' }));
+    assert.equal(h2BadMp.it.bucket, 'needs-review', 'H2: nested multipart with missing boundary must force needs-review');
+    assert.equal(h2BadMp.mm.bodyTruncated, true, 'H2: nested multipart yielding 0 parts must set bodyTruncated=true');
+    const h2PrefixMp = runE(mkEml('--abc\nContent-Type: text/plain\n\nHello.\n--abc\nContent-Type: multipart/alternative; boundary="abc-1"\n\n--abc-1\nContent-Type: text/plain\n\nAction required: rotate keys by Friday.\n--abc-1--\n--abc--\n', { ct: 'Content-Type: multipart/mixed; boundary="abc"\n' }));
+    assert.equal(h2PrefixMp.mm.bodyTruncated, false, 'H2: prefix-colliding boundary abc / abc-1 must parse cleanly without false truncation');
+
+    // H3: CTA+unsubscribe same para, CTA+external banner, digest -- divider, inline reply after quote, forwarded short/long intro
+    assert.equal(runE(mkEml('Hello everyone.\n\nAction required: rotate your keys by Friday.\nTo unsubscribe, visit the list page.')).it.bucket, 'needs-review', 'H3: CTA + unsubscribe line must not be swallowed into footer');
+    assert.equal(runE(mkEml('Hello everyone.\n\nCAUTION: This email originated from outside.\nYou must reset your password by Friday.')).it.bucket, 'needs-review', 'H3: CTA after external banner must not be swallowed into footer');
+    assert.equal(runE(mkEml('Weekly digest\n\n--\nItem 1: parking news\n\nItem 2: Action required, rotate your keys by Friday.')).it.bucket, 'needs-review', 'H3: digest with -- divider must not hide CTA below');
+    assert.equal(runE(mkEml('Hi all,\n\nOn Mon, 14 Dec 2026, Alder <alder@example.invalid> wrote:\n\n> When is the change?\n\nEvery team must upgrade BirchVPN by Friday.')).it.bucket, 'needs-review', 'H3: inline reply below quote must be scanned');
+    const fwdOrig = '---------- Forwarded message ----------\nFrom: a@example.invalid\nDate: Mon\n\nEvery team must upgrade BirchVPN by Friday.';
+    assert.equal(runE(mkEml('For the team.\n\n' + fwdOrig, { subj: 'Notes' }), inv('host,software', ['w1,BirchVPN'])).it.bucket, 'applies', 'H3: forwarded bulletin with short non-cue intro must classify as applies');
+    assert.equal(runE(mkEml('FYI team, this came in this morning from the network group and I wanted to be sure that everyone here had a chance to see it before the holiday break.\n\n' + fwdOrig, { subj: 'Notes' }), inv('host,software', ['w1,BirchVPN'])).it.bucket, 'applies', 'H3: forwarded bulletin with 28-word intro must classify as applies');
+
+    // H4: Quadratic whitespace trim fixed -> 60K mid-paragraph spaces parses in < 100ms
+    const tH4 = Date.now();
+    runE(mkEml('a' + ' '.repeat(60000) + 'b'));
+    assert.ok(Date.now() - tH4 < 250, 'H4: 60K mid-paragraph spaces must parse in linear time (<250ms)');
+
+    // M1: Common action phrasings, replies, and non-English text never silently likely-skip
+    for (const phrase of [
+      'Support for the legacy agent ends on 15 January.',
+      'Your certificate expires tomorrow.',
+      'Kindly complete the attestation form at the link below.',
+      'We are asking all owners to patch this week.',
+      'Patch now: exploitation is under way.',
+      'Everyone must be re-enrolled in MFA within 48 hours.',
+      'Friday is the last day to claim your equipment.',
+      'Please return your badge to the front desk.',
+      'The old login page goes away on Monday.',
+      'RSVP by 5 pm on Thursday.',
+      'Upgrade BirchVPN to 4.2 immediately.',
+      'Bitte aktualisieren Sie den Client bis Freitag.',
+      'Veuillez mettre à jour votre client avant vendredi.',
+      'Do not open the attachment named invoice.zip.',
+      'You are required to attend the safety briefing.'
+    ]) {
+      assert.equal(runE(mkEml('Hello everyone.\n\n' + phrase)).it.bucket, 'needs-review', `M1: phrasing must not be likely-skip: ${phrase}`);
+    }
+    assert.equal(runE(mkEml('Hi team,\n\nThe Oak server is down again.', { subj: 'Re: Oak', hdr: 'List-Id: <all.example.invalid>\nIn-Reply-To: <a@example.invalid>\n' })).it.bucket, 'needs-review', 'M1: reply on listserv must never be likely-skip');
+
+    // M2 + M5: Short names (Git/PHP/F5), serials, lowercase IDs, os/name cols, row 5000 of 6000 -> applies; generic partial words -> needs-review (not applies)
+    assert.equal(runE(mkEml('Hello.\n\nThe Git service was unavailable.'), inv('host,software', ['w1,Git', 'w2,PHP'])).it.bucket, 'applies', 'M2: short product Git must match');
+    assert.equal(runE(mkEml('Hello.\n\nPHP 8.1 is EOL.'), inv('host,software', ['w1,Git', 'w2,PHP'])).it.bucket, 'applies', 'M2: short product PHP must match');
+    assert.equal(runE(mkEml('Hello.\n\nF5 published an advisory.'), inv('host,software', ['w1,F5', 'w2,Zoom'])).it.bucket, 'applies', 'M2: 2-char product F5 must match');
+    assert.equal(runE(mkEml('Hello.\n\nUnit 5CG1234XYZ was recalled.'), inv('asset_tag,model', ['5CG1234XYZ,A'])).it.bucket, 'applies', 'M2: serial-style asset must match');
+    assert.equal(runE(mkEml('Hello.\n\nRecall covers lt-4410.'), inv('asset_tag,model', ['LT-4410,A'])).it.bucket, 'applies', 'M2: lowercase asset tag must match case-insensitively');
+    assert.equal(runE(mkEml('Hello.\n\nOakLinux has reached end of life.'), inv('machine,os', ['w1,OakLinux'])).it.bucket, 'applies', 'M2: os column must be indexed');
+    assert.equal(runE(mkEml('Hello.\n\nCedarBackup has reached end of life.'), inv('name,seats', ['CedarBackup,3'])).it.bucket, 'applies', 'M2: name column must be indexed');
+    const many6k = Array.from({ length: 6000 }, (_, i) => `host-${i},App${i}x`);
+    assert.equal(runE(mkEml('Hello.\n\nApp5000x has reached end of life.'), inv('host,software', many6k)).it.bucket, 'applies', 'M2: row 5000 of 6000-row inventory must be indexed');
+    assert.equal(runE(mkEml('Hello.\n\nA talk on sports analytics.'), inv('software,seats', ['Analytics Pro,1'])).it.bucket, 'needs-review', 'M5: generic single word from multi-word product must NOT be applies');
+    assert.equal(runE(mkEml('Hello.\n\nHappy holiday season to all.'), inv('service,owner', ['Holiday Calendar,a'])).it.bucket, 'needs-review', 'M5: holiday season must NOT falsely apply to Holiday Calendar');
+
+    // L1 + L2 + L3: RFC 2231 filename*=, HTML &rsquo;/&mdash;, >400-char handled rel + :: key collision
+    const l1 = runE(mkEml('--B\nContent-Type: text/plain\n\nSee file.\n--B\nContent-Type: application/pdf\nContent-Disposition: attachment; filename*=UTF-8\'\'plan%20a.pdf\n\nAA\n--B--\n', { ct: 'Content-Type: multipart/mixed; boundary="B"\n' }));
+    assert.equal(l1.it.attachments[0].filename, 'plan a.pdf', 'L1: RFC 2231 filename*= must decode cleanly');
+    const l2 = runE(mkEml('<p>We&rsquo;re ready &mdash; thanks!</p>', { ct: 'Content-Type: text/html\n' }));
+    assert.ok(l2.mm.paragraphs[0].text.includes('\u2019') && l2.mm.paragraphs[0].text.includes('\u2014'), 'L2: &rsquo; and &mdash; must decode in HTML emails');
+    const l3Dir = path.join(tmpBase, 'l3-handled');
+    const l3Store = createTriageHandledStore(l3Dir);
+    l3Store.setHandled('u1', 'a::b', 'c', true);
+    assert.equal(Object.keys(l3Store.getMap('u1')).includes('a::b::c'), false, 'L3: rel containing :: must not collide with another rel/hash pair');
+    const longRel = 'd/'.repeat(210) + 'm.eml';
+    l3Store.setHandled('u1', longRel, 'h1', true);
+    const l3Applied = applyTriageHandled({ schema: 'cg-message-triage.v1', messageCount: 1, counts: { applies: 0, needsReview: 1, likelySkip: 0 }, items: [{ rel: longRel, hash: 'h1', bucket: 'needs-review', priority: 'normal' }] }, l3Store.getMap('u1'), []);
+    assert.equal(l3Applied.items[0].handled, true, 'L3: >400-char rel must persist and match handled lookup');
+
+    // H5 + H6 + M3 live server pins (42-file slimming preserving ¶70 & /api/file-rows full view, 205-image skipped-eml priority, M3 centered chat deadline excerpt, bogus-hash 409)
+    const audDrop = path.join(tmpBase, 'v53-aud-drop');
+    fs.mkdirSync(audDrop, { recursive: true });
+    for (let i = 0; i < 41; i++) fs.writeFileSync(path.join(audDrop, `t${i}.csv`), `a,b\n${i},2\n`, 'utf8');
+    fs.writeFileSync(path.join(audDrop, 'endpoints.csv'), 'host,software\nws-1,BirchVPN\n', 'utf8');
+    const longP4 = 'BirchVPN background. ' + 'The network group reviewed the history of the issue in detail. '.repeat(8) + 'Every team must upgrade to version 4.2 by Friday 18 December.';
+    const paras80 = Array.from({ length: 80 }, (_, i) => i === 69 ? 'Every team must upgrade BirchVPN by Friday.' : (i === 3 ? longP4 : `Paragraph ${i + 1} about routine notes.`));
+    fs.writeFileSync(path.join(audDrop, 'big80.eml'), mkEml(paras80.join('\n\n'), { subj: 'Long Bulletin' }), 'utf8');
+    for (let i = 0; i < 205; i++) fs.writeFileSync(path.join(audDrop, `a${String(i).padStart(3, '0')}.png`), 'x', 'utf8');
+    fs.writeFileSync(path.join(audDrop, 'z-huge.eml'), mkEml('Action required by Friday.\n\n' + 'x'.repeat(5.3e6)), 'utf8');
+
+    let audPrompt = '';
+    const mockAudLlm = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', c => { raw += c; });
+      req.on('end', () => {
+        try { audPrompt = (JSON.parse(raw || '{}').messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n'); } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+      });
+    });
+    await new Promise(r => mockAudLlm.listen(0, '127.0.0.1', r));
+    const audApp = createCommonGroundServer({
+      port: 0, dataDir: path.join(tmpBase, 'v53-aud-d'), localDir: path.join(tmpBase, 'v53-aud-l'),
+      dropDir: audDrop, outputDir: path.join(tmpBase, 'v53-aud-o'), skipModelProbes: true, skipOpenFolder: true
+    });
+    const audInfo = await audApp.start();
+    const audHdr = { 'X-CG-Token': audInfo.token, 'Content-Type': 'application/json' };
+    try {
+      const dec = await (await fetch(`${audInfo.url}/api/deconstruct`, { headers: { 'X-CG-Token': audInfo.token } })).json();
+      const bigFl = dec.files.find(f => f.rel === 'big80.eml');
+      assert.ok(bigFl.messageMeta.paragraphsClipped === true && bigFl.messageMeta.paragraphs.some(p => p.para === 70), 'H5: slimmed >40-file model must still preserve cited ¶70');
+      const pRows = await (await fetch(`${audInfo.url}/api/file-rows`, { method: 'POST', headers: audHdr, body: JSON.stringify({ rel: 'big80.eml', view: 'paragraphs', jumpToLine: 70 }) })).json();
+      assert.equal(pRows.totalRows, 80, 'H5: /api/file-rows must serve all 80 unslimmed paragraphs on demand');
+      assert.equal(pRows.jumpFound, true, 'H5: /api/file-rows must find ¶70 on >40-file drop');
+      assert.equal((await fetch(`${audInfo.url}/api/message-triage/handled`, { method: 'POST', headers: audHdr, body: JSON.stringify({ rel: 'big80.eml', hash: 'bogus-hash', handled: true }) })).status, 409, 'L3/security: mismatched message hash must be rejected with 409');
+      const triH6 = await (await fetch(`${audInfo.url}/api/message-triage`, { headers: { 'X-CG-Token': audInfo.token } })).json();
+      assert.equal(triH6.triage.skippedEmlCount, 1, 'H6: skipped >5MB .eml must not be pushed out by 205 skipped images');
+      const pbH6 = await (await fetch(`${audInfo.url}/api/playbooks/run`, { method: 'POST', headers: audHdr, body: JSON.stringify({ playbookId: 'builtin-bulletin-triage' }) })).json();
+      assert.ok(pbH6.run.results[0].detail.includes('1 .eml file(s) were skipped'), 'H6: triage playbook must report skipped .eml even with 205 images');
+      await fetch(`${audInfo.url}/api/config`, { method: 'POST', headers: audHdr, body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockAudLlm.address().port}`, keys: { proxy: 'k' }, selectedModel: { provider: 'proxy', model: 'm' } }) });
+      await fetch(`${audInfo.url}/api/deconstruct-chat`, { method: 'POST', headers: audHdr, body: JSON.stringify({ text: 'When is the BirchVPN 4.2 deadline?', selectedModel: { provider: 'proxy', model: 'm' } }) });
+      assert.ok(audPrompt.includes('18 December') && audPrompt.includes('[truncated]'), 'M3: long paragraph chat excerpt must center on action/deadline and mark truncation');
+    } finally {
+      await audApp.stop();
+      await new Promise(r => mockAudLlm.close(r));
+    }
+  }
+
+  // 37. v0.5.3 Round-2 Audit Hardening Pins (B1-B3, N1, M3, S1-S6, M1 with fresh wordings not in handoff)
+  {
+    const mkEml = (body, extra = {}) => `From: ${extra.from || 'digest@example.invalid'}\nTo: staff@example.invalid\nDate: Tue, 15 Dec 2026 10:00:00 +0000\nSubject: ${extra.subj || 'Department digest'}\n${extra.hdr ?? 'List-Id: <staff.example.invalid>\nPrecedence: list\n'}${extra.ct || ''}\n${body}`;
+    const runE = (text, extra = []) => {
+      const m = deconstructFolder([{ name: 'd.eml', rel: 'd.eml', ext: '.eml', text }, ...extra], { rootName: 'r2-pin' });
+      return { it: m.messageTriage.items[0], mm: m.files.find(f => f.rel === 'd.eml').messageMeta, m };
+    };
+    const inv = (h, rows) => [{ name: 'inv.csv', rel: 'inv.csv', ext: '.csv', text: h + '\n' + rows.join('\n') + '\n' }];
+
+    // B1: sentence-level boilerplate strip + all-zone product/ID matching (fresh wordings)
+    assert.equal(runE(mkEml('Hello team.\n\nPlease confirm your desk hardware before Thursday. To unsubscribe from this digest, use your profile.')).it.bucket, 'needs-review', 'B1: action sharing a line with unsubscribe sentence must not be skipped');
+    assert.equal(runE(mkEml('Hello team.\n\nPlease upgrade PineProxy before Thursday. Manage your subscription at the portal.'), inv('host,software', ['w1,PineProxy'])).it.bucket, 'applies', 'B1: action + product sharing a line with subscription boilerplate must apply');
+    assert.equal(runE(mkEml('Weekly notes.\n\n--\nPineProxy 2.0 was deprecated overnight.'), inv('host,software', ['w1,PineProxy'])).it.bucket, 'needs-review', 'B1: inventory product below -- divider must force needs-review');
+    assert.equal(runE(mkEml('Hello team.\n\n> PineProxy 2.0 was deprecated overnight.\n> Details follow later.'), inv('host,software', ['w1,PineProxy'])).it.bucket, 'needs-review', 'B1: inventory product in > quoted block must force needs-review');
+    assert.equal(runE(mkEml('Hello team.\n\nCAUTION: external email. PineProxy 2.0 was deprecated overnight.'), inv('host,software', ['w1,PineProxy'])).it.bucket, 'applies', 'B1: inventory product sharing external-banner line must be detected');
+    assert.equal(runE(mkEml('The conservatory opens early this month.\n\nTo unsubscribe from this digest, use your profile.')).it.bucket, 'likely-skip', 'B1 guard: pure unsubscribe footer stays likely-skip');
+
+    // B2: short partial words (4-char & 2-3-char) + arbitrary 4/5-word full names (fresh products)
+    for (const [prod, word] of [['Slack Desktop', 'Slack'], ['Rust 1.82', 'Rust'], ['Ruby Tools', 'Ruby'], ['Duo Mobile', 'Duo'], ['S3 Glacier', 'S3']]) {
+      const b = runE(mkEml(`Hello team.\n\n${word} experienced an outage overnight.`), inv('host,software', [`w1,${prod}`])).it.bucket;
+      assert.equal(b, 'needs-review', `B2: partial word "${word}" of "${prod}" must be needs-review (not likely-skip or applies)`);
+    }
+    for (const longProd of ['Juniper Secure Sync Agent Pro', 'Fern Campus Identity Vault Hub', 'Cedar Field Asset Audit Suite']) {
+      const b = runE(mkEml(`Hello team.\n\n${longProd} received a maintenance notice.`), inv('host,software', [`w1,${longProd}`])).it.bucket;
+      assert.equal(b, 'applies', `B2: full 4-5 word product name "${longProd}" must classify as applies`);
+    }
+
+    // N1: harmless broadcasts with logo+alt, 1x1 pixel, English noun lists, wrapped disclaimers, no-reply, noun "update"/"change"
+    assert.equal(runE(mkEml('<img src="https://cdn.example.invalid/crest.png" alt="Botanical Bulletin"><p>The conservatory opens early this month with winter orchids on display.</p>', { ct: 'Content-Type: text/html\n' })).it.bucket, 'likely-skip', 'N1: newsletter with logo+alt and prose stays likely-skip');
+    assert.equal(runE(mkEml('<p>The conservatory opens early this month.</p><img src="https://cdn.example.invalid/px.gif" width="1" height="1" alt="">', { ct: 'Content-Type: text/html\n' })).it.bucket, 'likely-skip', 'N1: 1x1 tracking pixel stays likely-skip');
+    assert.equal(runE(mkEml('Cafeteria specials\n\nFresh apples, roasted carrots, toasted rye bread, ginger tea\n\nEnjoy your afternoon.')).it.bucket, 'likely-skip', 'N1: English menu noun list must not trip non-English check');
+    assert.equal(runE(mkEml('Good afternoon.\n\nPhotographers captured autumn leaves across Cedar Park.')).it.bucket, 'likely-skip', 'N1: English sentence without stop words must not trip non-English check');
+    const wrappedLegal = 'This message and any attachments are privileged and confidential.\nIf you have received this message in error you must not forward\nit; please contact the sender and delete this message immediately.';
+    assert.equal(runE(mkEml('The conservatory opens early this month.\n\n' + wrappedLegal)).it.bucket, 'likely-skip', 'N1: wrapped confidentiality disclaimer stays likely-skip');
+    const pineWrapped = runE(mkEml('PineProxy was mentioned in the annual newsletter.\n\n' + wrappedLegal), inv('host,software', ['w1,PineProxy'])).it;
+    assert.ok(pineWrapped.bucket === 'applies' && pineWrapped.priority === 'normal', 'N1: wrapped disclaimer must not elevate plain product mention to high');
+    assert.equal(runE(mkEml('The conservatory opens early this month.\n\nPlease do not reply to this automated message.')).it.bucket, 'likely-skip', 'N1: automated no-reply footer stays likely-skip');
+    assert.equal(runE(mkEml('The gallery published an update to the visitor schedule today.')).it.bucket, 'likely-skip', 'N1: noun "an update ... today" stays likely-skip');
+    assert.equal(runE(mkEml('There was a change of venue and the concert begins indoors now.')).it.bucket, 'likely-skip', 'N1: noun "a change ... now" stays likely-skip');
+
+    // S1: deep HTML product (>1200 words), background image, submit button value
+    const deepHtml = mkEml('--Z\nContent-Type: text/plain\n\nHello everyone, our seasonal bulletin is ready. We hope everyone enjoys reading the news this month.\n--Z\nContent-Type: text/html\n\n<p>' + 'seasonal garden notes here. '.repeat(450) + '</p><p>PineProxy 2.0 was retired overnight.</p>\n--Z--\n', { ct: 'Content-Type: multipart/alternative; boundary="Z"\n' });
+    assert.equal(runE(deepHtml, inv('host,software', ['w1,PineProxy'])).it.bucket, 'applies', 'S1: product beyond 1,200 words in HTML alt part must be found');
+    assert.equal(runE(mkEml('<div style="background-image:url(https://cdn.example.invalid/flyer.jpg)">Short flyer</div>', { ct: 'Content-Type: text/html\n' })).it.bucket, 'needs-review', 'S1: short text with CSS background-image must be needs-review');
+    assert.equal(runE(mkEml('<p>Hello everyone in the department</p><input type="button" value="Action required: confirm by Thursday">', { ct: 'Content-Type: text/html\n' })).it.bucket, 'needs-review', 'S1: CTA inside input button value must be scanned');
+
+    // S2: CTA straddling the 1,200-char split boundary (fresh phrase)
+    let splitMiss = 0;
+    for (let k = 1170; k <= 1215; k++) {
+      const txt = 'note '.repeat(300).slice(0, k - 1) + ' Kindly verify it. ' + 'note '.repeat(50);
+      if (runE(mkEml('Hello team.\n\n' + txt)).it.bucket === 'likely-skip') splitMiss++;
+    }
+    assert.equal(splitMiss, 0, 'S2: phrase straddling 1,200-char chunk boundary must never be missed');
+
+    // S3: partial-word index cap discloses indexCapped=true or indexes term
+    const bigPartialRows = Array.from({ length: 19000 }, (_, i) => `h${i},Alpha${i} Beta${i} Gamma${i}`);
+    const s3m = deconstructFolder([
+      { name: 'd.eml', rel: 'd.eml', ext: '.eml', text: mkEml('Hello team.\n\nAlpha18950 was offline overnight.') },
+      ...inv('host,software', bigPartialRows)
+    ], { rootName: 's3-cap' }).messageTriage;
+    assert.ok(s3m.items[0].bucket !== 'likely-skip' || s3m.indexCapped, 'S3: large multi-word inventory must either match or disclose indexCapped');
+
+    // S4: people table with name,email must not match first names as products (ambiguous -> needs-review, never applies)
+    assert.notEqual(runE(mkEml('Hello team.\n\nPlease join us to grant the award.'), inv('name,email', ['Grant,grant@example.invalid'])).it.bucket, 'applies', 'S4: name,email table must not classify person names as applies');
+    assert.equal(runE(mkEml('Hello team.\n\nPineProxy reached end of life.'), inv('name,seats', ['PineProxy,12'])).it.bucket, 'applies', 'S4 guard: name,seats product table must still index product names');
+
+    // S5 + S6: Latin-1 HTML entities & lone UTF-16 surrogate in triageHandledKey
+    const s5Txt = runE(mkEml('<p>na&iuml;ve fa&ccedil;ade &mdash; resum&eacute;</p>', { ct: 'Content-Type: text/html\n' })).mm.paragraphs[0].text;
+    assert.equal(s5Txt, 'na\u00efve fa\u00e7ade \u2014 resum\u00e9', 'S5: Latin-1 named HTML entities must decode cleanly');
+    assert.doesNotThrow(() => triageHandledKey('dir::\udc01bad.eml', 'sha256:abc'), 'S6: lone UTF-16 surrogate with :: in rel must not throw URIError');
+
+    // M1: fresh general-rule action/disruption/cutoff phrasings
+    for (const freshPhrase of [
+      'Rotate your API keys before the holiday break.',
+      'Legacy TLS 1.1 is no longer supported.',
+      'We are decommissioning the legacy print queue next month.',
+      'Your contractor badge is scheduled to be disabled.',
+      'Payroll submission closes Thursday.',
+      'Employees are instructed to verify their emergency contact.',
+      'Completing the annual compliance checklist is compulsory.',
+      'Your home storage quota is nearly full.',
+      'Do not forget to approve pending travel requests.'
+    ]) {
+      assert.equal(runE(mkEml('Hello team.\n\n' + freshPhrase)).it.bucket, 'needs-review', `M1 fresh phrasing must not be likely-skip: ${freshPhrase}`);
+    }
+
+    // B3 + M3 live server pins: duplicate rel across drop+granted folders & early CTA + late deadline in same paragraph
+    const r2Base = path.join(tmpBase, 'v53-r2-srv');
+    const r2Drop = path.join(r2Base, 'drop');
+    const r2Grant = path.join(r2Base, 'granted');
+    fs.mkdirSync(r2Drop, { recursive: true });
+    fs.mkdirSync(r2Grant, { recursive: true });
+    fs.writeFileSync(path.join(r2Drop, 'bulletin.eml'), mkEml('Please confirm your badge by Thursday.', { subj: 'Drop bulletin' }), 'utf8');
+    fs.writeFileSync(path.join(r2Grant, 'bulletin.eml'), mkEml('You must upgrade PineProxy by Friday.', { subj: 'Granted bulletin' }), 'utf8');
+    fs.writeFileSync(path.join(r2Drop, 'inv.csv'), 'host,software\nw1,PineProxy\n', 'utf8');
+    const longDual = 'If you administer PineProxy, read carefully. ' + 'Background architectural notes from the working group committee. '.repeat(12) + 'Migration sign-off is due by 29 January.';
+    fs.writeFileSync(path.join(r2Drop, 'dual.eml'), mkEml('Hello team.\n\n' + longDual, { subj: 'Dual anchor bulletin' }), 'utf8');
+    let r2Prompt = '';
+    const mockR2Llm = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', c => { raw += c; });
+      req.on('end', () => {
+        try { r2Prompt = (JSON.parse(raw || '{}').messages || []).filter(m => m.role === 'system').map(m => m.content).join('\n'); } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+      });
+    });
+    await new Promise(r => mockR2Llm.listen(0, '127.0.0.1', r));
+    const r2App = createCommonGroundServer({
+      port: 0, dataDir: path.join(r2Base, 'd'), localDir: path.join(r2Base, 'l'),
+      dropDir: r2Drop, outputDir: path.join(r2Base, 'o'), skipModelProbes: true, skipOpenFolder: true
+    });
+    const r2Info = await r2App.start();
+    const r2Hdr = { 'X-CG-Token': r2Info.token, 'Content-Type': 'application/json' };
+    try {
+      await fetch(`${r2Info.url}/api/sources/add`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ path: r2Grant, label: 'Granted Mail' }) });
+      const triR2 = (await (await fetch(`${r2Info.url}/api/message-triage`, { headers: { 'X-CG-Token': r2Info.token } })).json()).triage;
+      const dups = triR2.items.filter(x => x.rel === 'bulletin.eml');
+      assert.equal(dups.length, 2, 'B3: both same-path .eml copies from drop and granted folder must appear in triage');
+      for (const copy of dups) {
+        const mhRes = await fetch(`${r2Info.url}/api/message-triage/handled`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ rel: copy.rel, hash: copy.hash, handled: true }) });
+        assert.equal(mhRes.status, 200, `B3: marking "${copy.subject}" handled must return 200`);
+      }
+      const bogusRes = await fetch(`${r2Info.url}/api/message-triage/handled`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ rel: 'bulletin.eml', hash: 'sha256:fake', handled: true }) });
+      assert.equal(bogusRes.status, 409, 'B3 guard: made-up hash for duplicate rel must still return 409');
+      await fetch(`${r2Info.url}/api/config`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockR2Llm.address().port}`, keys: { proxy: 'k' }, selectedModel: { provider: 'proxy', model: 'm' } }) });
+      await fetch(`${r2Info.url}/api/deconstruct-chat`, { method: 'POST', headers: r2Hdr, body: JSON.stringify({ text: 'When is the PineProxy migration sign-off due?', selectedModel: { provider: 'proxy', model: 'm' } }) });
+      assert.ok(r2Prompt.includes('29 January') && r2Prompt.includes('[truncated]'), 'M3: dual-window excerpt must include late deadline even when an early CTA appears at char 0');
+    } finally {
+      await r2App.stop();
+      await new Promise(r => mockR2Llm.close(r));
+    }
+  }
+
+  // 38. v0.5.3 Round-3 Adversarial Hardening: B1 fixed-span boilerplate stripping, B2 common-word multi-word runs,
+  //     N1 image alt/CSS-dim tracking pixels, N1 wide non-English detection, S4 ambiguous name columns,
+  //     2-word phraseIdx (>64 same-prefix), spaced-hyphen tokenization, S2 quoted seam, S1 <p>/background shorthand,
+  //     M1 general action classes, N1act false-alarm guards, Safari <16.4 zero lookbehinds, and M3 medium-gap dual window.
+  {
+    const mkR3 = (body, { subj = 'Department digest', ct = '' } = {}) =>
+      `From: bulletins@example.invalid\nTo: dept@example.invalid\nDate: Tue, 29 Dec 2026 10:00:00 +0000\nSubject: ${subj}\nList-Id: <dept.example.invalid>\nPrecedence: list\n${ct}\n${body}`;
+    const invR3 = (h, rows) => [{ name: 'r3inv.csv', rel: 'r3inv.csv', ext: '.csv', text: `${h}\n${rows.join('\n')}\n` }];
+    const runR3 = (text, extra = []) => {
+      const d = deconstructFolder([{ name: 'r3.eml', rel: 'r3.eml', ext: '.eml', text }, ...extra], { rootName: 'r3-hardening' });
+      return d.messageTriage.items[0];
+    };
+    const spruce = invR3('host,software', ['w1,SpruceGate']);
+
+    // B1: fixed-span boilerplate stripping with fresh unseen wordings (no full stop needed)
+    for (const s of [
+      'CONFIDENTIAL: Please revoke SpruceGate tokens before Tuesday.',
+      'Opt out from these emails; submit your SpruceGate attestation by Wednesday.',
+      'Notice: external email — rotate your keys by Thursday.',
+      'Please do not reply to this automated message | SpruceGate 3.2 is deprecated.',
+      'To stop receiving these emails, click here | Update your SpruceGate agent by Friday.',
+      'Manage your email preferences — and verify your SpruceGate access by Friday.',
+      'Unsubscribe here; mandatory SpruceGate migration ends Thursday.',
+      'You may not copy this document, submit your BirchVPN audit form by Friday.'
+    ]) {
+      assert.notEqual(runR3(mkR3('Hello team.\n\n' + s)).bucket, 'likely-skip', `R3 B1 (no inv): ${s}`);
+    }
+    assert.equal(runR3(mkR3('Hello team.\n\nCONFIDENTIAL: Please revoke SpruceGate tokens before Tuesday.'), spruce).bucket, 'applies', 'R3 B1: product survives confidential prefix');
+    assert.equal(runR3(mkR3('Hello team.\n\nIf you received an unintended charge on SpruceGate, contact support by Tuesday.'), spruce).bucket, 'applies', 'R3 B1: product in "if you received" non-error sentence');
+    assert.equal(runR3(mkR3('Hello team.\n\nThe conservatory hosts a cactus walk.\n\nOpt out from these emails at your settings page.')).bucket, 'likely-skip', 'R3 B1 guard: pure opt-out footer stays likely-skip');
+    assert.equal(runR3(mkR3('Hello team.\n\nThe conservatory hosts a cactus walk.\n\nAutomated notice: do not reply to this email.')).bucket, 'likely-skip', 'R3 B1 guard: pure no-reply footer stays likely-skip');
+
+    // B2: common-word multi-word runs, spaced hyphens, and >64 same-prefix phrase limit
+    assert.equal(runR3(mkR3('Hello team.\n\nCloud File Service experienced an outage overnight.'), invR3('host,software', ['w1,Cloud File Service 7'])).bucket, 'needs-review', 'R3 B2: common-word multi-word run triggers needs-review');
+    assert.equal(runR3(mkR3('Hello team.\n\nThe mail arrived while the office stayed quiet.'), invR3('host,software', ['w1,Internal Mail Gateway 2.4'])).bucket, 'likely-skip', 'R3 B2 guard: single common word stays likely-skip');
+    assert.equal(runR3(mkR3('Hello team.\n\nMaple Proxy - Core was affected overnight.'), invR3('host,software', ['w1,Maple Proxy - Core'])).bucket, 'applies', 'R3 B2: spaced hyphen full name matches');
+    assert.equal(runR3(mkR3('Hello team.\n\nCedar Agent — Enterprise is affected.'), invR3('host,software', ['w1,Cedar Agent — Enterprise'])).bucket, 'applies', 'R3 B2: em-dash spaced name matches');
+    const manyVs = Array.from({ length: 85 }, (_, i) => `w${i},VendorSuite App${i}`);
+    assert.equal(runR3(mkR3('Hello team.\n\nVendorSuite App79 was breached.'), invR3('host,software', manyVs)).bucket, 'applies', 'R3 B2: >64 same-prefix names still match #79');
+    assert.equal(runR3(mkR3('Hello team.\n\nThe conservatory hosts a cactus walk.'), invR3('host,software', manyVs)).bucket, 'likely-skip', 'R3 B2: >64 same-prefix names do not cap harmless mail');
+
+    // N1 images & S1 background shorthand
+    assert.equal(runR3(mkR3('<p>Read the bulletin.</p><img src="https://cdn.example.invalid/x.png" alt="flyer.jpg" width="500" height="700">', { ct: 'Content-Type: text/html\n' })).bucket, 'needs-review', 'R3 N1img: filename alt image flagged');
+    assert.equal(runR3(mkR3('<img src="https://cdn.example.invalid/x.png" alt="Q4 Advisory" width="640" height="480">', { ct: 'Content-Type: text/html\n' })).bucket, 'needs-review', 'R3 N1img: image-only with descriptive alt flagged');
+    assert.equal(runR3(mkR3('<p>Action below.</p><img src="https://cdn.example.invalid/x.png" style="max-height:1px;border-width:0px;width:480px">', { ct: 'Content-Type: text/html\n' })).bucket, 'needs-review', 'R3 N1img: max-height/border-width not treated as tracking pixel');
+    assert.equal(runR3(mkR3('<section style="background: #fff url(memo.png) no-repeat">Short note</section>', { ct: 'Content-Type: text/html\n' })).bucket, 'needs-review', 'R3 S1: background shorthand on section flagged');
+    assert.equal(runR3(mkR3('<img src="https://cdn.example.invalid/logo.png" alt="Botanical Digest" width="120" height="40"><p>Volunteers pruned the orchard trees this afternoon.</p>', { ct: 'Content-Type: text/html\n' })).bucket, 'likely-skip', 'R3 N1img guard: small logo with prose stays likely-skip');
+
+    // N1 language (fresh non-English sentences + English loanword/name guards)
+    for (const ln of [
+      'Die Wartung beginnt am Dienstag um neun Uhr.',
+      'Nos serveurs ferment mardi soir, merci de sauvegarder vos fichiers.',
+      'Por favor confirme su cuenta antes del jueves.',
+      'Gelieve uw aanmelding voor vrijdag te bevestigen.',
+      'Si prega di cambiare la propria password entro domani.',
+      'Verifique a sua conta antes de quinta feira.',
+      'Prosze sprawdzic swoje konto przed sroda.',
+      'Ditt konto kommer att stangas pa fredag om inget gors.',
+      'Venligst bekræft din adgangskode inden fredag.'
+    ]) {
+      assert.equal(runR3(mkR3(ln)).bucket, 'needs-review', `R3 N1lng: ${ln}`);
+    }
+    assert.equal(runR3(mkR3('Hello team.\n\nMenu: sautéed spinach, éclair pastry, fresh fruit salad, iced tea.')).bucket, 'likely-skip', 'R3 N1lng guard: English loanwords stay likely-skip');
+    assert.equal(runR3(mkR3('Hello team.\n\nPlease enjoy the café lunch after the van der Waals seminar on Tuesday.')).bucket, 'likely-skip', 'R3 N1lng guard: proper name in English prose stays likely-skip');
+
+    // S4 ambiguous name columns (fresh rows)
+    assert.equal(runR3(mkR3('Hello team.\n\nSpruceGate was patched overnight.'), invR3('name,email', ['SpruceGate,owner@example.invalid'])).bucket, 'needs-review', 'R3 S4: name,email product surfaced as needs-review');
+    assert.equal(runR3(mkR3('Hello team.\n\nSpruceGate was patched overnight.'), invR3('name,manager,status', ['SpruceGate,Pat Alder,ok'])).bucket, 'needs-review', 'R3 S4: name,manager,status product surfaced as needs-review');
+    assert.notEqual(runR3(mkR3('Hello team.\n\nJoin us to chase the sunset.'), invR3('name,department', ['Chase,Finance'])).bucket, 'applies', 'R3 S4: name,department person never applies');
+    assert.notEqual(runR3(mkR3('Hello team.\n\nJoin us to chase the sunset.'), invR3('name,email,platform', ['Chase,chase@example.invalid,ios'])).bucket, 'applies', 'R3 S4: name,email,platform person never applies');
+
+    // S2 quoted-zone split seam
+    let qSplitMiss = 0;
+    for (let k = 1150; k <= 1215; k++) {
+      const qTxt = '> ' + 'note '.repeat(300).slice(0, k - 1) + ' Kindly confirm it. ' + 'note '.repeat(40);
+      if (runR3(mkR3('Hello team.\n\n' + qTxt)).bucket === 'likely-skip') qSplitMiss++;
+    }
+    assert.equal(qSplitMiss, 0, 'R3 S2: action straddling 1,200-char split in quoted text must never be missed');
+
+    // M1 fresh general classes & N1act fresh harmless guards
+    for (const act of [
+      'Bullet points:\n* Rotate your SSH keys before Monday\n* Remove old tokens',
+      'Steps:\n1. Install the security update\n2. Verify your sign-in',
+      'Our legacy API is deprecated and shuts down next month.',
+      'Your certificate has expired and logins fail.',
+      'Maintenance for the file cluster ends in December.',
+      'Nominations close Wednesday at midnight.',
+      'Building B closes Tuesday for maintenance.',
+      'We detected ransomware on a lab workstation.',
+      'Enable two-factor authentication for remote access.',
+      'Cease using the legacy desktop agent.',
+      'Patch now: exploitation is under way.'
+    ]) {
+      assert.equal(runR3(mkR3('Hello team.\n\n' + act)).bucket, 'needs-review', `R3 M1 fresh: ${act}`);
+    }
+    for (const calm of [
+      'No fee is required for attendees.',
+      'A parking pass is not required on weekends.',
+      'Mild rain is expected to linger until dusk.',
+      'Guests were asked to bring a dessert dish.',
+      'The choir will be down the stairs in the atrium.',
+      'The bakery window closes softly in winter weather.',
+      'The ceramic bin is full of clay bowls for firing.',
+      'The book club posted a brief summer update today.',
+      'The choir moves to a new stage with nicer chairs.'
+    ]) {
+      assert.equal(runR3(mkR3('Hello team.\n\n' + calm)).bucket, 'likely-skip', `R3 N1act guard: ${calm}`);
+    }
+
+    // Older Safari: zero regex lookbehinds in deconstruct_view.mjs
+    const viewSrcR3 = fs.readFileSync(path.join(process.cwd(), 'app', 'deconstruct_view.mjs'), 'utf8');
+    assert.equal(viewSrcR3.split('\n').filter(l => /\(\?<[!=]/.test(l)).length, 0, 'R3 SAF: deconstruct_view.mjs must contain zero regex lookbehinds');
+
+    // M3 medium-gap dual window: action at ~226, deadline at ~505
+    const m3Base = path.join(tmpBase, 'v53-r3-m3');
+    const m3Drop = path.join(m3Base, 'drop');
+    fs.mkdirSync(m3Drop, { recursive: true });
+    const filler = 'notes from the group '.repeat(60);
+    fs.writeFileSync(path.join(m3Drop, 'i.csv'), 'host,software\nw1,SpruceGate\n', 'utf8');
+    fs.writeFileSync(path.join(m3Drop, 'b.eml'), mkR3('Hello team.\n\n' + filler.slice(0, 225) + ' If you use SpruceGate, read this. ' + filler.slice(0, 235) + ' Finish it, due by 24 February. ' + filler.slice(0, 60)), 'utf8');
+    let m3Prompt = '';
+    const mockM3Llm = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', c => { raw += c; });
+      req.on('end', () => {
+        try { m3Prompt = (JSON.parse(raw || '{}').messages || []).map(m => m.content).join('\n'); } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+      });
+    });
+    await new Promise(r => mockM3Llm.listen(0, '127.0.0.1', r));
+    const m3App = createCommonGroundServer({
+      port: 0, dataDir: path.join(m3Base, 'd'), localDir: path.join(m3Base, 'l'),
+      dropDir: m3Drop, outputDir: path.join(m3Base, 'o'), skipModelProbes: true, skipOpenFolder: true
+    });
+    const m3Info = await m3App.start();
+    const m3Hdr = { 'X-CG-Token': m3Info.token, 'Content-Type': 'application/json' };
+    try {
+      await fetch(`${m3Info.url}/api/config`, { method: 'POST', headers: m3Hdr, body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockM3Llm.address().port}`, keys: { proxy: 'k' }, selectedModel: { provider: 'proxy', model: 'm' } }) });
+      await fetch(`${m3Info.url}/api/deconstruct-chat`, { method: 'POST', headers: m3Hdr, body: JSON.stringify({ text: 'When is the SpruceGate deadline?', selectedModel: { provider: 'proxy', model: 'm' } }) });
+      const m3Line = m3Prompt.split('\n').find(l => /^\s*\[¶\d+ · b\.eml\]/.test(l) && l.includes('If you use SpruceGate')) || '';
+      assert.ok(m3Line.includes('24 February'), 'R3 M3: medium-gap paragraph excerpt must retain deadline');
+    } finally {
+      await m3App.stop();
+      await new Promise(r => mockM3Llm.close(r));
+    }
+  }
+
+  // 39. v0.5.3 Round-4 Audit Hardening (R4-1 wrapped/quoted action offset mapping, R4-2 clause-scoped negation,
+  //     FOOT legal/external/link-row footers, LEGAL real confidential/privileged instructions,
+  //     LANG proper-name/menu/title English guards, HYPH symmetric hyphenated names, S4 anchored columns, IMG unsized/100%).
+  {
+    const mkR4 = (body, opts = {}) =>
+      `From: news@example.invalid\nTo: all@example.invalid\nDate: Mon, 14 Dec 2026 16:10:00 +0000\nSubject: ${opts.subj || 'Weekly notes'}\nList-Id: <all.example.invalid>\nPrecedence: list\n${opts.ct || ''}\n${body}`;
+    const invR4 = (h, rows) => [{ name: 'i.csv', rel: 'i.csv', ext: '.csv', text: `${h}\n${rows.join('\n')}\n` }];
+    const runR4 = (emlText, extra = []) => {
+      const m = deconstructFolder([{ name: 'm.eml', rel: 'm.eml', ext: '.eml', text: emlText }, ...extra], { rootName: 'x' });
+      return { it: m.messageTriage.items[0], mm: m.files[0].messageMeta };
+    };
+    const spruce4 = invR4('host,software', ['w1,SpruceGate']);
+    const HTML4 = { ct: 'Content-Type: text/html\n' };
+
+    // R4-1: actions split across line breaks (body, HTML, quoted) + snippet offset accuracy
+    const wBody = runR4(mkR4('Hello team.\n\nStaff on the legacy VPN will lose\naccess on Monday.'));
+    assert.equal(wBody.it.bucket, 'needs-review', 'R4-1: wrapped body "will lose\\naccess" flagged');
+    assert.ok(wBody.it.ctas.length > 0 && /lose\s+access/i.test(wBody.it.ctas[0].snippet), 'R4-1: wrapped body snippet retains action');
+    assert.equal(runR4(mkR4('Hello team.\n\nPlease submit your form no\nlater\nthan Friday.')).it.bucket, 'needs-review', 'R4-1: multi-break "no\\nlater\\nthan" flagged');
+    assert.equal(runR4(mkR4('<p>Hello team.</p><p>The old build has reached end\nof\nlife.</p>', HTML4)).it.bucket, 'needs-review', 'R4-1: HTML paragraph newline break flagged');
+    const qPrefix = Array.from({ length: 8 }, (_, idx) => `> Line ${idx + 1} of the earlier thread.`).join('\n');
+    const wQuote = runR4(mkR4(`Hello team.\n\n${qPrefix}\n> Legacy clients will lose\n> access after Friday.`));
+    assert.equal(wQuote.it.bucket, 'needs-review', 'R4-1: quoted multi-line action after 8 ">" lines flagged');
+    assert.ok(wQuote.mm.signals.nonBodyCtas.length > 0 && /lose/i.test(wQuote.mm.signals.nonBodyCtas[0].snippet) && /access/i.test(wQuote.mm.signals.nonBodyCtas[0].snippet), 'R4-1: quoted snippet offset mapping retains "lose access"');
+    assert.equal(runR4(mkR4('Hello team.\n\nVolunteers arranged fresh flowers for the\nwinter reception in the conservatory.')).it.bucket, 'likely-skip', 'R4-1 guard: harmless wrapped prose stays likely-skip');
+
+    // R4-2: negative word in another clause must not cancel a real requirement
+    for (const s of [
+      'No waivers apply, annual safety certification is mandatory.',
+      'Without delay, badge renewal is required.',
+      'The audit is not optional \u2014 completing the checklist is mandatory.',
+      'This is no longer voluntary and is required for all staff.',
+      'Not every office is ready yet, but key rotation is mandatory.'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + s)).it.bucket, 'needs-review', `R4-2: ${s}`);
+    }
+    for (const s of [
+      'No sign-up is required for the tour.',
+      'Participation is not compulsory for interns.'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + s)).it.bucket, 'likely-skip', `R4-2 guard: ${s}`);
+    }
+
+    // Advisory FOOT: unseen legal footer, external-email banner, link row
+    const lib4 = 'Volunteers arranged fresh flowers for the winter reception in the conservatory.\n\n';
+    for (const f of [
+      'If you have received this communication in error, please promptly inform the sender and destroy all copies of this communication.',
+      'External email: do not click on links or open attachments unless you know the sender and are sure the content is safe.',
+      'View this email in your browser | Edit your notification settings | Unsubscribe'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + lib4 + f)).it.bucket, 'likely-skip', `R4 FOOT: ${f}`);
+      const m = runR4(mkR4('Hello team.\n\nSpruceGate appeared in a brief magazine note this spring.\n\n' + f), spruce4).it;
+      assert.equal(`${m.bucket}/${m.priority}`, 'applies/normal', `R4 FOOT normal priority under product mention: ${f}`);
+    }
+    assert.equal(runR4(mkR4('Hello team.\n\nExternal email: do not open the attachment named payroll.pdf.')).it.bucket, 'needs-review', 'R4 FOOT guard: specific attachment warning stays needs-review');
+    assert.equal(runR4(mkR4('Hello team.\n\nView in browser | Update your preferences | Reset your VPN token by Friday')).it.bucket, 'needs-review', 'R4 FOOT guard: link row with real action stays needs-review');
+
+    // Advisory LEGAL: bare confidential/privileged must not strip real instructions
+    for (const s of [
+      'A confidential roster was emailed to the wrong list. Please delete it from your inbox immediately.',
+      'This attachment is privileged. Do not share or forward it outside the office.'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + s)).it.bucket, 'needs-review', `R4 LEGAL: ${s}`);
+    }
+
+    // Advisory LANG: unseen English names/dishes/titles/streets + foreign guards
+    for (const s of [
+      'Welcome to new hires Sof\u00eda Morales, Bj\u00f6rn Lindqvist, and Chlo\u00e9 Beaumont.',
+      'Potluck: empanadas de queso, pasta alla norma, pain de campagne, tarte aux pommes.',
+      'Book club reads El Amor en los Tiempos del C\u00f3lera and Le Petit Prince.',
+      'Place de la Concorde bakery serves morning pastries.'
+    ]) {
+      assert.equal(runR4(mkR4('Hello team.\n\n' + s + '\n\nEnjoy your afternoon.')).it.bucket, 'likely-skip', `R4 LANG: ${s}`);
+    }
+    for (const s of [
+      'Ihr Zugang wird am Donnerstag gesperrt.',
+      'Su contrase\u00f1a caduca el lunes.',
+      'Uw toegang verloopt dinsdag.'
+    ]) {
+      assert.equal(runR4(mkR4(s)).it.bucket, 'needs-review', `R4 LANG guard: ${s}`);
+    }
+
+    // Advisory HYPH: symmetric hyphenated product names
+    const hyphInv = invR4('host,software', ['w1,Zero-Trust Gateway 5']);
+    const spInv = invR4('host,software', ['w1,Zero Trust Gateway 5']);
+    assert.equal(runR4(mkR4('Hello team.\n\nZero Trust Gateway was patched.'), hyphInv).it.bucket, 'needs-review', 'R4 HYPH: hyphenated inv vs spaced partial');
+    assert.equal(runR4(mkR4('Hello team.\n\nZero Trust Gateway 5 was patched.'), hyphInv).it.bucket, 'applies', 'R4 HYPH: hyphenated inv vs spaced full name');
+    assert.equal(runR4(mkR4('Hello team.\n\nZero-Trust Gateway 5 was patched.'), spInv).it.bucket, 'applies', 'R4 HYPH: spaced inv vs hyphenated full name');
+
+    // Advisory S4: compound people-table columns never apply
+    for (const [h, r] of [
+      ['name,badge_model', 'April,v2'],
+      ['name,parking_license', 'April,P42'],
+      ['name,jacket_size,qty', 'April,L,1'],
+      ['name,tenure_service', 'April,6']
+    ]) {
+      assert.notEqual(runR4(mkR4('Hello team.\n\nSee you in April for the picnic.'), invR4(h, [r])).it.bucket, 'applies', `R4 S4: ${h} never applies`);
+    }
+    assert.equal(runR4(mkR4('Hello team.\n\nCedarProxy has reached end of support.'), invR4('name,seats,version', ['CedarProxy,12,4.1'])).it.bucket, 'applies', 'R4 S4 guard: name,seats,version still applies');
+
+    // Advisory IMG: unsized non-logo & width:100% vs small/logo guards
+    assert.equal(runR4(mkR4('<p>Check the attached graphic for the revised map.</p><img src="https://cdn.example.invalid/schedule.png" alt="Revised schedule">', HTML4)).it.bucket, 'needs-review', 'R4 IMG: unsized non-logo descriptive alt flagged');
+    assert.equal(runR4(mkR4('<p>Check the attached graphic for the revised map.</p><img src="https://cdn.example.invalid/schedule.png" alt="Revised schedule" style="width:100%">', HTML4)).it.bucket, 'needs-review', 'R4 IMG: width:100% descriptive alt flagged');
+    assert.equal(runR4(mkR4('<img src="https://cdn.example.invalid/dept-logo.png" alt="Dept Digest" width="140" height="40"><p>Volunteers arranged fresh flowers for the winter reception.</p>', HTML4)).it.bucket, 'likely-skip', 'R4 IMG guard: sized dept-logo stays likely-skip');
+    assert.equal(runR4(mkR4('<img src="https://cdn.example.invalid/dept-logo.png" alt="Dept Digest"><p>Volunteers arranged fresh flowers for the winter reception.</p>', HTML4)).it.bucket, 'likely-skip', 'R4 IMG guard: unsized dept-logo stays likely-skip');
+  }
+
+  // 40. v0.5.3 Round-5 Audit Hardening (R5-1 conditional link-row strips for update/edit/change,
+  //     R5-2 clause-initial / pre-requirement negation scoping).
+  {
+    const mkR5 = body =>
+      `From: news@example.invalid\nTo: all@example.invalid\nDate: Mon, 14 Dec 2026 16:10:00 +0000\nSubject: Weekly notes\nList-Id: <all.example.invalid>\nPrecedence: list\n\nHello everyone.\n\n${body}`;
+    const cedarInv = [{ name: 'i.csv', rel: 'i.csv', ext: '.csv', text: 'host,software\nw1,CedarMail 4\n' }];
+    const runR5 = (body, extra = []) => {
+      const it = deconstructFolder([{ name: 'm.eml', rel: 'm.eml', ext: '.eml', text: mkR5(body) }, ...extra], { rootName: 'x' }).messageTriage.items[0];
+      return it.bucket + (it.priority === 'high' ? '/high' : '');
+    };
+
+    // R5-1: real update/edit/change instructions must be reviewed (and keep high priority with inventory match)
+    for (const s of [
+      'Please update your email preferences before Monday.',
+      'Please change your notification settings in the dashboard.\n\nUnsubscribe',
+      'Change your subscription before Friday.\n\nClick here to unsubscribe'
+    ]) {
+      assert.equal(runR5(s), 'needs-review', `R5-1 review: ${s}`);
+    }
+    assert.equal(
+      runR5('CedarMail 4 users: please update your notification settings in the admin console.', cedarInv),
+      'applies/high',
+      'R5-1 review: product mention keeps applies/high'
+    );
+
+    // R5-1: link-row footers and manage-subscription remain skippable
+    for (const s of [
+      'View in browser \u2022 Edit your email preferences \u2022 Opt out',
+      'Opt out | Change your notification preferences',
+      'Edit your subscription settings or opt out at any time.',
+      'Manage your subscription in the account portal.'
+    ]) {
+      assert.equal(runR5(s), 'likely-skip', `R5-1 skip guard: ${s}`);
+    }
+
+    // R5-2: negatives describing who/what must act must not cancel the requirement
+    for (const s of [
+      'Employees who have not verified their account are required to complete setup.',
+      'Contractors with no parking pass are required to check in at security.',
+      'Workstations without endpoint protection are due for remediation.',
+      'No exceptions / completing the safety module is mandatory.',
+      'There is no cost since enrollment is mandatory.',
+      'No later than Thursday compliance training is mandatory.'
+    ]) {
+      assert.equal(runR5(s), 'needs-review', `R5-2 review: ${s}`);
+    }
+
+    // R5-2: clause-initial and pre-requirement negatives remain skippable
+    for (const s of [
+      'No badge or pass is required.',
+      'Nothing further is required.',
+      'None of the forms are required.',
+      'This session is not strictly mandatory training.',
+      'There is no mandatory training this quarter.',
+      'Lunch is optional, neither voucher nor ticket is required.'
+    ]) {
+      assert.equal(runR5(s), 'likely-skip', `R5-2 skip guard: ${s}`);
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (40/40 v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

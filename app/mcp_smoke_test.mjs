@@ -496,7 +496,21 @@ try {
   assert.ok(triMcp.result.content[0].text.includes('cedarbackup-renewal-quote.pdf'), 'v0.5.3 MCP: triage markdown must flag unread attachment');
   assert.equal(fs.existsSync(path.join(sharedDir, 'triage-handled')), false, 'v0.5.3 MCP: read-only triage must never write into sharedDir');
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (14/14 stdio + Streamable HTTP MCP, v0.5.3 cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
+  // 15. v0.5.3 M4: cg_triage_messages discloses omitted inline files beyond the 60-file cap
+  const inline61 = Array.from({ length: 61 }, (_, i) => ({
+    rel: `msg-${String(i).padStart(2, '0')}.eml`,
+    text: `From: news@example.invalid\nTo: all@example.invalid\nSubject: Note ${i}\nList-Id: <all.example.invalid>\n\n${i === 60 ? 'Action required: rotate keys by Friday.' : 'Routine picnic announcement.'}`
+  }));
+  const tri61 = await client.request('tools/call', {
+    name: 'cg_triage_messages',
+    arguments: { rootName: 'inline-61', files: inline61 }
+  });
+  assert.equal(tri61.result.structuredContent.triage.messageCount, 60, 'M4 MCP: inline cap parses first 60 files');
+  assert.equal(tri61.result.structuredContent.skippedFiles.length, 1, 'M4 MCP: omitted 61st file must appear in skippedFiles');
+  assert.equal(tri61.result.structuredContent.triage.skippedEmlCount, 1, 'M4 MCP: skippedEmlCount must disclose omitted .eml');
+  assert.ok(/only the first 60 of 61 inline files/i.test(tri61.result.content[0].text), 'M4 MCP: markdown output must warn about omitted inline files');
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (15/15 stdio + Streamable HTTP MCP, v0.5.3 M4 inline-limit disclosure + cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();
