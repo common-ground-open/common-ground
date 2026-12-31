@@ -2748,17 +2748,62 @@ const EML_HANDLED_REL_MAX = 1024;
 const MSG_TRIAGE_ACRONYMS = new Set(['AWS', 'SAP', 'IIS', 'VPN', 'SSO', 'DNS', 'SSL', 'TLS', 'SSH', 'SQL', 'SMB', 'MFA', 'RDP', 'GIT', 'PHP', 'JDK', 'JVM', 'NPM', 'CLI', 'API', 'ERP', 'CRM', 'HRIS', 'MDM', 'EDR', 'SIEM', 'SOC']);
 const MSG_TRIAGE_STOP = new Set(['core', 'office', 'edge', 'cloud', 'standard', 'enterprise', 'basic', 'active', 'update', 'server', 'servers', 'windows', 'linux', 'system', 'systems', 'service', 'services', 'support', 'finance', 'admin', 'user', 'users', 'team', 'data', 'test', 'none', 'true', 'false', 'mail', 'email', 'file', 'files', 'note', 'notes', 'list', 'info', 'help', 'work', 'open', 'free', 'view', 'network', 'portal', 'default', 'client', 'agent', 'platform', 'package', 'product', 'vendor', 'application', 'software', 'host', 'hostname', 'tool', 'unknown', 'other', 'internal', 'external', 'production', 'staging', 'primary', 'secondary', 'manager', 'owner', 'status', 'name', 'type', 'home', 'main', 'level', 'group', 'local', 'global', 'online', 'offline', 'manual', 'automatic', 'general', 'access', 'security', 'campus', 'student', 'students', 'faculty', 'staff', 'lab', 'labs', 'class', 'room', 'rooms', 'desktop', 'mobile', 'version']);
 const MSG_SHORT_STOP = new Set(['a', 'an', 'am', 'as', 'at', 'be', 'by', 'do', 'go', 'he', 'hi', 'if', 'in', 'is', 'it', 'me', 'my', 'no', 'of', 'oh', 'ok', 'on', 'or', 'so', 'to', 'up', 'us', 'we', 'all', 'and', 'any', 'are', 'but', 'can', 'day', 'did', 'for', 'get', 'got', 'had', 'has', 'her', 'him', 'his', 'how', 'its', 'let', 'may', 'new', 'not', 'now', 'off', 'old', 'one', 'our', 'out', 'own', 'per', 'put', 'run', 'say', 'see', 'set', 'she', 'the', 'too', 'try', 'two', 'use', 'via', 'was', 'way', 'who', 'why', 'yes', 'yet', 'you', 'pro', 'app', 'box', 'web', 'net', 'org', 'com', 'inc', 'llc', 'ltd', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'end', 'due', 'low', 'top', 'big', 'bad', 'add', 'cut', 'far', 'few', 'fix', 'job', 'key', 'log', 'lot', 'map', 'max', 'min', 'mix', 'pay', 'pre', 'raw', 'red', 'row', 'sub', 'sum', 'tag', 'tax', 'tip', 'url', 'hub', 'kit', 'lab', 'hr', 'it']);
-const MSG_EN_STOP = new Set(['the', 'and', 'for', 'that', 'this', 'with', 'from', 'are', 'our', 'your', 'is', 'was', 'were', 'will', 'have', 'has', 'had', 'not', 'all', 'you', 'we', 'to', 'of', 'in', 'on', 'at', 'by', 'be', 'as', 'it', 'an', 'or', 'can', 'but', 'if', 'they', 'their', 'about', 'more', 'than', 'who', 'what', 'when', 'where', 'how', 'please', 'thank', 'thanks', 'hello', 'warm', 'join', 'new', 'now', 'been', 'being', 'does', 'did', 'into', 'over', 'near', 'here', 'there']);
-const MSG_NON_EN_STRONG_RE = /\b(?:bitte|aktualisieren|sofort|dringend|passwort|benutzer|veuillez|votre|avant|vendredi|merci de|mot de passe|por favor|actualizar|antes del|viernes|contrase(?:n|ñ)a|per favore|aggiornare|alstublieft|bijwerken|prosz(?:e|ę)|venligst)\b/i;
-const MSG_NON_EN_FUNC_RE = /\b(?:sie|ihre|ihren|den|dem|des|bis|oder|nicht|wird|freitag|montag|dienstag|mittwoch|donnerstag|vous|mettre|pour|avec|dans|lundi|mardi|mercredi|jeudi|para|antes|lunes|martes|mi(?:e|é)rcoles|jueves|vostro|venerd(?:i|ì)|luned(?:i|ì))\b/gi;
+const MSG_EN_STOP = new Set(['the', 'and', 'for', 'that', 'this', 'with', 'from', 'are', 'our', 'your', 'is', 'was', 'were', 'will', 'have', 'has', 'had', 'not', 'all', 'you', 'we', 'to', 'of', 'in', 'on', 'at', 'by', 'be', 'as', 'it', 'an', 'or', 'can', 'but', 'if', 'they', 'their', 'about', 'more', 'than', 'who', 'what', 'when', 'where', 'how', 'please', 'thank', 'thanks', 'hello', 'warm', 'join', 'new', 'now', 'been', 'being', 'does', 'did', 'into', 'over', 'near', 'here', 'there', 'along', 'through', 'today', 'tomorrow', 'before', 'after', 'its', 'his', 'her', 'she', 'he', 'would', 'should', 'could', 'must', 'may', 'might', 'shall', 'each', 'every', 'some', 'any', 'many', 'much', 'very', 'just', 'also', 'only', 'both', 'such', 'between', 'under', 'during', 'without', 'within', 'across', 'around', 'behind', 'below', 'above', 'against', 'among', 'until', 'while', 'because', 'since', 'although', 'though', 'unless', 'whether', 'am', 'us', 'me', 'my', 'so', 'do', 'no', 'up', 'out', 'off', 'too', 'own', 'get', 'got', 'see', 'say', 'one', 'two', 'yes', 'yet', 'per', 'via', 'why', 'try', 'let', 'way', 'day', 'run', 'put', 'set', 'use']);
+const MSG_EN_LOANWORDS = new Set(['café', 'cafés', 'crème', 'brûlée', 'jalapeño', 'jalapeños', 'résumé', 'résumés', 'naïve', 'façade', 'entrée', 'entrées', 'sauté', 'sautéed', 'éclair', 'éclairs', 'soufflé', 'soufflés', 'purée', 'cliché', 'clichés', 'fiancé', 'fiancée', 'décor', 'soirée', 'protégé', 'attaché', 'exposé', 'pâté', 'matinée', 'consommé', 'flambé', 'risqué', 'déjà', 'piñata', 'piñatas', 'über', 'résume', 'voilà', 'crêpe', 'crêpes', 'garçon', 'niño', 'piña', 'colada', 'siesta', 'fête', 'à', 'vis', 'tête']);
+const MSG_LANG_WORDS = [
+  ['de', new Set(['der', 'das', 'den', 'dem', 'des', 'ein', 'eine', 'einen', 'einem', 'einer', 'eines', 'und', 'oder', 'aber', 'nicht', 'kein', 'keine', 'keinen', 'ich', 'du', 'wir', 'ihr', 'ihre', 'ihren', 'ihrem', 'ihrer', 'sie', 'sich', 'mich', 'dich', 'uns', 'euch', 'ist', 'sind', 'wird', 'werden', 'wurde', 'kann', 'können', 'muss', 'müssen', 'soll', 'sollen', 'bitte', 'danke', 'sofort', 'dringend', 'heute', 'morgen', 'gestern', 'jetzt', 'hier', 'dort', 'auch', 'noch', 'nur', 'sehr', 'schon', 'wieder', 'alle', 'alles', 'bei', 'bis', 'für', 'mit', 'nach', 'seit', 'über', 'um', 'unter', 'von', 'vom', 'vor', 'zu', 'zum', 'zur', 'auf', 'aus', 'ohne', 'gegen', 'durch', 'montag', 'dienstag', 'mittwoch', 'donnerstag', 'freitag', 'samstag', 'sonntag', 'uhr', 'konto', 'zugang', 'passwort', 'benutzer', 'alten', 'alte', 'neue', 'neuen', 'dieser', 'diese', 'dieses', 'diesem', 'läuft', 'endet', 'aktualisieren', 'ändern', 'prüfen', 'bestätigen'])],
+  ['es', new Set(['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'del', 'al', 'de', 'en', 'por', 'para', 'con', 'sin', 'sobre', 'entre', 'hasta', 'desde', 'hacia', 'según', 'pero', 'sino', 'aunque', 'porque', 'cuando', 'donde', 'como', 'qué', 'quién', 'cual', 'este', 'esta', 'estos', 'estas', 'ese', 'esa', 'su', 'sus', 'tu', 'tus', 'mi', 'mis', 'nuestro', 'nuestra', 'usted', 'ustedes', 'ellos', 'ellas', 'nosotros', 'nos', 'les', 'es', 'son', 'está', 'están', 'fue', 'será', 'tiene', 'tienen', 'debe', 'deben', 'puede', 'pueden', 'muy', 'más', 'menos', 'también', 'tampoco', 'nunca', 'siempre', 'ahora', 'hoy', 'mañana', 'ayer', 'antes', 'después', 'lunes', 'martes', 'miércoles', 'miercoles', 'jueves', 'viernes', 'sábado', 'sabado', 'domingo', 'favor', 'gracias', 'actualizar', 'cambiar', 'cambie', 'verificar', 'confirmar', 'contraseña', 'contrasena', 'clave', 'cuenta', 'acceso', 'usuario', 'servicio', 'sistema', 'noche', 'mismo'])],
+  ['fr', new Set(['le', 'la', 'les', 'un', 'une', 'des', 'du', 'au', 'aux', 'de', 'dans', 'par', 'pour', 'avec', 'sans', 'sur', 'sous', 'chez', 'vers', 'entre', 'jusqu', 'mais', 'donc', 'car', 'ni', 'que', 'qui', 'quoi', 'dont', 'où', 'quand', 'comment', 'si', 'ne', 'pas', 'plus', 'jamais', 'rien', 'tout', 'tous', 'toute', 'toutes', 'je', 'tu', 'il', 'elle', 'nous', 'vous', 'ils', 'elles', 'mon', 'ton', 'son', 'votre', 'vos', 'notre', 'nos', 'leur', 'leurs', 'ce', 'cet', 'cette', 'ces', 'est', 'sont', 'être', 'sera', 'ont', 'avoir', 'doit', 'doivent', 'peut', 'peuvent', 'veuillez', 'merci', 'avant', 'après', 'maintenant', 'demain', 'hier', 'aujourd', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche', 'soir', 'matin', 'mettre', 'jour', 'changer', 'changez', 'mot', 'passe', 'compte', 'accès', 'ferme', 'portail', 'codes'])],
+  ['nl', new Set(['de', 'het', 'een', 'van', 'voor', 'met', 'naar', 'op', 'uit', 'aan', 'bij', 'tot', 'over', 'onder', 'door', 'zonder', 'tegen', 'tussen', 'tijdens', 'maar', 'want', 'dus', 'omdat', 'indien', 'als', 'dat', 'die', 'dit', 'deze', 'niet', 'geen', 'ook', 'nog', 'wel', 'al', 'alle', 'meer', 'zeer', 'heel', 'uw', 'ons', 'onze', 'jullie', 'hun', 'zijn', 'haar', 'wij', 'zij', 'u', 'ik', 'jij', 'wordt', 'worden', 'heeft', 'hebben', 'kan', 'kunnen', 'moet', 'moeten', 'zal', 'zullen', 'alstublieft', 'graag', 'bedankt', 'morgen', 'vandaag', 'gisteren', 'nu', 'hier', 'daar', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag', 'werk', 'bij', 'bijwerken', 'wijzig', 'wijzigen', 'wachtwoord', 'verloopt', 'toegang', 'behouden', 'account'])],
+  ['it', new Set(['il', 'lo', 'la', 'gli', 'le', 'un', 'uno', 'una', 'dei', 'degli', 'delle', 'del', 'dello', 'della', 'nel', 'nella', 'al', 'allo', 'alla', 'alle', 'dal', 'dalla', 'di', 'da', 'per', 'con', 'senza', 'su', 'tra', 'fra', 'non', 'più', 'mai', 'sempre', 'ancora', 'anche', 'molto', 'poco', 'tutto', 'tutti', 'tutte', 'che', 'chi', 'cui', 'dove', 'quando', 'come', 'perché', 'questo', 'questa', 'questi', 'queste', 'quello', 'quella', 'io', 'tu', 'lui', 'lei', 'noi', 'voi', 'loro', 'mio', 'tuo', 'suo', 'nostro', 'vostro', 'sono', 'essere', 'sarà', 'hanno', 'deve', 'devono', 'può', 'possono', 'favore', 'grazie', 'oggi', 'domani', 'ieri', 'subito', 'sera', 'mattina', 'lunedì', 'lunedi', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'venerdi', 'sabato', 'domenica', 'aggiornare', 'cambiare', 'chiude', 'portale', 'vecchio', 'accesso', 'utente', 'otto', 'precise'])],
+  ['pt', new Set(['os', 'as', 'um', 'uma', 'uns', 'umas', 'do', 'da', 'dos', 'das', 'no', 'na', 'nos', 'nas', 'ao', 'aos', 'à', 'às', 'pelo', 'pela', 'de', 'em', 'para', 'por', 'com', 'sem', 'sobre', 'entre', 'até', 'desde', 'mas', 'porém', 'porque', 'quando', 'onde', 'como', 'que', 'quem', 'qual', 'este', 'esta', 'estes', 'estas', 'esse', 'essa', 'seu', 'sua', 'seus', 'suas', 'meu', 'minha', 'nosso', 'nossa', 'você', 'vocês', 'eles', 'elas', 'não', 'nao', 'sim', 'mais', 'menos', 'muito', 'também', 'nunca', 'sempre', 'agora', 'hoje', 'amanhã', 'amanha', 'ontem', 'antes', 'depois', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'feira', 'sábado', 'domingo', 'obrigado', 'favor', 'atualize', 'atualizar', 'altere', 'alterar', 'senha', 'cliente', 'acesso', 'manter', 'conta', 'sistema'])],
+  ['pl', new Set(['i', 'oraz', 'lub', 'albo', 'ale', 'że', 'ze', 'żeby', 'aby', 'dla', 'bez', 'przed', 'po', 'pod', 'nad', 'przy', 'przez', 'między', 'od', 'do', 'w', 'na', 'z', 'o', 'u', 'nie', 'tak', 'już', 'jeszcze', 'tylko', 'bardzo', 'wszystkie', 'wszystkich', 'ten', 'ta', 'to', 'te', 'tego', 'tej', 'tym', 'tych', 'swój', 'swoje', 'twój', 'twoje', 'nasz', 'nasze', 'jest', 'są', 'będzie', 'będą', 'ma', 'mają', 'musi', 'muszą', 'można', 'proszę', 'prosze', 'dziękuję', 'pilne', 'teraz', 'dziś', 'dzisiaj', 'jutro', 'wczoraj', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'piatkiem', 'sobota', 'niedziela', 'zaktualizuj', 'zmień', 'hasło', 'haslo', 'dostęp', 'dostep', 'klienta', 'zachowac', 'zachować', 'konto'])],
+  ['sv', new Set(['och', 'eller', 'men', 'för', 'med', 'utan', 'från', 'till', 'av', 'på', 'hos', 'mot', 'efter', 'före', 'innan', 'under', 'över', 'mellan', 'att', 'som', 'om', 'när', 'var', 'hur', 'inte', 'ej', 'också', 'bara', 'redan', 'nu', 'här', 'där', 'idag', 'imorgon', 'igår', 'alla', 'allt', 'den', 'det', 'de', 'ett', 'en', 'din', 'ditt', 'dina', 'er', 'ert', 'era', 'vår', 'vårt', 'våra', 'min', 'mitt', 'mina', 'sin', 'sitt', 'sina', 'jag', 'vi', 'ni', 'är', 'varit', 'blir', 'kommer', 'måste', 'ska', 'kan', 'annars', 'helt', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag', 'söndag', 'vänligen', 'tack', 'uppdatera', 'klienten', 'lösenord', 'inloggning', 'stoppas', 'konto'])],
+  ['da', new Set(['og', 'eller', 'men', 'med', 'uden', 'fra', 'til', 'på', 'af', 'hos', 'mod', 'efter', 'før', 'inden', 'ikke', 'også', 'kun', 'nu', 'her', 'der', 'i', 'morgen', 'dag', 'alle', 'den', 'det', 'de', 'et', 'en', 'din', 'dit', 'dine', 'jeres', 'vores', 'jeg', 'vi', 'er', 'bliver', 'skal', 'kan', 'må', 'venligst', 'tak', 'mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag', 'lørdag', 'søndag', 'opdater', 'adgangskode', 'konto', 'adgang'])]
+];
 const MSG_NON_LATIN_RE = /[\u0400-\u052F\u0600-\u06FF\u0900-\u097F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
 const MSG_ACCENTED_LATIN_RE = /[\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]/g;
+const MSG_PLACEHOLDER_ALT_RE = /^(?:(?:image|img|photo|pic|picture|screenshot|banner|flyer|poster|notice|attachment|graphic|untitled|clip_image|logo|header|icon|spacer|cid)[\s_-]*\d*(?:\.[a-z0-9]{2,5})?|\S+\.(?:png|jpe?g|gif|webp|bmp|svg|tiff?))$/i;
 const MSG_PRODUCT_COL_RE = /(?:^|_)(?:software|app|application|product|vendor|service|system|package|platform|tool|host|hostname|client|agent|ip|ip_address|os|operating_system|model|serial|serial_number|asset_tag)(?:$|_)|^(?:name|item_name|app_name|service_name|product_name|software_name|system_name|host_name)$/i;
-const MSG_PERSON_TABLE_COL_RE = /^(?:email|e_?mail|mail|first_?name|last_?name|full_?name|username|user_?name|login|uid|netid|employee_?id|student_?id|phone|mobile|cell|title|job_?title|manager|supervisor|hire_?date|term_?date|offboard)$/i;
-const MSG_NON_PERSON_TABLE_COL_RE = /(?:^|_)(?:software|app|application|product|vendor|service|system|package|platform|tool|version|license|seats?|qty|quantity|asset_tag|hostname|ip_address|os|model|serial)(?:$|_)/i;
-const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change)|(?:are|is|were)\s+(?:asked|requested|expected|instructed|advised|required)\s+to\b|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:^|[.!?\n]\s*)(?:update|upgrade|patch|rotate|reset|change|migrate|install|enable|disable|submit|complete|verify|confirm|back ?up|renew|register|enroll|re-?enroll|review|return|sign)\s+(?:your|all|any|the|this|these)\b|(?<!\b(?:a|an|the|this|that|our|their|my|its|some|any|latest|weekly|monthly|new|recent|small|big)\s+)\b(?:patch|update|upgrade|rotate|reset|change|migrate|re-?enroll|submit|complete|confirm|respond|reply|verify|install|disable)\b[^.!?\n,;]{0,48}\b(?:now|immediately|asap|today|tonight|tomorrow|this week|within \d+\s+(?:hour|hr|day|week)s?)|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|no longer\s+(?:supported|available|active|valid|accessible|working|accepted)|(?:switching off|turning off|shutting down|decommissioning|retiring|sunsetting|discontinuing|phasing out|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|voting|window|portal|access)\s+(?:closes|ends|locks|expires)|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|security advisory)|(?:is|are)\s+(?:mandatory|required|compulsory|overdue|due)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ]life|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
+const MSG_STRICT_PERSON_COL_RE = /^(?:first_?name|last_?name|full_?name|username|user_?name|login|uid|netid|employee_?id|student_?id|hire_?date|term_?date|offboard|job_?title|supervisor)$/i;
+const MSG_AMBIGUOUS_PERSON_COL_RE = /^(?:email|e_?mail|mail|contact_?email|department|dept|role|title|manager|owner|phone|mobile|cell|office|division|team)$/i;
+const MSG_STRICT_PRODUCT_COL_RE = /(?:^|_)(?:software|app|application|product|vendor|service|system|package|tool|version|license|seats?|qty|quantity|asset_tag|hostname|ip_address|os|model|serial|annual_cost|monthly_cost|cost|price|spend|sku)(?:$|_)/i;
+const MSG_CTA_NEGATION_RE = /\b(?:no|not|neither|none|never|without|no\s+longer)\b/i;
+const MSG_CTA_NEGATABLE_RE = /^(?:(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|needed|due|overdue|enforced)|(?:mandatory|compulsory)\b)/i;
+const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|turn\s+on|turn\s+off|log\s?in|sign\s?in)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change|remove|uninstall|enable)|(?:are|is)\s+(?:asked|requested|instructed|advised|required)\s+to\b|were\s+(?:asked|requested|instructed|advised|required)\s+to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|attend|claim|act|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|uninstall(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act|enable[d]?|turn(?:ed)?\s+on|turn(?:ed)?\s+off)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:log\s?in|sign\s?in|click\s+here|visit|go\s+to|open)\s+to\s+(?:keep|maintain|confirm|verify|complete|update|renew|reset|protect|secure|activate|retain|avoid|prevent)\b|(?:stop|cease|discontinue|avoid)\s+using\b|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down\s+(?:for|from|until|during|on|starting|between|tonight|tomorrow|today|this|next)|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|legacy|old|current|classic|v\d)\b[^.!?\n]{0,30}\bretires?\b|(?:retiring|sunsetting|decommissioning|discontinuing|deprecating|phasing\s+out)\s+(?:the|our|all|legacy|old|v\d|version)|is\s+(?:unsupported|deprecated|obsolete|retired|decommissioned|discontinued)|has\s+(?:reached|entered)\s+(?:end[- ]of[- ](?:life|support|service)|eol|eos)|(?:support|service|access|hosting|maintenance|coverage|compatibility)\s+(?:for\s+[^.!?\n]{1,50}\s+)?(?:ends?|stops?|ceases?|terminates?|will\s+(?:end|stop|cease|terminate))\b|no longer\s+(?:supported|available|active|valid|accessible|working|accepted|maintained)|(?:switching off|turning off|shutting down|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)\s+(?:address|url|domain|server|host|portal|system|platform|service|provider|tool|client|version|drive|share|folder|site|login|sign-?in|sso|mfa|network|gateway|cluster|database|queue|vpn|endpoint|app|account|process|workflow|form|environment|tenant)\b|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full(?!\s+of\b)|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|nominations?|voting|proposals?|bids?|orders?|requests?|surveys?|forms?|portal|access|migration|window)\s+(?:closes?|ends?|locks?|expires?)(?=\s*(?:$|[.,!?;:\n]|on\b|at\b|by\b|today\b|tomorrow\b|tonight\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b|\d))|(?:submission|registration|enrollment|maintenance|application|voting|change|open|renewal|order|feedback)\s+window\s+(?:closes?|ends?)|(?:closes?|closed|closing|shut(?:s|ting)?\s+down|out\s+of\s+service)\b[^.!?\n]{0,36}\bfor\s+(?:repairs?|maintenance|upgrades?|renovations?|construction|service|inspection|testing|patching|work)\b|(?:password|passphrase|credential|token|certificate|cert|key|license|licence|subscription|membership|account|access|badge|permit|session|contract|trial|domain)s?\b[^.!?\n]{0,24}\b(?:has\s+expired|have\s+expired|is\s+expired|expired|expires?|lapsed?|lapses?|expiring|run\s+out|ran\s+out|been\s+(?:revoked|disabled|locked|suspended|deactivated|compromised))|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|exploitation\s+(?:is\s+)?(?:under\s?way|active|ongoing|confirmed)|security advisory|malware|ransomware|spyware|trojan|backdoor|data\s+breach|security\s+breach|unauthorized\s+access|phishing\s+(?:campaign|attack|alert|attempt)|credential\s+theft)|(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|overdue|due|enforced)\b|(?:mandatory|compulsory)\s+(?:update|upgrade|patch|migration|training|review|change|reset|action|compliance|enrollment|registration|attestation|submission|policy)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ](?:life|support|service)|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
+const MSG_CTA_IMP_START_RE = /(?:^|[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)(?:(?:update|upgrade|patch|rotate|reset|change|migrate|install|uninstall|remove|reinstall|enable|disable|turn\s+on|turn\s+off|switch\s+on|switch\s+off|submit|complete|verify|confirm|back\s?up|renew|register|enroll|re-?enroll|review|return|sign|approve|activate|deactivate|revoke|replace|delete|clear|run|download|apply|configure|set\s+up)\s+(?:your|all|any|the|this|these|version\s+\d|v\d|multi-?factor|two-?factor|2fa|mfa|sso|now|immediately)\b|patch\s+now\b)/i;
 const MSG_DEADLINE_RE = /\b(?:(?:by|before|until|due|deadline|cut-?off|no later than|expires?\s+(?:on|by|before)|ends\s+on)\s+(?:the\s+)?(?:\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s+(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?|(?:next\s+|this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*)?|eod|cob|noon|midnight|end of (?:day|week|month|quarter|year)|tomorrow|today|tonight|\d{1,2}(?:st|nd|rd|th)\b)|expires?\s+(?:tomorrow|today|tonight|this week|next week)|within\s+\d+\s+(?:hour|hr|day|week|minute)s?|(?:last|final)\s+day\s+to|(?:registration|enrollment|submission|applications?)\s+(?:closes|ends)\s+(?:on\s+|at\s+)?(?:noon\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}))\b/i;
-const MSG_BOILERPLATE_CLAUSE_RE = /^(?:\s*(?:confidentiality notice:?|disclaimer:?|notice:?|warning:?|caution:?)\s*)?(?:this (?:e-?mail|message)(?: and any (?:files|attachments?))?[\s\S]{0,120}(?:confidential|privileged|intended (?:solely )?for)[\s\S]{0,160}|if you (?:are not|have received)[\s\S]{0,100}(?:intended recipient|in error)[\s\S]{0,240}|please (?:notify|contact|reply to) the sender[\s\S]{0,160}|(?:and then )?delete (?:it|this (?:e-?mail|message)) immediately|caution:?\s*(?:this )?(?:e-?mail )?(?:originated|is external|external\s*e-?mail)[\s\S]{0,120}|(?:to )?unsubscribe(?: from this|[\s\S]{0,80})?|manage your subscription[\s\S]{0,80}|you are receiving this (?:e-?mail|message) because[\s\S]{0,120}|(?:please\s+)?do not reply to this (?:e-?mail|automated|message)[\s\S]{0,60})$/i;
+
+function emlFindCta(text) {
+  const s = String(text || '');
+  if (!s) return null;
+  const gRe = new RegExp(MSG_CTA_RE.source, 'gi');
+  let m;
+  let guard = 0;
+  while ((m = gRe.exec(s)) !== null && guard++ < 40) {
+    if (MSG_CTA_NEGATABLE_RE.test(m[0])) {
+      let cStart = Math.max(0, m.index - 60);
+      for (let i = m.index - 1; i >= cStart; i--) {
+        const ch = s[i];
+        if (ch === '.' || ch === '!' || ch === '?' || ch === '\n' || ch === ';' || ch === ':') { cStart = i + 1; break; }
+      }
+      const prefix = s.slice(cStart, m.index);
+      if (MSG_CTA_NEGATION_RE.test(prefix)) continue;
+    }
+    return m;
+  }
+  const imp = MSG_CTA_IMP_START_RE.exec(s);
+  if (imp) {
+    const raw = imp[0];
+    const leadTrim = raw.replace(/^(?:[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)/, '');
+    const off = raw.length - leadTrim.length;
+    const res = [leadTrim];
+    res.index = imp.index + off;
+    res.input = s;
+    return res;
+  }
+  return null;
+}
 
 function emlClean(s, maxLen) {
   return String(s == null ? '' : s)
@@ -2774,19 +2819,42 @@ function emlNormalizeForSignal(s) {
     .replace(/\u00a0/g, ' ');
 }
 
-function emlStripBoilerplateSentences(text) {
-  const flat = emlNormalizeForSignal(text).replace(/\r\n?/g, '\n').replace(/[ \t]*\n[ \t]*/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!flat) return '';
-  const sentences = flat.split(/(?<=[.!?])\s+/);
-  const kept = [];
-  for (const sent of sentences) {
-    const tr = sent.trim();
-    if (!tr) continue;
-    const stripped = tr.replace(/[.!?]+$/, '').trim();
-    if (MSG_BOILERPLATE_CLAUSE_RE.test(stripped)) continue;
-    kept.push(tr);
+function emlStripBoilerplateSpans(text) {
+  let s = emlNormalizeForSignal(text).replace(/\r\n?/g, '\n');
+  if (!s.trim()) return '';
+  const MARK = '\n\u0001BP\u0001';
+  const hasLegalAnchor = /\b(?:confidential|privileged|intended\s+(?:solely\s+|only\s+|exclusively\s+)?for\s+(?:the\s+)?(?:addressee|named\s+recipient|intended\s+recipient)|intended\s+recipient|addressee|received\s+this\s+(?:e-?mail|message)(?:\s+or\s+any\s+attachments?)?\s+in\s+error)\b/i.test(s);
+  const strip = re => { s = s.replace(re, MARK); };
+  strip(/\b(?:confidentiality\s+notice|disclaimer)\s*:\s*/gi);
+  strip(/\bthis\s+(?:e-?mail|message)(?:\s+and\s+any\s+(?:files|attachments?|documents?))?\s+(?:is|are)\s+(?:(?:legally\s+)?privileged(?:\s+and\s+confidential)?|confidential(?:\s+and\s+(?:legally\s+)?privileged)?)(?:\s+and\s+intended\s+(?:solely|only|exclusively)\s+for\s+(?:the\s+)?(?:addressee|named\s+recipient|intended\s+recipient)s?)?\.?/gi);
+  strip(/\bthis\s+(?:e-?mail|message)(?:\s+and\s+any\s+(?:files|attachments?|documents?))?\s+(?:is|are)\s+intended\s+(?:solely|only|exclusively)\s+for\s+(?:the\s+)?(?:addressee|named\s+recipient|intended\s+recipient)s?\.?/gi);
+  strip(/\bif\s+you\s+(?:are\s+not\s+the\s+intended\s+recipient|have\s+received\s+this\s+(?:e-?mail|message)(?:\s+or\s+any\s+attachments?)?\s+in\s+error)\s*,?/gi);
+  if (hasLegalAnchor) {
+    strip(/\b(?:you\s+(?:must|may|should)\s+not|do\s+not)\s+(?:copy|forward|disclose|distribute|use|print|read|disseminate)(?:(?:,\s*|\s+or\s+)(?:copy|forward|disclose|distribute|use|print|read|disseminate))*\s+(?:it|this\s+(?:e-?mail|message)|any\s+(?:part\s+of\s+it|attachments?))(?:\s+(?:to\s+anyone|in\s+any\s+way))?\.?/gi);
+    strip(/(?:\bplease\s+)?\b(?:notify|contact|inform|alert|reply\s+to)\s+the\s+sender(?:\s+(?:by\s+(?:e-?mail|reply\s+e-?mail|return\s+e-?mail)|immediately|at\s+once|promptly))?\.?/gi);
+    strip(/(?:\band\s+)?(?:\bthen\s+)?(?:\bpermanently\s+)?\b(?:delete|destroy|remove|erase)\s+(?:it|this\s+(?:e-?mail|message)|the\s+original(?:\s+message)?)(?:\s+from\s+your\s+(?:system|computer|mailbox|inbox))?(?:\s+(?:immediately|at\s+once))?\.?/gi);
   }
-  return kept.join(' ').trim();
+  strip(/\b(?:caution|warning)\s*:?\s*(?:this\s+(?:e-?mail|message)\s+)?(?:originated(?:\s+from)?\s+outside(?:\s+of)?\s+(?:the\s+|our\s+)?(?:organization|org|company|network|university|institution)|is\s+(?:an\s+)?external(?:\s+(?:e-?mail|message))?|external\s+e-?mail)[.!:]?/gi);
+  strip(/\b(?:click\s+here\s+to\s+|to\s+)?(?:unsubscribe|opt\s*out)(?:\s+from\s+(?:this|these|our|future)\s+(?:mailing\s+)?(?:lists?|newsletters?|digests?|groups?|e-?mails?|messages?|mailings?))?(?:\s*,?\s*(?:click\s+here|visit\s+(?:the\s+|your\s+|our\s+)?(?:[a-z]+\s+){0,2}(?:page|settings|portal|link|site)|use\s+(?:the\s+)?(?:link(?:\s+in\s+(?:your\s+)?(?:[a-z]+\s+){0,2}settings)?|(?:[a-z]+\s+){0,2}(?:page|link|settings))|reply\s+with\s+unsubscribe))?\.?/gi);
+  strip(/\bmanage\s+(?:your\s+)?(?:e-?mail\s+)?(?:subscriptions?|preferences?)(?:\s+(?:at|on|in|via)\s+(?:the\s+|your\s+|our\s+)?(?:[a-z]+\s+){0,2}(?:page|settings|portal|link|site))?\.?/gi);
+  strip(/\byou\s+are\s+receiving\s+this\s+(?:e-?mail|message)\s+because\b/gi);
+  strip(/(?:\bplease\s+)?\bdo\s+not\s+reply\s+to\s+this\s+(?:automated\s+)?(?:e-?mail|message)(?:\s+(?:as\s+)?(?:this\s+(?:mailbox|inbox|address)\s+is\s+(?:not\s+monitored|unmonitored)|replies\s+are\s+not\s+monitored))?\.?/gi);
+  const rawLines = s.split('\n');
+  const kept = [];
+  for (const rawLn of rawLines) {
+    let ln = rawLn;
+    const afterBp = ln.indexOf('\u0001BP\u0001') === 0;
+    if (afterBp) {
+      ln = ln.replace(/\u0001BP\u0001/g, '');
+      ln = ln.replace(/^[\s.,;:|—–\-()[\]]+/, '').replace(/^and\s+/i, '');
+    } else {
+      ln = ln.replace(/\u0001BP\u0001/g, '');
+    }
+    ln = ln.replace(/[\s]+/g, ' ').trim();
+    if (!ln || !/[a-z0-9]/i.test(ln)) continue;
+    kept.push(ln);
+  }
+  return kept.join('\n');
 }
 
 function emlTextToByteString(text) {
@@ -3127,13 +3195,44 @@ function emlExtractHtmlAttr(tagBody, attrName) {
   return '';
 }
 
-function emlIsTrackingPixel(tagAttrs) {
-  const w = emlExtractHtmlAttr(tagAttrs, 'width').trim().toLowerCase().replace(/px$/, '');
-  const h = emlExtractHtmlAttr(tagAttrs, 'height').trim().toLowerCase().replace(/px$/, '');
-  if ((w === '0' || w === '1') && (h === '0' || h === '1')) return true;
-  const st = emlExtractHtmlAttr(tagAttrs, 'style').toLowerCase();
-  if (/display\s*:\s*none|visibility\s*:\s*hidden/.test(st)) return true;
-  if (/width\s*:\s*[01]px/.test(st) && /height\s*:\s*[01]px/.test(st)) return true;
+function emlParseImageDims(tagAttrs) {
+  const parsePx = raw => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return null;
+    const m = /^(\d+(?:\.\d+)?)(?:px)?$/.exec(s);
+    if (!m) return null;
+    return parseFloat(m[1]);
+  };
+  let w = parsePx(emlExtractHtmlAttr(tagAttrs, 'width'));
+  let h = parsePx(emlExtractHtmlAttr(tagAttrs, 'height'));
+  let hidden = false;
+  const st = emlExtractHtmlAttr(tagAttrs, 'style');
+  if (st) {
+    for (const decl of st.split(';')) {
+      const col = decl.indexOf(':');
+      if (col < 0) continue;
+      const prop = decl.slice(0, col).trim().toLowerCase();
+      const val = decl.slice(col + 1).trim().toLowerCase().replace(/\s*!important\s*$/, '');
+      if (prop === 'display' && val === 'none') hidden = true;
+      else if (prop === 'visibility' && val === 'hidden') hidden = true;
+      else if (prop === 'width') { const n = parsePx(val); if (n !== null) w = n; }
+      else if (prop === 'height') { const n = parsePx(val); if (n !== null) h = n; }
+    }
+  }
+  const isPixel = hidden || (w !== null && h !== null && w <= 1 && h <= 1) || w === 0 || h === 0;
+  const isLarge = (w !== null && w >= 200) || (h !== null && h >= 200);
+  return { isPixel, isLarge, width: w, height: h };
+}
+
+function emlStyleHasBgImage(styleStr) {
+  if (!styleStr) return false;
+  for (const decl of styleStr.split(';')) {
+    const col = decl.indexOf(':');
+    if (col < 0) continue;
+    const prop = decl.slice(0, col).trim().toLowerCase();
+    const val = decl.slice(col + 1).trim().toLowerCase();
+    if ((prop === 'background-image' || prop === 'background') && /url\s*\(/.test(val)) return true;
+  }
   return false;
 }
 
@@ -3162,11 +3261,14 @@ function emlHtmlToText(html, stats) {
     const attrs = closing ? '' : s.slice(k, gt);
     if (!closing && name === 'img') {
       const alt = emlDecodeHtmlEntities(emlExtractHtmlAttr(attrs, 'alt')).trim();
-      const isPixel = emlIsTrackingPixel(attrs);
-      if (stats && !isPixel) {
+      const dims = emlParseImageDims(attrs);
+      if (stats && !dims.isPixel) {
         stats.imageCount = (stats.imageCount || 0) + 1;
-        if (alt) stats.imgWithAltCount = (stats.imgWithAltCount || 0) + 1;
-        else stats.imgNoAltCount = (stats.imgNoAltCount || 0) + 1;
+        if (!alt) stats.imgNoAltCount = (stats.imgNoAltCount || 0) + 1;
+        else if (MSG_PLACEHOLDER_ALT_RE.test(alt)) stats.imgPlaceholderAltCount = (stats.imgPlaceholderAltCount || 0) + 1;
+        else stats.imgDescriptiveAltCount = (stats.imgDescriptiveAltCount || 0) + 1;
+        if (dims.isLarge) stats.largeImgCount = (stats.largeImgCount || 0) + 1;
+        if (alt) stats.altTextChars = (stats.altTextChars || 0) + alt.length;
       }
       if (alt) out += ' ' + alt + ' ';
     } else if (!closing && name === 'input') {
@@ -3176,10 +3278,10 @@ function emlHtmlToText(html, stats) {
         if (val) out += ' ' + val + ' ';
       }
     } else {
-      if (!closing && stats && (name === 'table' || name === 'td' || name === 'div' || name === 'body')) {
+      if (!closing && stats && name && name !== 'script' && name !== 'style') {
         const bg = emlExtractHtmlAttr(attrs, 'background').trim();
         const st = emlExtractHtmlAttr(attrs, 'style');
-        if (bg || /background-image\s*:\s*url\(/i.test(st)) {
+        if (bg || emlStyleHasBgImage(st)) {
           stats.bgImageCount = (stats.bgImageCount || 0) + 1;
         }
       }
@@ -3309,9 +3411,8 @@ function emlBuildParagraphs(fullText, subject) {
         if (!pushWithZone(text, 'footer')) break;
         continue;
       }
-      const collapsed = text.replace(/\s+/g, ' ').trim();
-      const nonBoiler = emlStripBoilerplateSentences(collapsed);
-      if (footerRe.test(collapsed.slice(0, 1200)) && !nonBoiler) {
+      const nonBoiler = emlStripBoilerplateSpans(text);
+      if (footerRe.test(text.slice(0, 1200)) && !nonBoiler) {
         if (!pushWithZone(text, 'footer')) break;
         continue;
       }
@@ -3319,7 +3420,7 @@ function emlBuildParagraphs(fullText, subject) {
         let anyFooterLine = false;
         let allFooterLines = true;
         const lineKinds = lines.map(ln => {
-          const lnNonBoiler = emlStripBoilerplateSentences(ln);
+          const lnNonBoiler = emlStripBoilerplateSpans(ln);
           const isF = footerRe.test(ln.slice(0, 600)) && !lnNonBoiler;
           if (isF) anyFooterLine = true;
           else if (ln.trim()) allFooterLines = false;
@@ -3358,24 +3459,31 @@ function emlSnippet(text, idx, len) {
 }
 
 function emlLooksNonEnglish(paragraphs) {
-  let bodyAll = '';
   for (const p of paragraphs) {
     if (p.zone !== 'body') continue;
     const t = String(p.text || '');
     if (MSG_NON_LATIN_RE.test(t)) return true;
-    if (MSG_NON_EN_STRONG_RE.test(t)) return true;
-    const fHits = t.match(MSG_NON_EN_FUNC_RE);
-    if (fHits && fHits.length >= 2) return true;
-    if (bodyAll.length < 16000) bodyAll += ' ' + t;
-  }
-  const accHits = bodyAll.match(MSG_ACCENTED_LATIN_RE);
-  if (accHits && accHits.length >= 2) {
-    const words = bodyAll.toLowerCase().match(/[a-z\u00c0-\u024f]{2,}/g) || [];
-    if (words.length >= 5) {
-      let enHits = 0;
-      for (const w of words) if (MSG_EN_STOP.has(w)) enHits++;
-      if (enHits / words.length < 0.08) return true;
+    const words = t.toLowerCase().match(/[a-z\u00c0-\u024f]{2,}/g) || [];
+    if (words.length < 3) continue;
+    let enHits = 0;
+    let nonLoanAcc = 0;
+    const langCounts = new Array(MSG_LANG_WORDS.length).fill(0);
+    for (const w of words) {
+      if (MSG_EN_STOP.has(w)) { enHits++; continue; }
+      for (let li = 0; li < MSG_LANG_WORDS.length; li++) {
+        if (MSG_LANG_WORDS[li][1].has(w)) langCounts[li]++;
+      }
+      if (!MSG_EN_LOANWORDS.has(w)) {
+        const am = w.match(MSG_ACCENTED_LATIN_RE);
+        if (am) nonLoanAcc += am.length;
+      }
     }
+    let bestLangHits = 0;
+    for (let li = 0; li < langCounts.length; li++) if (langCounts[li] > bestLangHits) bestLangHits = langCounts[li];
+    const enRatio = enHits / words.length;
+    if (bestLangHits >= 2 && (enHits <= 1 || bestLangHits > enHits * 2) && enRatio < 0.15) return true;
+    if (bestLangHits >= 1 && nonLoanAcc >= 1 && enHits === 0) return true;
+    if (nonLoanAcc >= 3 && enHits === 0 && words.length >= 4) return true;
   }
   return false;
 }
@@ -3398,23 +3506,32 @@ function emlExtractSignals(paragraphs, bodyParaCount) {
   for (let pi = 0; pi < paragraphs.length; pi++) {
     const p = paragraphs[pi];
     const rawNorm = emlNormalizeForSignal(p.text);
-    const scanNorm = emlStripBoilerplateSentences(rawNorm);
+    const scanNorm = emlStripBoilerplateSpans(rawNorm);
     if (p.zone !== 'body') {
-      if (scanNorm) {
-        const cm = MSG_CTA_RE.exec(scanNorm);
-        const dm = MSG_DEADLINE_RE.exec(scanNorm);
-        if (cm) {
-          nonBodyActionCount++;
-          if (nonBodyCtas.length < 6) nonBodyCtas.push({ para: p.para, zone: p.zone, snippet: emlSnippet(scanNorm, cm.index, 160) });
-        }
-        if (dm) {
-          nonBodyActionCount++;
-          if (nonBodyDeadlines.length < 6) nonBodyDeadlines.push({ para: p.para, zone: p.zone, snippet: emlSnippet(scanNorm, dm.index, 140) });
-        }
+      let cmNb = scanNorm ? emlFindCta(scanNorm) : null;
+      let dmNb = scanNorm ? MSG_DEADLINE_RE.exec(scanNorm) : null;
+      let seamNb = '';
+      if (p._splitCont && pi > 0 && paragraphs[pi - 1].zone === p.zone) {
+        seamNb = emlStripBoilerplateSpans(paragraphs[pi - 1].text.slice(-140) + ' ' + rawNorm.slice(0, 140).replace(/^>+\s*/, ''));
+        if (!cmNb && seamNb) cmNb = emlFindCta(seamNb);
+        if (!dmNb && seamNb) dmNb = MSG_DEADLINE_RE.exec(seamNb);
+      }
+      if (cmNb) {
+        const src = (scanNorm && emlFindCta(scanNorm)) ? scanNorm : seamNb;
+        nonBodyActionCount++;
+        if (nonBodyCtas.length < 6) nonBodyCtas.push({ para: p.para, zone: p.zone, snippet: emlSnippet(src, cmNb.index, 160) });
+      }
+      if (dmNb) {
+        const src = (scanNorm && MSG_DEADLINE_RE.test(scanNorm)) ? scanNorm : seamNb;
+        nonBodyActionCount++;
+        if (nonBodyDeadlines.length < 6) nonBodyDeadlines.push({ para: p.para, zone: p.zone, snippet: emlSnippet(src, dmNb.index, 140) });
+      }
+      const cveSrcNb = seamNb ? (scanNorm + ' ' + seamNb) : scanNorm;
+      if (cveSrcNb) {
         const cveReNb = /\bCVE-\d{4}-\d{4,7}\b/gi;
         let cvNb;
         let cvGuardNb = 0;
-        while ((cvNb = cveReNb.exec(scanNorm)) !== null && cvGuardNb++ < 10) {
+        while ((cvNb = cveReNb.exec(cveSrcNb)) !== null && cvGuardNb++ < 10) {
           const key = cvNb[0].toUpperCase();
           if (!seenNbCve.has(key) && nonBodyCves.length < 6) { seenNbCve.add(key); nonBodyCves.push({ id: key, para: p.para, zone: p.zone }); }
         }
@@ -3424,16 +3541,16 @@ function emlExtractSignals(paragraphs, bodyParaCount) {
     bodyOrdinal++;
     const buried = p.para >= 3 || (bodyParaCount >= 3 && bodyOrdinal / bodyParaCount >= 0.4);
     const text = scanNorm;
-    let cm = text ? MSG_CTA_RE.exec(text) : null;
+    let cm = text ? emlFindCta(text) : null;
     let dm = text ? MSG_DEADLINE_RE.exec(text) : null;
     let seamText = '';
     if (p._splitCont && pi > 0 && paragraphs[pi - 1].zone === 'body') {
-      seamText = emlStripBoilerplateSentences(paragraphs[pi - 1].text.slice(-140) + ' ' + rawNorm.slice(0, 140));
-      if (!cm && seamText) cm = MSG_CTA_RE.exec(seamText);
+      seamText = emlStripBoilerplateSpans(paragraphs[pi - 1].text.slice(-140) + ' ' + rawNorm.slice(0, 140));
+      if (!cm && seamText) cm = emlFindCta(seamText);
       if (!dm && seamText) dm = MSG_DEADLINE_RE.exec(seamText);
     }
     if (cm) {
-      const srcForSnip = (text && MSG_CTA_RE.test(text)) ? text : seamText;
+      const srcForSnip = (text && emlFindCta(text)) ? text : seamText;
       ctaCount++;
       if (ctas.length < 12) ctas.push({ para: p.para, snippet: emlSnippet(srcForSnip, cm.index, 180), buried });
     }
@@ -3478,7 +3595,7 @@ function emlParseMessage(byteSrcIn) {
   const ctx = { parts: 0, texts: [], htmls: [], scan: [], attachments: [], attachmentCount: 0, inlineImages: 0, truncated: false, decoded: 0 };
   emlWalkEntity(hdrs, ent.body, 0, ctx);
   const plain = ctx.texts.join('\n\n');
-  const htmlStats = { imageCount: 0, imgWithAltCount: 0, imgNoAltCount: 0, bgImageCount: 0 };
+  const htmlStats = { imageCount: 0, imgNoAltCount: 0, imgPlaceholderAltCount: 0, imgDescriptiveAltCount: 0, largeImgCount: 0, altTextChars: 0, bgImageCount: 0 };
   const htmlText = ctx.htmls.length ? emlHtmlToText(ctx.htmls.join('\n\n'), htmlStats) : '';
   const subject = emlClean(emlDecodeEncodedWords(hdrs.subject || ''), 240) || '(no subject)';
   const from = emlClean(emlDecodeEncodedWords(hdrs.from || ''), 240);
@@ -3518,9 +3635,11 @@ function emlParseMessage(byteSrcIn) {
   const isReply = Boolean(hdrs['in-reply-to'] || hdrs.references || /^\s*re\s*:/i.test(subject));
   const nonEnglish = emlLooksNonEnglish(built.paragraphs) || altNonEnglish;
   const readableBodyChars = built.paragraphs.filter(p => p.zone === 'body').reduce((a, p) => a + p.text.length, 0);
+  const proseBodyChars = Math.max(0, readableBodyChars - (fullText === htmlText ? (htmlStats.altTextChars || 0) : 0));
   const hasUnreadImages = Boolean(
     ctx.inlineImages > 0 ||
-    ((htmlStats.imgNoAltCount > 0 || htmlStats.bgImageCount > 0) && readableBodyChars < 120)
+    ((htmlStats.imgNoAltCount > 0 || htmlStats.imgPlaceholderAltCount > 0 || htmlStats.largeImgCount > 0 || htmlStats.bgImageCount > 0) && proseBodyChars < 120) ||
+    (htmlStats.imageCount > 0 && proseBodyChars < 30)
   );
   const bodyTruncated = Boolean(ctx.truncated || built.truncated);
   return {
@@ -3685,7 +3804,20 @@ function msgIdTerms(text, includeEmails = true) {
 }
 
 function emlSafeEncodeUriComponent(s) {
-  const clean = String(s || '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+  const str = String(s || '');
+  let clean = '';
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+      if (next >= 0xDC00 && next <= 0xDFFF) { clean += str[i] + str[i + 1]; i++; }
+      else clean += '\uFFFD';
+    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+      clean += '\uFFFD';
+    } else {
+      clean += str[i];
+    }
+  }
   try { return encodeURIComponent(clean); } catch { return clean.replace(/::/g, '%3A%3A'); }
 }
 
@@ -3705,14 +3837,17 @@ function buildMessageTriage(entries) {
   if (!emls.length) return out;
   const exactIdx = new Map();
   const partialIdx = new Map();
+  const partialPhraseIdx = new Map();
   const phraseIdx = new Map();
   let exactSize = 0;
   let partialSize = 0;
+  let partialPhraseSize = 0;
   let phraseSize = 0;
   let indexCapped = false;
   const MAX_DISTINCT_PER_COL = 20000;
   const MAX_EXACT_KEYS = 120000;
   const MAX_PARTIAL_KEYS = 120000;
+  const MAX_PARTIAL_PHRASES = 120000;
   const MAX_PHRASE_ENTRIES = 60000;
   const addExact = (key, rec) => {
     let arr = exactIdx.get(key);
@@ -3734,35 +3869,65 @@ function buildMessageTriage(entries) {
     }
     if (arr.length < 2) arr.push(rec);
   };
+  const addPartialPhrase = (key, rec) => {
+    let arr = partialPhraseIdx.get(key);
+    if (!arr) {
+      if (partialPhraseSize >= MAX_PARTIAL_PHRASES) { indexCapped = true; return; }
+      arr = [];
+      partialPhraseIdx.set(key, arr);
+      partialPhraseSize++;
+    }
+    if (arr.length < 2) arr.push(rec);
+  };
   const addPhrase = (wordsArr, rec) => {
-    const first = wordsArr[0];
-    let arr = phraseIdx.get(first);
+    if (wordsArr.length < 2) return;
+    const pKey = wordsArr[0] + ' ' + wordsArr[1];
+    let arr = phraseIdx.get(pKey);
     if (!arr) {
       if (phraseSize >= MAX_PHRASE_ENTRIES) { indexCapped = true; return; }
       arr = [];
-      phraseIdx.set(first, arr);
+      phraseIdx.set(pKey, arr);
     }
-    if (arr.length >= 64) { indexCapped = true; return; }
+    if (arr.length >= 512) { indexCapped = true; return; }
     const sig = wordsArr.join(' ');
     if (arr.some(x => x.sig === sig)) return;
     if (phraseSize >= MAX_PHRASE_ENTRIES) { indexCapped = true; return; }
     arr.push({ words: wordsArr, sig, rec });
     phraseSize++;
   };
+  const indexPartialPairs = (parts, rec, allowExactTwoWord) => {
+    for (let pi = 0; pi + 1 < parts.length; pi++) {
+      if (!allowExactTwoWord && parts.length === 2) continue;
+      const w1 = parts[pi];
+      const w2 = parts[pi + 1];
+      if (w1.length < 2 || w2.length < 2 || /^\d+$/.test(w1) || /^\d+$/.test(w2)) continue;
+      if (!/[a-z]/.test(w1) || !/[a-z]/.test(w2)) continue;
+      if (MSG_SHORT_STOP.has(w1) || MSG_SHORT_STOP.has(w2)) continue;
+      const pair = w1 + ' ' + w2;
+      if (pair.length >= 6) addPartialPhrase(pair, { ...rec, matchedWord: pair });
+    }
+  };
   for (const e of list) {
     if (!e || e.messageMeta || !Array.isArray(e.rows) || !Array.isArray(e.headers)) continue;
     const dims = e.fieldDims || {};
     const normHdrs = e.headers.map(h => msgNormHeader(h));
-    const tableHasPersonCol = e.headers.some((h, idx) => dims[h] === 'person' || MSG_PERSON_TABLE_COL_RE.test(normHdrs[idx]));
-    const tableHasProductCol = normHdrs.some(nh => MSG_NON_PERSON_TABLE_COL_RE.test(nh));
-    const isPeopleTable = tableHasPersonCol && !tableHasProductCol;
+    const hasStrictPersonCol = e.headers.some((h, idx) => MSG_STRICT_PERSON_COL_RE.test(normHdrs[idx]) || (dims[h] === 'person' && !MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]) && !/email|mail/i.test(normHdrs[idx])));
+    const hasAmbiguousPersonCol = e.headers.some((h, idx) => dims[h] === 'person' || MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]));
+    const hasStrictProductCol = normHdrs.some(nh => MSG_STRICT_PRODUCT_COL_RE.test(nh));
     for (let hi = 0; hi < e.headers.length; hi++) {
       const hd = e.headers[hi];
       const dm = dims[hd];
       const nh = normHdrs[hi];
-      if (nh === 'name' && isPeopleTable) continue;
+      let nameKind = '';
+      if (nh === 'name') {
+        if (hasStrictPersonCol && !hasStrictProductCol) continue;
+        if (hasStrictProductCol && !hasStrictPersonCol && !hasAmbiguousPersonCol) nameKind = 'term';
+        else nameKind = 'partialTerm';
+      }
       const isPersonCol = dm === 'person' || /^(?:full_?name|first_?name|last_?name|employee_?name|user_?name|person|owner|contact|email)$/i.test(nh);
-      const kind = isPersonCol ? 'email'
+      const kind = nameKind
+        ? nameKind
+        : isPersonCol ? 'email'
         : (dm === 'asset' || dm === 'cost_center' || /(?:^|_)(?:asset_tag|serial|serial_number)(?:$|_)/.test(nh)) ? 'id'
         : (MSG_PRODUCT_COL_RE.test(nh) && dm !== 'money' && dm !== 'status' && dm !== 'date') ? 'term'
         : '';
@@ -3777,8 +3942,8 @@ function buildMessageTriage(entries) {
         if (seen.size >= MAX_DISTINCT_PER_COL) { indexCapped = true; break; }
         seen.add(raw);
         const rec = { fileId: e.id, fileRel: e.rel, rowLine: r.line || 0, col: hd };
-        if (kind === 'term' && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(raw)) {
-          addExact('ip:' + raw, { ...rec, term: raw });
+        if ((kind === 'term' || kind === 'partialTerm') && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(raw)) {
+          if (kind === 'term') addExact('ip:' + raw, { ...rec, term: raw });
           continue;
         }
         if (kind === 'email') {
@@ -3786,16 +3951,30 @@ function buildMessageTriage(entries) {
         } else if (kind === 'id') {
           addExact('id:' + raw.toUpperCase(), { ...rec, term: raw.toUpperCase() });
         } else {
-          const normVal = msgNormValue(raw);
-          if (!normVal || /^\d+$/.test(normVal)) continue;
-          const parts = normVal.split(' ').filter(Boolean);
-          if (parts.length === 1) {
+          const parts = msgTokenizeWords(raw, 32);
+          if (!parts.length || (parts.length === 1 && /^\d+$/.test(parts[0]))) continue;
+          if (kind === 'partialTerm') {
+            if (parts.length === 1) {
+              const w = parts[0];
+              if (w.length >= 2 && !/^\d+$/.test(w) && /[a-z]/.test(w) && !MSG_TRIAGE_STOP.has(w) && (w.length >= 4 || !MSG_SHORT_STOP.has(w))) {
+                addPartial('p:' + w, { ...rec, term: raw, matchedWord: w });
+              }
+            } else {
+              indexPartialPairs(parts, { ...rec, term: raw }, true);
+              for (const pw of parts) {
+                if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
+                  addPartial('p:' + pw, { ...rec, term: raw, matchedWord: pw });
+                }
+              }
+            }
+          } else if (parts.length === 1) {
             const w = parts[0];
             if (w.length >= 2 && !MSG_TRIAGE_STOP.has(w) && (w.length >= 4 || !MSG_SHORT_STOP.has(w))) {
               addExact('t:' + w, { ...rec, term: raw });
             }
           } else {
             addPhrase(parts, { ...rec, term: raw });
+            indexPartialPairs(parts, { ...rec, term: raw }, false);
             const joined = parts.join('');
             if (joined.length >= 6 && !MSG_TRIAGE_STOP.has(joined)) addExact('t:' + joined, { ...rec, term: raw });
             for (const pw of parts) {
@@ -3835,20 +4014,27 @@ function buildMessageTriage(entries) {
           else if (!seenTerm.has(idKey)) pushMatch(nonBodyMatches, seenNbMatch, idKey, recs[0], para, 6);
         }
       }
-      for (let k = 0; k < words.length; k++) {
-        const cands = phraseIdx.get(words[k]);
+      for (let k = 0; k + 1 < words.length; k++) {
+        const pairKey = words[k] + ' ' + words[k + 1];
+        const cands = phraseIdx.get(pairKey);
         if (cands) {
           for (const c of cands) {
             const pl = c.words.length;
             if (k + pl > words.length) continue;
             let ok = true;
-            for (let j = 1; j < pl; j++) if (words[k + j] !== c.words[j]) { ok = false; break; }
+            for (let j = 2; j < pl; j++) if (words[k + j] !== c.words[j]) { ok = false; break; }
             if (ok) {
               const pKey = 'ph:' + c.sig;
               if (isBody) pushMatch(matches, seenTerm, pKey, c.rec, para, 8);
               else if (!seenTerm.has(pKey)) pushMatch(nonBodyMatches, seenNbMatch, pKey, c.rec, para, 6);
             }
           }
+        }
+        const pp = partialPhraseIdx.get(pairKey);
+        if (pp) {
+          const ppKey = 'pp:' + pairKey;
+          if (isBody) pushMatch(partialMatches, seenPartial, ppKey, pp[0], para, 4);
+          else if (!seenTerm.has('ph:' + pairKey) && !seenPartial.has(ppKey)) pushMatch(nonBodyMatches, seenNbMatch, ppKey, pp[0], para, 6);
         }
       }
       for (const t of msgCandidateTerms(text, words)) {
@@ -3875,8 +4061,10 @@ function buildMessageTriage(entries) {
           scanTextInto(mm.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140), p.para, true);
         }
       } else {
-        const cleanedNb = emlStripBoilerplateSentences(p.text);
-        if (cleanedNb) scanTextInto(cleanedNb, p.para, false);
+        scanTextInto(p.text, p.para, false);
+        if (p._splitCont && pi > 0 && mm.paragraphs[pi - 1].zone === p.zone) {
+          scanTextInto(mm.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140).replace(/^>+\s*/, ''), p.para, false);
+        }
       }
     }
     if (mm._altScanText) scanTextInto(mm._altScanText, 0, true);

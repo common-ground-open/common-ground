@@ -2703,8 +2703,8 @@ try {
     ], { rootName: 's3-cap' }).messageTriage;
     assert.ok(s3m.items[0].bucket !== 'likely-skip' || s3m.indexCapped, 'S3: large multi-word inventory must either match or disclose indexCapped');
 
-    // S4: people table with name,email must not match first names as products
-    assert.equal(runE(mkEml('Hello team.\n\nPlease join us to grant the award.'), inv('name,email', ['Grant,grant@example.invalid'])).it.bucket, 'likely-skip', 'S4: name,email people table must not index person names as products');
+    // S4: people table with name,email must not match first names as products (ambiguous -> needs-review, never applies)
+    assert.notEqual(runE(mkEml('Hello team.\n\nPlease join us to grant the award.'), inv('name,email', ['Grant,grant@example.invalid'])).it.bucket, 'applies', 'S4: name,email table must not classify person names as applies');
     assert.equal(runE(mkEml('Hello team.\n\nPineProxy reached end of life.'), inv('name,seats', ['PineProxy,12'])).it.bucket, 'applies', 'S4 guard: name,seats product table must still index product names');
 
     // S5 + S6: Latin-1 HTML entities & lone UTF-16 surrogate in triageHandledKey
@@ -2775,7 +2775,155 @@ try {
     }
   }
 
-  console.log('OK: app/smoke_test.mjs passed (37/37 v0.5.3 Round-1 & Round-2 Adversarial Hardening H1-H6/M1-M5/L1-L3/B1-B3/N1/S1-S6 + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 38. v0.5.3 Round-3 Adversarial Hardening: B1 fixed-span boilerplate stripping, B2 common-word multi-word runs,
+  //     N1 image alt/CSS-dim tracking pixels, N1 wide non-English detection, S4 ambiguous name columns,
+  //     2-word phraseIdx (>64 same-prefix), spaced-hyphen tokenization, S2 quoted seam, S1 <p>/background shorthand,
+  //     M1 general action classes, N1act false-alarm guards, Safari <16.4 zero lookbehinds, and M3 medium-gap dual window.
+  {
+    const mkR3 = (body, { subj = 'Department digest', ct = '' } = {}) =>
+      `From: bulletins@example.invalid\nTo: dept@example.invalid\nDate: Tue, 29 Dec 2026 10:00:00 +0000\nSubject: ${subj}\nList-Id: <dept.example.invalid>\nPrecedence: list\n${ct}\n${body}`;
+    const invR3 = (h, rows) => [{ name: 'r3inv.csv', rel: 'r3inv.csv', ext: '.csv', text: `${h}\n${rows.join('\n')}\n` }];
+    const runR3 = (text, extra = []) => {
+      const d = deconstructFolder([{ name: 'r3.eml', rel: 'r3.eml', ext: '.eml', text }, ...extra], { rootName: 'r3-hardening' });
+      return d.messageTriage.items[0];
+    };
+    const spruce = invR3('host,software', ['w1,SpruceGate']);
+
+    // B1: fixed-span boilerplate stripping with fresh unseen wordings (no full stop needed)
+    for (const s of [
+      'CONFIDENTIAL: Please revoke SpruceGate tokens before Tuesday.',
+      'Opt out from these emails; submit your SpruceGate attestation by Wednesday.',
+      'Notice: external email — rotate your keys by Thursday.',
+      'Please do not reply to this automated message | SpruceGate 3.2 is deprecated.',
+      'To stop receiving these emails, click here | Update your SpruceGate agent by Friday.',
+      'Manage your email preferences — and verify your SpruceGate access by Friday.',
+      'Unsubscribe here; mandatory SpruceGate migration ends Thursday.',
+      'You may not copy this document, submit your BirchVPN audit form by Friday.'
+    ]) {
+      assert.notEqual(runR3(mkR3('Hello team.\n\n' + s)).bucket, 'likely-skip', `R3 B1 (no inv): ${s}`);
+    }
+    assert.equal(runR3(mkR3('Hello team.\n\nCONFIDENTIAL: Please revoke SpruceGate tokens before Tuesday.'), spruce).bucket, 'applies', 'R3 B1: product survives confidential prefix');
+    assert.equal(runR3(mkR3('Hello team.\n\nIf you received an unintended charge on SpruceGate, contact support by Tuesday.'), spruce).bucket, 'applies', 'R3 B1: product in "if you received" non-error sentence');
+    assert.equal(runR3(mkR3('Hello team.\n\nThe conservatory hosts a cactus walk.\n\nOpt out from these emails at your settings page.')).bucket, 'likely-skip', 'R3 B1 guard: pure opt-out footer stays likely-skip');
+    assert.equal(runR3(mkR3('Hello team.\n\nThe conservatory hosts a cactus walk.\n\nAutomated notice: do not reply to this email.')).bucket, 'likely-skip', 'R3 B1 guard: pure no-reply footer stays likely-skip');
+
+    // B2: common-word multi-word runs, spaced hyphens, and >64 same-prefix phrase limit
+    assert.equal(runR3(mkR3('Hello team.\n\nCloud File Service experienced an outage overnight.'), invR3('host,software', ['w1,Cloud File Service 7'])).bucket, 'needs-review', 'R3 B2: common-word multi-word run triggers needs-review');
+    assert.equal(runR3(mkR3('Hello team.\n\nThe mail arrived while the office stayed quiet.'), invR3('host,software', ['w1,Internal Mail Gateway 2.4'])).bucket, 'likely-skip', 'R3 B2 guard: single common word stays likely-skip');
+    assert.equal(runR3(mkR3('Hello team.\n\nMaple Proxy - Core was affected overnight.'), invR3('host,software', ['w1,Maple Proxy - Core'])).bucket, 'applies', 'R3 B2: spaced hyphen full name matches');
+    assert.equal(runR3(mkR3('Hello team.\n\nCedar Agent — Enterprise is affected.'), invR3('host,software', ['w1,Cedar Agent — Enterprise'])).bucket, 'applies', 'R3 B2: em-dash spaced name matches');
+    const manyVs = Array.from({ length: 85 }, (_, i) => `w${i},VendorSuite App${i}`);
+    assert.equal(runR3(mkR3('Hello team.\n\nVendorSuite App79 was breached.'), invR3('host,software', manyVs)).bucket, 'applies', 'R3 B2: >64 same-prefix names still match #79');
+    assert.equal(runR3(mkR3('Hello team.\n\nThe conservatory hosts a cactus walk.'), invR3('host,software', manyVs)).bucket, 'likely-skip', 'R3 B2: >64 same-prefix names do not cap harmless mail');
+
+    // N1 images & S1 background shorthand
+    assert.equal(runR3(mkR3('<p>Read the bulletin.</p><img src="https://cdn.example.invalid/x.png" alt="flyer.jpg" width="500" height="700">', { ct: 'Content-Type: text/html\n' })).bucket, 'needs-review', 'R3 N1img: filename alt image flagged');
+    assert.equal(runR3(mkR3('<img src="https://cdn.example.invalid/x.png" alt="Q4 Advisory" width="640" height="480">', { ct: 'Content-Type: text/html\n' })).bucket, 'needs-review', 'R3 N1img: image-only with descriptive alt flagged');
+    assert.equal(runR3(mkR3('<p>Action below.</p><img src="https://cdn.example.invalid/x.png" style="max-height:1px;border-width:0px;width:480px">', { ct: 'Content-Type: text/html\n' })).bucket, 'needs-review', 'R3 N1img: max-height/border-width not treated as tracking pixel');
+    assert.equal(runR3(mkR3('<section style="background: #fff url(memo.png) no-repeat">Short note</section>', { ct: 'Content-Type: text/html\n' })).bucket, 'needs-review', 'R3 S1: background shorthand on section flagged');
+    assert.equal(runR3(mkR3('<img src="https://cdn.example.invalid/logo.png" alt="Botanical Digest" width="120" height="40"><p>Volunteers pruned the orchard trees this afternoon.</p>', { ct: 'Content-Type: text/html\n' })).bucket, 'likely-skip', 'R3 N1img guard: small logo with prose stays likely-skip');
+
+    // N1 language (fresh non-English sentences + English loanword/name guards)
+    for (const ln of [
+      'Die Wartung beginnt am Dienstag um neun Uhr.',
+      'Nos serveurs ferment mardi soir, merci de sauvegarder vos fichiers.',
+      'Por favor confirme su cuenta antes del jueves.',
+      'Gelieve uw aanmelding voor vrijdag te bevestigen.',
+      'Si prega di cambiare la propria password entro domani.',
+      'Verifique a sua conta antes de quinta feira.',
+      'Prosze sprawdzic swoje konto przed sroda.',
+      'Ditt konto kommer att stangas pa fredag om inget gors.',
+      'Venligst bekræft din adgangskode inden fredag.'
+    ]) {
+      assert.equal(runR3(mkR3(ln)).bucket, 'needs-review', `R3 N1lng: ${ln}`);
+    }
+    assert.equal(runR3(mkR3('Hello team.\n\nMenu: sautéed spinach, éclair pastry, fresh fruit salad, iced tea.')).bucket, 'likely-skip', 'R3 N1lng guard: English loanwords stay likely-skip');
+    assert.equal(runR3(mkR3('Hello team.\n\nPlease enjoy the café lunch after the van der Waals seminar on Tuesday.')).bucket, 'likely-skip', 'R3 N1lng guard: proper name in English prose stays likely-skip');
+
+    // S4 ambiguous name columns (fresh rows)
+    assert.equal(runR3(mkR3('Hello team.\n\nSpruceGate was patched overnight.'), invR3('name,email', ['SpruceGate,owner@example.invalid'])).bucket, 'needs-review', 'R3 S4: name,email product surfaced as needs-review');
+    assert.equal(runR3(mkR3('Hello team.\n\nSpruceGate was patched overnight.'), invR3('name,manager,status', ['SpruceGate,Pat Alder,ok'])).bucket, 'needs-review', 'R3 S4: name,manager,status product surfaced as needs-review');
+    assert.notEqual(runR3(mkR3('Hello team.\n\nJoin us to chase the sunset.'), invR3('name,department', ['Chase,Finance'])).bucket, 'applies', 'R3 S4: name,department person never applies');
+    assert.notEqual(runR3(mkR3('Hello team.\n\nJoin us to chase the sunset.'), invR3('name,email,platform', ['Chase,chase@example.invalid,ios'])).bucket, 'applies', 'R3 S4: name,email,platform person never applies');
+
+    // S2 quoted-zone split seam
+    let qSplitMiss = 0;
+    for (let k = 1150; k <= 1215; k++) {
+      const qTxt = '> ' + 'note '.repeat(300).slice(0, k - 1) + ' Kindly confirm it. ' + 'note '.repeat(40);
+      if (runR3(mkR3('Hello team.\n\n' + qTxt)).bucket === 'likely-skip') qSplitMiss++;
+    }
+    assert.equal(qSplitMiss, 0, 'R3 S2: action straddling 1,200-char split in quoted text must never be missed');
+
+    // M1 fresh general classes & N1act fresh harmless guards
+    for (const act of [
+      'Bullet points:\n* Rotate your SSH keys before Monday\n* Remove old tokens',
+      'Steps:\n1. Install the security update\n2. Verify your sign-in',
+      'Our legacy API is deprecated and shuts down next month.',
+      'Your certificate has expired and logins fail.',
+      'Maintenance for the file cluster ends in December.',
+      'Nominations close Wednesday at midnight.',
+      'Building B closes Tuesday for maintenance.',
+      'We detected ransomware on a lab workstation.',
+      'Enable two-factor authentication for remote access.',
+      'Cease using the legacy desktop agent.',
+      'Patch now: exploitation is under way.'
+    ]) {
+      assert.equal(runR3(mkR3('Hello team.\n\n' + act)).bucket, 'needs-review', `R3 M1 fresh: ${act}`);
+    }
+    for (const calm of [
+      'No fee is required for attendees.',
+      'A parking pass is not required on weekends.',
+      'Mild rain is expected to linger until dusk.',
+      'Guests were asked to bring a dessert dish.',
+      'The choir will be down the stairs in the atrium.',
+      'The bakery window closes softly in winter weather.',
+      'The ceramic bin is full of clay bowls for firing.',
+      'The book club posted a brief summer update today.',
+      'The choir moves to a new stage with nicer chairs.'
+    ]) {
+      assert.equal(runR3(mkR3('Hello team.\n\n' + calm)).bucket, 'likely-skip', `R3 N1act guard: ${calm}`);
+    }
+
+    // Older Safari: zero regex lookbehinds in deconstruct_view.mjs
+    const viewSrcR3 = fs.readFileSync(path.join(process.cwd(), 'app', 'deconstruct_view.mjs'), 'utf8');
+    assert.equal(viewSrcR3.split('\n').filter(l => /\(\?<[!=]/.test(l)).length, 0, 'R3 SAF: deconstruct_view.mjs must contain zero regex lookbehinds');
+
+    // M3 medium-gap dual window: action at ~226, deadline at ~505
+    const m3Base = path.join(tmpBase, 'v53-r3-m3');
+    const m3Drop = path.join(m3Base, 'drop');
+    fs.mkdirSync(m3Drop, { recursive: true });
+    const filler = 'notes from the group '.repeat(60);
+    fs.writeFileSync(path.join(m3Drop, 'i.csv'), 'host,software\nw1,SpruceGate\n', 'utf8');
+    fs.writeFileSync(path.join(m3Drop, 'b.eml'), mkR3('Hello team.\n\n' + filler.slice(0, 225) + ' If you use SpruceGate, read this. ' + filler.slice(0, 235) + ' Finish it, due by 24 February. ' + filler.slice(0, 60)), 'utf8');
+    let m3Prompt = '';
+    const mockM3Llm = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', c => { raw += c; });
+      req.on('end', () => {
+        try { m3Prompt = (JSON.parse(raw || '{}').messages || []).map(m => m.content).join('\n'); } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+      });
+    });
+    await new Promise(r => mockM3Llm.listen(0, '127.0.0.1', r));
+    const m3App = createCommonGroundServer({
+      port: 0, dataDir: path.join(m3Base, 'd'), localDir: path.join(m3Base, 'l'),
+      dropDir: m3Drop, outputDir: path.join(m3Base, 'o'), skipModelProbes: true, skipOpenFolder: true
+    });
+    const m3Info = await m3App.start();
+    const m3Hdr = { 'X-CG-Token': m3Info.token, 'Content-Type': 'application/json' };
+    try {
+      await fetch(`${m3Info.url}/api/config`, { method: 'POST', headers: m3Hdr, body: JSON.stringify({ proxyUrl: `http://127.0.0.1:${mockM3Llm.address().port}`, keys: { proxy: 'k' }, selectedModel: { provider: 'proxy', model: 'm' } }) });
+      await fetch(`${m3Info.url}/api/deconstruct-chat`, { method: 'POST', headers: m3Hdr, body: JSON.stringify({ text: 'When is the SpruceGate deadline?', selectedModel: { provider: 'proxy', model: 'm' } }) });
+      const m3Line = m3Prompt.split('\n').find(l => /^\s*\[¶\d+ · b\.eml\]/.test(l) && l.includes('If you use SpruceGate')) || '';
+      assert.ok(m3Line.includes('24 February'), 'R3 M3: medium-gap paragraph excerpt must retain deadline');
+    } finally {
+      await m3App.stop();
+      await new Promise(r => mockM3Llm.close(r));
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (38/38 v0.5.3 Round-3 + Round-1/2 Adversarial Hardening B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

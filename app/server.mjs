@@ -45,6 +45,7 @@ import {
   createTriageHandledStore,
   applyTriageHandled,
   parseEmlRecord,
+  emlFindCta,
   MSG_CTA_RE,
   MSG_DEADLINE_RE,
   runPlaybook,
@@ -654,40 +655,67 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
         if (clean.length <= maxLen) return clean;
         const low = clean.toLowerCase();
         const dlM = MSG_DEADLINE_RE.exec(clean);
-        const ctaM = MSG_CTA_RE.exec(clean);
+        const ctaM = emlFindCta(clean);
         const sep = ' … [truncated] … ';
         if (dlM && ctaM) {
-          const firstPos = Math.min(dlM.index, ctaM.index);
-          const secondPos = Math.max(dlM.index, ctaM.index);
-          if (secondPos - firstPos > Math.floor(maxLen * 0.55)) {
-            const firstBudget = Math.floor((maxLen - sep.length) * 0.44);
-            const secondBudget = Math.max(160, maxLen - sep.length - firstBudget);
-            const w1Start = firstPos < 80 ? 0 : Math.max(0, firstPos - 40);
-            const w1End = Math.min(clean.length, w1Start + firstBudget);
-            const w2Start = Math.max(w1End, Math.min(clean.length - secondBudget, secondPos - Math.floor(secondBudget * 0.4)));
-            const w2End = Math.min(clean.length, w2Start + secondBudget);
-            const pre = w1Start > 0 ? '[truncated] … ' : '';
-            const suf = w2End < clean.length ? ' … [truncated]' : '';
-            return pre + clean.slice(w1Start, w1End).trim() + sep + clean.slice(w2Start, w2End).trim() + suf;
+          const mA = dlM.index <= ctaM.index ? dlM : ctaM;
+          const mB = dlM.index <= ctaM.index ? ctaM : dlM;
+          const aStart = mA.index;
+          const aEnd = mA.index + mA[0].length;
+          const bStart = mB.index;
+          const bEnd = mB.index + mB[0].length;
+          const spanStart = Math.max(0, aStart - 24);
+          const spanEnd = Math.min(clean.length, Math.max(aEnd, bEnd) + 24);
+          const singleBudget = maxLen - 32;
+          if (spanEnd - spanStart <= singleBudget) {
+            if (spanEnd <= maxLen - 16) {
+              return clean.slice(0, maxLen - 16).trimEnd() + ' … [truncated]';
+            }
+            const winStart = Math.max(0, Math.min(spanStart, clean.length - singleBudget));
+            const winEnd = Math.min(clean.length, Math.max(spanEnd, winStart + singleBudget));
+            const pre = winStart > 0 ? '[truncated] … ' : '';
+            const suf = winEnd < clean.length ? ' … [truncated]' : '';
+            return pre + clean.slice(winStart, winEnd).trim() + suf;
           }
+          const avail = Math.max(200, maxLen - sep.length - 32);
+          const w1Len = Math.max((aEnd - aStart) + 24, Math.floor(avail * 0.45));
+          const w2Len = Math.max((bEnd - bStart) + 24, avail - w1Len);
+          const w1Start = aStart < 40 ? 0 : Math.max(0, aStart - 30);
+          const w1End = Math.min(clean.length, Math.max(aEnd + 12, w1Start + w1Len));
+          const bPad = Math.max(0, Math.floor((w2Len - (bEnd - bStart)) * 0.4));
+          const w2Start = Math.max(w1End, Math.min(bStart, Math.max(0, bStart - bPad)));
+          const w2End = Math.min(clean.length, Math.max(bEnd + 12, w2Start + w2Len));
+          if (w2Start <= w1End) {
+            const winStart = w1Start;
+            const winEnd = w2End;
+            const pre = winStart > 0 ? '[truncated] … ' : '';
+            const suf = winEnd < clean.length ? ' … [truncated]' : '';
+            return pre + clean.slice(winStart, winEnd).trim() + suf;
+          }
+          const pre = w1Start > 0 ? '[truncated] … ' : '';
+          const suf = w2End < clean.length ? ' … [truncated]' : '';
+          return pre + clean.slice(w1Start, w1End).trim() + sep + clean.slice(w2Start, w2End).trim() + suf;
         }
         let anchor = -1;
-        if (dlM && ctaM) anchor = Math.min(dlM.index, ctaM.index);
-        else if (dlM) anchor = dlM.index;
-        else if (ctaM) anchor = ctaM.index;
-        else {
+        let anchorEnd = -1;
+        if (dlM || ctaM) {
+          const m = dlM || ctaM;
+          anchor = m.index;
+          anchorEnd = m.index + m[0].length;
+        } else {
           for (const tk of qTokens || []) {
             const pos = low.indexOf(tk);
-            if (pos >= 0 && (anchor < 0 || pos < anchor)) anchor = pos;
+            if (pos >= 0 && (anchor < 0 || pos < anchor)) { anchor = pos; anchorEnd = pos + tk.length; }
           }
         }
-        if (anchor < 0 || anchor < Math.floor(maxLen * 0.45)) {
+        if (anchor < 0 || anchorEnd <= maxLen - 16) {
           return clean.slice(0, maxLen - 16).trimEnd() + ' … [truncated]';
         }
         const headBudget = 140;
-        const tailBudget = Math.max(160, maxLen - headBudget - sep.length);
-        const winStart = Math.max(headBudget, Math.min(clean.length - tailBudget, anchor - Math.floor(tailBudget * 0.35)));
-        const winEnd = Math.min(clean.length, winStart + tailBudget);
+        const tailBudget = Math.max(160, maxLen - headBudget - sep.length - 16);
+        const targetStart = Math.max(headBudget, Math.min(anchor, Math.max(headBudget, anchor - Math.floor(tailBudget * 0.35))));
+        const winStart = Math.max(headBudget, Math.min(clean.length - tailBudget, targetStart));
+        const winEnd = Math.min(clean.length, Math.max(anchorEnd + 12, winStart + tailBudget));
         const tailSuffix = winEnd < clean.length ? ' … [truncated]' : '';
         return clean.slice(0, headBudget).trimEnd() + sep + clean.slice(winStart, winEnd).trim() + tailSuffix;
       };
