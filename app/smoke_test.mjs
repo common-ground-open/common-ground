@@ -3030,7 +3030,67 @@ try {
     assert.equal(runR4(mkR4('<img src="https://cdn.example.invalid/dept-logo.png" alt="Dept Digest"><p>Volunteers arranged fresh flowers for the winter reception.</p>', HTML4)).it.bucket, 'likely-skip', 'R4 IMG guard: unsized dept-logo stays likely-skip');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (39/39 v0.5.3 Round-4 + Round-3 + Round-1/2 Adversarial Hardening R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 40. v0.5.3 Round-5 Audit Hardening (R5-1 conditional link-row strips for update/edit/change,
+  //     R5-2 clause-initial / pre-requirement negation scoping).
+  {
+    const mkR5 = body =>
+      `From: news@example.invalid\nTo: all@example.invalid\nDate: Mon, 14 Dec 2026 16:10:00 +0000\nSubject: Weekly notes\nList-Id: <all.example.invalid>\nPrecedence: list\n\nHello everyone.\n\n${body}`;
+    const cedarInv = [{ name: 'i.csv', rel: 'i.csv', ext: '.csv', text: 'host,software\nw1,CedarMail 4\n' }];
+    const runR5 = (body, extra = []) => {
+      const it = deconstructFolder([{ name: 'm.eml', rel: 'm.eml', ext: '.eml', text: mkR5(body) }, ...extra], { rootName: 'x' }).messageTriage.items[0];
+      return it.bucket + (it.priority === 'high' ? '/high' : '');
+    };
+
+    // R5-1: real update/edit/change instructions must be reviewed (and keep high priority with inventory match)
+    for (const s of [
+      'Please update your email preferences before Monday.',
+      'Please change your notification settings in the dashboard.\n\nUnsubscribe',
+      'Change your subscription before Friday.\n\nClick here to unsubscribe'
+    ]) {
+      assert.equal(runR5(s), 'needs-review', `R5-1 review: ${s}`);
+    }
+    assert.equal(
+      runR5('CedarMail 4 users: please update your notification settings in the admin console.', cedarInv),
+      'applies/high',
+      'R5-1 review: product mention keeps applies/high'
+    );
+
+    // R5-1: link-row footers and manage-subscription remain skippable
+    for (const s of [
+      'View in browser \u2022 Edit your email preferences \u2022 Opt out',
+      'Opt out | Change your notification preferences',
+      'Edit your subscription settings or opt out at any time.',
+      'Manage your subscription in the account portal.'
+    ]) {
+      assert.equal(runR5(s), 'likely-skip', `R5-1 skip guard: ${s}`);
+    }
+
+    // R5-2: negatives describing who/what must act must not cancel the requirement
+    for (const s of [
+      'Employees who have not verified their account are required to complete setup.',
+      'Contractors with no parking pass are required to check in at security.',
+      'Workstations without endpoint protection are due for remediation.',
+      'No exceptions / completing the safety module is mandatory.',
+      'There is no cost since enrollment is mandatory.',
+      'No later than Thursday compliance training is mandatory.'
+    ]) {
+      assert.equal(runR5(s), 'needs-review', `R5-2 review: ${s}`);
+    }
+
+    // R5-2: clause-initial and pre-requirement negatives remain skippable
+    for (const s of [
+      'No badge or pass is required.',
+      'Nothing further is required.',
+      'None of the forms are required.',
+      'This session is not strictly mandatory training.',
+      'There is no mandatory training this quarter.',
+      'Lunch is optional, neither voucher nor ticket is required.'
+    ]) {
+      assert.equal(runR5(s), 'likely-skip', `R5-2 skip guard: ${s}`);
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (40/40 v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
