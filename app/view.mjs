@@ -72,6 +72,7 @@ export function renderReconcileViewHtml(recon, options = {}) {
       leftRecord: m.leftRecord || null,
       rightRecord: m.rightRecord || null,
       costCents: typeof m.costCents === 'number' ? m.costCents : null,
+      costCurrency: m.costCurrency || null,
       defaultOpts: defaultOptionsFor('mismatch', m.key, recon.left.name, recon.right.name)
     });
   }
@@ -87,6 +88,7 @@ export function renderReconcileViewHtml(recon, options = {}) {
       leftRecord: null,
       rightRecord: x.rightRecord || null,
       costCents: typeof x.costCents === 'number' ? x.costCents : null,
+      costCurrency: x.costCurrency || null,
       defaultOpts: defaultOptionsFor('missing_left', x.key, recon.left.name, recon.right.name)
     });
   }
@@ -102,6 +104,7 @@ export function renderReconcileViewHtml(recon, options = {}) {
       leftRecord: x.leftRecord || null,
       rightRecord: null,
       costCents: typeof x.costCents === 'number' ? x.costCents : null,
+      costCurrency: x.costCurrency || null,
       defaultOpts: defaultOptionsFor('missing_right', x.key, recon.left.name, recon.right.name)
     });
   }
@@ -117,6 +120,7 @@ export function renderReconcileViewHtml(recon, options = {}) {
       leftRecord: null,
       rightRecord: d.rightRecord || null,
       costCents: typeof d.costCents === 'number' ? d.costCents : null,
+      costCurrency: d.costCurrency || null,
       defaultOpts: defaultOptionsFor('duplicate', d.key, recon.left.name, recon.right.name)
     });
   }
@@ -132,6 +136,7 @@ export function renderReconcileViewHtml(recon, options = {}) {
       leftRecord: d.leftRecord || null,
       rightRecord: null,
       costCents: typeof d.costCents === 'number' ? d.costCents : null,
+      costCurrency: d.costCurrency || null,
       defaultOpts: defaultOptionsFor('duplicate', d.key, recon.left.name, recon.right.name)
     });
   }
@@ -296,7 +301,17 @@ pre.code{margin:.4rem 0 0;background:var(--surface);border:1px solid var(--borde
 (() => {
 const D = JSON.parse(document.getElementById('cgData').textContent);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmtUsd = c => (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtUsd = (c, cur) => {
+  const neg = c < 0 ? '-' : '';
+  const num = (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (cur === 'EUR') return neg + '€' + num;
+  if (cur === 'GBP') return neg + '£' + num;
+  if (cur === 'JPY') return neg + '¥' + num;
+  if (cur === 'INR') return neg + '₹' + num;
+  if (cur === 'KRW') return neg + '₩' + num;
+  if (cur && cur !== 'USD') return neg + cur + ' ' + num;
+  return neg + '$' + num;
+};
 
 let cur = { screen: D.defaultView || 'summary', filter: 'all', itemId: null, listMode: 'table' };
 const historyStack = [];
@@ -471,7 +486,7 @@ function renderItemScreen(it) {
     '<div class="row" style="justify-content:space-between;margin-bottom:.35rem">' +
       '<div class="row"><strong class="mono" style="font-size:1rem">' + esc(it.key) + '</strong>' +
       (st.resolved ? '<span class="badge ok">Decided (' + esc(st.chosen) + ')</span>' : '<span class="badge ' + badgeCls(it.kind) + '">' + esc(it.label) + '</span>') +
-      (it.costCents !== null ? '<span class="badge warn">' + esc(fmtUsd(it.costCents)) + '</span>' : '') + '</div>' +
+      (it.costCents !== null ? '<span class="badge warn">' + esc(fmtUsd(it.costCents, it.costCurrency || (D.costImpact && D.costImpact.currency))) + '</span>' : '') + '</div>' +
       '<span class="tiny mono muted">' + esc(it.citation) + '</span>' +
     '</div>' +
 
@@ -577,9 +592,9 @@ function render() {
       body += '<div class="card"><h2>Cost Variance Breakdown</h2>' +
         '<p style="margin:.2rem 0"><strong>' + ci.flaggedItems + ' flagged item(s)</strong> totaling <strong>' + esc(ci.totalPeriodFormatted + per) + '</strong>' +
         (ci.annualizedFormatted ? ' (<strong>' + esc(ci.annualizedFormatted) + '/yr annualized</strong>)' : '') + '.</p>' +
-        (ci.onlyInSideCents ? '<button type="button" class="link-row" data-jump-view="table" data-jump-filter="missing_left"><span><strong>Unmatched rows</strong> · ' + esc(fmtUsd(ci.onlyInSideCents) + per) + '</span><span class="cta">Review →</span></button>' : '') +
-        (ci.mismatchCents ? '<button type="button" class="link-row" data-jump-view="table" data-jump-filter="mismatch"><span><strong>Field / status mismatches</strong> · ' + esc(fmtUsd(ci.mismatchCents) + per) + '</span><span class="cta">Review →</span></button>' : '') +
-        (ci.duplicateCents ? '<button type="button" class="link-row" data-jump-view="table" data-jump-filter="duplicate"><span><strong>Duplicate key rows</strong> · ' + esc(fmtUsd(ci.duplicateCents) + per) + '</span><span class="cta">Review →</span></button>' : '') +
+        (ci.onlyInSideCents ? '<button type="button" class="link-row" data-jump-view="table" data-jump-filter="missing_left"><span><strong>Unmatched rows</strong> · ' + esc(fmtUsd(ci.onlyInSideCents, ci.currency) + per) + '</span><span class="cta">Review →</span></button>' : '') +
+        (ci.mismatchCents ? '<button type="button" class="link-row" data-jump-view="table" data-jump-filter="mismatch"><span><strong>Field / status mismatches</strong> · ' + esc(fmtUsd(ci.mismatchCents, ci.currency) + per) + '</span><span class="cta">Review →</span></button>' : '') +
+        (ci.duplicateCents ? '<button type="button" class="link-row" data-jump-view="table" data-jump-filter="duplicate"><span><strong>Duplicate key rows</strong> · ' + esc(fmtUsd(ci.duplicateCents, ci.currency) + per) + '</span><span class="cta">Review →</span></button>' : '') +
         '</div>';
     }
     if (D.items.length) {
@@ -624,7 +639,7 @@ function render() {
             '<div class="row" style="justify-content:space-between;margin-bottom:.4rem"><strong class="mono">' + esc(r.key) + '</strong>' +
             (st.resolved ? '<span class="badge ok">Decided (' + esc(st.chosen) + ')</span>' : '<span class="badge ' + badgeCls(r.kind) + '">' + esc(r.label) + '</span>') + '</div>' +
             '<div style="font-size:.86rem;margin-bottom:.5rem">' + esc(r.details) + '</div>' +
-            '<div class="row" style="justify-content:space-between"><span class="tiny mono muted">' + esc(r.citation) + (r.costCents !== null ? ' · ' + esc(fmtUsd(r.costCents)) : '') + '</span><span class="cta">' + (st.resolved ? 'Review →' : 'Inspect &amp; Decide →') + '</span></div>' +
+            '<div class="row" style="justify-content:space-between"><span class="tiny mono muted">' + esc(r.citation) + (r.costCents !== null ? ' · ' + esc(fmtUsd(r.costCents, r.costCurrency || (D.costImpact && D.costImpact.currency))) : '') + '</span><span class="cta">' + (st.resolved ? 'Review →' : 'Inspect &amp; Decide →') + '</span></div>' +
           '</article>';
         }).join('') + '</div>'
       : '<div class="card tiny muted">No items match this filter.</div>');

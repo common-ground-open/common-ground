@@ -21,7 +21,7 @@ import {
   createWorkspaceStore, grantSourceFolder, revokeSourceFolder, inspectConnectorStatus,
   classifyConnectorPath, isCloudPlaceholderStat, allowedConnectorsForMember,
   readAllowedFile, stageDecisionProposal, approveAndSignProposal,
-  signDecisionReceipt, verifyAllMemberReceipts,
+  signDecisionReceipt, recoverReceiptLogGap, verifyAllMemberReceipts,
   computeFindingFingerprint, buildWorkspaceSnapshot, computeWorkspaceChangeDigest,
   createSnapshotStore, createPlaybookStore, runPlaybook,
   createTriageHandledStore, applyTriageHandled, triageHandledKey,
@@ -3387,7 +3387,296 @@ try {
     await assert.rejects(() => assertPublicHttpsUrl('https://localhost../', { skipDns: true }), err => err.status === 403, 'F-14: multiple trailing dots on localhost must be blocked');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (41/41 v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 42. Review Hardening of 0d078e8 (B1-B4, Also-Fix #1-#8, Smaller #1/#4/#5/#6, explicit F-11 & F-15)
+  {
+    const r42 = path.join(tmpBase, 'review-0d078e8');
+    fs.mkdirSync(r42, { recursive: true });
+
+    // B1: v0.5.4/0d078e8 upgrade migration carries over ONLY founder, moves others to pendingMembers, blocks founder display name
+    const b1Sh = path.join(r42, 'b1-sh');
+    const b1FLoc = path.join(r42, 'b1-floc');
+    const b1MLoc = path.join(r42, 'b1-mloc');
+    const b1F = createWorkspaceStore(b1Sh, b1FLoc);
+    const b1Fk = b1F.ensureDeviceKey();
+    const b1Ws = b1F.ensureWorkspace(b1Fk);
+    const b1M = createWorkspaceStore(b1Sh, b1MLoc);
+    const b1Mk = b1M.ensureDeviceKey();
+    b1M.ensureWorkspace(b1Mk);
+    signDecisionReceipt(b1M, b1Mk, { question: 'Approve $250k wire', options: { a: 'Approve', b: 'Reject' }, chosen: 'a' });
+    // Simulate a machine that already ran 0d078e8 and saved an impostor in flat trust-pins.json (no migrationVersion: 2)
+    fs.writeFileSync(path.join(b1FLoc, 'trust-pins.json'), JSON.stringify({
+      workspaceId: b1Ws.id,
+      founderMemberId: b1Fk.memberId,
+      founderPubKey: 'ed25519:' + b1Fk.pubB64u,
+      members: { [b1Fk.memberId]: 'ed25519:' + b1Fk.pubB64u, [b1Mk.memberId]: 'ed25519:' + b1Mk.pubB64u },
+      approvedMembers: {
+        [b1Fk.memberId]: { id: b1Fk.memberId, name: 'Founder (This Device)', role: 'founder', pubKey: 'ed25519:' + b1Fk.pubB64u, allowedSources: ['*'] },
+        [b1Mk.memberId]: { id: b1Mk.memberId, name: 'Founder (This Device)', role: 'member', pubKey: 'ed25519:' + b1Mk.pubB64u, allowedSources: ['*'] }
+      },
+      receiptTips: {}
+    }), 'utf8');
+    b1F.ensureWorkspace(b1Fk);
+    const vB1 = verifyAllMemberReceipts(b1F);
+    assert.equal(vB1.ok, false, 'B1: upgrade from 0d078e8 must drop auto-approved impostor');
+    assert.equal(vB1.receipts[0].code, 'E_KEY_UNENROLLED');
+    assert.ok(b1F.listPendingMembers().some(p => p.id === b1Mk.memberId), 'B1: un-reapproved member must appear in pendingMembers');
+    assert.throws(
+      () => b1F.enrollMember({ id: b1Mk.memberId, name: 'Founder (This Device)', role: 'member', pubKey: 'ed25519:' + b1Mk.pubB64u }),
+      err => err.status === 400,
+      'B1: approving a member under founder display name must be refused'
+    );
+    assert.throws(
+      () => b1F.enrollMember({ id: b1Mk.memberId, name: 'F\u00f3under Clone', role: 'member', pubKey: 'ed25519:' + b1Mk.pubB64u }),
+      err => err.status === 400,
+      'B1: approving a member under look-alike founder name must be refused'
+    );
+    assert.throws(
+      () => b1F.enrollMember({ id: b1Fk.memberId, name: 'Oops', role: 'member', pubKey: 'ed25519:' + b1Mk.pubB64u }),
+      err => err.status === 403,
+      'B1: overwriting founder member ID with another key must be refused'
+    );
+    b1F.enrollMember({ id: b1Mk.memberId, name: 'Finance Ops', role: 'member', pubKey: 'ed25519:' + b1Mk.pubB64u });
+    assert.equal(verifyAllMemberReceipts(b1F).ok, true, 'B1: explicit re-approval restores verification');
+    assert.equal(b1F.listPendingMembers().length, 0);
+
+    // B2: deleted receipt blocks subsequent signing (E_RECEIPT_GAP); explicit owner recovery records visible gap
+    const b2Sh = path.join(r42, 'b2-sh');
+    const b2F = createWorkspaceStore(b2Sh, path.join(r42, 'b2-floc'));
+    const b2Fk = b2F.ensureDeviceKey();
+    b2F.ensureWorkspace(b2Fk);
+    const b2C = createWorkspaceStore(b2Sh, path.join(r42, 'b2-cloc'));
+    const b2Ck = b2C.ensureDeviceKey();
+    b2C.ensureWorkspace(b2Ck);
+    signDecisionReceipt(b2F, b2Fk, { question: 'REJECT vendor X', options: { a: 'Reject', b: 'Keep' }, chosen: 'a' });
+    assert.equal(verifyAllMemberReceipts(b2C).ok, true);
+    fs.unlinkSync(path.join(b2Sh, 'members', b2Fk.memberId, 'receipts', 'seq-000000.json'));
+    assert.throws(
+      () => signDecisionReceipt(b2F, b2Fk, { question: 'unrelated', options: { a: 'Yes', b: 'No' }, chosen: 'a' }),
+      err => err.code === 'E_RECEIPT_GAP',
+      'B2: signing after tip deletion must refuse with E_RECEIPT_GAP'
+    );
+    assert.throws(() => recoverReceiptLogGap(b2F, b2Fk, { reason: '' }), err => err.status === 400, 'B2: recovery requires reason');
+    recoverReceiptLogGap(b2F, b2Fk, { reason: 'Accidental delete during backup test' });
+    signDecisionReceipt(b2F, b2Fk, { question: 'new valid decision', options: { a: 'Yes', b: 'No' }, chosen: 'a' });
+    const vB2F = verifyAllMemberReceipts(b2F);
+    const vB2C = verifyAllMemberReceipts(b2C);
+    assert.equal(vB2F.ok, true, 'B2: post-recovery log verifies cleanly on signer');
+    assert.equal(vB2F.gaps.length, 1, 'B2: recovery gap stays visibly reported on signer');
+    assert.equal(vB2C.ok, true, 'B2: second device accepts signed gap recovery');
+    assert.equal(vB2C.gaps.length, 1, 'B2: recovery gap stays visibly reported on second device');
+
+    // B3 + Also-Fix #7: mixed currency separation, EUR-only formatting, currency column, header currency, unreadable money warning
+    const b3Billing = 'email,cost_center,monthly_cost,status\na@example.invalid,CC-100,$100.00,Active\nb@example.invalid,CC-100,\u20ac100.00,Active\n';
+    const b3Id = 'email,status\na@example.invalid,Suspended\nb@example.invalid,Suspended\n';
+    const b3Model = deconstructFolder([
+      { name: 'billing-vendor.csv', rel: 'billing-vendor.csv', ext: '.csv', text: b3Billing },
+      { name: 'identity-sso.csv', rel: 'identity-sso.csv', ext: '.csv', text: b3Id }
+    ], { rootName: 'b3-mix' });
+    assert.equal(b3Model.summary.costImpact.mixedCurrency, true, 'B3: $100 + €100 must flag mixedCurrency');
+    assert.equal(b3Model.summary.costImpact.monthlyCents, null, 'B3: mixed monthlyCents must be null');
+    assert.ok(b3Model.summary.costImpact.monthlyFormatted.includes('$100.00') && b3Model.summary.costImpact.monthlyFormatted.includes('\u20ac100.00'), 'B3: separate currency totals formatted');
+    assert.ok(!b3Model.markdown.includes('$200.00') && !b3Model.markdown.includes('$2,400.00'), 'B3: markdown must never show combined $200/$2,400');
+    const b3Pb = runPlaybook({ id: 'pb-t', title: 'T', checks: [{ id: 'c1', kind: 'no_open_conflicts', label: 'Conflicts' }, { id: 'c2', kind: 'spend_under_cap', label: 'Cap', maxCents: 15000 }] }, b3Model);
+    assert.ok(!b3Pb.markdown.includes('$200.00') && !b3Pb.markdown.includes('$2,400.00'), 'B3: playbook must never add across currencies');
+    assert.equal(b3Pb.results.find(r => r.kind === 'spend_under_cap').status, 'warn', 'B3: mixed currency spend_under_cap must warn');
+    const b3Html = renderDeconstructionViewHtml(b3Model, { initialStage: 'focus', isDemo: false });
+    assert.ok(!b3Html.includes('$200.00') && !b3Html.includes('$2,400.00'), 'B3: rendered HTML must never contain $200.00/$2,400.00');
+
+    const b3EurOnly = deconstructFolder([
+      { name: 'billing-vendor.csv', rel: 'billing-vendor.csv', ext: '.csv', text: 'email,monthly_cost,status\na@example.invalid,\u20ac100.00,Active\n' },
+      { name: 'identity-sso.csv', rel: 'identity-sso.csv', ext: '.csv', text: 'email,status\na@example.invalid,Suspended\n' }
+    ], { rootName: 'b3-eur' });
+    assert.equal(b3EurOnly.summary.costImpact.currency, 'EUR', 'B3: EUR-only costImpact currency must be EUR');
+    assert.equal(b3EurOnly.summary.costImpact.monthlyFormatted, '\u20ac100.00', 'B3: EUR-only formatted with €');
+    assert.ok(!b3EurOnly.findings[0].summary.includes('$'), 'B3: EUR-only finding must not show $');
+
+    const b3CurCol = deconstructFolder([{ name: 'c.csv', rel: 'c.csv', ext: '.csv', text: 'vendor,amount,currency\nA,100.00,USD\nB,100.00,EUR\n' }], { rootName: 'x' }).files[0];
+    assert.equal(b3CurCol.numericSummary.cols[0].mixedCurrency, true, 'Also-Fix #7: sibling currency column must flag mixedCurrency');
+    const b3IsoNoSp = deconstructFolder([{ name: 'i.csv', rel: 'i.csv', ext: '.csv', text: 'vendor,amount\nA,$100.00\nB,EUR500.00\n' }], { rootName: 'x' }).files[0];
+    assert.equal(b3IsoNoSp.numericSummary.cols[0].mixedCurrency, true, 'Also-Fix #7: EUR500.00 without space must be detected');
+    const b3HdrCur = deconstructFolder([{ name: 'h.csv', rel: 'h.csv', ext: '.csv', text: 'vendor,cost_usd,cost_eur\nA,100.00,90.00\n' }], { rootName: 'x' }).files[0];
+    assert.equal(b3HdrCur.numericSummary.cols.find(c => c.header === 'cost_eur').currency, 'EUR', 'Also-Fix #7: cost_eur header sets currency EUR');
+    const b3Unreadable = deconstructFolder([{ name: 'u.csv', rel: 'u.csv', ext: '.csv', text: 'vendor,monthly_cost\nA,TBD\nB,pending\n' }], { rootName: 'x' }).files[0];
+    assert.equal(b3Unreadable.numericSummary.cols[0].unreadableMoney, true, 'Also-Fix #7: unreadable money column must be flagged');
+    assert.equal(b3Unreadable.numericSummary.cols[0].sumCents, null);
+    const b3Cross = summarizeCsvFiles([
+      { name: 'u.csv', text: 'id,monthly_cost\n1,$100.00\n' },
+      { name: 'e.csv', text: 'id,monthly_cost\n1,\u20ac100.00\n' }
+    ]);
+    assert.ok(b3Cross.findings.some(f => f.kind === 'currency_mismatch'), 'Also-Fix #7: cross-file $ vs € must emit currency_mismatch');
+
+    // B4: solo -> team with same localDir AND second workspace work, while wipe-and-replace still fails closed
+    const b4Loc = path.join(r42, 'b4-loc');
+    const b4Solo = createWorkspaceStore(path.join(r42, 'b4-solo'), b4Loc);
+    const b4SoloK = b4Solo.ensureDeviceKey();
+    b4Solo.ensureWorkspace(b4SoloK);
+    signDecisionReceipt(b4Solo, b4SoloK, { question: 'Solo call', options: { a: 'Yes', b: 'No' }, chosen: 'a' });
+    const b4TeamSh = path.join(r42, 'b4-team');
+    const b4Founder = createWorkspaceStore(b4TeamSh, path.join(r42, 'b4-floc'));
+    const b4Fk = b4Founder.ensureDeviceKey();
+    b4Founder.ensureWorkspace(b4Fk);
+    signDecisionReceipt(b4Founder, b4Fk, { question: 'Team call', options: { a: 'Yes', b: 'No' }, chosen: 'a' });
+    const b4Joined = createWorkspaceStore(b4TeamSh, b4Loc);
+    const b4Jk = b4Joined.ensureDeviceKey();
+    b4Joined.ensureWorkspace(b4Jk);
+    b4Founder.enrollMember({ id: b4Jk.memberId, name: 'Joined Teammate', role: 'member', pubKey: 'ed25519:' + b4Jk.pubB64u });
+    signDecisionReceipt(b4Joined, b4Jk, { question: 'Member call', options: { a: 'Yes', b: 'No' }, chosen: 'a' });
+    assert.equal(verifyAllMemberReceipts(b4Joined).ok, true, 'B4: solo user joining team share with same localDir must verify OK');
+    assert.equal(verifyAllMemberReceipts(b4Solo).ok, true, 'B4: solo workspace remains valid after joining team');
+    // Wipe-and-replace same folder must still fail closed
+    fs.rmSync(b4TeamSh, { recursive: true, force: true });
+    fs.mkdirSync(b4TeamSh, { recursive: true });
+    const b4Repl = createWorkspaceStore(b4TeamSh, path.join(r42, 'b4-attloc'));
+    b4Repl.ensureWorkspace(b4Repl.ensureDeviceKey());
+    assert.equal(verifyAllMemberReceipts(b4Joined).ok, false, 'B4: wipe-and-replace in pinned folder must still fail closed');
+    assert.ok(verifyAllMemberReceipts(b4Joined).alerts.some(a => a.code === 'E_FOUNDER_MISMATCH'));
+
+    // Also-Fix #1: CG_DEFAULT_MODEL works for members in chat while member override stays blocked
+    const defHits = [];
+    const defMock = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', c => { body += c; });
+      req.on('end', () => {
+        if (req.method === 'POST') defHits.push(JSON.parse(body || '{}').model);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(req.url.includes('models') ? { data: [{ id: 'team-model' }, { id: 'paid-model' }] } : { choices: [{ message: { content: 'ok' } }] }));
+      });
+    });
+    await new Promise(r => defMock.listen(0, '127.0.0.1', r));
+    const prevDefEnv = process.env.CG_DEFAULT_MODEL;
+    process.env.CG_DEFAULT_MODEL = 'team-model';
+    const defData = path.join(r42, 'def-d');
+    const defLoc = path.join(r42, 'def-l');
+    const defStore = createWorkspaceStore(defData, defLoc);
+    defStore.ensureDeviceKey();
+    const defCfg = defStore.getLocalConfig();
+    defCfg.proxyUrl = `http://127.0.0.1:${defMock.address().port}`;
+    defCfg.keys.proxy = 'k';
+    defStore.saveLocalConfig(defCfg);
+    const defDrop = path.join(r42, 'def-drop');
+    fs.mkdirSync(defDrop, { recursive: true });
+    const defSrv = createCommonGroundServer({ port: 0, dataDir: defData, localDir: defLoc, dropDir: defDrop, skipModelProbes: false, skipOpenFolder: true });
+    const defStarted = await defSrv.start();
+    try {
+      const mRes = await (await fetch(`${defStarted.url}/api/team-users`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cg-token': defStarted.token },
+        body: JSON.stringify({ displayName: 'Member One', role: 'member' })
+      })).json();
+      const chatRes = await (await fetch(`${defStarted.url}/api/deconstruct-chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cg-token': mRes.token },
+        body: JSON.stringify({ text: 'hello', selectedModel: { provider: 'proxy', model: 'paid-model' } })
+      })).json();
+      assert.equal(chatRes.mode, 'live', 'Also-Fix #1: CG_DEFAULT_MODEL must give member live reply');
+      assert.deepEqual(defHits, ['team-model'], 'Also-Fix #1: member must be locked to team-model, never paid-model');
+    } finally {
+      if (prevDefEnv === undefined) delete process.env.CG_DEFAULT_MODEL; else process.env.CG_DEFAULT_MODEL = prevDefEnv;
+      await defSrv.stop();
+      await new Promise(r => defMock.close(r));
+    }
+
+    // Also-Fix #2, #3, #4, Smaller #4, and explicit F-15 path-jail test
+    const f15Base = path.join(r42, 'f15');
+    const f15Store = createWorkspaceStore(path.join(f15Base, 'sh'), path.join(f15Base, 'loc'));
+    const f15K = f15Store.ensureDeviceKey();
+    f15Store.ensureWorkspace(f15K);
+    const oldDot = path.join(f15Base, '.azure', 'tokens');
+    fs.mkdirSync(oldDot, { recursive: true });
+    fs.writeFileSync(path.join(oldDot, 'creds.json'), '{"token":"SECRET"}', 'utf8');
+    // Simulate a legacy v0.5.4 saved dot-dir connector in connectors.json
+    f15Store.saveConnectors([{ id: 'old-dot', label: 'OldDot', path: oldDot, addedAt: '2026-01-01T00:00:00Z' }]);
+    const savedConns = f15Store.getConnectors();
+    assert.equal(listAllowedFiles(savedConns).length, 0, 'Also-Fix #2 / F-15: legacy dot-dir grant must yield 0 listed files');
+    assert.throws(() => readAllowedFile(savedConns, 'old-dot', 'creds.json'), err => err.status === 403, 'Also-Fix #2 / F-15: legacy dot-dir grant must be refused on read');
+    const homeParent = path.dirname(os.homedir());
+    if (path.dirname(homeParent) !== homeParent) {
+      assert.throws(() => grantSourceFolder(f15Store, homeParent, 'HomeParent'), err => err.status === 403, 'Also-Fix #3 / F-15: parent of home directory must be refused');
+    }
+    const cleanSrc = path.join(f15Base, 'clean');
+    fs.mkdirSync(cleanSrc, { recursive: true });
+    fs.writeFileSync(path.join(cleanSrc, 'ok.csv'), 'a,b\n1,2\n', 'utf8');
+    const cleanConn = grantSourceFolder(f15Store, cleanSrc, 'Clean').connector;
+    assert.throws(() => readAllowedFile([cleanConn], cleanConn.id, '\\\\evil.example\\share\\x.txt'), err => err.status === 403, 'Also-Fix #4 / F-15: UNC relPath rejected pre-disk');
+    assert.throws(() => readAllowedFile([cleanConn], cleanConn.id, '//evil.example/share/x.txt'), err => err.status === 403, 'Also-Fix #4 / F-15: slash UNC relPath rejected pre-disk');
+    assert.throws(() => readAllowedFile([cleanConn], cleanConn.id, '\\Windows\\win.ini'), err => err.status === 403, 'Also-Fix #4 / F-15: rooted relPath rejected pre-disk');
+    if (process.platform === 'win32') {
+      assert.throws(() => grantSourceFolder(f15Store, '\\\\localhost\\C$\\Users', 'LoopbackAdmin'), err => err.status === 403, 'Also-Fix #3 / F-15: loopback admin share UNC refused');
+      assert.throws(() => readAllowedFile([cleanConn], cleanConn.id, 'C:\\Windows\\win.ini'), err => err.status === 403, 'Also-Fix #4 / F-15: Windows drive absolute relPath rejected pre-disk');
+    }
+
+    // Also-Fix #5: roster anti-replay rejects older signed roster after key rotation
+    const r5Sh = path.join(r42, 'r5-sh');
+    const r5F = createWorkspaceStore(r5Sh, path.join(r42, 'r5-floc'));
+    const r5Fk = r5F.ensureDeviceKey();
+    r5F.ensureWorkspace(r5Fk);
+    const r5Bob = createWorkspaceStore(r5Sh, path.join(r42, 'r5-bob'));
+    const r5BobK = r5Bob.ensureDeviceKey();
+    r5Bob.ensureWorkspace(r5BobK);
+    const r5Peer = createWorkspaceStore(r5Sh, path.join(r42, 'r5-peer'));
+    r5Peer.ensureWorkspace(r5Peer.ensureDeviceKey());
+    r5F.enrollMember({ id: r5BobK.memberId, name: 'Bob', role: 'member', pubKey: 'ed25519:' + r5BobK.pubB64u });
+    const oldRosterBuf = fs.readFileSync(path.join(r5Sh, 'members', 'roster.json'));
+    const oldProfBuf = fs.readFileSync(path.join(r5Sh, 'members', r5BobK.memberId, 'profile.json'));
+    const newBobK = createWorkspaceStore(path.join(r42, 'r5-tmp1'), path.join(r42, 'r5-tmp2')).ensureDeviceKey();
+    r5F.enrollMember({ id: r5BobK.memberId, name: 'Bob', role: 'member', pubKey: 'ed25519:' + newBobK.pubB64u });
+    signDecisionReceipt(r5Bob, r5BobK, { question: 'stolen old key', options: { a: 'Yes', b: 'No' }, chosen: 'a' });
+    assert.equal(verifyAllMemberReceipts(r5Peer).ok, false, 'Also-Fix #5: rotated key invalidates old key receipt');
+    fs.writeFileSync(path.join(r5Sh, 'members', 'roster.json'), oldRosterBuf);
+    fs.writeFileSync(path.join(r5Sh, 'members', r5BobK.memberId, 'profile.json'), oldProfBuf);
+    const vReplay = verifyAllMemberReceipts(r5Peer);
+    assert.equal(vReplay.ok, false, 'Also-Fix #5: replayed old roster must fail closed');
+    assert.ok(vReplay.alerts.some(a => a.code === 'E_ROSTER_REPLAY'), 'Also-Fix #5: must emit E_ROSTER_REPLAY');
+
+    // Also-Fix #8: UI renders alert banner even when total === 0
+    const uiSrc42 = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
+    assert.ok(uiSrc42.includes('Verification alert') && uiSrc42.includes('v.alerts && v.alerts.length'), 'Also-Fix #8: ui.html must render verification alerts even when receipts list is empty');
+
+    // Smaller #1: malformed profile.json & receipt never crash verifyAllMemberReceipts
+    const s1Sh = path.join(r42, 's1-sh');
+    const s1F = createWorkspaceStore(s1Sh, path.join(r42, 's1-floc'));
+    s1F.ensureWorkspace(s1F.ensureDeviceKey());
+    fs.mkdirSync(path.join(s1Sh, 'members', 'bad-obj', 'receipts'), { recursive: true });
+    fs.writeFileSync(path.join(s1Sh, 'members', 'bad-obj', 'profile.json'), JSON.stringify({ id: { a: 1 } }), 'utf8');
+    fs.writeFileSync(path.join(s1Sh, 'members', 'bad-obj', 'receipts', 'seq-000000.json'), JSON.stringify({ packet: 'not-an-object' }), 'utf8');
+    const vS1 = verifyAllMemberReceipts(s1F);
+    assert.equal(vS1.ok, false);
+    assert.ok(vS1.alerts.some(a => a.code === 'E_PROFILE_INVALID'), 'Smaller #1: non-string profile id must emit E_PROFILE_INVALID without crashing');
+
+    // Smaller #5: additional SSRF IPv4/IPv6 ranges blocked
+    for (const ip of ['192.88.99.1', '3fff::1', '2001:20::1', '5f00::1']) {
+      assert.equal(isPrivateIp(ip), true, `Smaller #5: ${ip} must be blocked`);
+    }
+    assert.equal(isPrivateIp('1.1.1.1'), false, 'Smaller #5 guard: public IPv4 stays allowed');
+
+    // F-11 + Smaller #6: worker-thread parsing with concurrent in-flight dedup & responsive unrelated route
+    const f11Drop = path.join(r42, 'f11-drop');
+    fs.mkdirSync(f11Drop, { recursive: true });
+    for (let i = 0; i < 6; i++) {
+      const lines = ['email,team,monthly_cost,status'];
+      for (let r = 0; r < 1000; r++) lines.push(`u${r}@example.invalid,team-${r % 10},$${(r % 5) + 1}.00,Active`);
+      fs.writeFileSync(path.join(f11Drop, `s-${i}.csv`), lines.join('\n'), 'utf8');
+    }
+    const f11Srv = createCommonGroundServer({ port: 0, dataDir: path.join(r42, 'f11-d'), localDir: path.join(r42, 'f11-l'), dropDir: f11Drop, skipModelProbes: true, skipOpenFolder: true });
+    const f11Started = await f11Srv.start();
+    try {
+      const h = { 'x-cg-token': f11Started.token };
+      const [r1, r2, hm] = await Promise.all([
+        fetch(`${f11Started.url}/api/deconstruct`, { headers: h }),
+        fetch(`${f11Started.url}/api/deconstruct`, { headers: h }),
+        fetch(`${f11Started.url}/health`)
+      ]);
+      assert.equal(r1.status, 200, 'F-11: concurrent cold deconstruct #1 succeeds via worker');
+      assert.equal(r2.status, 200, 'F-11: concurrent cold deconstruct #2 succeeds via shared in-flight worker');
+      assert.equal(hm.status, 200, 'F-11: /health stays responsive during worker parse');
+      const d1 = await r1.json();
+      const d2 = await r2.json();
+      assert.equal(d1.summary.recordsCount, 6000);
+      assert.equal(d2.summary.recordsCount, 6000);
+    } finally {
+      await f11Srv.stop();
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (42/42 review hardening of 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

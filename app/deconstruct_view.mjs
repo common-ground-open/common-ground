@@ -1071,7 +1071,10 @@ function buildFullSessionExportMd() {
   if (rolls.length) {
     lines.push('## Plain-Code Full-Sheet Numeric Totals', '');
     for (const r of rolls.slice(0, 20)) {
-      const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' [doc mention]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]'))).join(' · ');
+      const cStr = r.cols.map(c => {
+        const uns = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
+        return c.header + ': ' + (uns ? 'not summed (mixed/ambig.)' : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' [doc mention]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]')));
+      }).join(' · ');
       if (cStr) lines.push('- **' + r.rel + '** (' + r.recordCount + ' rows scanned): ' + cStr);
     }
     lines.push('');
@@ -1634,7 +1637,10 @@ function initResolutions(model, skipTeamHydrate) {
 function describeDecisionImpact(fn, chosen) {
   if (!fn || !chosen) return '';
   if (fn.kind === 'offboarded_billed' || fn.kind === 'ghost_seat' || fn.kind === 'duplicate_seat') {
-    if (chosen === 'a') return 'Included in Vendor Email & Clean CSV Patch' + (fn.costCents ? (' (' + fmtUsd(fn.costCents) + '/mo)') : '');
+    if (chosen === 'a') {
+      const cTxt = fmtFindingCostClient(fn, { suffix: '/mo' });
+      return 'Included in Vendor Email & Clean CSV Patch' + (cTxt ? (' (' + cTxt + ')') : '');
+    }
     if (chosen === 'b') return 'Held for internal check (excluded from removal patch)';
     return 'Kept active (excluded from removal patch)';
   }
@@ -1663,7 +1669,33 @@ const cur = () => hist[hIdx];
 const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[c]));
-const fmtUsd = c => (c < 0 ? '-$' : '$') + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtUsd = c => fmtCurrencyCentsClient(c, 'USD');
+function addCurrencyCentsClient(map, currency, cents) {
+  if (cents == null || !Number.isFinite(Number(cents))) return map;
+  const cur = normalizeCurrencyCodeClient(currency) || 'USD';
+  map[cur] = (map[cur] || 0) + Number(cents);
+  return map;
+}
+function formatCurrencyMapClient(byCurrency, opts) {
+  const o = opts || {};
+  const mult = o.multiplier != null ? o.multiplier : 1;
+  const suffix = o.suffix || '';
+  const keys = sortCurrencyCodesClient(Object.keys(byCurrency || {}).filter(k => (byCurrency[k] || 0) !== 0));
+  if (!keys.length) return fmtCurrencyCentsClient(0, o.defaultCurrency || 'USD') + suffix;
+  return keys.map(k => fmtCurrencyCentsClient(Math.round(byCurrency[k] * mult), k) + suffix).join(' + ');
+}
+function fmtFindingCostClient(fn, opts) {
+  if (!fn) return '';
+  if (fn.costByCurrency && typeof fn.costByCurrency === 'object' && Object.keys(fn.costByCurrency).length) {
+    return formatCurrencyMapClient(fn.costByCurrency, opts);
+  }
+  if (fn.costCents != null && fn.costCents !== 0) {
+    const o = opts || {};
+    const mult = o.multiplier != null ? o.multiplier : 1;
+    return fmtCurrencyCentsClient(Math.round(fn.costCents * mult), fn.costCurrency || 'USD') + (o.suffix || '');
+  }
+  return '';
+}
 
 function resolveFileByRef(fileRef) {
   const want = String(fileRef || '').trim().replace(/^['"`(*_\s]+|['"`)*_,.;:\s]+$/g, '').replace(/\\/g, '/').toLowerCase();
@@ -2307,7 +2339,7 @@ function flattenClient(obj, pre = '', out = {}, depth = 0) {
   return out;
 }
 
-const CLIENT_CURRENCY_SYM_RE = /[$€£]/;
+const CLIENT_CURRENCY_SYM_RE = /[$€£¥₹₩]/;
 const CLIENT_FREE_TEXT_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key|id|ids|num|number|no|ref|code)($|_)/i;
 const CLIENT_MONEY_HDR_RE = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
 const CLIENT_NON_MONEY_HDR_RE = /(^|_)(date|year|id|ids|code|num|number|no|ref|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
@@ -2317,52 +2349,190 @@ function splitWordsClient(h) {
   return String(h || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 }
 
+const CLIENT_ISO_CUR_STR = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB';
+const CLIENT_ISO_LEAD_RE = new RegExp('^(' + CLIENT_ISO_CUR_STR + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
+const CLIENT_ISO_TRAIL_RE = new RegExp('(?:^|[\\s\\d.)])(' + CLIENT_ISO_CUR_STR + ')$', 'i');
+const CLIENT_ISO_STRIP_LEAD_RE = new RegExp('^(?:' + CLIENT_ISO_CUR_STR + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
+const CLIENT_ISO_CODE_ONLY_RE = new RegExp('^(?:' + CLIENT_ISO_CUR_STR + ')$', 'i');
+const CLIENT_ISO_HDR_TOKEN_RE = new RegExp('(?:^|_)(?:' + CLIENT_ISO_CUR_STR.toLowerCase() + ')(?:$|_)');
+const CLIENT_DEC_COMMA_CURS = new Set(['EUR', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'BRL']);
+const CLIENT_MULTI_DOLLAR = [
+  ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
+  ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
+];
+
+function sortCurrencyCodesClient(codes) {
+  return [...new Set((codes || []).filter(Boolean))].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : String(a).localeCompare(String(b))));
+}
+
+function stripIsoTrailClient(s) {
+  const m = String(s || '').match(CLIENT_ISO_TRAIL_RE);
+  if (!m) return String(s || '');
+  return String(s || '').slice(0, -m[1].length).trim();
+}
+
+function normalizeCurrencyCodeClient(raw) {
+  const s = String(raw ?? '').trim().toUpperCase();
+  if (!s) return null;
+  for (const [tok, iso] of CLIENT_MULTI_DOLLAR) {
+    if (s === tok.toUpperCase()) return iso;
+  }
+  if (s === '$') return 'USD';
+  if (s === '€') return 'EUR';
+  if (s === '£') return 'GBP';
+  if (s === '¥') return 'JPY';
+  if (s === '₹') return 'INR';
+  if (s === '₩') return 'KRW';
+  if (CLIENT_ISO_CODE_ONLY_RE.test(s)) return s;
+  return null;
+}
+
+function detectCurrencyColClient(headers) {
+  for (const hd of headers || []) {
+    const n = String(hd || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    if (/^(currency|curr|ccy|currency_code|iso_currency|money_currency)$/.test(n)) return hd;
+  }
+  return null;
+}
+
+function detectHeaderCurrencyClient(header) {
+  const raw = String(header || '');
+  if (!raw) return null;
+  const w = splitWordsClient(raw);
+  const m = w.match(CLIENT_ISO_HDR_TOKEN_RE);
+  if (m) return m[0].replace(/^_|_$/g, '').toUpperCase();
+  if (raw.includes('€')) return 'EUR';
+  if (raw.includes('£')) return 'GBP';
+  if (raw.includes('¥')) return 'JPY';
+  if (raw.includes('₹')) return 'INR';
+  if (raw.includes('₩')) return 'KRW';
+  if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
+  return null;
+}
+
 function detectCellCurrencyClient(raw) {
+  const MULTI = [
+    ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
+    ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
+  ];
+  const ISO = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB';
   const s = String(raw ?? '').trim().replace(/^[(\s+\-\u2212\u2013]+|[)\s+\-\u2212\u2013]+$/g, '').trim();
   if (!s) return null;
-  if (/^(?:CA\$|C\$)|(?:CA\$|C\$)$/i.test(s)) return 'CAD';
-  if (/^(?:AU\$|A\$)|(?:AU\$|A\$)$/i.test(s)) return 'AUD';
-  if (/^US\$|US\$$/i.test(s)) return 'USD';
+  const up = s.toUpperCase();
+  for (let i = 0; i < MULTI.length; i++) {
+    const t = MULTI[i][0].toUpperCase();
+    if (up.startsWith(t) || up.endsWith(t)) return MULTI[i][1];
+  }
   if (s.startsWith('$') || s.endsWith('$')) return 'USD';
   if (s.startsWith('€') || s.endsWith('€')) return 'EUR';
   if (s.startsWith('£') || s.endsWith('£')) return 'GBP';
   if (s.startsWith('¥') || s.endsWith('¥')) return 'JPY';
-  const isoLead = s.match(/^(USD|EUR|GBP|JPY|CHF|CAD|AUD)\s+/i);
+  if (s.startsWith('₹') || s.endsWith('₹')) return 'INR';
+  if (s.startsWith('₩') || s.endsWith('₩')) return 'KRW';
+  const isoLead = s.match(new RegExp('^(' + ISO + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i'));
   if (isoLead) return isoLead[1].toUpperCase();
-  const isoTrail = s.match(/\s+(USD|EUR|GBP|JPY|CHF|CAD|AUD)$/i);
+  const isoTrail = s.match(new RegExp('(?:^|[\\s\\d.)])(' + ISO + ')$', 'i'));
   if (isoTrail) return isoTrail[1].toUpperCase();
   return null;
 }
 
-function analyzeColNumFmtClient(values) {
+function analyzeColNumFmtClient(values, opts) {
+  const MULTI = [
+    ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
+    ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
+  ];
+  const ISO = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB';
+  const isoStripLead = new RegExp('^(?:' + ISO + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
+  const isoTrailRe = new RegExp('(?:^|[\\s\\d.)])(' + ISO + ')$', 'i');
+  const isoOnlyRe = new RegExp('^(?:' + ISO + ')$', 'i');
+  const isoHdrRe = new RegExp('(?:^|_)(?:' + ISO.toLowerCase() + ')(?:$|_)');
+  const decCommaCurs = { EUR: 1, CHF: 1, SEK: 1, NOK: 1, DKK: 1, PLN: 1, BRL: 1 };
+  const normCur = raw => {
+    const u = String(raw ?? '').trim().toUpperCase();
+    if (!u) return null;
+    for (let i = 0; i < MULTI.length; i++) if (u === MULTI[i][0].toUpperCase()) return MULTI[i][1];
+    if (u === '$') return 'USD';
+    if (u === '€') return 'EUR';
+    if (u === '£') return 'GBP';
+    if (u === '¥') return 'JPY';
+    if (u === '₹') return 'INR';
+    if (u === '₩') return 'KRW';
+    return isoOnlyRe.test(u) ? u : null;
+  };
+  const hdrCurOf = h => {
+    const raw = String(h || '');
+    if (!raw) return null;
+    const w = raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const m = w.match(isoHdrRe);
+    if (m) return m[0].replace(/^_|_$/g, '').toUpperCase();
+    if (raw.includes('€')) return 'EUR';
+    if (raw.includes('£')) return 'GBP';
+    if (raw.includes('¥')) return 'JPY';
+    if (raw.includes('₹')) return 'INR';
+    if (raw.includes('₩')) return 'KRW';
+    if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
+    return null;
+  };
   let euHits = 0, usHits = 0, ambigDot3 = 0, ambigComma3 = 0;
+  let bareCount = 0, taggedCount = 0;
   const currencies = new Set();
-  for (const raw of values || []) {
-    const rawStr = String(raw ?? '').trim();
+  const rowCurrencies = opts && Array.isArray(opts.rowCurrencies) ? opts.rowCurrencies : null;
+  const headerCur = opts && opts.header ? hdrCurOf(opts.header) : null;
+  const valsArr = Array.isArray(values) ? values : [];
+  for (let i = 0; i < valsArr.length; i++) {
+    const rawStr = String(valsArr[i] ?? '').trim();
     if (!rawStr) continue;
-    const cur = detectCellCurrencyClient(rawStr);
-    if (cur) currencies.add(cur);
-    const s = rawStr
-      .replace(/^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD)\s+/i, '')
-      .replace(/\s+(?:USD|EUR|GBP|JPY|CHF|CAD|AUD)$/i, '')
-      .replace(/^(?:CA|AU|US|C|A)\$/i, '')
-      .replace(/(?:CA|AU|US|C|A)\$$/i, '')
-      .replace(/^[\s(\-+−–$€£¥]+|[\s)\-$€£¥]+$/g, '');
+    const cellCur = detectCellCurrencyClient(rawStr);
+    const rowCur = rowCurrencies ? normCur(rowCurrencies[i]) : null;
+    const cur = cellCur || rowCur || null;
+    if (cur) { currencies.add(cur); taggedCount++; }
+    else { bareCount++; }
+    let s = rawStr.replace(/[\u2212\u2013]/g, '-');
+    for (let pass = 0; pass < 4; pass++) {
+      const prev = s;
+      s = s.trim();
+      if (s.startsWith('(') && s.endsWith(')')) s = s.slice(1, -1).trim();
+      if (s.endsWith('-')) s = s.slice(0, -1).trim();
+      if (/^[-+]/.test(s)) s = s.slice(1).trim();
+      s = s.replace(isoStripLead, '').trim();
+      const tm = s.match(isoTrailRe);
+      if (tm) s = s.slice(0, -tm[1].length).trim();
+      for (let j = 0; j < MULTI.length; j++) {
+        const tok = MULTI[j][0];
+        const up = s.toUpperCase();
+        const t = tok.toUpperCase();
+        if (up.startsWith(t)) s = s.slice(tok.length).trim();
+        else if (up.endsWith(t)) s = s.slice(0, -tok.length).trim();
+      }
+      if (/^[$€£¥₹₩]/.test(s)) s = s.slice(1).trim();
+      if (/[$€£¥₹₩]$/.test(s)) s = s.slice(0, -1).trim();
+      if (s === prev) break;
+    }
     if (!s) continue;
-    if (/^\d{1,3}(?:\.\d{3})+,\d{1,4}$/.test(s) || /^\d+,\d{1,2}$/.test(s)) euHits++;
+    if (/^\d{1,3}(?:'\d{3})+\.\d{1,4}$/.test(s) || /^\d{1,3}(?:[ \u00a0\u202f]\d{3})+\.\d{1,4}$/.test(s)) usHits++;
+    else if (/^\d{1,3}(?:'\d{3})+,\d{1,4}$/.test(s) || /^\d{1,3}(?:[ \u00a0\u202f]\d{3})+,\d{1,4}$/.test(s)) euHits++;
+    else if (/^\d{1,3}(?:\.\d{3})+,\d{1,4}$/.test(s) || /^\d+,\d{1,2}$/.test(s)) euHits++;
     else if (/^\d{1,3}(?:,\d{3})+\.\d{1,4}$/.test(s) || /^\d+\.\d{1,2}$/.test(s)) usHits++;
     else if (/^\d{1,3}\.\d{3}$/.test(s) && cur !== 'USD' && cur !== 'GBP' && cur !== 'CAD' && cur !== 'AUD') ambigDot3++;
     else if (/^\d{1,3},\d{3}$/.test(s)) ambigComma3++;
   }
+  if (currencies.size === 0 && headerCur) currencies.add(headerCur);
   const decimalComma = (euHits > 0 && usHits === 0) ? true : ((usHits > 0 && euHits === 0) ? false : undefined);
-  const curList = [...currencies].sort();
+  const curList = [...currencies].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : String(a).localeCompare(String(b))));
+  const hasNonUsd = curList.some(c => c !== 'USD');
+  const bareMixed = hasNonUsd && taggedCount > 0 && bareCount > 0 && !headerCur && !rowCurrencies;
+  const mixedCurrency = curList.length > 1 || bareMixed;
+  const singleCur = curList.length === 1 && !mixedCurrency ? curList[0] : (curList.length === 0 ? (headerCur || 'USD') : null);
+  const ambigCommaCur = singleCur && Boolean(decCommaCurs[singleCur]);
   return {
     decimalComma,
     currencies: curList,
-    currency: curList.length === 1 ? curList[0] : 'USD',
-    mixedCurrency: curList.length > 1,
+    currency: singleCur,
+    headerCurrency: headerCur || null,
+    hasExplicitCurrency: curList.length > 0,
+    mixedCurrency,
     mixedNumberFormat: euHits > 0 && usHits > 0,
-    ambiguousNumberFormat: (euHits === 0 && usHits === 0 && ambigDot3 > 0) || (euHits > 0 && usHits === 0 && ambigComma3 > 0)
+    ambiguousNumberFormat: (euHits === 0 && usHits === 0 && ambigDot3 > 0) || (euHits > 0 && usHits === 0 && ambigComma3 > 0) || (euHits === 0 && usHits === 0 && ambigComma3 > 0 && Boolean(ambigCommaCur))
   };
 }
 
@@ -2373,6 +2543,8 @@ function fmtCurrencyCentsClient(cents, currency) {
   if (currency === 'EUR') return neg + '€' + num;
   if (currency === 'GBP') return neg + '£' + num;
   if (currency === 'JPY') return neg + '¥' + num;
+  if (currency === 'INR') return neg + '₹' + num;
+  if (currency === 'KRW') return neg + '₩' + num;
   if (currency && currency !== 'USD') return neg + currency + ' ' + num;
   return neg + '$' + num;
 }
@@ -2382,22 +2554,45 @@ function detectColDecCommaClient(values) {
 }
 
 function parseMoneyClient(v, opts) {
+  const MULTI = [
+    ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
+    ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
+  ];
+  const ISO = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB';
+  const isoStripLead = new RegExp('^(?:' + ISO + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
+  const isoTrailRe = new RegExp('(?:^|[\\s\\d.)])(' + ISO + ')$', 'i');
   let s = String(v ?? '').trim();
   if (!s) return null;
-  if (/\d\s+\d/.test(s)) return null;
   s = s.replace(/[\u2212\u2013]/g, '-');
   let neg = false;
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 6; pass++) {
     const prev = s;
     s = s.trim();
     if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
     if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
     if (/^[-+]/.test(s)) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
-    if (/^[$€£]/.test(s)) { s = s.slice(1).trim(); }
-    if (/[$€£]$/.test(s)) { s = s.slice(0, -1).trim(); }
+    s = s.replace(isoStripLead, '').trim();
+    const tm = s.match(isoTrailRe);
+    if (tm) s = s.slice(0, -tm[1].length).trim();
+    for (let j = 0; j < MULTI.length; j++) {
+      const tok = MULTI[j][0];
+      const up = s.toUpperCase();
+      const t = tok.toUpperCase();
+      if (up.startsWith(t)) s = s.slice(tok.length).trim();
+      else if (up.endsWith(t)) s = s.slice(0, -tok.length).trim();
+    }
+    if (/^[$€£¥₹₩]/.test(s)) { s = s.slice(1).trim(); }
+    if (/[$€£¥₹₩]$/.test(s)) { s = s.slice(0, -1).trim(); }
     if (s === prev) break;
   }
   if (!s) return null;
+  if (/^\d{1,3}(?:'\d{3})+(?:[.,]\d{1,4})?$/.test(s)) {
+    s = s.replace(/'/g, '');
+  } else if (/^\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d{1,4})?$/.test(s)) {
+    s = s.replace(/[ \u00a0\u202f]/g, '');
+  } else if (/\d\s+\d/.test(s)) {
+    return null;
+  }
   const decComma = opts && opts.decimalComma;
   const hasDot = s.includes('.'), hasComma = s.includes(',');
   if (hasDot && hasComma) {
@@ -4849,7 +5044,11 @@ function deconstructClientFiles(fileObjs, rootName) {
     const isDocPseudo = format === 'PDF' || format === 'RTF' || format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(parsed.structurePath || ''));
     const fieldDims = {}, joinFields = {};
     let moneyRowCount = 0;
+    const curCol = isDocPseudo ? null : detectCurrencyColClient(parsed.headers);
+    const rowCurs = curCol ? parsed.records.map(r => r.fields[curCol]) : null;
+    const isTabular = !isDocPseudo && format !== 'EML' && format !== 'TEXT' && format !== 'LOG' && format !== 'INI' && format !== 'TOML';
     for (const hd of parsed.headers) {
+      if (curCol && hd === curCol) { fieldDims[hd] = 'attribute'; continue; }
       const vals = parsed.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
       const nh = normH(hd);
       const w = splitWordsClient(hd);
@@ -4860,11 +5059,13 @@ function deconstructClientFiles(fileObjs, rootName) {
       else if (!isDocPseudo && (vals.filter(v => ccRe.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /(cost_center|gl_code|gl_account|account_code|fund_code|^fund$|^dept$|^department$|dept_code|org_unit|budget_code|division|program)/.test(nh))) dim = 'cost_center';
       else if (!isDocPseudo && (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh))) dim = 'asset';
       else if (!CLIENT_FREE_TEXT_COL_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w) && vals.length > 0) {
-        const dc = detectColDecCommaClient(vals);
+        const hdrCur = detectHeaderCurrencyClient(hd);
+        const colFmt = analyzeColNumFmtClient(parsed.records.map(r => r.fields[hd]), { header: hd, rowCurrencies: rowCurs });
+        const dc = colFmt.decimalComma;
         const mHits = vals.filter(v => parseMoneyClient(v, { decimalComma: dc }) !== null).length;
-        const dHits = vals.filter(v => CLIENT_CURRENCY_SYM_RE.test(v) && parseMoneyClient(v, { decimalComma: dc }) !== null).length;
+        const dHits = vals.filter(v => (detectCellCurrencyClient(v) !== null || CLIENT_CURRENCY_SYM_RE.test(v)) && parseMoneyClient(v, { decimalComma: dc }) !== null).length;
         const ratioOk = mHits >= Math.ceil(vals.length * 0.6);
-        if (isDocPseudo ? (w === 'amount' && dHits > 0 && ratioOk) : (ratioOk && (CLIENT_MONEY_HDR_RE.test(w) || dHits >= Math.ceil(vals.length * 0.6)))) {
+        if (isDocPseudo ? (w === 'amount' && dHits > 0 && ratioOk) : (ratioOk && (CLIENT_MONEY_HDR_RE.test(w) || hdrCur || dHits >= Math.ceil(vals.length * 0.6)))) {
           dim = 'money';
           if (mHits > moneyRowCount) moneyRowCount = mHits;
         }
@@ -4905,15 +5106,18 @@ function deconstructClientFiles(fileObjs, rootName) {
       dataRows.push(r);
     }
     const numCols = [];
+    const dataRowCurs = curCol ? dataRows.map(r => r.fields[curCol]) : null;
     for (const hd of parsed.headers) {
+      if (curCol && hd === curCol) continue;
       const dm = fieldDims[hd];
       if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
       const w = splitWordsClient(hd);
       if (CLIENT_FREE_TEXT_COL_RE.test(w)) continue;
       if (isDocPseudo && w !== 'amount') continue;
-      const colVals = dataRows.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+      const rawAligned = dataRows.map(r => String(r.fields[hd] ?? '').trim());
+      const colVals = rawAligned.filter(Boolean);
       if (!colVals.length) continue;
-      const numFmt = analyzeColNumFmtClient(colVals);
+      const numFmt = analyzeColNumFmtClient(rawAligned, { header: hd, rowCurrencies: dataRowCurs });
       let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
       for (const raw of colVals) {
         if (detectCellCurrencyClient(raw) !== null || CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
@@ -4925,26 +5129,40 @@ function deconstructClientFiles(fileObjs, rootName) {
       }
       const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
       const mixedCurMoney = numFmt.mixedCurrency && (hasMoneyHeader || dollarCount >= 2 || dm === 'money');
-      if (!cnt && !mixedCurMoney) continue;
+      const unreadableMoney = isTabular && (hasMoneyHeader || dollarCount >= 2) && (cnt === 0 || cnt < nonEmpty);
+      if (!cnt && !mixedCurMoney && !unreadableMoney) continue;
       const parseRatio = cnt / nonEmpty;
       const dollarRatio = cnt ? (dollarCount / cnt) : (dollarCount / nonEmpty);
-      const isMoney = mixedCurMoney || (parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader)));
+      const isMoney = mixedCurMoney || (isTabular && hasMoneyHeader && cnt === 0) || (parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader) || (numFmt.headerCurrency && hasMoneyHeader)));
       const isCountHint = !isMoney && CLIENT_TRAILING_COUNT_RE.test(w);
       if (isMoney) {
-        const unsummable = numFmt.mixedCurrency || numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
+        const unparsedCount = nonEmpty - cnt;
+        const unsummable = numFmt.mixedCurrency || numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat || (isTabular && unparsedCount > 0) || (isTabular && cnt === 0);
         if (unsummable) {
           numCols.push({
             header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: isDocPseudo,
-            count: cnt, unparsedCount: nonEmpty - cnt,
+            count: cnt, unparsedCount,
             currency: numFmt.mixedCurrency ? null : numFmt.currency,
             currencies: numFmt.currencies,
             mixedCurrency: numFmt.mixedCurrency,
             mixedNumberFormat: numFmt.mixedNumberFormat,
-            ambiguousNumberFormat: numFmt.ambiguousNumberFormat
+            ambiguousNumberFormat: numFmt.ambiguousNumberFormat,
+            ...(unparsedCount > 0 ? { unreadableMoney: true } : {})
           });
         } else {
-          numCols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
+          numCols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount, ...(unparsedCount > 0 ? { unreadableMoney: true } : {}) });
         }
+      } else if (unreadableMoney && dollarCount >= 2) {
+        numCols.push({
+          header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: false,
+          count: cnt, unparsedCount: nonEmpty - cnt,
+          currency: numFmt.mixedCurrency ? null : numFmt.currency,
+          currencies: numFmt.currencies,
+          mixedCurrency: numFmt.mixedCurrency,
+          mixedNumberFormat: numFmt.mixedNumberFormat,
+          ambiguousNumberFormat: numFmt.ambiguousNumberFormat,
+          unreadableMoney: true
+        });
       } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(dataRows.length * 0.5)) {
         const unsummable = numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
         numCols.push({
@@ -5086,7 +5304,7 @@ function deconstructClientFiles(fileObjs, rootName) {
   })).sort((a, b) => (b.fileCount - a.fileCount) || a.key.localeCompare(b.key));
 
   const findings = [];
-  let monthlyCents = 0;
+  const recoverableByCurrency = {};
   const inactiveRe = /^(suspended|inactive|disabled|terminated|offboarded|revoked)$/i;
   const activeRe = /^(active|enabled|deployed|assigned)$/i;
   const idMap = new Map(), offMap = new Map(), excMap = new Map();
@@ -5105,32 +5323,47 @@ function deconstructClientFiles(fileObjs, rootName) {
   const pSrcs = p => (entMap.get('person:' + p) ? entMap.get('person:' + p).sources : []);
 
   files.filter(f => f.role === 'billing' && f.joinFields.person).forEach(bf => {
-    const bfMoneyDc = bf.moneyField
-      ? detectColDecCommaClient(bf._allRecords.filter(r => !isSumRow(r.fields, bf.headers)).map(r => r.fields[bf.moneyField]))
-      : undefined;
+    const bfCurCol = detectCurrencyColClient(bf.headers);
+    const bfDataRows = bf._allRecords.filter(r => !isSumRow(r.fields, bf.headers));
+    const bfRowCurs = bfCurCol ? bfDataRows.map(r => r.fields[bfCurCol]) : null;
+    const bfHdrCur = bf.moneyField ? detectHeaderCurrencyClient(bf.moneyField) : null;
+    const bfMoneyFmt = bf.moneyField
+      ? analyzeColNumFmtClient(bfDataRows.map(r => r.fields[bf.moneyField]), { header: bf.moneyField, rowCurrencies: bfRowCurs })
+      : null;
+    const bfMoneyDc = bfMoneyFmt ? bfMoneyFmt.decimalComma : undefined;
+    const bfBadFmt = Boolean(bfMoneyFmt && (bfMoneyFmt.mixedNumberFormat || bfMoneyFmt.ambiguousNumberFormat));
+    const rowCur = rec => {
+      if (!bf.moneyField) return 'USD';
+      return detectCellCurrencyClient(rec.fields[bf.moneyField])
+        || (bfCurCol ? normalizeCurrencyCodeClient(rec.fields[bfCurCol]) : null)
+        || bfHdrCur
+        || (bfMoneyFmt && !bfMoneyFmt.mixedCurrency && bfMoneyFmt.currency)
+        || 'USD';
+    };
     const seen = new Map();
     bf._allRecords.forEach(rec => {
       if (isSumRow(rec.fields, bf.headers)) return;
       const p = getEmail(rec.fields[bf.joinFields.person]); if (!p) return;
-      const cents = bf.moneyField ? parseMoneyClient(rec.fields[bf.moneyField], { decimalComma: bfMoneyDc }) : null;
+      const cents = (bf.moneyField && !bfBadFmt) ? parseMoneyClient(rec.fields[bf.moneyField], { decimalComma: bfMoneyDc }) : null;
+      const cur = rowCur(rec);
       const st = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
       const cnt = (seen.get(p) || 0) + 1; seen.set(p, cnt);
       if (cnt >= 2) {
-        const srcs = pSrcs(p); if (cents) monthlyCents += cents;
-        findings.push({ id: 'find-' + (findings.length + 1), kind: 'duplicate_seat', severity: 'conflict', label: 'Duplicate Billing Line', entityKey: p, dimension: 'person', costCents: cents, summary: p + ' is billed ' + (cnt === 2 ? 'twice' : cnt + ' times') + ' in ' + bf.rel, fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Remove duplicate line for ' + p, b: 'Keep both lines', c: 'Defer — confirm with owner' } });
+        const srcs = pSrcs(p); if (cents !== null) addCurrencyCentsClient(recoverableByCurrency, cur, cents);
+        findings.push({ id: 'find-' + (findings.length + 1), kind: 'duplicate_seat', severity: 'conflict', label: 'Duplicate Billing Line', entityKey: p, dimension: 'person', costCents: cents, costCurrency: cents !== null ? cur : null, ...(cents !== null ? { costByCurrency: { [cur]: cents } } : {}), summary: p + ' is billed ' + (cnt === 2 ? 'twice' : cnt + ' times') + ' in ' + bf.rel + (cents !== null ? (' (+' + fmtCurrencyCentsClient(cents, cur) + '/mo extra)') : ''), fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Remove duplicate line for ' + p, b: 'Keep both lines', c: 'Defer — confirm with owner' } });
         return;
       }
       const ie = idMap.get(p), oe = offMap.get(p), ee = excMap.get(p);
       if ((!st || activeRe.test(st)) && ((ie && inactiveRe.test(ie.status)) || oe)) {
-        const srcs = pSrcs(p); if (cents) monthlyCents += cents;
-        findings.push({ id: 'find-' + (findings.length + 1), kind: 'offboarded_billed', severity: 'conflict', label: 'Offboarded Account Billed Active', entityKey: p, dimension: 'person', costCents: cents, summary: p + ' is billed Active while suspended/offboarded', fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Cancel seat for ' + p, b: 'Keep temporarily & document exception', c: 'Defer — confirm revocation date' } });
+        const srcs = pSrcs(p); if (cents !== null) addCurrencyCentsClient(recoverableByCurrency, cur, cents);
+        findings.push({ id: 'find-' + (findings.length + 1), kind: 'offboarded_billed', severity: 'conflict', label: 'Offboarded Account Billed Active', entityKey: p, dimension: 'person', costCents: cents, costCurrency: cents !== null ? cur : null, ...(cents !== null ? { costByCurrency: { [cur]: cents } } : {}), summary: p + ' is billed Active (' + (cents !== null ? fmtCurrencyCentsClient(cents, cur) + '/mo' : 'seat') + ') while suspended/offboarded', fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Cancel seat for ' + p, b: 'Keep temporarily & document exception', c: 'Defer — confirm revocation date' } });
       } else if (idMap.size > 0 && !ie) {
         const srcs = pSrcs(p);
         if (ee) {
-          findings.push({ id: 'find-' + (findings.length + 1), kind: 'verified_exception', severity: 'exception', label: 'Documented Exception', entityKey: p, dimension: 'person', costCents: null, summary: p + ' excused in ' + ee.file.rel, fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Keep approved exception active', b: 'Revoke exception & remove seat', c: 'Defer — verify with sponsor' } });
+          findings.push({ id: 'find-' + (findings.length + 1), kind: 'verified_exception', severity: 'exception', label: 'Documented Exception', entityKey: p, dimension: 'person', costCents: null, costCurrency: null, summary: p + ' excused in ' + ee.file.rel, fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Keep approved exception active', b: 'Revoke exception & remove seat', c: 'Defer — verify with sponsor' } });
         } else {
-          if (cents) monthlyCents += cents;
-          findings.push({ id: 'find-' + (findings.length + 1), kind: 'ghost_seat', severity: 'conflict', label: 'Ghost Billed Seat', entityKey: p, dimension: 'person', costCents: cents, summary: p + ' billed in ' + bf.format + ' with no SSO record', fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Remove ghost seat for ' + p, b: 'Document approved exception', c: 'Defer — confirm owner' } });
+          if (cents !== null) addCurrencyCentsClient(recoverableByCurrency, cur, cents);
+          findings.push({ id: 'find-' + (findings.length + 1), kind: 'ghost_seat', severity: 'conflict', label: 'Ghost Billed Seat', entityKey: p, dimension: 'person', costCents: cents, costCurrency: cents !== null ? cur : null, ...(cents !== null ? { costByCurrency: { [cur]: cents } } : {}), summary: p + ' billed in ' + bf.format + ' (' + (cents !== null ? fmtCurrencyCentsClient(cents, cur) + '/mo' : 'seat') + ') with no SSO record', fileIds: [...new Set(srcs.map(s => s.fileId))], formats: [...new Set(srcs.map(s => s.format))], citations: srcs.map(s => s.citation), sources: srcs, defaultOpts: { a: 'Remove ghost seat for ' + p, b: 'Document approved exception', c: 'Defer — confirm owner' } });
         }
       }
     });
@@ -5268,6 +5501,11 @@ function deconstructClientFiles(fileObjs, rootName) {
   });
 
   const formats = [...new Set(files.map(f => f.format))];
+  const recCurs = sortCurrencyCodesClient(Object.keys(recoverableByCurrency).filter(k => recoverableByCurrency[k] > 0));
+  const annByCur = {};
+  recCurs.forEach(k => { annByCur[k] = recoverableByCurrency[k] * 12; });
+  const singleCur = recCurs.length === 1 ? recCurs[0] : null;
+  const monthlyCents = singleCur ? recoverableByCurrency[singleCur] : null;
   return {
     title: 'Common Ground — ' + rootName,
     defaultView: 'map',
@@ -5283,7 +5521,17 @@ function deconstructClientFiles(fileObjs, rootName) {
       entitiesCount: entities.length,
       findingsCount: findings.filter(f => f.severity !== 'exception').length,
       exceptionsCount: findings.filter(f => f.severity === 'exception').length,
-      costImpact: monthlyCents > 0 ? { monthlyCents, annualizedCents: monthlyCents * 12, monthlyFormatted: fmtUsd(monthlyCents), annualizedFormatted: fmtUsd(monthlyCents * 12) } : null
+      costImpact: recCurs.length ? {
+        currency: singleCur,
+        currencies: recCurs,
+        mixedCurrency: recCurs.length > 1,
+        byCurrency: recoverableByCurrency,
+        annualizedByCurrency: annByCur,
+        monthlyCents,
+        annualizedCents: singleCur ? monthlyCents * 12 : null,
+        monthlyFormatted: formatCurrencyMapClient(recoverableByCurrency),
+        annualizedFormatted: formatCurrencyMapClient(annByCur)
+      } : null
     },
     folders, files, edges, entities, findings, messageTriage: messageTriageClient
   };
@@ -5569,7 +5817,10 @@ function answerChatQuestion(rawQ) {
     const numRolls = rolls.filter(r => Array.isArray(r.cols) && r.cols.length > 0);
     const totalBullets = [];
     for (const r of numRolls.slice(0, 5)) {
-      const cStr = r.cols.slice(0, 3).map(c => c.header + ': **' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US')) + '**').join(' · ');
+      const cStr = r.cols.slice(0, 3).map(c => {
+        const uns = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
+        return c.header + ': **' + (uns ? (c.unreadableMoney && c.unparsedCount > 0 ? ('not summed (' + c.unparsedCount + ' unreadable)') : 'not summed (mixed/ambig.)') : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US'))) + '**';
+      }).join(' · ');
       if (cStr) totalBullets.push('- **' + r.rel + '**: ' + cStr);
     }
 
@@ -5728,7 +5979,10 @@ function answerChatQuestion(rawQ) {
     const rolls = buildUniversalNumericRollup();
     if (!rolls.length) return { text: 'No numeric columns were detected in the current workspace.', links: [] };
     return {
-      text: 'Plain-code totals across ' + rolls.length + ' tabular item(s): ' + rolls.slice(0, 4).map(r => r.rel + ' (' + r.cols.map(c => c.header + '=' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100))).join(', ') + ')').join('; ') + '.',
+      text: 'Plain-code totals across ' + rolls.length + ' tabular item(s): ' + rolls.slice(0, 4).map(r => r.rel + ' (' + r.cols.map(c => {
+        const uns = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
+        return c.header + '=' + (uns ? 'not summed' : (c.isMoney ? fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') : Math.round(c.sumCents / 100)));
+      }).join(', ') + ')').join('; ') + '.',
       links: rolls.slice(0, 3).map(r => ({ kind: 'file', id: r.fileId, label: r.rel }))
     };
   }
@@ -5743,7 +5997,7 @@ function answerChatQuestion(rawQ) {
   if (matchedEnt) {
     const relFinds = D.findings.filter(f => f.entityKey.toLowerCase().includes(matchedEnt.normKey.toLowerCase()));
     const lines = matchedEnt.sources.map(s => s.format + ' (' + s.rel + ' line ' + s.line + ')').join(', ');
-    const findSummary = relFinds.length ? (' Findings: ' + relFinds.map(f => f.label + (f.costCents ? ' (' + fmtUsd(f.costCents) + '/mo)' : '')).join('; ') + '.') : ' No conflicts flagged for this entity.';
+    const findSummary = relFinds.length ? (' Findings: ' + relFinds.map(f => { const fc = fmtFindingCostClient(f, { suffix: '/mo' }); return f.label + (fc ? ' (' + fc + ')' : ''); }).join('; ') + '.') : ' No conflicts flagged for this entity.';
     return {
       text: matchedEnt.key + ' appears across ' + matchedEnt.fileCount + ' files (' + matchedEnt.formats.join(' + ') + '): ' + lines + '.' + findSummary,
       links: [
@@ -5804,13 +6058,13 @@ function answerChatQuestion(rawQ) {
 
   // 2. Cost / savings / billing / money
   if (/cost|money|spend|save|saving|dollar|price|waste|renew|billing/.test(scopedText)) {
-    const billed = D.findings.filter(f => f.costCents);
+    const billed = D.findings.filter(f => (f.costByCurrency && Object.keys(f.costByCurrency).length) || f.costCents);
     if (!billed.length) return { text: 'No recurring cost waste was detected in the current drop.', links: [] };
     const total = D.summary.costImpact;
-    const parts = billed.map(f => f.entityKey + ' (' + f.label + ': ' + fmtUsd(f.costCents) + '/mo)').join('; ');
+    const parts = billed.map(f => f.entityKey + ' (' + f.label + ': ' + fmtFindingCostClient(f, { suffix: '/mo' }) + ')').join('; ');
     return {
       text: 'Plain-code integer-cents math found ' + total.monthlyFormatted + '/mo (' + total.annualizedFormatted + '/yr annualized) across ' + billed.length + ' items: ' + parts + '.',
-      links: billed.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey + ' (' + fmtUsd(f.costCents) + '/mo)' }))
+      links: billed.slice(0, 3).map(f => ({ kind: 'finding', id: f.id, label: f.entityKey + ' (' + fmtFindingCostClient(f, { suffix: '/mo' }) + ')' }))
     };
   }
 
@@ -5904,11 +6158,14 @@ function buildWorkspaceChatContext() {
       (sample ? (' | row1: ' + sample) : '');
   });
   const rollLines = rolls.slice(0, 10).map(r => {
-    const cStr = r.cols.slice(0, 5).map(c => c.header + '=' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100))).join(', ');
+    const cStr = r.cols.slice(0, 5).map(c => {
+      const uns = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
+      return c.header + '=' + (uns ? 'not summed' : (c.isMoney ? fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') : Math.round(c.sumCents / 100)));
+    }).join(', ');
     return cStr ? ('- ' + r.rel + ': ' + cStr + (r.dupCount ? (' (' + r.dupCount + ' duplicate(s) in ' + r.dupCol + ')') : '')) : '';
   }).filter(Boolean);
   const ccLines = ccRows.slice(0, 10).map(r =>
-    '- ' + r.costCenter + (r.department ? ' (' + r.department + ')' : '') + ': spend ' + fmtUsd(r.spendCents) + (r.budgetCents !== null ? (', budget ' + fmtUsd(r.budgetCents)) : '')
+    '- ' + r.costCenter + (r.department ? ' (' + r.department + ')' : '') + ': spend ' + r.spendFormatted + (r.budgetByCur !== null ? (', budget ' + r.budgetFormatted) : '')
   );
   const lines = [
     'Workspace: ' + D.rootName + ' (' + s.filesCount + ' items, ' + s.foldersCount + ' folders, formats: ' + s.formats.join(', ') + ', ' + s.recordsCount + ' total rows, ' + s.linksCount + ' inferred links) · index fingerprint: ' + wsFp,
@@ -6716,20 +6973,24 @@ function buildSanitizedContextBrief() {
   if (ccRows.length) {
     lines.push('', '## Plain-Code Cost Center / Department Rollup');
     for (const r of ccRows.slice(0, 15)) {
-      lines.push('- **' + r.costCenter + '**' + (r.department ? ' (' + r.department + ')' : '') + ': spend ' + fmtUsd(r.spendCents) + (r.budgetCents !== null ? (', budget/cap ' + fmtUsd(r.budgetCents)) : '') + (r.reclaimCents ? (', reclaimable ' + fmtUsd(r.reclaimCents) + '/mo') : ''));
+      lines.push('- **' + r.costCenter + '**' + (r.department ? ' (' + r.department + ')' : '') + ': spend ' + r.spendFormatted + (r.budgetByCur !== null ? (', budget/cap ' + r.budgetFormatted) : '') + (r.hasReclaim ? (', reclaimable ' + r.reclaimFormatted + '/mo') : ''));
     }
   }
   if (rolls.length) {
     lines.push('', '## Plain-Code Numeric Column Totals');
     for (const r of rolls.slice(0, 12)) {
-      const colStr = r.cols.map(c => c.header + '=' + (c.isMoney ? fmtUsd(c.sumCents) : Math.round(c.sumCents / 100))).join(', ');
+      const colStr = r.cols.map(c => {
+        const uns = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
+        return c.header + '=' + (uns ? 'not summed' : (c.isMoney ? fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') : Math.round(c.sumCents / 100)));
+      }).join(', ');
       if (colStr || r.dupCount) lines.push('- **' + r.rel + '** (' + r.recordCount + ' rows): ' + (colStr || 'no numeric cols') + (r.dupCount ? (' · ' + r.dupCount + ' duplicate(s) in ' + r.dupCol) : ''));
     }
   }
   if (D.findings.length) {
     lines.push('', '## Flagged Cross-File Items (Masked)');
     for (const f of D.findings.slice(0, 12)) {
-      lines.push('- **' + f.label + '**: ' + maskEmails(f.summary) + (f.costCents ? (' (' + fmtUsd(f.costCents) + '/mo)') : ''));
+      const fc = fmtFindingCostClient(f, { suffix: '/mo' });
+      lines.push('- **' + f.label + '**: ' + maskEmails(f.summary) + (fc ? (' (' + fc + ')') : ''));
     }
   }
   lines.push(
@@ -7377,6 +7638,7 @@ function buildCostCenterRollup() {
         costCenter: k, department: '', service: '', owner: '',
         approvedSeats: null, targetCents: null, capCents: null, signThresholdCents: null,
         billedSeats: 0, billedCents: 0, actualCents: 0, hasActual: false,
+        targetByCurrency: {}, capByCurrency: {}, billedByCurrency: {}, actualByCurrency: {}, reclaimByCurrency: {},
         reclaimSeats: 0, reclaimCents: 0, sources: new Set()
       });
     }
@@ -7407,9 +7669,13 @@ function buildCostCenterRollup() {
       row.capCents = src.capCents;
       row.signThresholdCents = src.signThresholdCents;
       row.billedSeats = src.billedSeats || 0;
-      row.billedCents = src.billedCents || 0;
-      row.actualCents = src.actualCents || 0;
+      row.billedCents = src.billedCents;
+      row.actualCents = src.actualCents;
       row.hasActual = Boolean(src.hasActual);
+      row.targetByCurrency = src.targetByCurrency && typeof src.targetByCurrency === 'object' ? { ...src.targetByCurrency } : (src.targetCents != null ? { USD: src.targetCents } : {});
+      row.capByCurrency = src.capByCurrency && typeof src.capByCurrency === 'object' ? { ...src.capByCurrency } : (src.capCents != null ? { USD: src.capCents } : {});
+      row.billedByCurrency = src.billedByCurrency && typeof src.billedByCurrency === 'object' ? { ...src.billedByCurrency } : (src.billedCents ? { USD: src.billedCents } : {});
+      row.actualByCurrency = src.actualByCurrency && typeof src.actualByCurrency === 'object' ? { ...src.actualByCurrency } : (src.actualCents ? { USD: src.actualCents } : {});
       for (const fmt of src.formats || []) row.sources.add(fmt);
     }
   } else {
@@ -7426,12 +7692,15 @@ function buildCostCenterRollup() {
     const capH = findH(/(monthly_cap|monthly_budget|^budget$|budget_usd|annual_budget|allocated)/);
     const actualH = findH(/(^actual$|^actuals$|actual_usd|actual_spend|^spend$|^amount$|ytd_actual|total_spend)/);
     const signH = findH(/sign_threshold/);
-
-    const flTargetDc = targetH ? detectColDecCommaClient(fl.records.map(r => r.fields[targetH])) : undefined;
-    const flCapDc = capH ? detectColDecCommaClient(fl.records.map(r => r.fields[capH])) : undefined;
-    const flSignDc = signH ? detectColDecCommaClient(fl.records.map(r => r.fields[signH])) : undefined;
-    const flMoneyDc = fl.moneyField ? detectColDecCommaClient(fl.records.map(r => r.fields[fl.moneyField])) : undefined;
-    const flActualDc = actualH ? detectColDecCommaClient(fl.records.map(r => r.fields[actualH])) : undefined;
+    const flCurCol = detectCurrencyColClient(fl.headers);
+    const flRowCurs = flCurCol ? fl.records.map(r => r.fields[flCurCol]) : null;
+    const fmtForCol = colH => colH ? analyzeColNumFmtClient(fl.records.map(r => r.fields[colH]), { header: colH, rowCurrencies: flRowCurs }) : null;
+    const targetFmt = fmtForCol(targetH);
+    const capFmt = fmtForCol(capH);
+    const signFmt = fmtForCol(signH);
+    const moneyFmt = fmtForCol(fl.moneyField);
+    const actualFmt = fmtForCol(actualH);
+    const cellCur = (rec, colH, colFmt) => detectCellCurrencyClient(rec.fields[colH]) || (flCurCol ? normalizeCurrencyCodeClient(rec.fields[flCurCol]) : null) || detectHeaderCurrencyClient(colH) || (colFmt && !colFmt.mixedCurrency && colFmt.currency) || 'USD';
     for (const r of fl.records) {
       const firstVal = Object.values(r.fields || {}).find(v => String(v ?? '').trim() !== '');
       if (firstVal && sumRowRe.test(String(firstVal).trim())) continue;
@@ -7445,32 +7714,35 @@ function buildCostCenterRollup() {
         const n = Number(r.fields[apprH]);
         if (Number.isFinite(n)) row.approvedSeats = n;
       }
-      if (targetH && r.fields[targetH]) {
-        const c = parseMoneyClient(r.fields[targetH], { decimalComma: flTargetDc });
-        if (c !== null) row.targetCents = (row.targetCents || 0) + c;
+      if (targetH && r.fields[targetH] && !(targetFmt && (targetFmt.mixedNumberFormat || targetFmt.ambiguousNumberFormat))) {
+        const c = parseMoneyClient(r.fields[targetH], { decimalComma: targetFmt && targetFmt.decimalComma });
+        if (c !== null) addCurrencyCentsClient(row.targetByCurrency, cellCur(r, targetH, targetFmt), c);
       }
-      if (capH && r.fields[capH]) {
-        const c = parseMoneyClient(r.fields[capH], { decimalComma: flCapDc });
-        if (c !== null) row.capCents = (row.capCents || 0) + c;
+      if (capH && r.fields[capH] && !(capFmt && (capFmt.mixedNumberFormat || capFmt.ambiguousNumberFormat))) {
+        const c = parseMoneyClient(r.fields[capH], { decimalComma: capFmt && capFmt.decimalComma });
+        if (c !== null) addCurrencyCentsClient(row.capByCurrency, cellCur(r, capH, capFmt), c);
       }
       if (signH && r.fields[signH]) {
-        const c = parseMoneyClient(r.fields[signH], { decimalComma: flSignDc });
+        const c = parseMoneyClient(r.fields[signH], { decimalComma: signFmt && signFmt.decimalComma });
         if (c !== null) row.signThresholdCents = c;
       }
       if (fl.role === 'billing') {
         row.billedSeats++;
-        const mc = fl.moneyField ? parseMoneyClient(r.fields[fl.moneyField], { decimalComma: flMoneyDc }) : null;
-        if (mc !== null) row.billedCents += mc;
-      } else if (actualH && r.fields[actualH]) {
-        const ac = parseMoneyClient(r.fields[actualH], { decimalComma: flActualDc });
-        if (ac !== null) { row.actualCents += ac; row.hasActual = true; }
+        const mc = (fl.moneyField && !(moneyFmt && (moneyFmt.mixedNumberFormat || moneyFmt.ambiguousNumberFormat)))
+          ? parseMoneyClient(r.fields[fl.moneyField], { decimalComma: moneyFmt && moneyFmt.decimalComma })
+          : null;
+        if (mc !== null) addCurrencyCentsClient(row.billedByCurrency, cellCur(r, fl.moneyField, moneyFmt), mc);
+      } else if (actualH && r.fields[actualH] && !(actualFmt && (actualFmt.mixedNumberFormat || actualFmt.ambiguousNumberFormat))) {
+        const ac = parseMoneyClient(r.fields[actualH], { decimalComma: actualFmt && actualFmt.decimalComma });
+        if (ac !== null) { addCurrencyCentsClient(row.actualByCurrency, cellCur(r, actualH, actualFmt), ac); row.hasActual = true; }
       }
     }
   }
   }
 
   for (const fn of D.findings) {
-    if (!fn.costCents) continue;
+    const hasCost = (fn.costByCurrency && Object.keys(fn.costByCurrency).length) || fn.costCents;
+    if (!hasCost) continue;
     const ed = effectiveDecision(fn);
     const willReclaim = !ed || ed.status !== 'resolved' ? true : ed.chosen === 'a';
     if (!willReclaim) continue;
@@ -7479,25 +7751,56 @@ function buildCostCenterRollup() {
     const row = ensure(srcWithCc.fields['Cost Center'] || srcWithCc.fields.cost_center);
     if (row) {
       row.reclaimSeats++;
-      row.reclaimCents += fn.costCents;
+      if (fn.costByCurrency && typeof fn.costByCurrency === 'object') {
+        for (const [ck, cv] of Object.entries(fn.costByCurrency)) addCurrencyCentsClient(row.reclaimByCurrency, ck, cv);
+      } else if (fn.costCents) {
+        addCurrencyCentsClient(row.reclaimByCurrency, fn.costCurrency || 'USD', fn.costCents);
+      }
     }
   }
 
+  const singleOrNull = byCur => {
+    const ks = Object.keys(byCur || {}).filter(k => byCur[k] !== 0);
+    return ks.length === 1 ? byCur[ks[0]] : (ks.length === 0 ? 0 : null);
+  };
   return [...map.values()].sort((a, b) => a.costCenter.localeCompare(b.costCenter)).map(r => {
     const threshold = r.signThresholdCents ?? globalSignCents;
-    const spendCents = r.billedSeats > 0 ? r.billedCents : (r.hasActual ? r.actualCents : 0);
-    const budgetCents = r.capCents !== null ? r.capCents : r.targetCents;
-    const postCents = r.billedSeats > 0 ? Math.max(0, spendCents - r.reclaimCents) : (budgetCents !== null ? (budgetCents - spendCents) : spendCents);
+    const spendByCur = r.billedSeats > 0 ? { ...r.billedByCurrency } : (r.hasActual ? { ...r.actualByCurrency } : {});
+    const budgetByCur = Object.keys(r.capByCurrency).length ? { ...r.capByCurrency } : (Object.keys(r.targetByCurrency).length ? { ...r.targetByCurrency } : null);
+    const postByCur = {};
+    if (r.billedSeats > 0) {
+      const allK = sortCurrencyCodesClient([...Object.keys(spendByCur), ...Object.keys(r.reclaimByCurrency)]);
+      for (const k of allK) postByCur[k] = Math.max(0, (spendByCur[k] || 0) - (r.reclaimByCurrency[k] || 0));
+    } else if (budgetByCur) {
+      const allK = sortCurrencyCodesClient([...Object.keys(budgetByCur), ...Object.keys(spendByCur)]);
+      for (const k of allK) postByCur[k] = (budgetByCur[k] || 0) - (spendByCur[k] || 0);
+    } else {
+      Object.assign(postByCur, spendByCur);
+    }
+    const spendCents = singleOrNull(spendByCur);
+    const budgetCents = budgetByCur ? singleOrNull(budgetByCur) : null;
+    const postCents = singleOrNull(postByCur);
+    const reclaimCents = singleOrNull(r.reclaimByCurrency);
+    const hasReclaim = Object.keys(r.reclaimByCurrency).some(k => r.reclaimByCurrency[k] !== 0);
     const seatDiff = r.approvedSeats !== null ? (r.billedSeats - r.approvedSeats) : null;
-    const needsSign = threshold !== null && r.reclaimCents >= threshold;
-    return { ...r, spendCents, budgetCents, postCents, seatDiff, threshold, needsSign, formats: [...r.sources] };
+    const needsSign = threshold !== null && reclaimCents !== null && reclaimCents >= threshold;
+    return {
+      ...r,
+      spendByCur, budgetByCur, postByCur,
+      spendFormatted: formatCurrencyMapClient(spendByCur),
+      budgetFormatted: budgetByCur ? formatCurrencyMapClient(budgetByCur) : '',
+      postFormatted: formatCurrencyMapClient(postByCur),
+      reclaimFormatted: hasReclaim ? formatCurrencyMapClient(r.reclaimByCurrency) : fmtCurrencyCentsClient(0, Object.keys(spendByCur)[0] || 'USD'),
+      hasReclaim,
+      spendCents, budgetCents, postCents, reclaimCents, seatDiff, threshold, needsSign, formats: [...r.sources]
+    };
   });
 }
 
 function renderCostCenterTable() {
   const rows = buildCostCenterRollup();
   const hasSeats = rows.some(r => r.billedSeats > 0);
-  const hasMoney = rows.some(r => r.hasActual || r.budgetCents !== null);
+  const hasMoney = rows.some(r => r.hasActual || r.budgetByCur !== null);
   if (!rows.length || (!hasSeats && !hasMoney)) return '';
   const fmtsUsed = [...new Set(rows.flatMap(r => r.formats))].join(', ');
   return `
@@ -7516,18 +7819,18 @@ function renderCostCenterTable() {
           <tbody>
             ${rows.map(r => {
               const ent = D.entities.find(e => e.dimension === 'cost_center' && e.normKey === r.costCenter);
-              const overBudget = !hasSeats && r.budgetCents !== null && r.spendCents > r.budgetCents;
+              const overBudget = !hasSeats && r.budgetCents !== null && r.spendCents !== null && r.spendCents > r.budgetCents;
               return `
                 <tr class="${ent ? 'click-row' : ''}" ${ent ? 'data-open-entity="' + h(ent.id) + '"' : ''}>
                   <td><strong class="mono">${h(r.costCenter)}</strong><div class="tiny muted">${h(r.department || '')}</div></td>
                   <td><div class="mono tiny">${h(r.owner || '—')}</div><div class="tiny muted">${h(r.service || '')}</div></td>
                   <td class="${r.seatDiff > 0 ? 'cc-var-pos' : 'cc-var-ok'}">${hasSeats ? (r.billedSeats + (r.approvedSeats !== null ? (' / ' + r.approvedSeats + (r.seatDiff > 0 ? ' (+' + r.seatDiff + ')' : '')) : '')) : h(r.formats.join(' · '))}</td>
-                  <td class="mono">${h(fmtUsd(r.spendCents))}</td>
-                  <td class="mono muted">${r.budgetCents !== null ? h(fmtUsd(r.budgetCents)) : '—'}</td>
-                  <td class="mono ${overBudget ? 'cc-var-pos' : 'cc-var-ok'}">${h(fmtUsd(r.postCents))}</td>
+                  <td class="mono">${h(r.spendFormatted)}</td>
+                  <td class="mono muted">${r.budgetByCur !== null ? h(r.budgetFormatted) : '—'}</td>
+                  <td class="mono ${overBudget ? 'cc-var-pos' : 'cc-var-ok'}">${h(r.postFormatted)}</td>
                   <td>
                     ${hasSeats
-                      ? ('<span class="pill ' + (r.reclaimCents ? 'p-amber' : 'p-sage') + '">' + h(fmtUsd(r.reclaimCents)) + '/mo</span>' + (r.needsSign ? '<div class="tiny muted" style="margin-top:.15rem">Sign-off req.</div>' : ''))
+                      ? ('<span class="pill ' + (r.hasReclaim ? 'p-amber' : 'p-sage') + '">' + h(r.reclaimFormatted) + '/mo</span>' + (r.needsSign ? '<div class="tiny muted" style="margin-top:.15rem">Sign-off req.</div>' : ''))
                       : ('<span class="pill ' + (overBudget ? 'p-amber' : 'p-sage') + '">' + (overBudget ? 'Over budget' : 'Within cap') + '</span>')}
                   </td>
                 </tr>
@@ -7554,15 +7857,20 @@ function buildUniversalNumericRollup() {
     if (!fl.records || !fl.records.length) continue;
     const cols = [];
     const isDocPseudo = fl.format === 'PDF' || fl.format === 'RTF' || fl.format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(fl.structurePath || ''));
+    const fbCurCol = isDocPseudo ? null : detectCurrencyColClient(fl.headers);
+    const fbRowCurs = fbCurCol ? fl.records.map(r => r.fields[fbCurCol]) : null;
+    const fbIsTabular = !isDocPseudo && fl.format !== 'EML' && fl.format !== 'TEXT' && fl.format !== 'LOG' && fl.format !== 'INI' && fl.format !== 'TOML';
     for (const hd of fl.headers || []) {
+      if (fbCurCol && hd === fbCurCol) continue;
       const dm = fl.fieldDims && fl.fieldDims[hd];
       if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
       const w = splitWordsClient(hd);
       if (CLIENT_FREE_TEXT_COL_RE.test(w)) continue;
       if (isDocPseudo && w !== 'amount') continue;
-      const colVals = fl.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+      const rawAligned = fl.records.map(r => String(r.fields[hd] ?? '').trim());
+      const colVals = rawAligned.filter(Boolean);
       if (!colVals.length) continue;
-      const numFmt = analyzeColNumFmtClient(colVals);
+      const numFmt = analyzeColNumFmtClient(rawAligned, { header: hd, rowCurrencies: fbRowCurs });
       let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
       for (const raw of colVals) {
         if (detectCellCurrencyClient(raw) !== null || CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
@@ -7571,25 +7879,28 @@ function buildUniversalNumericRollup() {
       }
       const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
       const mixedCurMoney = numFmt.mixedCurrency && (hasMoneyHeader || dollarCount >= 2 || dm === 'money');
-      if (!cnt && !mixedCurMoney) continue;
+      const unreadableMoney = fbIsTabular && (hasMoneyHeader || dollarCount >= 2) && (cnt === 0 || cnt < nonEmpty);
+      if (!cnt && !mixedCurMoney && !unreadableMoney) continue;
       const parseRatio = cnt / nonEmpty;
       const dollarRatio = cnt ? (dollarCount / cnt) : (dollarCount / nonEmpty);
-      const isMoney = mixedCurMoney || (parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader)));
+      const isMoney = mixedCurMoney || (fbIsTabular && hasMoneyHeader && cnt === 0) || (parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader) || (numFmt.headerCurrency && hasMoneyHeader)));
       const isCountHint = !isMoney && CLIENT_TRAILING_COUNT_RE.test(w);
       if (isMoney) {
-        const unsummable = numFmt.mixedCurrency || numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
+        const unparsedCount = nonEmpty - cnt;
+        const unsummable = numFmt.mixedCurrency || numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat || (fbIsTabular && unparsedCount > 0) || (fbIsTabular && cnt === 0);
         if (unsummable) {
           cols.push({
             header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: isDocPseudo,
-            count: cnt, unparsedCount: nonEmpty - cnt,
+            count: cnt, unparsedCount,
             currency: numFmt.mixedCurrency ? null : numFmt.currency,
             currencies: numFmt.currencies,
             mixedCurrency: numFmt.mixedCurrency,
             mixedNumberFormat: numFmt.mixedNumberFormat,
-            ambiguousNumberFormat: numFmt.ambiguousNumberFormat
+            ambiguousNumberFormat: numFmt.ambiguousNumberFormat,
+            ...(unparsedCount > 0 ? { unreadableMoney: true } : {})
           });
         } else {
-          cols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
+          cols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount });
         }
       } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(fl.records.length * 0.5)) {
         const unsummable = numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
@@ -7647,7 +7958,9 @@ function renderUniversalRollupPanel() {
                 <td><div class="row">${r.cols.map(c => {
                   const unsummable = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
                   const lbl = unsummable
-                    ? (c.mixedCurrency ? ('mixed currencies' + (Array.isArray(c.currencies) && c.currencies.length ? ' (' + c.currencies.join('/') + ')' : '') + ' — not summed') : 'mixed/ambiguous format — not summed')
+                    ? (c.mixedCurrency
+                      ? ('mixed currencies' + (Array.isArray(c.currencies) && c.currencies.length ? ' (' + c.currencies.join('/') + ')' : '') + ' — not summed')
+                      : (c.unreadableMoney && c.unparsedCount > 0 ? ('not summed (' + c.unparsedCount + ' unreadable value(s))') : 'mixed/ambiguous format — not summed'))
                     : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US'));
                   return '<span class="pill ' + (unsummable ? 'p-amber' : (c.isMoney ? 'p-amber' : 'p-muted')) + '" title="' + h(unsummable ? 'Not summed to prevent misleading mixed/ambiguous totals' : (c.isMoney ? (c.fromDocument ? 'Document currency mentions extracted from text' : 'Verified currency column total') : 'Unit-less numeric sum (not currency)')) + '">' + h(c.header) + ': ' + h(lbl) + '</span>';
                 }).join('') || '<span class="tiny muted">—</span>'}</div></td>
@@ -7873,7 +8186,7 @@ function renderFindingCards(list) {
           <button class="f-card" data-open-finding="${h(fn.id)}">
             <div class="row">
               <span class="pill ${cls}">${h(fn.label)}</span>
-              ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : ''}
+              ${fmtFindingCostClient(fn, { suffix: '/mo' }) ? '<span class="pill p-amber">' + h(fmtFindingCostClient(fn, { suffix: '/mo' })) + '</span>' : ''}
               <div class="spacer"></div>
               ${renderTeamDecisionPill(fn, '<span class="cta">Inspect →</span>')}
             </div>
@@ -8088,7 +8401,7 @@ function renderChangeDigestCard(alwaysShowQuiet) {
               <div class="sec-lbl" style="margin:0 0 .35rem">Review Items Delta</div>
               ${cd.findings.added.slice(0, 5).map(fn => {
                 const liveFn = (D.findings || []).find(x => x.id === fn.id || (x.entityKey === fn.entityKey && x.kind === fn.kind));
-                return '<div class="chg-row"><span class="pill p-amber">new</span>' + (liveFn ? ('<button type="button" class="chg-link" data-open-finding="' + h(liveFn.id) + '" title="' + h(fn.summary) + '">' + h(fn.label + ' · ' + fn.entityKey) + '</button>') : ('<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fn.label + ' · ' + fn.entityKey) + '</span>')) + (fn.costCents ? '<span class="tiny mono" style="flex-shrink:0">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : '') + '</div>';
+                return '<div class="chg-row"><span class="pill p-amber">new</span>' + (liveFn ? ('<button type="button" class="chg-link" data-open-finding="' + h(liveFn.id) + '" title="' + h(fn.summary) + '">' + h(fn.label + ' · ' + fn.entityKey) + '</button>') : ('<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fn.label + ' · ' + fn.entityKey) + '</span>')) + (fmtFindingCostClient(fn, { suffix: '/mo' }) ? '<span class="tiny mono" style="flex-shrink:0">' + h(fmtFindingCostClient(fn, { suffix: '/mo' })) + '</span>' : '') + '</div>';
               }).join('')}
               ${cd.findings.resolved.slice(0, 5).map(fn => '<div class="chg-row"><span class="pill p-sage">done</span><span class="muted" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(fn.label + ' · ' + fn.entityKey) + '</span></div>').join('')}
               ${cd.findings.staleDecisionsCount ? '<div class="chg-row"><span class="pill p-amber">stale</span><span class="tiny">' + cd.findings.staleDecisionsCount + ' prior team decision(s) need re-check</span></div>' : ''}
@@ -8143,11 +8456,19 @@ function runPlaybookClient(pb) {
         }
       }
       const hiddenInScope = Math.max(0, totalInScope - scoped.length);
-      const openCents = open.reduce((a, f) => a + (Number(f.costCents) || 0), 0);
+      const openByCur = {};
+      for (const f of open) {
+        if (f.costByCurrency && typeof f.costByCurrency === 'object') {
+          for (const [ck, cv] of Object.entries(f.costByCurrency)) addCurrencyCentsClient(openByCur, ck, cv);
+        } else if (f.costCents) {
+          addCurrencyCentsClient(openByCur, f.costCurrency || 'USD', f.costCents);
+        }
+      }
+      const hasOpenCost = Object.keys(openByCur).some(k => openByCur[k] !== 0);
       const status = open.length > 0 ? 'fail' : ((splitVotes.length > 0 || hiddenInScope > 0) ? 'warn' : 'pass');
       let detail;
       if (open.length > 0) {
-        detail = open.length + ' open item(s) remaining' + (openCents ? (' (' + fmtUsd(openCents) + '/mo · ' + fmtUsd(openCents * 12) + '/yr)') : '') + ': ' + open.slice(0, 3).map(f => f.label + ' (' + f.entityKey + ')').join('; ') + (open.length > 3 ? (' +' + (open.length - 3) + ' more') : '') + (splitVotes.length ? (' · plus ' + splitVotes.length + ' split team vote(s)') : '') + (hiddenInScope ? (' · +' + hiddenInScope + ' truncated at 250-finding cap') : '') + '.';
+        detail = open.length + ' open item(s) remaining' + (hasOpenCost ? (' (' + formatCurrencyMapClient(openByCur, { suffix: '/mo' }) + ' · ' + formatCurrencyMapClient(openByCur, { multiplier: 12, suffix: '/yr' }) + ')') : '') + ': ' + open.slice(0, 3).map(f => f.label + ' (' + f.entityKey + ')').join('; ') + (open.length > 3 ? (' +' + (open.length - 3) + ' more') : '') + (splitVotes.length ? (' · plus ' + splitVotes.length + ' split team vote(s)') : '') + (hiddenInScope ? (' · +' + hiddenInScope + ' truncated at 250-finding cap') : '') + '.';
       } else if (splitVotes.length > 0) {
         detail = splitVotes.length + ' item(s) have conflicting team votes awaiting consensus: ' + splitVotes.slice(0, 3).map(f => f.label + ' (' + f.entityKey + ')').join('; ') + (hiddenInScope ? (' · +' + hiddenInScope + ' truncated at 250-finding cap') : '') + '.';
       } else if (hiddenInScope > 0) {
@@ -8248,16 +8569,29 @@ function runPlaybookClient(pb) {
       });
     } else if (chk.kind === 'spend_under_cap') {
       const cap = Number(chk.maxCents) || 0;
-      const curC = Number(D.summary && D.summary.costImpact && D.summary.costImpact.monthlyCents) || 0;
-      const ok = curC <= cap;
-      results.push({
-        id: chk.id, kind: chk.kind, label: chk.label,
-        status: ok ? 'pass' : 'fail',
-        detail: ok
-          ? ('Flagged recoverable spend (' + fmtUsd(curC) + '/mo) is within cap (' + fmtUsd(cap) + '/mo).')
-          : ('Flagged recoverable spend (' + fmtUsd(curC) + '/mo) exceeds cap (' + fmtUsd(cap) + '/mo) by ' + fmtUsd(curC - cap) + '/mo.'),
-        links: []
-      });
+      const ci = D.summary && D.summary.costImpact;
+      if (ci && ci.mixedCurrency) {
+        results.push({
+          id: chk.id, kind: chk.kind, label: chk.label,
+          status: 'warn',
+          detail: 'Flagged recoverable spend spans multiple currencies (' + ci.monthlyFormatted + '/mo) — not summed or compared against a single-currency cap (' + fmtUsd(cap) + '/mo).',
+          links: []
+        });
+      } else {
+        const curCode = (ci && ci.currency) || 'USD';
+        const curC = Number(ci && ci.monthlyCents) || 0;
+        const ok = curCode === 'USD' ? (curC <= cap) : false;
+        results.push({
+          id: chk.id, kind: chk.kind, label: chk.label,
+          status: curCode !== 'USD' ? 'warn' : (ok ? 'pass' : 'fail'),
+          detail: curCode !== 'USD'
+            ? ('Flagged recoverable spend is in ' + curCode + ' (' + fmtCurrencyCentsClient(curC, curCode) + '/mo) — cannot compare directly against a USD cap (' + fmtUsd(cap) + '/mo).')
+            : (ok
+              ? ('Flagged recoverable spend (' + fmtUsd(curC) + '/mo) is within cap (' + fmtUsd(cap) + '/mo).')
+              : ('Flagged recoverable spend (' + fmtUsd(curC) + '/mo) exceeds cap (' + fmtUsd(cap) + '/mo) by ' + fmtUsd(curC - cap) + '/mo.')),
+          links: []
+        });
+      }
     } else if (chk.kind === 'message_triage') {
       const tri = getActiveMessageTriage();
       if (!tri || (!tri.messageCount && !tri.skippedEmlCount)) {
@@ -8685,7 +9019,7 @@ function renderFocusView() {
               const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
               return `
                 <tr class="click-row" data-open-finding="${h(fn.id)}">
-                  <td><span class="pill ${cls}">${h(fn.label)}</span>${fn.costCents ? '<div class="tiny mono" style="margin-top:.2rem">' + h(fmtUsd(fn.costCents)) + '/mo</div>' : ''}</td>
+                  <td><span class="pill ${cls}">${h(fn.label)}</span>${fmtFindingCostClient(fn, { suffix: '/mo' }) ? '<div class="tiny mono" style="margin-top:.2rem">' + h(fmtFindingCostClient(fn, { suffix: '/mo' })) + '</div>' : ''}</td>
                   <td class="mono">${h(fn.entityKey)}</td>
                   <td><div class="row">${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
                   <td>${h(fn.summary)}</td>
@@ -8797,7 +9131,7 @@ function renderMapView() {
                 <button class="node" data-finding-node="${h(fn.id)}" data-open-finding="${h(fn.id)}">
                   <div class="node-title">
                     <span class="pill ${badgeCls}">${h(fn.label)}</span>
-                    ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo</span>' : ''}
+                    ${fmtFindingCostClient(fn, { suffix: '/mo' }) ? '<span class="pill p-amber">' + h(fmtFindingCostClient(fn, { suffix: '/mo' })) + '</span>' : ''}
                     ${renderTeamDecisionPill(fn, '')}
                   </div>
                   <div class="node-sub mono">${h(fn.entityKey)}</div>
@@ -8855,7 +9189,7 @@ function renderFindingsView() {
             const cls = fn.severity === 'exception' ? 'p-sage' : fn.severity === 'drift' ? 'p-danger' : 'p-amber';
             return `
               <tr class="click-row" data-open-finding="${h(fn.id)}">
-                <td><span class="pill ${cls}">${h(fn.label)}</span>${fn.costCents ? '<div class="tiny mono" style="margin-top:.2rem">' + h(fmtUsd(fn.costCents)) + '/mo</div>' : ''}</td>
+                <td><span class="pill ${cls}">${h(fn.label)}</span>${fmtFindingCostClient(fn, { suffix: '/mo' }) ? '<div class="tiny mono" style="margin-top:.2rem">' + h(fmtFindingCostClient(fn, { suffix: '/mo' })) + '</div>' : ''}</td>
                 <td class="mono">${h(fn.entityKey)}</td>
                 <td><div class="row">${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}</div></td>
                 <td>${h(fn.summary)}</td>
@@ -9042,7 +9376,7 @@ function renderFindingDetail(id) {
     <section class="hero">
       <div class="row">
         <span class="pill ${badgeCls}">${h(fn.label)}</span>
-        ${fn.costCents ? '<span class="pill p-amber">' + h(fmtUsd(fn.costCents)) + '/mo (' + h(fmtUsd(fn.costCents * 12)) + '/yr)</span>' : ''}
+        ${fmtFindingCostClient(fn, { suffix: '/mo' }) ? '<span class="pill p-amber">' + h(fmtFindingCostClient(fn, { suffix: '/mo' })) + ' (' + h(fmtFindingCostClient(fn, { multiplier: 12, suffix: '/yr' })) + ')</span>' : ''}
         ${fn.formats.map(ft => '<span class="fmt fmt-' + h(ft) + '">' + h(ft) + '</span>').join('')}
         <div class="spacer"></div>
         ${renderTeamDecisionPill(fn, '<span class="pill p-muted">Open</span>')}
@@ -9760,8 +10094,20 @@ function buildActionPack() {
   const hwActions = working.filter(w => w.finding.kind === 'hardware_drift' && w.chosen !== 'c');
   const pubActions = working.filter(w => (w.finding.kind === 'stale_public_contact' || w.finding.kind === 'unowned_public_service') && w.chosen !== 'c');
 
-  const monthlySavedCents = seatReclaims.reduce((a, w) => a + (w.finding.costCents || 0), 0);
-  const annualSavedCents = monthlySavedCents * 12;
+  const savedByCurrency = {};
+  for (const w of seatReclaims) {
+    const fn = w.finding;
+    if (fn.costByCurrency && typeof fn.costByCurrency === 'object') {
+      for (const [ck, cv] of Object.entries(fn.costByCurrency)) addCurrencyCentsClient(savedByCurrency, ck, cv);
+    } else if (fn.costCents) {
+      addCurrencyCentsClient(savedByCurrency, fn.costCurrency || 'USD', fn.costCents);
+    }
+  }
+  const savedKeys = sortCurrencyCodesClient(Object.keys(savedByCurrency).filter(k => savedByCurrency[k] !== 0));
+  const savedMonthlyFormatted = formatCurrencyMapClient(savedByCurrency);
+  const savedAnnualFormatted = formatCurrencyMapClient(savedByCurrency, { multiplier: 12 });
+  const monthlySavedCents = savedKeys.length === 1 ? savedByCurrency[savedKeys[0]] : (savedKeys.length === 0 ? 0 : null);
+  const annualSavedCents = monthlySavedCents !== null ? monthlySavedCents * 12 : null;
 
   // Gather CC owners involved in reclaimed seats
   const ccSet = new Set();
@@ -9781,20 +10127,21 @@ function buildActionPack() {
   const emailLines = [
     'To: ' + defaultTo,
     ccSet.size ? ('Cc: ' + [...ccSet].map(oneLine).join(', ')) : ('Cc: ' + defaultCc),
-    'Subject: Renewal Seat Adjustment & Credit Request (' + seatReclaims.length + ' seats · ' + fmtUsd(monthlySavedCents) + '/mo)',
+    'Subject: Renewal Seat Adjustment & Credit Request (' + seatReclaims.length + ' seats · ' + savedMonthlyFormatted + '/mo)',
     '',
     'Hello Billing Team,',
     '',
     'Ahead of our upcoming renewal, we reconciled our vendor seat roster against SSO, offboarding records, and approved exception notes.',
     seatReclaims.length
-      ? ('Please remove the following ' + seatReclaims.length + ' seat line(s) totaling ' + fmtUsd(monthlySavedCents) + '/mo (' + fmtUsd(annualSavedCents) + '/yr annualized) and apply the corresponding credit:')
+      ? ('Please remove the following ' + seatReclaims.length + ' seat line(s) totaling ' + savedMonthlyFormatted + '/mo (' + savedAnnualFormatted + '/yr annualized) and apply the corresponding credit:')
       : 'No seat removals are currently selected under your active a / b / c decisions.',
     ''
   ];
   for (const w of seatReclaims) {
     const f = w.finding;
     const cit = f.citations[0] || '';
-    emailLines.push('- ' + f.entityKey + ' — ' + f.label + (f.costCents ? ' (' + fmtUsd(f.costCents) + '/mo)' : '') + ' · ' + cit);
+    const fCost = fmtFindingCostClient(f, { suffix: '/mo' });
+    emailLines.push('- ' + f.entityKey + ' — ' + f.label + (fCost ? ' (' + fCost + ')' : '') + ' · ' + cit);
   }
   if (keptExceptions.length) {
     emailLines.push('', 'Approved Exceptions to KEEP Active:');
@@ -9918,7 +10265,7 @@ function buildActionPack() {
     '',
     '- **Scope Deconstructed:** ' + D.summary.filesCount + ' files across ' + D.summary.foldersCount + ' folders (' + D.summary.formats.join(', ') + ') · ' + D.summary.linksCount + ' inferred cross-format links',
     '- **Mode:** ' + (previewMode ? 'Draft preview (Option a shown — awaiting SME review)' : ('Human-reviewed (' + activeFinds.length + ' decision(s) confirmed)')),
-    '- **Recoverable Spend:** **' + fmtUsd(monthlySavedCents) + '/mo** (**' + fmtUsd(annualSavedCents) + '/yr** annualized · plain-code integer cents) across ' + seatReclaims.length + ' seat line(s)',
+    '- **Recoverable Spend:** **' + savedMonthlyFormatted + '/mo** (**' + savedAnnualFormatted + '/yr** annualized · plain-code integer cents) across ' + seatReclaims.length + ' seat line(s)',
     '- **Endpoint & Public Web Risks Actioned:** ' + tickets.length + ' ITSM ticket(s) (' + hwTickets.length + ' hardware retrieval, ' + pubTickets.length + ' public website update) routed to cost-center owners',
     '- **Exceptions Honored:** ' + keptExceptions.length + ' documented exception(s) kept active with zero disruption',
     '',
@@ -9934,6 +10281,7 @@ function buildActionPack() {
     formats: D.summary.formats,
     recoverableMonthlyCents: monthlySavedCents,
     recoverableAnnualizedCents: annualSavedCents,
+    recoverableByCurrency: savedByCurrency,
     decisionsCount: working.length,
     decisions: working.map(w => ({
       findingId: w.finding.id,
@@ -9951,7 +10299,7 @@ function buildActionPack() {
 
   return {
     previewMode, activeCount: activeFinds.length, staleCount, totalCount: D.findings.length,
-    monthlySavedCents, annualSavedCents, seatReclaims, tickets, keptExceptions,
+    monthlySavedCents, annualSavedCents, savedByCurrency, savedMonthlyFormatted, savedAnnualFormatted, seatReclaims, tickets, keptExceptions,
     vendorEmail, billingFile, diffLines, cleanCsvText, execBrief, bundleJson, cliCmds
   };
 }
@@ -10044,7 +10392,10 @@ function buildLivingBriefMd() {
   if (numRolls.length) {
     lines.push('## Plain-Code Full-Sheet Numeric Totals', '');
     for (const r of numRolls.slice(0, 18)) {
-      const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' [doc]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]'))).join(' · ');
+      const cStr = r.cols.map(c => {
+        const uns = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
+        return c.header + ': ' + (uns ? 'not summed (mixed/ambig.)' : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' [doc]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]')));
+      }).join(' · ');
       if (cStr) lines.push('- **' + r.rel + '** (' + r.recordCount + ' rows): ' + cStr);
     }
     lines.push('');
@@ -10088,7 +10439,10 @@ function buildLivingBriefHtml() {
     return '<tr><td><span class="pill ' + cls + '">' + statusTxt + '</span></td><td>' + h(d.label) + '</td><td class="mono">' + h(d.entityKey) + '</td><td><strong>' + h(d.chosen) + '</strong> · ' + h(d.chosenText) + chgNote + '</td><td>' + h(d.decidedBy) + (d.decidedAt ? '<div class="m">' + h(d.decidedAt) + '</div>' : '') + '</td></tr>';
   }).join('');
   const rollRows = rolls.slice(0, 18).map(r => {
-    const cStr = r.cols.map(c => c.header + ': ' + (c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' [doc]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]'))).join(' · ');
+    const cStr = r.cols.map(c => {
+      const uns = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
+      return c.header + ': ' + (uns ? 'not summed (mixed/ambig.)' : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' [doc]' : '')) : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]')));
+    }).join(' · ');
     return '<tr><td class="mono">' + h(r.rel) + '</td><td>' + r.recordCount + '</td><td class="mono">' + h(cStr) + '</td></tr>';
   }).join('');
   const changeHtml = (changeDigest && changeDigest.hasBaseline) ? (() => {
@@ -10104,8 +10458,8 @@ function buildLivingBriefHtml() {
     for (const mf of (cd.files.modified || []).slice(0, 8)) rows.push('<tr><td><span class="pill amber">MODIFIED</span></td><td class="mono">' + h(mf.rel) + '</td><td>' + mf.prevRows + ' → ' + mf.currRows + ' rows (' + (mf.rowDelta >= 0 ? '+' : '') + mf.rowDelta + ')</td></tr>');
     for (const af of (cd.files.added || []).slice(0, 6)) rows.push('<tr><td><span class="pill sage">ADDED</span></td><td class="mono">' + h(af.rel) + '</td><td>' + af.recordCount + ' rows (' + h(af.format) + ')</td></tr>');
     for (const rf of (cd.files.removed || []).slice(0, 6)) rows.push('<tr><td><span class="pill danger">REMOVED</span></td><td class="mono">' + h(rf.rel) + '</td><td>was ' + rf.recordCount + ' rows</td></tr>');
-    for (const nf of (cd.findings.added || []).slice(0, 8)) rows.push('<tr><td><span class="pill danger">NEW ITEM</span></td><td>' + h(nf.label + ' · ' + nf.entityKey) + '</td><td>' + h(nf.summary || (nf.costCents ? (fmtUsd(nf.costCents) + '/mo') : 'Newly flagged')) + '</td></tr>');
-    for (const rf of (cd.findings.resolved || []).slice(0, 8)) rows.push('<tr><td><span class="pill sage">CLEARED</span></td><td>' + h(rf.label + ' · ' + rf.entityKey) + '</td><td>' + h(rf.summary || (rf.costCents ? (fmtUsd(rf.costCents) + '/mo cleared') : 'No longer flagged')) + '</td></tr>');
+    for (const nf of (cd.findings.added || []).slice(0, 8)) rows.push('<tr><td><span class="pill danger">NEW ITEM</span></td><td>' + h(nf.label + ' · ' + nf.entityKey) + '</td><td>' + h(nf.summary || (fmtFindingCostClient(nf, { suffix: '/mo' }) || 'Newly flagged')) + '</td></tr>');
+    for (const rf of (cd.findings.resolved || []).slice(0, 8)) rows.push('<tr><td><span class="pill sage">CLEARED</span></td><td>' + h(rf.label + ' · ' + rf.entityKey) + '</td><td>' + h(rf.summary || (fmtFindingCostClient(rf, { suffix: '/mo cleared' }) || 'No longer flagged')) + '</td></tr>');
     for (const nd of (cd.numericDeltas || []).slice(0, 8)) rows.push('<tr><td><span class="pill ' + (nd.deltaCents > 0 ? 'amber' : 'sage') + '">TOTAL</span></td><td class="mono">' + h(nd.rel + ' · ' + nd.header) + '</td><td class="mono">' + h(nd.prevFormatted + ' → ' + nd.currFormatted + ' (' + nd.deltaFormatted + ')') + '</td></tr>');
     return '<h2>Changes Since Baseline</h2><div class="meta">' + h(cd.headline) + ' · Baseline: ' + h(baseInfo) + '</div>' +
       (rows.length ? ('<table><colgroup><col style="width:16%"><col style="width:44%"><col style="width:40%"></colgroup><thead><tr><th>Type</th><th>File / Item</th><th>Delta (Plain Code)</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>') : '');
@@ -10172,7 +10526,7 @@ function renderExportView() {
       <div class="panel">
         <div class="row" style="margin-bottom:.55rem">
           <span class="sec-lbl" style="margin:0">Vendor Seat Reclaim &amp; Credit Email</span>
-          <span class="pill p-amber">${h(fmtUsd(pk.monthlySavedCents))}/mo · ${h(fmtUsd(pk.annualSavedCents))}/yr</span>
+          <span class="pill p-amber">${h(pk.savedMonthlyFormatted)}/mo · ${h(pk.savedAnnualFormatted)}/yr</span>
           <div class="spacer"></div>
           <button class="btn primary" data-copy-text="vendorEmail">Copy Email</button>
           <button class="btn" data-dl-text="vendorEmail" data-dl-name="vendor-reclaim-email.txt">Download .txt</button>
@@ -10673,10 +11027,10 @@ document.addEventListener('click', e => {
   }
   if (t.closest('#btnDlCcCsv') || t.closest('#btnSaveCcOut')) {
     const rows = buildCostCenterRollup();
-    const hdr = ['Cost Center', 'Department', 'Owner', 'Service', 'Billed Seats', 'Approved Seats', 'Actual / Billed USD', 'Budget / Cap USD', 'Post-Reclaim / Remaining USD', 'Reclaimable Monthly USD', 'Sign-Off Required'];
+    const hdr = ['Cost Center', 'Department', 'Owner', 'Service', 'Billed Seats', 'Approved Seats', 'Actual / Billed', 'Budget / Cap', 'Post-Reclaim / Remaining', 'Reclaimable Monthly', 'Sign-Off Required'];
     const lines = [hdr.join(','), ...rows.map(r => [
       r.costCenter, r.department, r.owner, r.service, r.billedSeats, r.approvedSeats ?? '',
-      fmtUsd(r.spendCents), r.budgetCents !== null ? fmtUsd(r.budgetCents) : '', fmtUsd(r.postCents), fmtUsd(r.reclaimCents), r.needsSign ? 'Yes' : 'No'
+      r.spendFormatted, r.budgetByCur !== null ? r.budgetFormatted : '', r.postFormatted, r.reclaimFormatted, r.needsSign ? 'Yes' : 'No'
     ].map(csvEscapeCell).join(','))];
     const csvText = lines.join('\n') + '\n';
     if (t.closest('#btnSaveCcOut')) saveOutputToDisk('cost-center-variance.csv', csvText);
@@ -10690,7 +11044,10 @@ document.addEventListener('click', e => {
     for (const r of rolls) {
       if (r.cols.length) {
         for (const c of r.cols) {
-          lines.push([r.format, r.rel, r.recordCount, c.header, c.isMoney ? fmtUsd(c.sumCents) : String(Math.round(c.sumCents / 100)), r.dupCount ? (r.dupCount + ' (' + r.dupCol + ')') : '0', r.excludedSummaryRows || 0].map(csvEscapeCell).join(','));
+          const cVal = (c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat)
+            ? 'not summed'
+            : (c.isMoney ? fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') : String(Math.round(c.sumCents / 100)));
+          lines.push([r.format, r.rel, r.recordCount, c.header, cVal, r.dupCount ? (r.dupCount + ' (' + r.dupCol + ')') : '0', r.excludedSummaryRows || 0].map(csvEscapeCell).join(','));
         }
       } else {
         lines.push([r.format, r.rel, r.recordCount, '', '', r.dupCount ? (r.dupCount + ' (' + r.dupCol + ')') : '0', r.excludedSummaryRows || 0].map(csvEscapeCell).join(','));

@@ -115,7 +115,7 @@ Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → M
   node app/mcp.mjs --fetch-url https://example.invalid/team
   node app/mcp.mjs --set-baseline --label "Q4 Verified Baseline"
   node app/mcp.mjs --change-digest
-  node app/mcp.mjs --enroll "Alder" --role member --pubkey ed25519:...
+  node app/mcp.mjs --enroll "Alder" --id <member-id> --role member --pubkey ed25519:...
   node app/mcp.mjs --proposals
   node app/mcp.mjs --approve <proposal-id> --choose b --rationale "Optional local-only note"
   ```
