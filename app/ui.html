@@ -219,6 +219,7 @@ const ADDONS = [
 
 const S = {
   workspace: { id: '', name: 'Common Ground', ring: 1, epoch: 'e0' },
+  currentUser: null,
   dataDir: '',
   localMemberId: '',
   pubKey: '',
@@ -276,6 +277,7 @@ function curThread() { return S.threads.find(x => x.id === S.activeThreadId) || 
 async function refreshState() {
   const st = await api('/api/state');
   S.workspace = st.workspace || S.workspace;
+  S.currentUser = st.currentUser || null;
   S.dataDir = st.dataDir || '';
   S.localMemberId = st.localMemberId || '';
   S.pubKey = st.pubKey || '';
@@ -630,11 +632,12 @@ function renderCtx() {
           return `<div class="tiny" style="margin-top:.4rem">Old: <span class="mono">${esc(mm.oldWorkspaceId || '(none)')}</span> · ${esc(mm.oldFounderName || mm.oldFounderMemberId || 'unknown')} (${esc(mm.oldFounderMemberId || 'none')})<br>New: <span class="mono">${esc(mm.newWorkspaceId || '(none)')}</span> · ${esc(mm.newFounderName || mm.newFounderMemberId || 'unknown')} (${esc(mm.newFounderMemberId || 'none')})</div>
           ${(S.currentUser && S.currentUser.authMode === 'local-token') ? `<div style="margin-top:.4rem"><input id="uiResetConfirm" class="in mono" placeholder="Type ${esc(phrase)}" style="margin-bottom:.3rem"><input id="uiResetReason" class="in" placeholder="Reason for workspace reset" style="margin-bottom:.3rem"><button class="btn sm" data-act="confirm-reset">Confirm Workspace Reset</button></div>` : ''}`;
         })()}
-        ${(v.alerts.some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_CHAIN')) && S.currentUser && S.currentUser.authMode === 'local-token') ? `<div style="margin-top:.45rem"><input id="uiRecoverReason" class="in" placeholder="Explain missing receipt to record gap recovery" style="margin-bottom:.3rem"><button class="btn sm" data-act="recover-gap">Recover Receipt Gap</button></div>` : ''}
+        ${((v.alerts.some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_CHAIN')) || (v.receipts || []).some(r => r && !r.ok && ['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE'].includes(r.code))) && S.currentUser && S.currentUser.authMode === 'local-token') ? `<div style="margin-top:.45rem"><input id="uiRecoverReason" class="in" placeholder="Explain missing, junk, or altered receipt to quarantine & record gap recovery" style="margin-bottom:.3rem"><button class="btn sm" data-act="recover-gap">Recover Receipt Gap</button></div>` : ''}
       </div>` : ''}
       ${(v.pendingMembers && v.pendingMembers.length) ? `<div class="banner" style="background:rgba(216,162,74,.14);border:1px solid rgba(216,162,74,.45);border-radius:8px;padding:.5rem .65rem;margin-bottom:.55rem;font-size:.82rem">
         <strong>Members waiting for re-approval (${v.pendingMembers.length}):</strong>
-        ${v.pendingMembers.map(m => `<div class="row" style="margin-top:.2rem;justify-content:space-between"><span>${esc(m.name || m.id)} (<span class="mono">${esc(m.id)}</span>)</span>${(S.currentUser && S.currentUser.authMode === 'local-token' && m.pubKey) ? `<button class="btn sm" data-act="reapprove-member" data-id="${esc(m.id)}" data-name="${esc(m.name || m.id)}" data-key="${esc(m.pubKey)}">Re-approve</button>` : ''}</div>`).join('')}
+        <div class="tiny" style="margin-top:.15rem">Check each member's key fingerprint with that person before approving.</div>
+        ${v.pendingMembers.map(m => `<div class="row" style="margin-top:.25rem;justify-content:space-between;gap:.4rem"><span>${esc(m.name || m.id)} (<span class="mono">${esc(m.id)}</span>) · fp <span class="mono">${esc(m.keyFingerprint || 'none')}</span> · role <span class="mono">${esc(m.role || 'member')}</span> · sources <span class="mono">${esc((Array.isArray(m.allowedSources) && m.allowedSources.length) ? m.allowedSources.join(', ') : 'none')}</span></span>${(S.currentUser && S.currentUser.authMode === 'local-token' && m.pubKey) ? `<button class="btn sm" data-act="reapprove-member" data-id="${esc(m.id)}" data-key="${esc(m.pubKey)}">Re-approve</button>` : ''}</div>`).join('')}
       </div>` : ''}
       ${(v.gaps && v.gaps.length) ? `<div class="banner" style="background:rgba(216,162,74,.14);border:1px solid rgba(216,162,74,.45);border-radius:8px;padding:.5rem .65rem;margin-bottom:.55rem;font-size:.82rem">
         <strong>Recovered receipt gap${v.gaps.length === 1 ? '' : 's'} (${v.gaps.length}):</strong>
@@ -908,7 +911,7 @@ document.addEventListener('click', async e => {
       S.verification = r.verification; renderCtx(); toast('Receipt gap recovery recorded.');
     }
     else if (act === 'reapprove-member') {
-      await api('/api/members', { method: 'POST', body: JSON.stringify({ id: el.dataset.id, name: el.dataset.name, role: 'member', pubKey: el.dataset.key }) });
+      await api('/api/members', { method: 'POST', body: JSON.stringify({ id: el.dataset.id, pubKey: el.dataset.key, reapprovePending: true }) });
       S.verification = await api('/api/receipts/verify'); renderCtx(); toast('Member re-approved.');
     }
     else if (act === 'burn-img') { if (!S.boxes.length) { toast('Drag a black box first.'); return; } S.burned = true; renderCtx(); toast('Burn-in redaction applied.'); }

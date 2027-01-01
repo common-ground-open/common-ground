@@ -43,6 +43,8 @@ import {
   createSnapshotStore,
   createPlaybookStore,
   createTriageHandledStore,
+  sanitizeTerminalText,
+  pubKeyFingerprint,
   applyTriageHandled,
   runPlaybook,
   sanitizeDecisionText
@@ -322,7 +324,15 @@ export function createCommonGroundMcpHandler(options = {}) {
         alerts: (verification.alerts || []).length,
         alertCodes: (verification.alerts || []).map(a => a.code),
         gaps: (verification.gaps || []).length,
-        pendingMembers: (verification.pendingMembers || []).map(m => ({ id: m.id, name: m.name, pubKey: m.pubKey, reason: m.reason }))
+        pendingMembers: (verification.pendingMembers || []).map(m => ({
+          id: m.id,
+          name: m.name,
+          role: m.role || 'member',
+          allowedSources: Array.isArray(m.allowedSources) ? m.allowedSources : [],
+          pubKey: m.pubKey,
+          keyFingerprint: m.keyFingerprint || pubKeyFingerprint(m.pubKey),
+          reason: m.reason
+        }))
       }
     };
   }
@@ -636,15 +646,18 @@ export function createCommonGroundMcpHandler(options = {}) {
       const gapList = Array.isArray(report.gaps) ? report.gaps : [];
       const pendingList = Array.isArray(report.pendingMembers) ? report.pendingMembers : [];
       let summary;
+      const pendingHint = pendingList.length
+        ? `, ${pendingList.length} pending re-approval (check each member's key fingerprint with that person before approving)`
+        : '';
       if (alertList.length > 0) {
         const codes = alertList.map(a => a.code + (a.memberId ? ` (${a.memberId})` : '')).join(', ');
-        summary = `Verification FAILED (${alertList.length} alert(s): ${codes}): ${report.valid}/${report.total} valid, ${report.invalid} invalid${pendingList.length ? `, ${pendingList.length} pending re-approval` : ''} (0 AI calls).`;
+        summary = `Verification FAILED (${alertList.length} alert(s): ${codes}): ${report.valid}/${report.total} valid, ${report.invalid} invalid${pendingHint} (0 AI calls).`;
       } else if (!report.ok) {
-        summary = `Verification FAILED: ${report.valid}/${report.total} valid, ${report.invalid} invalid${pendingList.length ? `, ${pendingList.length} pending re-approval` : ''} (0 AI calls).`;
+        summary = `Verification FAILED: ${report.valid}/${report.total} valid, ${report.invalid} invalid${pendingHint} (0 AI calls).`;
       } else if (report.total === 0) {
-        summary = `No signed receipts in this workspace yet.${pendingList.length ? ` (${pendingList.length} member(s) pending re-approval.)` : ''}`;
+        summary = `No signed receipts in this workspace yet.${pendingList.length ? ` (${pendingList.length} member(s) pending re-approval — check each member's key fingerprint with that person before approving.)` : ''}`;
       } else {
-        summary = `Verification PASSED: ${report.valid}/${report.total} valid, ${report.invalid} invalid${gapList.length ? `, ${gapList.length} recovered gap(s)` : ''}${pendingList.length ? `, ${pendingList.length} pending re-approval` : ''} (0 AI calls).`;
+        summary = `Verification PASSED: ${report.valid}/${report.total} valid, ${report.invalid} invalid${gapList.length ? `, ${gapList.length} recovered gap(s)` : ''}${pendingHint} (0 AI calls).`;
       }
       return {
         content: [{ type: 'text', text: summary + '\n\n' + JSON.stringify(report, null, 2) }],
@@ -878,9 +891,11 @@ function parseCliArgs(argv) {
     label: '',
     enroll: null,
     id: '',
-    role: 'member',
+    role: '',
+    roleExplicit: false,
     pubkey: '',
     sources: '',
+    sourcesExplicit: false,
     approve: null,
     choose: null,
     rationale: '',
@@ -899,11 +914,14 @@ function parseCliArgs(argv) {
     else if (a === '--grant' && argv[i + 1]) out.grant = argv[++i];
     else if (a === '--fetch-url' && argv[i + 1]) out.fetchUrl = argv[++i];
     else if (a === '--label' && argv[i + 1]) out.label = argv[++i];
-    else if (a === '--enroll' && argv[i + 1]) out.enroll = argv[++i];
+    else if (a === '--enroll') {
+      if (argv[i + 1] && !argv[i + 1].startsWith('--')) out.enroll = argv[++i];
+      else out.enroll = true;
+    }
     else if (a === '--id' && argv[i + 1]) out.id = argv[++i];
-    else if (a === '--role' && argv[i + 1]) out.role = argv[++i];
+    else if (a === '--role' && argv[i + 1]) { out.role = argv[++i]; out.roleExplicit = true; }
     else if (a === '--pubkey' && argv[i + 1]) out.pubkey = argv[++i];
-    else if (a === '--sources' && argv[i + 1]) out.sources = argv[++i];
+    else if (a === '--sources' && argv[i + 1]) { out.sources = argv[++i]; out.sourcesExplicit = true; }
     else if (a === '--approve' && argv[i + 1]) out.approve = argv[++i];
     else if (a === '--verify') out.verify = true;
     else if (a === '--recover-receipt-gap') out.recoverReceiptGap = true;
@@ -929,7 +947,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       '  node app/mcp.mjs --whoami                              Print your memberId, Ed25519 public key, and storage paths',
       '  node app/mcp.mjs --grant <dir> [--label "Exports"]     Grant a read-only source folder',
       '  node app/mcp.mjs --fetch-url <https://...>             Save a read-only public webpage snapshot (SSRF-guarded)',
-      '  node app/mcp.mjs --enroll <name> [--id founder-xxxxxxxx] [--role member] [--pubkey ed25519:...] [--sources id1,id2]',
+      '  node app/mcp.mjs --enroll <name> [--id member-xxxxxxxx] [--role member] [--pubkey ed25519:...] [--sources id1,id2]',
+      '  node app/mcp.mjs --enroll --id <member-id> --pubkey ed25519:...   Re-approve a pending member (preserves role & sources)',
       '  node app/mcp.mjs --proposals                           List staged a/b/c decision proposals awaiting human sign-off',
       '  node app/mcp.mjs --approve <id> --choose a|b|c [--rationale "Local note"]',
       '  node app/mcp.mjs --verify                                Verify receipts, alerts, gaps, and pending re-approvals',
@@ -949,22 +968,30 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return { store, localKey, workspace };
   };
 
+  const SAFE_CLI_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+  const STRICT_ED25519_RE = /^ed25519:[A-Za-z0-9_-]{43}$/;
+  const SAFE_WS_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+  const cleanOut = (v, n = 400) => sanitizeTerminalText(v, n);
+
   if (cli.whoami) {
     const { store, localKey, workspace } = initLocalWorkspace();
     const v = verifyAllMemberReceipts(store);
-    console.log(`Workspace:   ${workspace.name} (${workspace.id})`);
-    console.log(`Member ID:   ${localKey.memberId}`);
-    console.log(`Public Key:  ed25519:${localKey.pubB64u}`);
+    const myPub = `ed25519:${localKey.pubB64u}`;
+    console.log(`Workspace:   ${cleanOut(workspace.name, 80)} (${cleanOut(workspace.id, 64)})`);
+    console.log(`Member ID:   ${cleanOut(localKey.memberId, 80)}`);
+    console.log(`Public Key:  ${myPub}`);
+    console.log(`Fingerprint: ${pubKeyFingerprint(myPub)}`);
     console.log(`Shared Dir:  ${store.dataDir}`);
     console.log(`Private Dir: ${store.localDir} (machine-local only, never shared)`);
     if (v.alerts && v.alerts.length) {
-      console.log(`Alerts (${v.alerts.length}): ${v.alerts.map(a => `${a.code}: ${a.message}`).join(' | ')}`);
+      console.log(`Alerts (${v.alerts.length}): ${v.alerts.map(a => `${cleanOut(a.code, 64)}: ${cleanOut(a.message, 240)}`).join(' | ')}`);
     }
     if (v.pendingMembers && v.pendingMembers.length) {
-      console.log(`Pending re-approval (${v.pendingMembers.length}): ${v.pendingMembers.map(m => `${m.name} (${m.id})`).join(', ')}`);
+      console.log(`Pending re-approval (${v.pendingMembers.length}): ${v.pendingMembers.map(m => `${cleanOut(m.name, 80)} (${cleanOut(m.id, 80)}, fp: ${pubKeyFingerprint(m.pubKey) || 'none'})`).join(', ')}`);
+      console.log('  Check each member\'s key fingerprint with that person before approving.');
     }
     if (v.gaps && v.gaps.length) {
-      console.log(`Recovered receipt gaps (${v.gaps.length}): ${v.gaps.map(g => `seq ${g.seq} (${g.reason})`).join(' | ')}`);
+      console.log(`Recovered receipt gaps (${v.gaps.length}): ${v.gaps.map(g => `seq ${Number(g.seq)} (${cleanOut(g.reason, 200)})`).join(' | ')}`);
     }
     process.exit(0);
   } else if (cli.verify) {
@@ -974,63 +1001,91 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (v.alerts && v.alerts.length) {
       console.log(`\nAlerts (${v.alerts.length}):`);
       for (const a of v.alerts) {
-        console.log(`  - ${a.code}: ${a.message || ''}`);
+        console.log(`  - ${cleanOut(a.code, 64)}: ${cleanOut(a.message || '', 300)}`);
         if (a.code === 'E_LEGACY_PIN_MISMATCH' || a.code === 'E_FOUNDER_MISMATCH') {
-          console.log(`    Old: ${a.oldFounderName || a.oldFounderMemberId || 'unknown'} (${a.oldWorkspaceId || 'unknown'})`);
-          console.log(`    New: ${a.newFounderName || a.newFounderMemberId || 'unknown'} (${a.newWorkspaceId || 'unknown'})`);
-          console.log(`    Reset: node app/mcp.mjs --confirm-workspace-reset --confirm "${a.confirmationPhrase || ('RESET ' + a.newWorkspaceId)}"`);
+          console.log(`    Old: ${cleanOut(a.oldFounderName || a.oldFounderMemberId || 'unknown', 80)} (${cleanOut(a.oldWorkspaceId || 'unknown', 64)})`);
+          console.log(`    New: ${cleanOut(a.newFounderName || a.newFounderMemberId || 'unknown', 80)} (${cleanOut(a.newWorkspaceId || 'unknown', 64)})`);
+          const newWsId = String(a.newWorkspaceId || '');
+          if (SAFE_WS_ID_RE.test(newWsId)) {
+            console.log(`    Reset: node app/mcp.mjs --confirm-workspace-reset --confirm "RESET ${newWsId}"`);
+          } else {
+            console.log('    Reset: run node app/mcp.mjs --confirm-workspace-reset interactively (workspace ID contains unsafe characters; no copy-paste command emitted).');
+          }
         }
       }
     }
     if (v.gaps && v.gaps.length) {
       console.log(`\nRecovered receipt gaps (${v.gaps.length}):`);
       for (const g of v.gaps) {
-        const ms = Array.isArray(g.missingSeqs) && g.missingSeqs.length ? ` [missing seq: ${g.missingSeqs.join(', ')}]` : '';
-        console.log(`  - seq ${g.seq} (${g.memberName || g.memberId})${ms}: ${g.reason}`);
+        const ms = Array.isArray(g.missingSeqs) && g.missingSeqs.length ? ` [missing seq: ${g.missingSeqs.filter(Number.isInteger).join(', ')}]` : '';
+        const qf = Array.isArray(g.quarantinedFiles) && g.quarantinedFiles.length
+          ? ` [quarantined: ${g.quarantinedFiles.map(q => cleanOut(q && q.file, 80)).join(', ')}]`
+          : '';
+        console.log(`  - seq ${Number(g.seq)} (${cleanOut(g.memberName || g.memberId, 80)})${ms}${qf}: ${cleanOut(g.reason, 300)}`);
       }
     }
     if (v.pendingMembers && v.pendingMembers.length) {
       console.log(`\nPending re-approval (${v.pendingMembers.length}):`);
+      console.log('  Check each member\'s key fingerprint with that person before approving.');
       for (const m of v.pendingMembers) {
-        console.log(`  - ${m.name} (${m.id}) — re-approve with: node app/mcp.mjs --enroll "${m.name}" --id ${m.id} --pubkey ${m.pubKey || '<pubkey>'}`);
+        const cleanName = cleanOut(m.name || m.id, 80);
+        const cleanId = cleanOut(m.id, 80);
+        const cleanRole = cleanOut(m.role || 'member', 32);
+        const srcList = Array.isArray(m.allowedSources) && m.allowedSources.length
+          ? m.allowedSources.map(s => cleanOut(s, 64)).join(', ')
+          : 'none';
+        const fp = pubKeyFingerprint(m.pubKey) || 'none';
+        const idOk = SAFE_CLI_ID_RE.test(String(m.id || ''));
+        const keyOk = STRICT_ED25519_RE.test(String(m.pubKey || ''));
+        if (idOk && keyOk) {
+          console.log(`  - ${cleanName} (${cleanId}) [fp: ${fp}, role: ${cleanRole}, sources: ${srcList}] — re-approve with: node app/mcp.mjs --enroll --id ${m.id} --pubkey ${m.pubKey}`);
+        } else {
+          console.log(`  - ${cleanName} (${cleanId}) [fp: ${fp}, role: ${cleanRole}, sources: ${srcList}] (cannot generate copy-paste command: invalid ID or public key format)`);
+        }
       }
     }
     process.exit(v.ok ? 0 : 1);
   } else if (cli.confirmWorkspaceReset) {
     const { store, localKey } = initLocalWorkspace();
     const info = store.getWorkspaceResetInfo();
+    const safeNewWsId = SAFE_WS_ID_RE.test(String(info.newWorkspaceId || '')) ? String(info.newWorkspaceId) : '';
+    const displayPhrase = cleanOut(info.confirmationPhrase, 100);
     console.log('Workspace Trust Pin Reset');
-    console.log(`  Old workspace: ${info.oldWorkspaceId || '(none)'} · Founder: ${info.oldFounderName || '(none)'} (${info.oldFounderMemberId || 'none'})`);
-    console.log(`  New workspace: ${info.newWorkspaceId || '(none)'} · Founder: ${info.newFounderName || '(none)'} (${info.newFounderMemberId || 'none'})`);
-    console.log(`  Required confirmation: ${info.confirmationPhrase}`);
+    console.log(`  Old workspace: ${cleanOut(info.oldWorkspaceId || '(none)', 64)} · Founder: ${cleanOut(info.oldFounderName || '(none)', 80)} (${cleanOut(info.oldFounderMemberId || 'none', 80)})`);
+    console.log(`  New workspace: ${cleanOut(info.newWorkspaceId || '(none)', 64)} · Founder: ${cleanOut(info.newFounderName || '(none)', 80)} (${cleanOut(info.newFounderMemberId || 'none', 80)})`);
+    console.log(`  Required confirmation: ${displayPhrase}`);
     const runReset = confirmText => {
       try {
         const res = store.confirmWorkspaceReset(localKey, {
           reason: cli.reason || 'Owner confirmed workspace reset via CLI',
           confirmText
         });
-        console.log(`Workspace reset confirmed for ${res.resetSummary.newWorkspaceId}.`);
+        console.log(`Workspace reset confirmed for ${cleanOut(res.resetSummary.newWorkspaceId, 64)}.`);
         process.exit(0);
       } catch (err) {
-        console.error(`Reset failed: ${err.message}`);
+        console.error(`Reset failed: ${cleanOut(err.message, 300)}`);
         process.exit(1);
       }
     };
     if (typeof cli.confirm === 'string') {
       runReset(cli.confirm);
     } else if (!process.stdin.isTTY) {
-      console.error(`Non-interactive shell requires: --confirm "${info.confirmationPhrase}"`);
+      if (safeNewWsId) {
+        console.error(`Non-interactive shell requires: --confirm "RESET ${safeNewWsId}"`);
+      } else {
+        console.error('Non-interactive shell requires --confirm with the exact phrase (workspace ID contains unsafe characters; no copy-paste command emitted).');
+      }
       process.exit(1);
     } else {
       import('node:readline/promises').then(async ({ createInterface }) => {
         const rl = createInterface({ input: process.stdin, output: process.stdout });
         try {
-          const ans = await rl.question(`Type "${info.confirmationPhrase}" to confirm: `);
+          const ans = await rl.question(`Type "${displayPhrase}" to confirm: `);
           rl.close();
           runReset(ans);
         } catch (err) {
           rl.close();
-          console.error(`Reset aborted: ${err.message}`);
+          console.error(`Reset aborted: ${cleanOut(err.message, 300)}`);
           process.exit(1);
         }
       });
@@ -1061,20 +1116,35 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else if (cli.enroll) {
     const { store } = initLocalWorkspace();
     try {
-      const allowedSources = cli.sources ? cli.sources.split(',').map(s => s.trim()).filter(Boolean) : ['*'];
+      const isPendingOnly = cli.enroll === true;
+      if (isPendingOnly) {
+        if (!cli.id) {
+          console.error('Enroll failed: --id <member-id> is required when re-approving a pending member without a name.');
+          process.exit(1);
+        }
+        const pendingMatch = store.listPendingMembers().find(m => m.id === cli.id);
+        if (!pendingMatch) {
+          console.error(`Enroll failed: no pending member found for id "${cleanOut(cli.id, 80)}".`);
+          process.exit(1);
+        }
+      }
+      const allowedSources = cli.sourcesExplicit
+        ? cli.sources.split(',').map(s => s.trim()).filter(Boolean)
+        : undefined;
       const profile = store.enrollMember({
         ...(cli.id ? { id: cli.id } : {}),
-        name: cli.enroll,
-        role: cli.role,
+        ...(isPendingOnly ? { reapprovePending: true } : { name: cli.enroll }),
+        ...(cli.roleExplicit ? { role: cli.role } : {}),
         pubKey: cli.pubkey,
-        allowedSources
+        ...(allowedSources !== undefined ? { allowedSources } : {})
       });
-      console.log(`Enrolled member "${profile.name}" (id: ${profile.id}, role: ${profile.role})`);
-      console.log(`Public Key: ${profile.pubKey || '(pending)'}`);
-      console.log(`Sources:    ${profile.allowedSources.join(', ')}`);
+      console.log(`Enrolled member "${cleanOut(profile.name, 80)}" (id: ${cleanOut(profile.id, 80)}, role: ${cleanOut(profile.role, 32)})`);
+      console.log(`Public Key:  ${cleanOut(profile.pubKey || '(pending)', 80)}`);
+      console.log(`Fingerprint: ${pubKeyFingerprint(profile.pubKey) || 'none'}`);
+      console.log(`Sources:     ${(profile.allowedSources || []).map(s => cleanOut(s, 64)).join(', ') || '(none)'}`);
       process.exit(0);
     } catch (err) {
-      console.error(`Enroll failed: ${err.message}`);
+      console.error(`Enroll failed: ${cleanOut(err.message, 300)}`);
       process.exit(1);
     }
   } else if (cli.proposals) {

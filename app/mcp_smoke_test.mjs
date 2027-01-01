@@ -622,7 +622,56 @@ try {
   assert.equal(okReset.status, 0, '#4 CLI: --confirm-workspace-reset must succeed with exact phrase: ' + okReset.stderr);
   assert.ok(okReset.stdout.includes('Workspace reset confirmed'), '#4 CLI: reset confirmation message printed');
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (18/18 stdio + Streamable HTTP MCP, review hardening of 2b6e2c4 #4/#9/#10b + 0d078e8 B5/B3/Also-Fix #8/Smaller #3, v0.5.4 F-05/F-16/CLI --id, v0.5.3 M4 inline-limit disclosure + cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
+  // 19. Review hardening of fe74915: shell-safe --verify/--whoami/--confirm-workspace-reset, pending --enroll lookup, keyFingerprint/role/allowedSources on MCP status & verify
+  const r19Sh = path.join(tmpBase, 'r19-sh');
+  const r19La = path.join(tmpBase, 'r19-la');
+  const r19Lm = path.join(tmpBase, 'r19-lm');
+  const r19F = mkWs(r19Sh, r19La);
+  const r19Fk = r19F.ensureDeviceKey();
+  r19F.ensureWorkspace(r19Fk);
+  const r19M = mkWs(r19Sh, r19Lm);
+  const r19Mk = r19M.ensureDeviceKey();
+  r19M.ensureWorkspace(r19Mk);
+  r19F.enrollMember({
+    id: r19Mk.memberId,
+    name: 'Bob$(touch /tmp/pwn)`id`;" & calc.exe & "\x1b[2J\u202ehidden',
+    role: 'auditor',
+    pubKey: 'ed25519:' + r19Mk.pubB64u,
+    allowedSources: ['finance-q4']
+  });
+  // Trigger upgrade pending migration
+  const r19Pins = r19F.getTrustPins();
+  r19Pins.migrationVersion = 1;
+  r19F.saveTrustPins(r19Pins);
+  const r19F2 = mkWs(r19Sh, r19La);
+  r19F2.ensureWorkspace(r19F2.ensureDeviceKey());
+
+  const r19Ver = spawnSync(process.execPath, [MCP_PATH, '--verify'], {
+    env: { ...process.env, CG_DATA_DIR: r19Sh, CG_LOCAL_DIR: r19La }, encoding: 'utf8'
+  });
+  const r19CmdLine = (r19Ver.stdout.split('\n').find(l => l.includes('re-approve with: ')) || '').split('re-approve with: ')[1] || '';
+  assert.ok(r19CmdLine.startsWith('node app/mcp.mjs --enroll --id ' + r19Mk.memberId + ' --pubkey ed25519:'), '#1 MCP CLI: command uses only validated id and pubkey');
+  assert.ok(!/Bob|\$\(|`|&|"|;|\x1b/.test(r19CmdLine), '#1 MCP CLI: command contains no shell metacharacters or name');
+  assert.ok(!/[\x1b\u202e]/.test(r19Ver.stdout + r19Ver.stderr), '#1 MCP CLI: ANSI and bidi stripped from --verify');
+  assert.ok(/check.*key fingerprint/i.test(r19Ver.stdout), '#10 MCP CLI: instructs founder to check key fingerprint');
+
+  const r19H = mkH({ dataDir: r19Sh, localDir: r19La });
+  const r19St = await r19H.handleJsonRpc({ jsonrpc: '2.0', id: 19, method: 'tools/call', params: { name: 'cg_status', arguments: {} } });
+  const r19Pend = r19St.result.structuredContent.verification.pendingMembers[0];
+  assert.equal(r19Pend.role, 'auditor', '#4 MCP: cg_status preserves pending role');
+  assert.deepEqual(r19Pend.allowedSources, ['finance-q4'], '#4 MCP: cg_status preserves pending allowedSources');
+  assert.ok(/^[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}$/.test(r19Pend.keyFingerprint), '#10 MCP: cg_status exposes short keyFingerprint');
+
+  const r19Vr = await r19H.handleJsonRpc({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'cg_verify_receipts', arguments: {} } });
+  assert.ok(/check.*key fingerprint/i.test(r19Vr.result.content[0].text), '#10 MCP: cg_verify_receipts summary tells founder to check fingerprint');
+
+  const r19Re = spawnSync(process.execPath, [MCP_PATH, '--enroll', '--id', r19Mk.memberId, '--pubkey', 'ed25519:' + r19Mk.pubB64u], {
+    env: { ...process.env, CG_DATA_DIR: r19Sh, CG_LOCAL_DIR: r19La }, encoding: 'utf8'
+  });
+  assert.equal(r19Re.status, 0, '#4 MCP CLI: --enroll --id --pubkey succeeds: ' + r19Re.stderr);
+  assert.ok(r19Re.stdout.includes('role: auditor') && r19Re.stdout.includes('finance-q4'), '#4 MCP CLI: re-approval restores role and sources');
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (19/19 stdio + Streamable HTTP MCP, review hardening of fe74915 #1/#4/#10 + 2b6e2c4 #4/#9/#10b + 0d078e8 B5/B3/Also-Fix #8/Smaller #3, v0.5.4 F-05/F-16/CLI --id, v0.5.3 M4 inline-limit disclosure + cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();

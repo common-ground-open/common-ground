@@ -2227,7 +2227,7 @@ export function createCommonGroundServer(options = {}) {
       }
 
       if (req.method === 'POST' && url.pathname === '/api/members') {
-        if (!requireAdmin(actor, res)) return;
+        if (!requireLocalOwner(actor, res)) return;
         const b = await readBody(req);
         const profile = store.enrollMember(b);
         return sendJson(res, 200, { ok: true, member: profile, members: store.listMembers() });

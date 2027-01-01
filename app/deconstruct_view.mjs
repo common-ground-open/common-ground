@@ -775,6 +775,8 @@ let highlightedPara = null;
 let changeDigest = (INITIAL.changeDigest && typeof INITIAL.changeDigest === 'object') ? INITIAL.changeDigest : null;
 let verificationState = (INITIAL.verification && typeof INITIAL.verification === 'object') ? INITIAL.verification : null;
 let showResetForm = false;
+let resetConfirmDraft = '';
+let resetReasonDraft = '';
 let showRecoverForm = false;
 let trustActionBusy = false;
 let snapshotHistory = Array.isArray(INITIAL.snapshotHistory) ? INITIAL.snapshotHistory : [];
@@ -2412,6 +2414,75 @@ function stripIsoTrailClient(s) {
   return String(s || '').slice(0, -m[1].length).trim();
 }
 
+const CLIENT_CUR_COL_REJECT_RE = /(?:^|_)(?:rate|exchange|fx|factor|multiplier|conversion|pair|amount|amounts|amt|cost|costs|price|prices|total|totals|subtotal|value|values|val|spend|spending|fee|fees|budget|budgets|balance|salary|revenue|expense|expenses|charge|charges|payment|payments|net|gross|tax|discount|margin|profit|loss|cap|actual|actuals|forecast|variance)(?:$|_)/;
+const CLIENT_NUMERIC_LIKE_RE = /^[(\s+\-\u2212\u2013]*[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]?\s*(?:\d[\d,.'\s\u00a0\u202f]*|\.\d+)(?:%|\s*[)\-])?$/;
+const CLIENT_DOLLAR_SYM_CURS = { USD: 1, CAD: 1, AUD: 1, NZD: 1, SGD: 1, HKD: 1, MXN: 1 };
+const CLIENT_YEN_SYM_CURS = { JPY: 1, CNY: 1 };
+const CLIENT_NON_CUR_3CODE = new Set([
+  'QTY', 'PCT', 'AVG', 'MIN', 'MAX', 'SUM', 'YTD', 'MTD', 'QTD', 'NET', 'EST', 'ACT', 'VAR',
+  'INC', 'EXC', 'TAX', 'VAT', 'FEE', 'LOC', 'DOC', 'ISO', 'NUM', 'CNT', 'HRS', 'DAY', 'MON',
+  'YRS', 'STD', 'ALL', 'RAW', 'NEW', 'OLD', 'PRE', 'POS', 'NEG', 'REV', 'EXP', 'CAP', 'OPX',
+  'CPX', 'SKU', 'UID', 'URL', 'API', 'CSV', 'PDF', 'XLS', 'SQL', 'SLA', 'FTE', 'PER', 'THE',
+  'FOR', 'AND', 'NOT', 'TBD', 'TBA', 'ETC', 'ARR', 'MRR', 'ACV', 'TCV', 'LTV', 'CAC', 'ROI',
+  'BPS', 'UOM', 'PCS', 'LBS', 'KGS', 'OZS', 'KWH'
+]);
+const CLIENT_NON_CUR_3WORD = new Set([
+  'per', 'try', 'net', 'tax', 'vat', 'fee', 'cap', 'max', 'min', 'avg', 'sum', 'qty', 'pct',
+  'ytd', 'mtd', 'qtd', 'est', 'act', 'var', 'rev', 'exp', 'new', 'old', 'all', 'raw', 'day',
+  'hrs', 'num', 'cnt', 'ref', 'key', 'tag', 'url', 'api', 'sku', 'fte', 'sla', 'ops', 'dev',
+  'end', 'run', 'use', 'for', 'and', 'the', 'not', 'off', 'out', 'due', 'pay', 'now', 'one',
+  'two', 'six', 'ten', 'sub', 'pre', 'pro', 'inc', 'exc', 'opt', 'req', 'rec', 'log', 'job',
+  'row', 'col', 'map', 'set', 'box', 'bit', 'pkg', 'app', 'web', 'vpn', 'sso', 'idp', 'mdm',
+  'iam', 'csv', 'pdf', 'xls', 'sql', 'xml', 'doc', 'txt', 'msg', 'eml', 'dir', 'usr', 'org',
+  'loc', 'pos', 'neg', 'low', 'mid', 'top', 'add', 'del', 'mod', 'fix', 'buy', 'own', 'age',
+  'zip', 'tel', 'fax', 'ext', 'sec', 'via', 'bin', 'bag', 'car', 'hit', 'win', 'get', 'put',
+  'cut', 'fit', 'gas', 'oil', 'kwh', 'wat', 'amp', 'lbs', 'kgs', 'ozs', 'pcs', 'uom', 'tot',
+  'bal', 'amt', 'val', 'cur', 'ccy', 'iso', 'str', 'int', 'flt', 'arr', 'obj', 'err', 'nil',
+  'nan', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
+  'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'qtr', 'fyr', 'ann', 'mth', 'std', 'med',
+  'dif', 'chg', 'bps', 'roi', 'mrr', 'acv', 'tcv', 'ltv', 'cac', 'etc', 'tbd', 'tba'
+]);
+const CLIENT_UNLISTED_PAREN_RE = /\(\s*([A-Z]{3})\s*\)/;
+const CLIENT_UNLISTED_TRAIL_RE = /^(?:cost|costs|price|prices|amount|amounts|spend|spending|budget|budgets|fee|fees|total|subtotal|balance|salary|revenue|expense|expenses|charge|charges|actual|actuals|forecast|monthly|annual|unit)_(?:[a-z]+_)?([a-z]{3})$/;
+const CLIENT_CUR_QUAL_GROUPS = {
+  lc: 'local', loc: 'local', local: 'local', company: 'local', comp: 'local', co: 'local',
+  func: 'local', functional: 'local', home: 'local', dom: 'local', domestic: 'local', base: 'local', lcy: 'local',
+  doc: 'document', document: 'document', dc: 'document', trans: 'document', transaction: 'document',
+  txn: 'document', orig: 'document', original: 'document', source: 'document', src: 'document', dcy: 'document',
+  gc: 'group', grp: 'group', group: 'group', reporting: 'group', rep: 'group', rpt: 'group',
+  global: 'group', consol: 'group', consolidated: 'group', gcy: 'group',
+  bill: 'billing', billing: 'billing', inv: 'billing', invoice: 'billing',
+  pay: 'payment', payment: 'payment', pmt: 'payment', settle: 'payment', settlement: 'payment',
+  fc: 'foreign', foreign: 'foreign', fcy: 'foreign'
+};
+const CLIENT_BARE_DOLLAR_QUAL_RE = /(?:US|CA|AU|NZ|HK|MX|R|S|C|A)\$|\bUSD\b/i;
+const CLIENT_BARE_YEN_QUAL_RE = /\bJPY\b/i;
+
+function resolveEffectiveCellCurClient(raw, cellCur, rowCur, headerCur) {
+  const s = String(raw ?? '');
+  if (cellCur === 'USD' && s.indexOf('$') >= 0 && !CLIENT_BARE_DOLLAR_QUAL_RE.test(s)) {
+    if (rowCur && CLIENT_DOLLAR_SYM_CURS[rowCur]) return rowCur;
+    if (!rowCur && headerCur && CLIENT_DOLLAR_SYM_CURS[headerCur]) return headerCur;
+  }
+  if (cellCur === 'JPY' && s.indexOf('¥') >= 0 && !CLIENT_BARE_YEN_QUAL_RE.test(s)) {
+    if (rowCur && CLIENT_YEN_SYM_CURS[rowCur]) return rowCur;
+    if (!rowCur && headerCur && CLIENT_YEN_SYM_CURS[headerCur]) return headerCur;
+  }
+  return cellCur;
+}
+
+function getHeaderQualGroupsClient(hd) {
+  const w = splitWordsClient(hd);
+  const out = new Set();
+  if (!w) return out;
+  const parts = w.split('_');
+  for (let i = 0; i < parts.length; i++) {
+    const grp = CLIENT_CUR_QUAL_GROUPS[parts[i]];
+    if (grp) out.add(grp);
+  }
+  return out;
+}
+
 function normalizeCurrencyCodeClient(raw, opts) {
   const trimmed = String(raw ?? '').trim().replace(/\s+/g, ' ');
   if (!trimmed || CLIENT_EMPTY_PLACEHOLDER_RE.test(trimmed)) return null;
@@ -2425,17 +2496,141 @@ function normalizeCurrencyCodeClient(raw, opts) {
     }
   }
   if (CLIENT_ISO_CODE_ONLY_RE.test(up)) return up === 'RMB' ? 'CNY' : up;
-  if (opts && opts.allowUnknown) return up.slice(0, 24);
+  if (opts && opts.allowUnknown) {
+    if (/\d/.test(trimmed) || !/[A-Za-z\p{Sc}]/u.test(trimmed)) return null;
+    return up.slice(0, 24);
+  }
   return null;
 }
 
-function detectCurrencyColClient(headers) {
+function isCurColMostlyNumericClient(col, rows) {
+  if (!Array.isArray(rows) || !rows.length) return false;
+  let nonEmpty = 0, numCount = 0;
+  for (let i = 0; i < rows.length && nonEmpty < 50; i++) {
+    const r = rows[i];
+    const obj = r && r.fields && typeof r.fields === 'object' ? r.fields : r;
+    const raw = String((obj && obj[col]) ?? '').trim();
+    if (!raw || CLIENT_EMPTY_PLACEHOLDER_RE.test(raw)) continue;
+    nonEmpty++;
+    if (CLIENT_NUMERIC_LIKE_RE.test(raw)) numCount++;
+  }
+  return nonEmpty > 0 && numCount * 2 >= nonEmpty;
+}
+
+function detectCurrencyColsClient(headers, rows) {
+  const out = [];
   for (const hd of headers || []) {
     const w = splitWordsClient(hd);
-    if (w === 'cur' || w === 'curr' || w === 'ccy' || w === 'currency') return hd;
-    if (/(?:^|_)(?:currency|ccy)(?:$|_)/.test(w) && !/(?:^|_)(?:rate|exchange|fx|factor|multiplier|conversion|pair)(?:$|_)/.test(w)) return hd;
+    const isMatch = w === 'cur' || w === 'curr' || w === 'ccy' || w === 'currency'
+      || (/(?:^|_)(?:currency|ccy)(?:$|_)/.test(w) && !CLIENT_CUR_COL_REJECT_RE.test(w));
+    if (!isMatch) continue;
+    if (isCurColMostlyNumericClient(hd, rows)) continue;
+    out.push(hd);
   }
-  return null;
+  return out;
+}
+
+function detectCurrencyColClient(headers, rows) {
+  const cols = detectCurrencyColsClient(headers, rows);
+  return cols.length ? cols[0] : null;
+}
+
+function buildCurrencyColPairingClient(headers, curCols, rows) {
+  const map = new Map();
+  const hdrs = Array.isArray(headers) ? headers : [];
+  const cCols = Array.isArray(curCols) ? curCols : [];
+  if (!cCols.length) {
+    for (const h of hdrs) map.set(h, { curCol: null, ambiguous: false });
+    return map;
+  }
+  const cSet = new Set(cCols);
+  if (cCols.length === 1) {
+    for (const h of hdrs) {
+      if (!cSet.has(h)) map.set(h, { curCol: cCols[0], ambiguous: false });
+    }
+    return map;
+  }
+  const isCandAmt = h => {
+    const w = splitWordsClient(h);
+    if (CLIENT_FREE_TEXT_COL_RE.test(w) || CLIENT_NON_MONEY_HDR_RE.test(w)) return false;
+    if (CLIENT_MONEY_HDR_RE.test(w) || detectHeaderCurrencyClient(h)) return true;
+    if (!Array.isArray(rows) || !rows.length) return false;
+    let nonEmpty = 0, numCount = 0;
+    for (let i = 0; i < rows.length && nonEmpty < 25; i++) {
+      const r = rows[i];
+      const obj = r && r.fields && typeof r.fields === 'object' ? r.fields : r;
+      const raw = String((obj && obj[h]) ?? '').trim();
+      if (!raw || CLIENT_EMPTY_PLACEHOLDER_RE.test(raw)) continue;
+      nonEmpty++;
+      if (CLIENT_NUMERIC_LIKE_RE.test(raw)) numCount++;
+    }
+    return nonEmpty > 0 && numCount * 2 >= nonEmpty;
+  };
+  const curQuals = new Map(cCols.map(c => [c, getHeaderQualGroupsClient(c)]));
+  const amtCols = [];
+  for (let i = 0; i < hdrs.length; i++) {
+    const h = hdrs[i];
+    if (cSet.has(h)) continue;
+    if (isCandAmt(h)) amtCols.push({ h, idx: i, quals: getHeaderQualGroupsClient(h) });
+  }
+  const claimedCur = new Set();
+  const pass1Paired = new Map();
+  for (const ac of amtCols) {
+    if (!ac.quals.size) continue;
+    const matches = [];
+    for (const cc of cCols) {
+      const cq = curQuals.get(cc);
+      let hit = false;
+      for (const q of ac.quals) { if (cq.has(q)) { hit = true; break; } }
+      if (hit) matches.push(cc);
+    }
+    if (matches.length === 1 && !claimedCur.has(matches[0])) {
+      pass1Paired.set(ac.h, matches[0]);
+      claimedCur.add(matches[0]);
+    }
+  }
+  const pass2Paired = new Map();
+  const remainingAmt = amtCols.filter(ac => !pass1Paired.has(ac.h));
+  for (const ac of remainingAmt) {
+    if (ac.quals.size > 0) continue;
+    const right = hdrs[ac.idx + 1];
+    const left = hdrs[ac.idx - 1];
+    if (right && cSet.has(right) && !claimedCur.has(right)) {
+      pass2Paired.set(ac.h, right);
+      claimedCur.add(right);
+    } else if (left && cSet.has(left) && !claimedCur.has(left)) {
+      pass2Paired.set(ac.h, left);
+      claimedCur.add(left);
+    }
+  }
+  const stillUnpairedAmt = remainingAmt.filter(ac => !pass2Paired.has(ac.h) && ac.quals.size === 0);
+  const stillUnclaimedCur = cCols.filter(cc => !claimedCur.has(cc));
+  if (stillUnpairedAmt.length === 1 && stillUnclaimedCur.length === 1) {
+    pass2Paired.set(stillUnpairedAmt[0].h, stillUnclaimedCur[0]);
+    claimedCur.add(stillUnclaimedCur[0]);
+  }
+  const allCurClaimed = claimedCur.size === cCols.length;
+  const ambigCurs = [];
+  if (!allCurClaimed && Array.isArray(rows) && rows.length) {
+    const s = new Set();
+    for (const col of cCols) {
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const obj = r && r.fields && typeof r.fields === 'object' ? r.fields : r;
+        const c = normalizeCurrencyCodeClient(obj && obj[col], { allowUnknown: true });
+        if (c) s.add(c);
+      }
+    }
+    for (const c of sortCurrencyCodesClient([...s])) ambigCurs.push(c);
+  }
+  for (const h of hdrs) {
+    if (cSet.has(h)) continue;
+    if (pass1Paired.has(h)) map.set(h, { curCol: pass1Paired.get(h), ambiguous: false });
+    else if (pass2Paired.has(h) && allCurClaimed) map.set(h, { curCol: pass2Paired.get(h), ambiguous: false });
+    else if (amtCols.some(ac => ac.h === h)) map.set(h, { curCol: null, ambiguous: true, ambiguousCurrencies: ambigCurs });
+    else map.set(h, { curCol: null, ambiguous: false });
+  }
+  return map;
 }
 
 function detectHeaderCurrencyClient(header) {
@@ -2448,12 +2643,25 @@ function detectHeaderCurrencyClient(header) {
   if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
   const parenM = raw.match(CLIENT_ISO_HDR_PAREN_RE);
   if (parenM) { const p = parenM[1].toUpperCase(); return p === 'RMB' ? 'CNY' : p; }
+  const unlistedParenM = raw.match(CLIENT_UNLISTED_PAREN_RE);
+  if (unlistedParenM && !CLIENT_NON_CUR_3CODE.has(unlistedParenM[1])) return unlistedParenM[1];
   const w = splitWordsClient(raw);
   const m = w.match(CLIENT_ISO_HDR_TOKEN_RE);
   if (m) {
     const tok = m[0].replace(/^_|_$/g, '').toUpperCase();
-    if (CLIENT_ISO_HDR_SAFE_RE.test(w) || (CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w))) {
+    const matchStart = m.index + (m[0].startsWith('_') ? 1 : 0);
+    const precededByPer = matchStart >= 4 && w.slice(matchStart - 4, matchStart) === 'per_' && (matchStart === 4 || w[matchStart - 5] === '_');
+    if (!precededByPer && (CLIENT_ISO_HDR_SAFE_RE.test(w) || (CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w)))) {
       return tok === 'RMB' ? 'CNY' : tok;
+    }
+  }
+  if (CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w)) {
+    const tm = w.match(CLIENT_UNLISTED_TRAIL_RE);
+    if (tm) {
+      const tok = tm[1];
+      const tokIdx = w.length - tok.length;
+      const precededByPer = tokIdx >= 4 && w.slice(tokIdx - 4, tokIdx) === 'per_' && (tokIdx === 4 || w[tokIdx - 5] === '_');
+      if (!precededByPer && !CLIENT_NON_CUR_3WORD.has(tok)) return tok.toUpperCase();
     }
   }
   return null;
@@ -2553,6 +2761,7 @@ function analyzeColNumFmtClient(values, opts) {
       for (let i = 0; i < MULTI.length; i++) if (u === MULTI[i][0].toUpperCase()) return MULTI[i][1];
     }
     if (ISO_ONLY.test(u)) return u === 'RMB' ? 'CNY' : u;
+    if (/\d/.test(t) || !/[A-Za-z\p{Sc}]/u.test(t)) return null;
     return u.slice(0, 24);
   };
   const hdrCurOf = h => {
@@ -2565,19 +2774,54 @@ function analyzeColNumFmtClient(values, opts) {
     if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
     const pm = raw.match(ISO_HDR_PAREN);
     if (pm) { const p = pm[1].toUpperCase(); return p === 'RMB' ? 'CNY' : p; }
+    const upm = raw.match(/\(\s*([A-Z]{3})\s*\)/);
+    if (upm && !/^(QTY|PCT|AVG|MIN|MAX|SUM|YTD|MTD|QTD|NET|EST|ACT|VAR|INC|EXC|TAX|VAT|FEE|LOC|DOC|ISO|NUM|CNT|HRS|DAY|MON|YRS|STD|ALL|RAW|NEW|OLD|PRE|POS|NEG|REV|EXP|CAP|OPX|CPX|SKU|UID|URL|API|CSV|PDF|XLS|SQL|SLA|FTE|PER|THE|FOR|AND|NOT|TBD|TBA|ETC|ARR|MRR|ACV|TCV|LTV|CAC|ROI|BPS|UOM|PCS|LBS|KGS|OZS|KWH)$/.test(upm[1])) return upm[1];
     const w = raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     const m = w.match(ISO_HDR);
-    if (m && (ISO_HDR_SAFE.test(w) || (MONEY_HDR.test(w) && !NON_MONEY_HDR.test(w)))) {
-      const tok = m[0].replace(/^_|_$/g, '').toUpperCase();
-      return tok === 'RMB' ? 'CNY' : tok;
+    if (m) {
+      const matchStart = m.index + (m[0].startsWith('_') ? 1 : 0);
+      const precededByPer = matchStart >= 4 && w.slice(matchStart - 4, matchStart) === 'per_' && (matchStart === 4 || w[matchStart - 5] === '_');
+      if (!precededByPer && (ISO_HDR_SAFE.test(w) || (MONEY_HDR.test(w) && !NON_MONEY_HDR.test(w)))) {
+        const tok = m[0].replace(/^_|_$/g, '').toUpperCase();
+        return tok === 'RMB' ? 'CNY' : tok;
+      }
+    }
+    if (MONEY_HDR.test(w) && !NON_MONEY_HDR.test(w)) {
+      const tm = w.match(/^(?:cost|costs|price|prices|amount|amounts|spend|spending|budget|budgets|fee|fees|total|subtotal|balance|salary|revenue|expense|expenses|charge|charges|actual|actuals|forecast|monthly|annual|unit)_(?:[a-z]+_)?([a-z]{3})$/);
+      if (tm) {
+        const tok = tm[1];
+        const tokIdx = w.length - tok.length;
+        const precededByPer = tokIdx >= 4 && w.slice(tokIdx - 4, tokIdx) === 'per_' && (tokIdx === 4 || w[tokIdx - 5] === '_');
+        if (!precededByPer && !/^(per|try|net|tax|vat|fee|cap|max|min|avg|sum|qty|pct|ytd|mtd|qtd|est|act|var|rev|exp|new|old|all|raw|day|hrs|num|cnt|ref|key|tag|url|api|sku|fte|sla|ops|dev|end|run|use|for|and|the|not|off|out|due|pay|now|one|two|six|ten|sub|pre|pro|inc|exc|opt|req|rec|log|job|row|col|map|set|box|bit|pkg|app|web|vpn|sso|idp|mdm|iam|csv|pdf|xls|sql|xml|doc|txt|msg|eml|dir|usr|org|loc|pos|neg|low|mid|top|add|del|mod|fix|buy|own|age|zip|tel|fax|ext|sec|via|bin|bag|car|hit|win|get|put|cut|fit|gas|oil|kwh|wat|amp|lbs|kgs|ozs|pcs|uom|tot|bal|amt|val|cur|ccy|iso|str|int|flt|arr|obj|err|nil|nan|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|qtr|fyr|ann|mth|std|med|dif|chg|bps|roi|mrr|acv|tcv|ltv|cac|etc|tbd|tba)$/.test(tok)) {
+          return tok.toUpperCase();
+        }
+      }
     }
     return null;
+  };
+  const BARE_DOL_Q = /(?:US|CA|AU|NZ|HK|MX|R|S|C|A)\$|\bUSD\b/i;
+  const BARE_YEN_Q = /\bJPY\b/i;
+  const DOL_CURS = { USD: 1, CAD: 1, AUD: 1, NZD: 1, SGD: 1, HKD: 1, MXN: 1 };
+  const YEN_CURS = { JPY: 1, CNY: 1 };
+  const resEffCur = (rawS, cc, rc, hc) => {
+    if (cc === 'USD' && rawS.indexOf('$') >= 0 && !BARE_DOL_Q.test(rawS)) {
+      if (rc && DOL_CURS[rc]) return rc;
+      if (!rc && hc && DOL_CURS[hc]) return hc;
+    }
+    if (cc === 'JPY' && rawS.indexOf('¥') >= 0 && !BARE_YEN_Q.test(rawS)) {
+      if (rc && YEN_CURS[rc]) return rc;
+      if (!rc && hc && YEN_CURS[hc]) return hc;
+    }
+    return cc;
   };
   let euHits = 0, usHits = 0, ambigDot3 = 0, ambigComma3 = 0;
   let bareCount = 0, taggedCount = 0, placeholderCount = 0, blankCount = 0;
   const currencies = new Set();
   const rowCurrencies = opts && Array.isArray(opts.rowCurrencies) ? opts.rowCurrencies : null;
   const headerCur = opts && opts.header ? hdrCurOf(opts.header) : null;
+  const ambigCurCol = Boolean(opts && opts.ambiguousCurrencyColumn && !headerCur);
+  const ambigCurs = ambigCurCol && Array.isArray(opts.ambiguousCurrencies) ? opts.ambiguousCurrencies : [];
+  const resolveCtx = Boolean(rowCurrencies || headerCur);
   const valsArr = Array.isArray(values) ? values : [];
   for (let i = 0; i < valsArr.length; i++) {
     const rawVal = valsArr[i];
@@ -2587,8 +2831,11 @@ function analyzeColNumFmtClient(values, opts) {
     if (EMPTY_PH.test(rawStr)) { placeholderCount++; continue; }
     const fm = FAST_FMT.exec(rawStr);
     if (fm) {
-      const cellCur = fm[2] ? SYM[fm[2]] : null;
+      let cellCur = fm[2] ? SYM[fm[2]] : null;
       const rowCur = rowCurrencies ? normCur(rowCurrencies[i]) : null;
+      if (resolveCtx && cellCur && (fm[2] === '$' || fm[2] === '¥')) {
+        cellCur = resEffCur(rawStr, cellCur, rowCur, headerCur);
+      }
       if (cellCur && rowCur && cellCur !== rowCur) {
         currencies.add(cellCur);
         currencies.add(rowCur);
@@ -2601,8 +2848,9 @@ function analyzeColNumFmtClient(values, opts) {
       if (fm[4] !== undefined) usHits++;
       continue;
     }
-    const cellCur = detectCellCurrencyClient(rawStr);
+    let cellCur = detectCellCurrencyClient(rawStr);
     const rowCur = rowCurrencies ? normCur(rowCurrencies[i]) : null;
+    if (resolveCtx && cellCur) cellCur = resEffCur(rawStr, cellCur, rowCur, headerCur);
     const cur = cellCur || rowCur || null;
     if (cellCur && rowCur && cellCur !== rowCur) {
       currencies.add(cellCur);
@@ -2647,12 +2895,15 @@ function analyzeColNumFmtClient(values, opts) {
   const hasHeaderConflict = Boolean(headerCur && currencies.size > 0 && (!currencies.has(headerCur) || currencies.size > 1));
   if (hasHeaderConflict) currencies.add(headerCur);
   else if (currencies.size === 0 && headerCur) currencies.add(headerCur);
+  if (ambigCurCol) {
+    for (let ai = 0; ai < ambigCurs.length; ai++) currencies.add(ambigCurs[ai]);
+  }
   const decimalComma = (euHits > 0 && usHits === 0) ? true : ((usHits > 0 && euHits === 0) ? false : undefined);
   const curList = [...currencies].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : String(a).localeCompare(String(b))));
   const hasNonUsd = curList.some(c => c !== 'USD');
   const bareMixed = (hasNonUsd && taggedCount > 0 && bareCount > 0 && !headerCur)
     || (Boolean(rowCurrencies) && taggedCount > 0 && bareCount > 0 && !headerCur);
-  const mixedCurrency = curList.length > 1 || bareMixed || hasHeaderConflict;
+  const mixedCurrency = curList.length > 1 || bareMixed || hasHeaderConflict || ambigCurCol;
   const singleCur = curList.length === 1 && !mixedCurrency ? curList[0] : (curList.length === 0 ? (headerCur || 'USD') : null);
   const ambigCommaCur = singleCur && Boolean(decCommaCurs[singleCur]);
   return {
@@ -2662,6 +2913,7 @@ function analyzeColNumFmtClient(values, opts) {
     headerCurrency: headerCur || null,
     hasExplicitCurrency: curList.length > 0,
     mixedCurrency,
+    ...(ambigCurCol ? { ambiguousCurrencyColumn: true } : {}),
     mixedNumberFormat: euHits > 0 && usHits > 0,
     ambiguousNumberFormat: (euHits === 0 && usHits === 0 && ambigDot3 > 0) || (euHits > 0 && usHits === 0 && ambigComma3 > 0) || (euHits === 0 && usHits === 0 && ambigComma3 > 0 && Boolean(ambigCommaCur)),
     ...(placeholderCount > 0 ? { placeholderCount } : {}),
@@ -5216,12 +5468,15 @@ function deconstructClientFiles(fileObjs, rootName) {
     const isDocPseudo = format === 'PDF' || format === 'RTF' || format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(parsed.structurePath || ''));
     const fieldDims = {}, joinFields = {};
     let moneyRowCount = 0;
-    const curCol = isDocPseudo ? null : detectCurrencyColClient(parsed.headers);
-    const rowCurs = curCol ? parsed.records.map(r => r.fields[curCol]) : null;
+    const curCols = isDocPseudo ? [] : detectCurrencyColsClient(parsed.headers, parsed.records);
+    const curColsSet = new Set(curCols);
+    const curPairing = buildCurrencyColPairingClient(parsed.headers, curCols, parsed.records);
+    const rowCursByCol = new Map();
+    for (const cc of curCols) rowCursByCol.set(cc, parsed.records.map(r => r.fields[cc]));
     const isTabular = !isDocPseudo && format !== 'EML' && format !== 'TEXT' && format !== 'LOG' && format !== 'INI' && format !== 'TOML';
     const colCache = new Map();
     for (const hd of parsed.headers) {
-      if (curCol && hd === curCol) { fieldDims[hd] = 'attribute'; continue; }
+      if (curColsSet.has(hd)) { fieldDims[hd] = 'attribute'; continue; }
       const rawVals = parsed.records.map(r => String(r.fields[hd] ?? '').trim());
       const vals = rawVals.filter(v => v && !CLIENT_EMPTY_PLACEHOLDER_RE.test(v));
       const nh = normH(hd);
@@ -5234,7 +5489,13 @@ function deconstructClientFiles(fileObjs, rootName) {
       else if (!isDocPseudo && (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh))) dim = 'asset';
       else if (!CLIENT_FREE_TEXT_COL_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w) && vals.length > 0) {
         const hdrCur = detectHeaderCurrencyClient(hd);
-        const colFmt = analyzeColNumFmtClient(rawVals, { header: hd, rowCurrencies: rowCurs });
+        const pInfo = curPairing.get(hd) || { curCol: null, ambiguous: false };
+        const hRowCurs = pInfo.curCol ? (rowCursByCol.get(pInfo.curCol) || null) : null;
+        const colFmt = analyzeColNumFmtClient(rawVals, {
+          header: hd,
+          rowCurrencies: hRowCurs,
+          ...(pInfo.ambiguous ? { ambiguousCurrencyColumn: true, ambiguousCurrencies: pInfo.ambiguousCurrencies } : {})
+        });
         const dc = colFmt.decimalComma;
         let mHits = 0, dHits = 0;
         for (let vi = 0; vi < vals.length; vi++) {
@@ -5288,9 +5549,10 @@ function deconstructClientFiles(fileObjs, rootName) {
       dataRows.push(r);
     }
     const numCols = [];
-    const dataRowCurs = curCol ? dataRows.map(r => r.fields[curCol]) : null;
+    const dataRowCursByCol = new Map();
+    for (const cc of curCols) dataRowCursByCol.set(cc, excludedSummaryRows === 0 ? rowCursByCol.get(cc) : dataRows.map(r => r.fields[cc]));
     for (const hd of parsed.headers) {
-      if (curCol && hd === curCol) continue;
+      if (curColsSet.has(hd)) continue;
       const dm = fieldDims[hd];
       if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
       const w = splitWordsClient(hd);
@@ -5308,7 +5570,13 @@ function deconstructClientFiles(fileObjs, rootName) {
         nonEmpty++;
       }
       if (!nonEmpty) continue;
-      const numFmt = (cachedCol && cachedCol.colFmt) ? cachedCol.colFmt : analyzeColNumFmtClient(rawAligned, { header: hd, rowCurrencies: dataRowCurs });
+      const pInfo = curPairing.get(hd) || { curCol: null, ambiguous: false };
+      const dataRowCurs = pInfo.curCol ? (dataRowCursByCol.get(pInfo.curCol) || null) : null;
+      const numFmt = (cachedCol && cachedCol.colFmt) ? cachedCol.colFmt : analyzeColNumFmtClient(rawAligned, {
+        header: hd,
+        rowCurrencies: dataRowCurs,
+        ...(pInfo.ambiguous ? { ambiguousCurrencyColumn: true, ambiguousCurrencies: pInfo.ambiguousCurrencies } : {})
+      });
       let sumCents = 0, cnt = 0, dollarCount = 0;
       for (let ri = 0; ri < colVals.length; ri++) {
         const raw = colVals[ri];
@@ -5519,30 +5787,42 @@ function deconstructClientFiles(fileObjs, rootName) {
   const pSrcs = p => (entMap.get('person:' + p) ? entMap.get('person:' + p).sources : []);
 
   files.filter(f => f.role === 'billing' && f.joinFields.person).forEach(bf => {
-    const bfCurCol = detectCurrencyColClient(bf.headers);
     const bfDataRows = bf._allRecords.filter(r => !isSumRow(r.fields, bf.headers));
+    const bfCurCols = detectCurrencyColsClient(bf.headers, bfDataRows);
+    const bfCurPair = bf.moneyField ? buildCurrencyColPairingClient(bf.headers, bfCurCols, bfDataRows).get(bf.moneyField) : null;
+    const bfCurCol = bfCurPair && bfCurPair.curCol ? bfCurPair.curCol : null;
     const bfRowCurs = bfCurCol ? bfDataRows.map(r => r.fields[bfCurCol]) : null;
     const bfHdrCur = bf.moneyField ? detectHeaderCurrencyClient(bf.moneyField) : null;
     const bfMoneyFmt = bf.moneyField
-      ? analyzeColNumFmtClient(bfDataRows.map(r => r.fields[bf.moneyField]), { header: bf.moneyField, rowCurrencies: bfRowCurs })
+      ? analyzeColNumFmtClient(bfDataRows.map(r => r.fields[bf.moneyField]), {
+          header: bf.moneyField,
+          rowCurrencies: bfRowCurs,
+          ...(bfCurPair && bfCurPair.ambiguous ? { ambiguousCurrencyColumn: true, ambiguousCurrencies: bfCurPair.ambiguousCurrencies } : {})
+        })
       : null;
     const bfMoneyDc = bfMoneyFmt ? bfMoneyFmt.decimalComma : undefined;
-    const bfBadFmt = Boolean(bfMoneyFmt && (bfMoneyFmt.mixedNumberFormat || bfMoneyFmt.ambiguousNumberFormat));
+    const bfBadFmt = Boolean(bfMoneyFmt && (bfMoneyFmt.mixedNumberFormat || bfMoneyFmt.ambiguousNumberFormat || bfMoneyFmt.ambiguousCurrencyColumn));
     const rowCur = rec => {
       if (!bf.moneyField) return 'USD';
-      return detectCellCurrencyClient(rec.fields[bf.moneyField])
-        || (bfCurCol ? normalizeCurrencyCodeClient(rec.fields[bfCurCol], { allowUnknown: true }) : null)
-        || bfHdrCur
-        || (bfMoneyFmt && !bfMoneyFmt.mixedCurrency && bfMoneyFmt.currency)
-        || (bfCurCol ? 'UNKNOWN' : 'USD');
+      const rawVal = rec.fields[bf.moneyField];
+      const cellC = detectCellCurrencyClient(rawVal);
+      const sibC = bfCurCol ? normalizeCurrencyCodeClient(rec.fields[bfCurCol], { allowUnknown: true }) : null;
+      if (cellC) return resolveEffectiveCellCurClient(rawVal, cellC, sibC, bfHdrCur);
+      if (sibC) return sibC;
+      if (bfHdrCur) return bfHdrCur;
+      if (bfMoneyFmt && !bfMoneyFmt.mixedCurrency && bfMoneyFmt.currency) return bfMoneyFmt.currency;
+      return (bfCurCol || (bfCurPair && bfCurPair.ambiguous)) ? 'UNKNOWN' : 'USD';
     };
     const seen = new Map();
     bf._allRecords.forEach(rec => {
       if (isSumRow(rec.fields, bf.headers)) return;
       const p = getEmail(rec.fields[bf.joinFields.person]); if (!p) return;
-      const cellCurRaw = bf.moneyField ? detectCellCurrencyClient(rec.fields[bf.moneyField]) : null;
-      const hasRowHdrCurConflict = Boolean(bfHdrCur && cellCurRaw && cellCurRaw !== bfHdrCur);
-      const cents = (bf.moneyField && !bfBadFmt && !hasRowHdrCurConflict) ? parseMoneyClient(rec.fields[bf.moneyField], { decimalComma: bfMoneyDc }) : null;
+      const rawMoneyVal = bf.moneyField ? rec.fields[bf.moneyField] : null;
+      const cellCurRaw = bf.moneyField ? detectCellCurrencyClient(rawMoneyVal) : null;
+      const rowCurRaw = bfCurCol ? normalizeCurrencyCodeClient(rec.fields[bfCurCol], { allowUnknown: true }) : null;
+      const effCellCur = cellCurRaw ? resolveEffectiveCellCurClient(rawMoneyVal, cellCurRaw, rowCurRaw, bfHdrCur) : null;
+      const hasRowHdrCurConflict = Boolean(bfHdrCur && effCellCur && effCellCur !== bfHdrCur);
+      const cents = (bf.moneyField && !bfBadFmt && !hasRowHdrCurConflict) ? parseMoneyClient(rawMoneyVal, { decimalComma: bfMoneyDc }) : null;
       const cur = rowCur(rec);
       const st = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
       const cnt = (seen.get(p) || 0) + 1; seen.set(p, cnt);
@@ -6547,7 +6827,7 @@ function discoverBiOptions() {
       if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
       if (badNumRe.test(hd.toLowerCase().replace(/[^a-z0-9]+/g, '_'))) continue;
       const mVals = dataRows.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
-      const mFmt = analyzeColNumFmtClient(mVals);
+      const mFmt = analyzeColNumFmtClient(mVals, { header: hd });
       let cnt = 0, hasDollar = false;
       for (const raw of mVals) {
         if (detectCellCurrencyClient(raw) !== null || /[$€£]/.test(raw)) hasDollar = true;
@@ -7890,15 +8170,37 @@ function buildCostCenterRollup() {
     const capH = findH(/(monthly_cap|monthly_budget|^budget$|budget_usd|annual_budget|allocated)/);
     const actualH = findH(/(^actual$|^actuals$|actual_usd|actual_spend|^spend$|^amount$|ytd_actual|total_spend)/);
     const signH = findH(/sign_threshold/);
-    const flCurCol = detectCurrencyColClient(fl.headers);
-    const flRowCurs = flCurCol ? fl.records.map(r => r.fields[flCurCol]) : null;
-    const fmtForCol = colH => colH ? analyzeColNumFmtClient(fl.records.map(r => r.fields[colH]), { header: colH, rowCurrencies: flRowCurs }) : null;
+    const flCurCols = detectCurrencyColsClient(fl.headers, fl.records);
+    const flCurPairing = buildCurrencyColPairingClient(fl.headers, flCurCols, fl.records);
+    const flRowCursByCol = new Map();
+    for (const cc of flCurCols) flRowCursByCol.set(cc, fl.records.map(r => r.fields[cc]));
+    const fmtForCol = colH => {
+      if (!colH) return null;
+      const pi = flCurPairing.get(colH) || { curCol: null, ambiguous: false };
+      return analyzeColNumFmtClient(fl.records.map(r => r.fields[colH]), {
+        header: colH,
+        rowCurrencies: pi.curCol ? flRowCursByCol.get(pi.curCol) : null,
+        ...(pi.ambiguous ? { ambiguousCurrencyColumn: true, ambiguousCurrencies: pi.ambiguousCurrencies } : {})
+      });
+    };
     const targetFmt = fmtForCol(targetH);
     const capFmt = fmtForCol(capH);
     const signFmt = fmtForCol(signH);
     const moneyFmt = fmtForCol(fl.moneyField);
     const actualFmt = fmtForCol(actualH);
-    const cellCur = (rec, colH, colFmt) => detectCellCurrencyClient(rec.fields[colH]) || (flCurCol ? normalizeCurrencyCodeClient(rec.fields[flCurCol], { allowUnknown: true }) : null) || detectHeaderCurrencyClient(colH) || (colFmt && !colFmt.mixedCurrency && colFmt.currency) || (flCurCol ? 'UNKNOWN' : 'USD');
+    const cellCur = (rec, colH, colFmt) => {
+      const pi = flCurPairing.get(colH) || { curCol: null, ambiguous: false };
+      const hdrC = detectHeaderCurrencyClient(colH);
+      const rawV = rec.fields[colH];
+      const cellC = detectCellCurrencyClient(rawV);
+      const sibC = pi.curCol ? normalizeCurrencyCodeClient(rec.fields[pi.curCol], { allowUnknown: true }) : null;
+      if (cellC) return resolveEffectiveCellCurClient(rawV, cellC, sibC, hdrC);
+      if (sibC) return sibC;
+      if (hdrC) return hdrC;
+      if (colFmt && !colFmt.mixedCurrency && colFmt.currency) return colFmt.currency;
+      return (pi.curCol || pi.ambiguous) ? 'UNKNOWN' : 'USD';
+    };
+    const badColFmt = fmt => Boolean(fmt && (fmt.mixedNumberFormat || fmt.ambiguousNumberFormat || fmt.ambiguousCurrencyColumn));
     for (const r of fl.records) {
       const firstVal = Object.values(r.fields || {}).find(v => String(v ?? '').trim() !== '');
       if (firstVal && sumRowRe.test(String(firstVal).trim())) continue;
@@ -7912,11 +8214,11 @@ function buildCostCenterRollup() {
         const n = Number(r.fields[apprH]);
         if (Number.isFinite(n)) row.approvedSeats = n;
       }
-      if (targetH && r.fields[targetH] && !(targetFmt && (targetFmt.mixedNumberFormat || targetFmt.ambiguousNumberFormat))) {
+      if (targetH && r.fields[targetH] && !badColFmt(targetFmt)) {
         const c = parseMoneyClient(r.fields[targetH], { decimalComma: targetFmt && targetFmt.decimalComma });
         if (c !== null) addCurrencyCentsClient(row.targetByCurrency, cellCur(r, targetH, targetFmt), c);
       }
-      if (capH && r.fields[capH] && !(capFmt && (capFmt.mixedNumberFormat || capFmt.ambiguousNumberFormat))) {
+      if (capH && r.fields[capH] && !badColFmt(capFmt)) {
         const c = parseMoneyClient(r.fields[capH], { decimalComma: capFmt && capFmt.decimalComma });
         if (c !== null) addCurrencyCentsClient(row.capByCurrency, cellCur(r, capH, capFmt), c);
       }
@@ -7926,11 +8228,11 @@ function buildCostCenterRollup() {
       }
       if (fl.role === 'billing') {
         row.billedSeats++;
-        const mc = (fl.moneyField && !(moneyFmt && (moneyFmt.mixedNumberFormat || moneyFmt.ambiguousNumberFormat)))
+        const mc = (fl.moneyField && !badColFmt(moneyFmt))
           ? parseMoneyClient(r.fields[fl.moneyField], { decimalComma: moneyFmt && moneyFmt.decimalComma })
           : null;
         if (mc !== null) addCurrencyCentsClient(row.billedByCurrency, cellCur(r, fl.moneyField, moneyFmt), mc);
-      } else if (actualH && r.fields[actualH] && !(actualFmt && (actualFmt.mixedNumberFormat || actualFmt.ambiguousNumberFormat))) {
+      } else if (actualH && r.fields[actualH] && !badColFmt(actualFmt)) {
         const ac = parseMoneyClient(r.fields[actualH], { decimalComma: actualFmt && actualFmt.decimalComma });
         if (ac !== null) { addCurrencyCentsClient(row.actualByCurrency, cellCur(r, actualH, actualFmt), ac); row.hasActual = true; }
       }
@@ -11115,7 +11417,8 @@ function renderWorkspaceTrustBanner() {
   if (!alerts.length && !gaps.length && !pending.length) return '';
   const owner = isLocalOwnerSession();
   const mismatch = alerts.find(a => a && (a.code === 'E_LEGACY_PIN_MISMATCH' || a.code === 'E_FOUNDER_MISMATCH'));
-  const hasMissing = alerts.some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_CHAIN'));
+  const hasMissing = alerts.some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_CHAIN'))
+    || (Array.isArray(v.receipts) && v.receipts.some(r => r && !r.ok && ['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE'].includes(r.code)));
   const phrase = (mismatch && mismatch.confirmationPhrase) || 'RESET workspace';
   let out = '<section class="panel" id="trustAlertBanner" style="margin:0 0 .85rem;border-color:rgba(217,98,98,.5);background:rgba(217,98,98,.08)">';
   if (alerts.length) {
@@ -11128,8 +11431,8 @@ function renderWorkspaceTrustBanner() {
         if (showResetForm) {
           out += '<div id="confirmResetForm" style="margin-top:.5rem;padding:.55rem;border:1px solid var(--border-strong);border-radius:8px;background:var(--card)">' +
             '<div class="tiny" style="margin-bottom:.35rem">Type <span class="mono"><strong>' + h(phrase) + '</strong></span> to replace the old trust pin with this workspace:</div>' +
-            '<input class="ai-in mono" id="resetConfirmTextIn" placeholder="' + h(phrase) + '" autocomplete="off">' +
-            '<input class="ai-in" id="resetReasonIn" placeholder="Reason for workspace reset" style="margin-top:.35rem">' +
+            '<input class="ai-in mono" id="resetConfirmTextIn" placeholder="' + h(phrase) + '" value="' + h(resetConfirmDraft) + '" autocomplete="off">' +
+            '<input class="ai-in" id="resetReasonIn" placeholder="Reason for workspace reset" value="' + h(resetReasonDraft) + '" style="margin-top:.35rem">' +
             '<div class="row" style="margin-top:.45rem"><button class="btn primary" id="btnSubmitWorkspaceReset" data-endpoint="/api/workspace/confirm-reset" ' + (trustActionBusy ? 'disabled' : '') + '>Confirm Workspace Reset</button></div>' +
             '</div>';
         }
@@ -11139,7 +11442,7 @@ function renderWorkspaceTrustBanner() {
       out += '<div class="row" style="margin-top:.4rem"><button class="btn" id="btnToggleRecoverForm">' + (showRecoverForm ? 'Hide Recovery Form' : 'Recover Receipt Gap…') + '</button></div>';
       if (showRecoverForm) {
         out += '<div id="recoverGapForm" style="margin-top:.5rem;padding:.55rem;border:1px solid var(--border-strong);border-radius:8px;background:var(--card)">' +
-          '<input class="ai-in" id="recoverReasonIn" placeholder="Explain the missing or altered receipt (stays permanently visible)">' +
+          '<input class="ai-in" id="recoverReasonIn" placeholder="Explain the missing, junk, or altered receipt (invalid files are quarantined; gap stays visible)">' +
           '<div class="row" style="margin-top:.45rem"><button class="btn primary" id="btnSubmitRecoverGap" data-endpoint="/api/receipts/recover-gap" ' + (trustActionBusy ? 'disabled' : '') + '>Record Gap Recovery</button></div>' +
           '</div>';
       }
@@ -11147,12 +11450,19 @@ function renderWorkspaceTrustBanner() {
   }
   if (pending.length) {
     out += '<div style="font-weight:650;margin:' + (alerts.length ? '.55rem' : '0') + ' 0 .25rem">Members waiting for re-approval (' + pending.length + ')</div>';
-    out += pending.map(m => '<div class="row tiny" style="margin-bottom:.25rem"><span><strong>' + h(m.name || m.id) + '</strong> (<span class="mono">' + h(m.id) + '</span>) — pending re-approval</span>' +
-      (owner && m.pubKey ? ('<button class="btn" data-reapprove-member="' + h(m.id) + '" data-reapprove-name="' + h(m.name || m.id) + '" data-reapprove-key="' + h(m.pubKey) + '">Re-approve</button>') : '') + '</div>').join('');
+    out += '<div class="tiny muted" style="margin-bottom:.25rem">Check each member\'s key fingerprint with that person before approving.</div>';
+    out += pending.map(m => {
+      const srcs = Array.isArray(m.allowedSources) && m.allowedSources.length ? m.allowedSources.join(', ') : 'none';
+      return '<div class="row tiny" style="margin-bottom:.25rem"><span><strong>' + h(m.name || m.id) + '</strong> (<span class="mono">' + h(m.id) + '</span>) · fp <span class="mono">' + h(m.keyFingerprint || 'none') + '</span> · role <span class="mono">' + h(m.role || 'member') + '</span> · sources <span class="mono">' + h(srcs) + '</span></span>' +
+        (owner && m.pubKey ? ('<button class="btn" data-reapprove-member="' + h(m.id) + '" data-reapprove-key="' + h(m.pubKey) + '">Re-approve</button>') : '') + '</div>';
+    }).join('');
   }
   if (gaps.length) {
     out += '<div style="font-weight:650;margin:' + ((alerts.length || pending.length) ? '.55rem' : '0') + ' 0 .25rem">Recovered receipt gap' + (gaps.length === 1 ? '' : 's') + ' (' + gaps.length + ')</div>';
-    out += gaps.map(g => '<div class="tiny muted">seq ' + h(String(g.seq)) + ' · ' + h(g.memberName || g.memberId) + (Array.isArray(g.missingSeqs) && g.missingSeqs.length ? (' [missing seq ' + h(g.missingSeqs.join(', ')) + ']') : '') + ': ' + h(g.reason || 'gap acknowledged') + '</div>').join('');
+    out += gaps.map(g => {
+      const qf = Array.isArray(g.quarantinedFiles) && g.quarantinedFiles.length ? (' [quarantined ' + h(g.quarantinedFiles.map(q => q && q.file).filter(Boolean).join(', ')) + ']') : '';
+      return '<div class="tiny muted">seq ' + h(String(g.seq)) + ' · ' + h(g.memberName || g.memberId) + (Array.isArray(g.missingSeqs) && g.missingSeqs.length ? (' [missing seq ' + h(g.missingSeqs.join(', ')) + ']') : '') + qf + ': ' + h(g.reason || 'gap acknowledged') + '</div>';
+    }).join('');
   }
   out += '</section>';
   return out;
@@ -11373,6 +11683,8 @@ document.addEventListener('click', e => {
     const rEl = document.getElementById('resetReasonIn');
     const confirmText = cEl ? cEl.value.trim() : '';
     const reason = rEl ? rEl.value.trim() : '';
+    resetConfirmDraft = cEl ? cEl.value : '';
+    resetReasonDraft = rEl ? rEl.value : '';
     trustActionBusy = true; render();
     fetch('/api/workspace/confirm-reset', {
       method: 'POST',
@@ -11382,6 +11694,8 @@ document.addEventListener('click', e => {
       if (!ok) throw new Error((j && j.error) || 'Workspace reset failed');
       verificationState = j.verification || null;
       showResetForm = false;
+      resetConfirmDraft = '';
+      resetReasonDraft = '';
       notify('Workspace trust pin reset confirmed.');
     }).catch(err => notify(err.message)).finally(() => { trustActionBusy = false; render(); });
     return;
@@ -11409,7 +11723,7 @@ document.addEventListener('click', e => {
     fetch('/api/members', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
-      body: JSON.stringify({ id: reapBtn.dataset.reapproveMember, name: reapBtn.dataset.reapproveName, role: 'member', pubKey: reapBtn.dataset.reapproveKey })
+      body: JSON.stringify({ id: reapBtn.dataset.reapproveMember, pubKey: reapBtn.dataset.reapproveKey, reapprovePending: true })
     }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
       if (!ok) throw new Error((j && j.error) || 'Re-approval failed');
       return fetch('/api/receipts/verify', { headers: { 'x-cg-token': INITIAL.liveToken } }).then(vr => vr.json());

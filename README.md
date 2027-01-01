@@ -116,10 +116,12 @@ Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → M
   node app/mcp.mjs --set-baseline --label "Q4 Verified Baseline"
   node app/mcp.mjs --change-digest
   node app/mcp.mjs --enroll "Alder" --id <member-id> --role member --pubkey ed25519:...
+  node app/mcp.mjs --verify
+  node app/mcp.mjs --enroll --id <member-id> --pubkey ed25519:...
   node app/mcp.mjs --proposals
   node app/mcp.mjs --approve <proposal-id> --choose b --rationale "Optional local-only note"
   ```
-  *(Withheld rationales stay strictly in `~/.common-ground/local/disclosures.json` and never enter shared `CG_DATA_DIR`.)*
+  *(Withheld rationales stay strictly in `~/.common-ground/local/disclosures.json` and never enter shared `CG_DATA_DIR`. When upgrading a shared workspace from v0.5.4, **the founder must upgrade first** to publish a versioned signed `members/roster.json`; existing teammates move to pending with their previous role and allowed sources preserved until the founder checks each member's short key fingerprint with that person and re-approves them.)*
 
 ---
 
