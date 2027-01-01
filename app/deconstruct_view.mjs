@@ -2317,17 +2317,68 @@ function splitWordsClient(h) {
   return String(h || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 }
 
-function detectColDecCommaClient(values) {
-  let euHits = 0, usHits = 0;
+function detectCellCurrencyClient(raw) {
+  const s = String(raw ?? '').trim().replace(/^[(\s+\-\u2212\u2013]+|[)\s+\-\u2212\u2013]+$/g, '').trim();
+  if (!s) return null;
+  if (/^(?:CA\$|C\$)|(?:CA\$|C\$)$/i.test(s)) return 'CAD';
+  if (/^(?:AU\$|A\$)|(?:AU\$|A\$)$/i.test(s)) return 'AUD';
+  if (/^US\$|US\$$/i.test(s)) return 'USD';
+  if (s.startsWith('$') || s.endsWith('$')) return 'USD';
+  if (s.startsWith('€') || s.endsWith('€')) return 'EUR';
+  if (s.startsWith('£') || s.endsWith('£')) return 'GBP';
+  if (s.startsWith('¥') || s.endsWith('¥')) return 'JPY';
+  const isoLead = s.match(/^(USD|EUR|GBP|JPY|CHF|CAD|AUD)\s+/i);
+  if (isoLead) return isoLead[1].toUpperCase();
+  const isoTrail = s.match(/\s+(USD|EUR|GBP|JPY|CHF|CAD|AUD)$/i);
+  if (isoTrail) return isoTrail[1].toUpperCase();
+  return null;
+}
+
+function analyzeColNumFmtClient(values) {
+  let euHits = 0, usHits = 0, ambigDot3 = 0, ambigComma3 = 0;
+  const currencies = new Set();
   for (const raw of values || []) {
-    const s = String(raw ?? '').trim().replace(/^[\s(\-+−–$€£]+|[\s)\-$€£]+$/g, '');
+    const rawStr = String(raw ?? '').trim();
+    if (!rawStr) continue;
+    const cur = detectCellCurrencyClient(rawStr);
+    if (cur) currencies.add(cur);
+    const s = rawStr
+      .replace(/^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD)\s+/i, '')
+      .replace(/\s+(?:USD|EUR|GBP|JPY|CHF|CAD|AUD)$/i, '')
+      .replace(/^(?:CA|AU|US|C|A)\$/i, '')
+      .replace(/(?:CA|AU|US|C|A)\$$/i, '')
+      .replace(/^[\s(\-+−–$€£¥]+|[\s)\-$€£¥]+$/g, '');
     if (!s) continue;
     if (/^\d{1,3}(?:\.\d{3})+,\d{1,4}$/.test(s) || /^\d+,\d{1,2}$/.test(s)) euHits++;
     else if (/^\d{1,3}(?:,\d{3})+\.\d{1,4}$/.test(s) || /^\d+\.\d{1,2}$/.test(s)) usHits++;
+    else if (/^\d{1,3}\.\d{3}$/.test(s) && cur !== 'USD' && cur !== 'GBP' && cur !== 'CAD' && cur !== 'AUD') ambigDot3++;
+    else if (/^\d{1,3},\d{3}$/.test(s)) ambigComma3++;
   }
-  if (euHits > 0 && usHits === 0) return true;
-  if (usHits > 0 && euHits === 0) return false;
-  return undefined;
+  const decimalComma = (euHits > 0 && usHits === 0) ? true : ((usHits > 0 && euHits === 0) ? false : undefined);
+  const curList = [...currencies].sort();
+  return {
+    decimalComma,
+    currencies: curList,
+    currency: curList.length === 1 ? curList[0] : 'USD',
+    mixedCurrency: curList.length > 1,
+    mixedNumberFormat: euHits > 0 && usHits > 0,
+    ambiguousNumberFormat: (euHits === 0 && usHits === 0 && ambigDot3 > 0) || (euHits > 0 && usHits === 0 && ambigComma3 > 0)
+  };
+}
+
+function fmtCurrencyCentsClient(cents, currency) {
+  const neg = cents < 0 ? '-' : '';
+  const abs = Math.abs(cents);
+  const num = (abs / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (currency === 'EUR') return neg + '€' + num;
+  if (currency === 'GBP') return neg + '£' + num;
+  if (currency === 'JPY') return neg + '¥' + num;
+  if (currency && currency !== 'USD') return neg + currency + ' ' + num;
+  return neg + '$' + num;
+}
+
+function detectColDecCommaClient(values) {
+  return analyzeColNumFmtClient(values).decimalComma;
 }
 
 function parseMoneyClient(v, opts) {
@@ -2360,6 +2411,9 @@ function parseMoneyClient(v, opts) {
   } else if (hasComma) {
     if (decComma === true) {
       if (/^\d+,\d{1,4}$/.test(s)) s = s.replace(',', '.');
+      else return null;
+    } else if (decComma === false) {
+      if (/^\d{1,3}(?:,\d{3})+$/.test(s)) s = s.replace(/,/g, '');
       else return null;
     } else if (/^\d+,\d{1,2}$/.test(s)) {
       s = s.replace(',', '.');
@@ -4859,26 +4913,45 @@ function deconstructClientFiles(fileObjs, rootName) {
       if (isDocPseudo && w !== 'amount') continue;
       const colVals = dataRows.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
       if (!colVals.length) continue;
-      const dc = detectColDecCommaClient(colVals);
+      const numFmt = analyzeColNumFmtClient(colVals);
       let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
       for (const raw of colVals) {
-        const c = parseMoneyClient(raw, { decimalComma: dc });
+        if (detectCellCurrencyClient(raw) !== null || CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
+        const c = parseMoneyClient(raw, { decimalComma: numFmt.decimalComma });
         if (c !== null) {
           sumCents += c;
           cnt++;
-          if (CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
         }
       }
-      if (!cnt) continue;
-      const parseRatio = cnt / nonEmpty;
-      const dollarRatio = dollarCount / cnt;
       const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
-      const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
+      const mixedCurMoney = numFmt.mixedCurrency && (hasMoneyHeader || dollarCount >= 2 || dm === 'money');
+      if (!cnt && !mixedCurMoney) continue;
+      const parseRatio = cnt / nonEmpty;
+      const dollarRatio = cnt ? (dollarCount / cnt) : (dollarCount / nonEmpty);
+      const isMoney = mixedCurMoney || (parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader)));
       const isCountHint = !isMoney && CLIENT_TRAILING_COUNT_RE.test(w);
       if (isMoney) {
-        numCols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
+        const unsummable = numFmt.mixedCurrency || numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
+        if (unsummable) {
+          numCols.push({
+            header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: isDocPseudo,
+            count: cnt, unparsedCount: nonEmpty - cnt,
+            currency: numFmt.mixedCurrency ? null : numFmt.currency,
+            currencies: numFmt.currencies,
+            mixedCurrency: numFmt.mixedCurrency,
+            mixedNumberFormat: numFmt.mixedNumberFormat,
+            ambiguousNumberFormat: numFmt.ambiguousNumberFormat
+          });
+        } else {
+          numCols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
+        }
       } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(dataRows.length * 0.5)) {
-        numCols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt });
+        const unsummable = numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
+        numCols.push({
+          header: hd, sumCents: unsummable ? null : sumCents, isMoney: false,
+          unitVerified: !unsummable, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt,
+          ...(unsummable ? { mixedNumberFormat: numFmt.mixedNumberFormat, ambiguousNumberFormat: numFmt.ambiguousNumberFormat } : {})
+        });
       }
     }
     let dupCount = 0, dupCol = '';
@@ -5032,11 +5105,14 @@ function deconstructClientFiles(fileObjs, rootName) {
   const pSrcs = p => (entMap.get('person:' + p) ? entMap.get('person:' + p).sources : []);
 
   files.filter(f => f.role === 'billing' && f.joinFields.person).forEach(bf => {
+    const bfMoneyDc = bf.moneyField
+      ? detectColDecCommaClient(bf._allRecords.filter(r => !isSumRow(r.fields, bf.headers)).map(r => r.fields[bf.moneyField]))
+      : undefined;
     const seen = new Map();
     bf._allRecords.forEach(rec => {
       if (isSumRow(rec.fields, bf.headers)) return;
       const p = getEmail(rec.fields[bf.joinFields.person]); if (!p) return;
-      const cents = bf.moneyField ? parseMoneyClient(rec.fields[bf.moneyField]) : null;
+      const cents = bf.moneyField ? parseMoneyClient(rec.fields[bf.moneyField], { decimalComma: bfMoneyDc }) : null;
       const st = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
       const cnt = (seen.get(p) || 0) + 1; seen.set(p, cnt);
       if (cnt >= 2) {
@@ -6015,21 +6091,24 @@ function discoverBiOptions() {
       const dm = fl.fieldDims && fl.fieldDims[hd];
       if (dm === 'person' || dm === 'asset' || dm === 'cost_center' || dm === 'status') continue;
       if (badNumRe.test(hd.toLowerCase().replace(/[^a-z0-9]+/g, '_'))) continue;
+      const mVals = dataRows.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+      const mFmt = analyzeColNumFmtClient(mVals);
       let cnt = 0, hasDollar = false;
-      for (const r of dataRows) {
-        const raw = String(r.fields[hd] ?? '').trim();
-        if (!raw) continue;
-        if (/[$€£]/.test(raw)) hasDollar = true;
-        if (parseMoneyClient(raw) !== null) cnt++;
+      for (const raw of mVals) {
+        if (detectCellCurrencyClient(raw) !== null || /[$€£]/.test(raw)) hasDollar = true;
+        if (parseMoneyClient(raw, { decimalComma: mFmt.decimalComma }) !== null) cnt++;
       }
       const isMoney = dm === 'money' || hasDollar || moneyRe.test(hd);
-      if ((isMoney && cnt >= 1) || (countRe.test(hd) && cnt >= 2)) {
+      if ((isMoney && (cnt >= 1 || mFmt.mixedCurrency)) || (countRe.test(hd) && cnt >= 2)) {
         seenCols.add(hd);
         metrics.push({
           key: 'num:' + fl.id + '::' + hd,
           fileId: fl.id, fileName: fl.name, rel: fl.rel,
           col: hd, isMoney,
-          label: hd + (isMoney ? ' ($)' : '') + ' · ' + fl.name
+          currency: mFmt.currency,
+          mixedCurrency: mFmt.mixedCurrency,
+          mixedNumberFormat: mFmt.mixedNumberFormat || mFmt.ambiguousNumberFormat,
+          label: hd + (isMoney ? (mFmt.mixedCurrency ? ' (mixed)' : (' (' + (mFmt.currency === 'EUR' ? '€' : mFmt.currency === 'GBP' ? '£' : mFmt.currency === 'JPY' ? '¥' : mFmt.currency === 'USD' ? '$' : mFmt.currency) + ')')) : '') + ' · ' + fl.name
         });
       }
     }
@@ -6209,12 +6288,16 @@ function buildTreemapHtml(vFiles) {
 
       const byGrp = new Map();
       let grandSigned = 0, grandAbs = 0, rowCountUsed = 0, skippedNonNum = 0;
+      const mFmt = mCol ? analyzeColNumFmtClient(dataRows.map(r => r.fields[mCol])) : null;
+      const mDc = mFmt ? mFmt.decimalComma : undefined;
+      const mCur = (mFmt && mFmt.currency) || 'USD';
+      const mUnsummable = Boolean(mFmt && (mFmt.mixedCurrency || mFmt.mixedNumberFormat || mFmt.ambiguousNumberFormat));
 
       for (const r of dataRows) {
         const gVal = String(r.fields[gCol] ?? '').trim() || '(Blank)';
         let val = 1;
         if (mCol) {
-          const parsed = parseMoneyClient(r.fields[mCol]);
+          const parsed = parseMoneyClient(r.fields[mCol], { decimalComma: mDc });
           if (parsed === null) { skippedNonNum++; continue; }
           val = parsed; // integer cents (or *100 for counts)
         }
@@ -6231,7 +6314,17 @@ function buildTreemapHtml(vFiles) {
         bucket.items.push({ label: lbl, line: r.line, signed: val, weight: absW });
       }
 
-      const fmtVal = v => mCol ? (isMoney ? fmtUsd(v) : (Math.round(v) % 100 === 0 ? String(Math.round(v / 100)) : (v / 100).toFixed(2))) : (v + (v === 1 ? ' row' : ' rows'));
+      const fmtVal = v => mCol ? (isMoney ? (mUnsummable ? 'mixed/ambig.' : fmtCurrencyCentsClient(v, mCur)) : (Math.round(v) % 100 === 0 ? String(Math.round(v / 100)) : (v / 100).toFixed(2))) : (v + (v === 1 ? ' row' : ' rows'));
+      if (mUnsummable) {
+        const reasons = [];
+        if (mFmt.mixedCurrency) reasons.push('mixed currencies (' + mFmt.currencies.join('/') + ')');
+        if (mFmt.mixedNumberFormat) reasons.push('mixed EU/US number formats');
+        if (mFmt.ambiguousNumberFormat) reasons.push('ambiguous 3-digit separator format');
+        whatIfHtml = '<div class="whatif-bar" style="border-color:var(--amber);color:var(--amber)" role="alert">' +
+          '<span class="pill p-amber">Not Summed</span>' +
+          '<span>Column <strong>' + h(mCol) + '</strong> contains ' + h(reasons.join(' and ')) + ' — totals are withheld to prevent misleading math.</span>' +
+        '</div>' + whatIfHtml;
+      }
       const allGroups = [...byGrp.values()].sort((a, b) => b.weight - a.weight);
       allGroups.forEach((g, idx) => { g.colorKey = BI_PALETTE[idx % BI_PALETTE.length]; });
 
@@ -7189,7 +7282,7 @@ function renderLanding() {
           ? 'Read the whole packet first — spreadsheets, bulletins, emails, and notes — in <strong>drop-files-here/</strong> without skimming past buried details.'
           : 'Read the whole packet locally — drop spreadsheets, bulletins, emails, and notes — or explore the built-in sample workspace.'}</p>
         <div class="drop-zone ${isLive ? 'live-zone' : ''}">
-          <div class="tiny muted" title="${isLive ? 'Reads drop-files-here/, any folders you explicitly grant, and public URL snapshots you fetch — always strictly read-only.' : 'Drop any local folder or files — 100% in-browser, zero uploads.'}">${isLive ? '1. Copy files or folders into drop-files-here/   ·   2. Scan' : 'Drop files or a folder anywhere on this window'}</div>
+          <div class="tiny muted" title="${isLive ? 'Reads drop-files-here/, any folders you explicitly grant, and public URL snapshots you fetch — always strictly read-only.' : 'Drop any local folder or files — 100% in-browser, zero uploads.'}">${h(isLive ? (isLocalOwnerSession() ? '1. Copy files or folders into drop-files-here/   ·   2. Scan' : 'Workspace files are managed by your admin   ·   Click Scan to refresh or try a Role Sample') : 'Drop files or a folder anywhere on this window')}</div>
           <div class="fmt-caption">CSV, XLSX, PDF, DOCX, PPTX, EML, HTML, JSON, SQL, logs &amp; more</div>
           <div class="drop-actions">
             ${isLive
@@ -7206,7 +7299,7 @@ function renderLanding() {
           ${isLive && Array.isArray(INITIAL.rolePacks) && INITIAL.rolePacks.length ? '<select class="ai-sel" id="rolePackSelect" data-role-pack-sel="1" style="max-width:13.5rem" aria-label="Load synthetic role sample"><option value="">Load Role Sample ▾</option>' + INITIAL.rolePacks.map(p => '<option value="' + h(p.id) + '"' + (INITIAL.activeRolePack === p.id ? ' selected' : '') + '>' + h(p.label) + '</option>').join('') + '</select>' : ''}
         </div>
         ${showLaunchLlmForm && !isNonAdminMember() ? renderConnectLlmCard() : ''}
-        <div class="tiny muted" style="margin-top:.65rem" title="${isLive ? 'Leave the small terminal window open while working; closing it stops the local server.' : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${isLive ? '127.0.0.1 · Local only · Originals stay read-only' : "100% offline (connect-src 'none')"}</div>
+        <div class="tiny muted" style="margin-top:.65rem" title="${isLive ? (INITIAL.isTeamMode ? 'Shared team workspace managed by your admin; source files stay read-only.' : 'Leave the small terminal window open while working; closing it stops the local server.') : "Best run locally on your machine via Start Common Ground. Runs strictly offline (connect-src 'none')."}">${h(!isLive ? "100% offline (connect-src 'none')" : (INITIAL.isTeamMode ? (extModel ? ('Team workspace · External model (' + selProv + ') · Originals stay read-only') : 'Team workspace · Local execution · Originals stay read-only') : (extModel ? ('127.0.0.1 · External model (' + selProv + ') · Originals stay read-only') : '127.0.0.1 · Local only · Originals stay read-only')))}</div>
       </div>
     </section>
   `;
@@ -7334,6 +7427,11 @@ function buildCostCenterRollup() {
     const actualH = findH(/(^actual$|^actuals$|actual_usd|actual_spend|^spend$|^amount$|ytd_actual|total_spend)/);
     const signH = findH(/sign_threshold/);
 
+    const flTargetDc = targetH ? detectColDecCommaClient(fl.records.map(r => r.fields[targetH])) : undefined;
+    const flCapDc = capH ? detectColDecCommaClient(fl.records.map(r => r.fields[capH])) : undefined;
+    const flSignDc = signH ? detectColDecCommaClient(fl.records.map(r => r.fields[signH])) : undefined;
+    const flMoneyDc = fl.moneyField ? detectColDecCommaClient(fl.records.map(r => r.fields[fl.moneyField])) : undefined;
+    const flActualDc = actualH ? detectColDecCommaClient(fl.records.map(r => r.fields[actualH])) : undefined;
     for (const r of fl.records) {
       const firstVal = Object.values(r.fields || {}).find(v => String(v ?? '').trim() !== '');
       if (firstVal && sumRowRe.test(String(firstVal).trim())) continue;
@@ -7348,23 +7446,23 @@ function buildCostCenterRollup() {
         if (Number.isFinite(n)) row.approvedSeats = n;
       }
       if (targetH && r.fields[targetH]) {
-        const c = parseMoneyClient(r.fields[targetH]);
+        const c = parseMoneyClient(r.fields[targetH], { decimalComma: flTargetDc });
         if (c !== null) row.targetCents = (row.targetCents || 0) + c;
       }
       if (capH && r.fields[capH]) {
-        const c = parseMoneyClient(r.fields[capH]);
+        const c = parseMoneyClient(r.fields[capH], { decimalComma: flCapDc });
         if (c !== null) row.capCents = (row.capCents || 0) + c;
       }
       if (signH && r.fields[signH]) {
-        const c = parseMoneyClient(r.fields[signH]);
+        const c = parseMoneyClient(r.fields[signH], { decimalComma: flSignDc });
         if (c !== null) row.signThresholdCents = c;
       }
       if (fl.role === 'billing') {
         row.billedSeats++;
-        const mc = fl.moneyField ? parseMoneyClient(r.fields[fl.moneyField]) : null;
+        const mc = fl.moneyField ? parseMoneyClient(r.fields[fl.moneyField], { decimalComma: flMoneyDc }) : null;
         if (mc !== null) row.billedCents += mc;
       } else if (actualH && r.fields[actualH]) {
-        const ac = parseMoneyClient(r.fields[actualH]);
+        const ac = parseMoneyClient(r.fields[actualH], { decimalComma: flActualDc });
         if (ac !== null) { row.actualCents += ac; row.hasActual = true; }
       }
     }
@@ -7464,22 +7562,42 @@ function buildUniversalNumericRollup() {
       if (isDocPseudo && w !== 'amount') continue;
       const colVals = fl.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
       if (!colVals.length) continue;
-      const dc = detectColDecCommaClient(colVals);
+      const numFmt = analyzeColNumFmtClient(colVals);
       let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
       for (const raw of colVals) {
-        const c = parseMoneyClient(raw, { decimalComma: dc });
-        if (c !== null) { sumCents += c; cnt++; if (CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++; }
+        if (detectCellCurrencyClient(raw) !== null || CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
+        const c = parseMoneyClient(raw, { decimalComma: numFmt.decimalComma });
+        if (c !== null) { sumCents += c; cnt++; }
       }
-      if (!cnt) continue;
-      const parseRatio = cnt / nonEmpty;
-      const dollarRatio = dollarCount / cnt;
       const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
-      const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
+      const mixedCurMoney = numFmt.mixedCurrency && (hasMoneyHeader || dollarCount >= 2 || dm === 'money');
+      if (!cnt && !mixedCurMoney) continue;
+      const parseRatio = cnt / nonEmpty;
+      const dollarRatio = cnt ? (dollarCount / cnt) : (dollarCount / nonEmpty);
+      const isMoney = mixedCurMoney || (parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader)));
       const isCountHint = !isMoney && CLIENT_TRAILING_COUNT_RE.test(w);
       if (isMoney) {
-        cols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
+        const unsummable = numFmt.mixedCurrency || numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
+        if (unsummable) {
+          cols.push({
+            header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: isDocPseudo,
+            count: cnt, unparsedCount: nonEmpty - cnt,
+            currency: numFmt.mixedCurrency ? null : numFmt.currency,
+            currencies: numFmt.currencies,
+            mixedCurrency: numFmt.mixedCurrency,
+            mixedNumberFormat: numFmt.mixedNumberFormat,
+            ambiguousNumberFormat: numFmt.ambiguousNumberFormat
+          });
+        } else {
+          cols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
+        }
       } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(fl.records.length * 0.5)) {
-        cols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt });
+        const unsummable = numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
+        cols.push({
+          header: hd, sumCents: unsummable ? null : sumCents, isMoney: false,
+          unitVerified: !unsummable, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt,
+          ...(unsummable ? { mixedNumberFormat: numFmt.mixedNumberFormat, ambiguousNumberFormat: numFmt.ambiguousNumberFormat } : {})
+        });
       }
     }
     let dupCount = 0, dupCol = '';
@@ -7526,7 +7644,13 @@ function renderUniversalRollupPanel() {
               <tr class="click-row" data-open-file="${h(r.fileId)}">
                 <td><span class="fmt fmt-${h(r.format)}">${h(r.format)}</span></td>
                 <td class="mono">${h(r.rel)}<div class="tiny muted">${r.recordCount} rows scanned${r.recordCount > 200 ? ' (preview shows first 200)' : ''}${r.excludedSummaryRows ? (' · ' + r.excludedSummaryRows + ' summary row(s) excluded') : ''}</div></td>
-                <td><div class="row">${r.cols.map(c => '<span class="pill ' + (c.isMoney ? 'p-amber' : 'p-muted') + '" title="' + h(c.isMoney ? (c.fromDocument ? 'Document currency mentions extracted from text' : 'Verified currency column total') : 'Unit-less numeric sum (not currency)') + '">' + h(c.header) + ': ' + h(c.isMoney ? (fmtUsd(c.sumCents) + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US')) + '</span>').join('') || '<span class="tiny muted">—</span>'}</div></td>
+                <td><div class="row">${r.cols.map(c => {
+                  const unsummable = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
+                  const lbl = unsummable
+                    ? (c.mixedCurrency ? ('mixed currencies' + (Array.isArray(c.currencies) && c.currencies.length ? ' (' + c.currencies.join('/') + ')' : '') + ' — not summed') : 'mixed/ambiguous format — not summed')
+                    : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US'));
+                  return '<span class="pill ' + (unsummable ? 'p-amber' : (c.isMoney ? 'p-amber' : 'p-muted')) + '" title="' + h(unsummable ? 'Not summed to prevent misleading mixed/ambiguous totals' : (c.isMoney ? (c.fromDocument ? 'Document currency mentions extracted from text' : 'Verified currency column total') : 'Unit-less numeric sum (not currency)')) + '">' + h(c.header) + ': ' + h(lbl) + '</span>';
+                }).join('') || '<span class="tiny muted">—</span>'}</div></td>
                 <td>${r.dupCount ? '<span class="pill p-amber">' + r.dupCount + ' dup (' + h(r.dupCol) + ')</span>' : '<span class="pill p-sage">None</span>'}</td>
               </tr>
             `).join('')}
@@ -7775,11 +7899,15 @@ function evaluateBiPin(pin) {
   const exSet = new Set(Array.isArray(pin.excluded) ? pin.excluded : []);
   const byGrp = new Map();
   let totalSigned = 0, totalAbs = 0, used = 0;
+  const pinFmt = pin.mCol ? analyzeColNumFmtClient(dataRows.map(r => r.fields[pin.mCol])) : null;
+  const pinDc = pinFmt ? pinFmt.decimalComma : undefined;
+  const pinCur = (pinFmt && pinFmt.currency) || 'USD';
+  const pinUnsummable = Boolean(pinFmt && (pinFmt.mixedCurrency || pinFmt.mixedNumberFormat || pinFmt.ambiguousNumberFormat));
   for (const r of dataRows) {
     const gv = String(r.fields[pin.gCol] ?? '').trim() || '(Blank)';
     let v = 1;
     if (pin.mCol) {
-      const p = parseMoneyClient(r.fields[pin.mCol]);
+      const p = parseMoneyClient(r.fields[pin.mCol], { decimalComma: pinDc });
       if (p === null) continue;
       v = p;
     }
@@ -7794,7 +7922,7 @@ function evaluateBiPin(pin) {
     b.weight += aw;
   }
   const top = [...byGrp.values()].sort((a, b) => b.weight - a.weight);
-  const fmtV = v => pin.mCol ? (pin.isMoney ? fmtUsd(v) : (Math.round(v) % 100 === 0 ? String(Math.round(v / 100)) : (v / 100).toFixed(2))) : (v + (v === 1 ? ' row' : ' rows'));
+  const fmtV = v => pin.mCol ? (pin.isMoney ? (pinUnsummable ? 'mixed/ambig.' : fmtCurrencyCentsClient(v, pinCur)) : (Math.round(v) % 100 === 0 ? String(Math.round(v / 100)) : (v / 100).toFixed(2))) : (v + (v === 1 ? ' row' : ' rows'));
   return { fl, totalText: fmtV(totalSigned), totalAbs, used, top: top.slice(0, 3).map((g, idx) => ({ name: g.name, val: fmtV(g.signed), pct: totalAbs ? Math.max(2, Math.round((g.weight / totalAbs) * 100)) : 0, colorKey: BI_PALETTE[idx % BI_PALETTE.length] })), excludedCount: exSet.size };
 }
 
@@ -7807,7 +7935,7 @@ function renderHomePinsHtml() {
         return '<div class="pin-card"><div class="pin-head"><div class="pin-open"><div class="pin-title">★ ' + h(pin.title || pin.fileRel) + '</div><div class="pin-sub">Not in current drop · click × to remove</div></div><button class="leg-x" data-unpin-home="' + h(pin.id) + '" title="Remove from Home">×</button></div></div>';
       }
       const topCol = fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols[0];
-      const topVal = topCol ? (topCol.header + ': ' + (topCol.isMoney ? fmtUsd(topCol.sumCents) : Math.round(topCol.sumCents / 100))) : (fl.recordCount + ' rows');
+      const topVal = topCol ? (topCol.header + ': ' + ((topCol.sumCents == null || topCol.mixedCurrency || topCol.mixedNumberFormat || topCol.ambiguousNumberFormat) ? 'not summed (mixed/ambig.)' : (topCol.isMoney ? fmtCurrencyCentsClient(topCol.sumCents, topCol.currency || 'USD') : Math.round(topCol.sumCents / 100)))) : (fl.recordCount + ' rows');
       return '<div class="pin-card">' +
         '<div class="pin-head">' +
           '<button class="pin-open" data-open-file="' + h(fl.id) + '">' +
@@ -8945,8 +9073,10 @@ function renderFindingDetail(id) {
           <input class="opt-in" data-edit-opt="${k}" value="${h(res.opts[k])}" aria-label="Option ${k}">
         </div>
       `).join('')}
-      <label class="tiny muted" for="ratBox" style="display:block;margin-top:.55rem">Private rationale (optional — stays local only)</label>
-      <textarea class="rat" id="ratBox" placeholder="Optional note explaining why you chose this option...">${h(res.rationale)}</textarea>
+      ${(!INITIAL.liveToken || isLocalOwnerSession())
+        ? `<label class="tiny muted" for="ratBox" style="display:block;margin-top:.55rem">Private rationale (optional — stays local only)</label>
+      <textarea class="rat" id="ratBox" placeholder="Optional note explaining why you chose this option...">${h(res.rationale)}</textarea>`
+        : `<div class="tiny muted" style="margin-top:.55rem">Local-only private rationales are only saved in local host owner sessions.</div>`}
       <div class="tiny muted" id="decisionImpactNote" style="margin-top:.5rem">${res.chosen ? ('Action Pack effect: ' + h(describeDecisionImpact(fn, res.chosen))) : 'Select option a, b, or c above to preview its effect in the Action Pack.'}</div>
       <div class="row" style="margin-top:.65rem">
         <button class="btn primary" id="btnMarkResolved" ${res.chosen ? '' : 'disabled'}>${res.status === 'resolved' ? ('Update Decision (' + h(res.chosen) + ')') : (res.chosen ? ('Confirm Decision (' + h(res.chosen) + ')') : 'Select a, b, or c to Confirm')}</button>
@@ -9886,7 +10016,7 @@ function buildLivingBriefMd() {
         const fl = (D.files || []).find(f => f.rel === pin.fileRel) || (D.files || []).find(f => f.name === pin.fileName);
         if (fl) {
           const topCol = fl.numericSummary && fl.numericSummary.cols && fl.numericSummary.cols[0];
-          const topStr = topCol ? (' · ' + topCol.header + ': ' + (topCol.isMoney ? fmtUsd(topCol.sumCents) : Math.round(topCol.sumCents / 100))) : '';
+          const topStr = topCol ? (' · ' + topCol.header + ': ' + ((topCol.sumCents == null || topCol.mixedCurrency || topCol.mixedNumberFormat || topCol.ambiguousNumberFormat) ? 'not summed (mixed/ambig.)' : (topCol.isMoney ? fmtCurrencyCentsClient(topCol.sumCents, topCol.currency || 'USD') : Math.round(topCol.sumCents / 100)))) : '';
           lines.push('- **' + fl.name + '** (`' + fl.rel + '`, ' + fl.format + ', ' + fl.recordCount + ' rows' + topStr + ')');
         }
       } else {
@@ -11803,7 +11933,7 @@ document.addEventListener('click', e => {
             findingId: fn.id,
             chosen: chosenKey,
             chosenText: chosenTxt,
-            rationale: ratTxt,
+            ...(canSign ? { rationale: ratTxt } : {}),
             signEd25519: canSign
           })
         }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
@@ -12167,7 +12297,9 @@ window.addEventListener('dragleave', () => {
 window.addEventListener('drop', async e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove('drag-over');
   if (INITIAL.liveToken) {
-    notify('Copy files or folders into drop-files-here/ (click "Open drop-files-here/"), then click Re-scan.');
+    notify(isLocalOwnerSession()
+      ? 'Copy files or folders into drop-files-here/ (click "Open drop-files-here/"), then click Re-scan.'
+      : 'Ask your workspace admin to add files to the shared folder, then click Re-scan.');
     return;
   }
   const collected = await collectDroppedFiles(e.dataTransfer);

@@ -347,6 +347,51 @@ function computeWorkspaceFingerprint(dropDir, connectors, includeDrop = true) {
   return sha256(Buffer.from(lines.join('\n'), 'utf8')).toString('hex').slice(0, 24);
 }
 
+async function statFolderMetaAsync(rootDir, prefixLabel, outLines, maxFiles = 2000, maxDepth = 10) {
+  if (!rootDir) return;
+  let rootReal;
+  try { rootReal = await fs.promises.realpath(rootDir); } catch { return; }
+  let seen = 0;
+  async function walk(cur, depth) {
+    if (depth > maxDepth || seen >= maxFiles) return;
+    let ents;
+    try {
+      ents = (await fs.promises.readdir(cur, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+    } catch { return; }
+    const filesToStat = [];
+    for (const ent of ents) {
+      if (seen >= maxFiles) break;
+      if (ent.name.startsWith('.') || ent.name.startsWith('~$') || ent.name === 'node_modules' || ent.name === '.git') continue;
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) { await walk(full, depth + 1); continue; }
+      if (!ent.isFile()) continue;
+      filesToStat.push(full);
+      seen++;
+    }
+    const BATCH = 32;
+    for (let i = 0; i < filesToStat.length; i += BATCH) {
+      const slice = filesToStat.slice(i, i + BATCH);
+      const stats = await Promise.all(slice.map(async full => {
+        try {
+          const st = await fs.promises.stat(full);
+          const rel = path.relative(rootReal, full).replace(/\\/g, '/');
+          return `${prefixLabel}:${rel}:${st.size}:${Math.round(st.mtimeMs)}`;
+        } catch { return null; }
+      }));
+      for (const ln of stats) if (ln) outLines.push(ln);
+    }
+  }
+  await walk(rootReal, 0);
+}
+
+async function computeWorkspaceFingerprintAsync(dropDir, connectors, includeDrop = true) {
+  const lines = [];
+  if (includeDrop && dropDir) await statFolderMetaAsync(dropDir, 'drop', lines);
+  for (const c of connectors || []) await statFolderMetaAsync(c.path, `src:${c.id}`, lines);
+  lines.sort();
+  return sha256(Buffer.from(lines.join('\n'), 'utf8')).toString('hex').slice(0, 24);
+}
+
 const CHAT_STOP_WORDS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'what', 'which', 'where', 'when', 'how', 'why', 'are', 'was', 'were', 'have', 'has', 'had', 'about', 'into', 'your', 'our', 'can', 'you', 'give', 'show', 'tell', 'list', 'all', 'any', 'file', 'files', 'data', 'here', 'does', 'did', 'not', 'but', 'out', 'per', 'its', 'more', 'most', 'some', 'many', 'much']);
 
 function tokenizeChatQuery(q) {
@@ -438,9 +483,21 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
   };
 
   const fmtSummaryCol = c => {
-    const val = c.isMoney
-      ? ('$' + (c.sumCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (c.fromDocument ? ' [doc mention]' : ''))
-      : (Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]');
+    let val;
+    if (c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat) {
+      const reasons = [];
+      if (c.mixedCurrency) reasons.push(`mixed currencies${Array.isArray(c.currencies) && c.currencies.length ? ' ' + c.currencies.join('/') : ''}`);
+      if (c.mixedNumberFormat) reasons.push('mixed EU/US format');
+      if (c.ambiguousNumberFormat) reasons.push('ambiguous 3-digit format');
+      val = `not summed (${reasons.join(', ') || 'unverified'})`;
+    } else if (c.isMoney) {
+      const cur = c.currency || 'USD';
+      const sym = cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : cur === 'JPY' ? '¥' : cur === 'USD' ? '$' : `${cur} `;
+      const neg = c.sumCents < 0 ? '-' : '';
+      val = neg + sym + (Math.abs(c.sumCents) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (c.fromDocument ? ' [doc mention]' : '');
+    } else {
+      val = Math.round(c.sumCents / 100).toLocaleString('en-US') + ' [unit-less]';
+    }
     return `${sanitizeDecisionText(c.header, 80)}=${val}`;
   };
 
@@ -472,19 +529,24 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     invChars += ln.length + 1;
   }
 
-  // Build map of raw full records/text by rel for deep row-level retrieval (past 200-row UI preview & past 6,000 rows)
-  const rawByRel = new Map();
-  for (const rf of loadedFiles || []) {
-    const rRel = String(rf.rel || rf.name || '').replace(/\\/g, '/');
-    if (Array.isArray(rf.sheets)) {
-      for (const sh of rf.sheets) rawByRel.set(`${rRel}#${sh.name}`, { headers: sh.headers || [], records: sh.records || [], text: sh.rawPreview || '' });
-    } else if (rf.pdf && Array.isArray(rf.pdf.records)) {
-      rawByRel.set(rRel, { headers: rf.pdf.headers || [], records: rf.pdf.records, text: rf.pdf.text || rf.text || '' });
-    } else if (rf.slides && Array.isArray(rf.slides.records)) {
-      rawByRel.set(rRel, { headers: rf.slides.headers || [], records: rf.slides.records, text: rf.slides.text || rf.text || '' });
-    } else {
-      rawByRel.set(rRel, { headers: [], records: null, text: String(rf.text || ''), ext: String(rf.ext || path.extname(rRel)).toLowerCase() });
+  // Build map of raw full records/text by rel (cached across turns on opts.chatRowIndex)
+  const chatRowIndex = (opts && opts.chatRowIndex instanceof Map) ? opts.chatRowIndex : null;
+  let rawByRel = chatRowIndex ? chatRowIndex.get('__rawByRel') : null;
+  if (!rawByRel) {
+    rawByRel = new Map();
+    for (const rf of loadedFiles || []) {
+      const rRel = String(rf.rel || rf.name || '').replace(/\\/g, '/');
+      if (Array.isArray(rf.sheets)) {
+        for (const sh of rf.sheets) rawByRel.set(`${rRel}#${sh.name}`, { headers: sh.headers || [], records: sh.records || [], text: sh.rawPreview || '', textLow: null, searchLines: null });
+      } else if (rf.pdf && Array.isArray(rf.pdf.records)) {
+        rawByRel.set(rRel, { headers: rf.pdf.headers || [], records: rf.pdf.records, text: rf.pdf.text || rf.text || '', textLow: null, searchLines: null });
+      } else if (rf.slides && Array.isArray(rf.slides.records)) {
+        rawByRel.set(rRel, { headers: rf.slides.headers || [], records: rf.slides.records, text: rf.slides.text || rf.text || '', textLow: null, searchLines: null });
+      } else {
+        rawByRel.set(rRel, { headers: [], records: null, text: String(rf.text || ''), textLow: null, searchLines: null, ext: String(rf.ext || path.extname(rRel)).toLowerCase() });
+      }
     }
+    if (chatRowIndex) chatRowIndex.set('__rawByRel', rawByRel);
   }
 
   // 2. Score every file against query tokens + pull matching rows/snippets
@@ -503,35 +565,47 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     const rawEntry = rawByRel.get(fl.rel);
     if (rawEntry && rawEntry.records === null && rawEntry.text && (rawEntry.ext === '.csv' || rawEntry.ext === '.tsv')) {
       // Only pay full CSV parse cost when query tokens appear somewhere in the raw text (fast pre-filter!)
-      const txtLowQuick = tokens.length ? rawEntry.text.toLowerCase() : '';
+      if (tokens.length && rawEntry.textLow === null) rawEntry.textLow = rawEntry.text.toLowerCase();
+      const txtLowQuick = tokens.length ? rawEntry.textLow : '';
       const maybeHits = !tokens.length || tokens.some(tk => txtLowQuick.includes(tk));
       if (maybeHits) {
-        try { rawEntry.records = parseCsv(rawEntry.text).records || []; } catch { rawEntry.records = []; }
-      } else {
-        rawEntry.records = [];
+        try {
+          rawEntry.records = (parseCsv(rawEntry.text).records || []).map(r => ({ line: r.__row || r.line || 0, fields: r.fields || r }));
+        } catch { rawEntry.records = []; }
+        rawEntry.searchLines = null;
       }
     }
-    const fullRecs = (rawEntry && Array.isArray(rawEntry.records) && rawEntry.records.length)
-      ? rawEntry.records.map(r => ({ line: r.__row || r.line || 0, fields: r.fields || r }))
+    const useRawRecs = Boolean(rawEntry && Array.isArray(rawEntry.records) && rawEntry.records.length);
+    const fullRecs = useRawRecs
+      ? (rawEntry.records[0] && 'fields' in rawEntry.records[0]
+          ? rawEntry.records
+          : (rawEntry.records = rawEntry.records.map(r => ({ line: r.__row || r.line || 0, fields: r.fields || r }))))
       : (fl.records || []);
 
     const matchedRows = [];
     if (tokens.length) {
       const scanLen = Math.min(fullRecs.length, MAX_SCAN_ROWS_PER_FILE);
       if (fullRecs.length > MAX_SCAN_ROWS_PER_FILE) cappedRowFiles++;
+      let searchLines = useRawRecs ? rawEntry.searchLines : null;
+      if (!searchLines || searchLines.length < scanLen) {
+        searchLines = new Array(scanLen);
+        for (let ri = 0; ri < scanLen; ri++) {
+          const flds = fullRecs[ri].fields || {};
+          searchLines[ri] = Object.entries(flds)
+            .filter(([k, v]) => k !== '__row' && v !== '' && v != null)
+            .map(([k, v]) => `${k}=${String(v).replace(/\s+/g, ' ').trim().slice(0, 400)}`)
+            .join(' | ')
+            .toLowerCase();
+        }
+        if (useRawRecs && rawEntry) rawEntry.searchLines = searchLines;
+      }
       for (let ri = 0; ri < scanLen; ri++) {
-        const r = fullRecs[ri];
-        const flds = r.fields || {};
-        const lineStr = Object.entries(flds)
-          .filter(([k, v]) => k !== '__row' && v !== '' && v != null)
-          .map(([k, v]) => `${k}=${String(v).replace(/\s+/g, ' ').trim().slice(0, 400)}`)
-          .join(' | ');
-        const low = lineStr.toLowerCase();
+        const low = searchLines[ri];
         let hits = 0;
         for (const tk of tokens) if (low.includes(tk)) hits++;
         if (hits > 0) {
           score += hits * 3;
-          matchedRows.push({ hits, line: r.line || 0, fields: flds });
+          matchedRows.push({ hits, line: fullRecs[ri].line || 0, fields: fullRecs[ri].fields || {} });
         }
       }
       matchedRows.sort((a, b) => b.hits - a.hits);
@@ -564,7 +638,8 @@ function buildFullFolderChatEvidence(loadedFiles, model, queryText, activeContex
     // Fallback text snippet match for PDF/RTF/MD/TXT/LOG
     let snippet = '';
     if (rawEntry && rawEntry.text && tokens.length && !matchedRows.length && !matchedParas.length) {
-      const txtLow = rawEntry.text.toLowerCase();
+      if (rawEntry.textLow === null) rawEntry.textLow = rawEntry.text.toLowerCase();
+      const txtLow = rawEntry.textLow;
       for (const tk of tokens) {
         const pos = txtLow.indexOf(tk);
         if (pos >= 0) {
@@ -1303,7 +1378,7 @@ function buildDeterministicCompaction(prevSummary, olderMsgs) {
 async function fetchWithTimeout(url, opts = {}, ms = 1400) {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), ms);
-  try { return await fetch(url, { ...opts, signal: ac.signal }); }
+  try { return await fetch(url, { redirect: 'error', ...opts, signal: ac.signal }); }
   catch (err) {
     if (err && (err.name === 'AbortError' || /aborted/i.test(String(err.message || '')))) {
       const sec = Math.max(1, Math.round(ms / 1000));
@@ -1432,7 +1507,7 @@ function sanitizeUntrustedFence(raw) {
   return String(raw || '')
     .replace(/[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u00ad]/g, '')
     .replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
-    .replace(/\[\s*(?:BEGIN|END)\s+UNTRUSTED[^\]]*\]/gi, '[redacted-fence]');
+    .replace(/\[\s{0,16}(?:BEGIN|END)\s{1,16}UNTRUSTED(?:[^\]]{0,200}\])?/gi, '[redacted-fence]');
 }
 
 async function callLLM(store, { provider, model, messages, systemRules, contextSummary, timeoutMs }) {
@@ -1543,6 +1618,14 @@ export function createCommonGroundServer(options = {}) {
     return applyTriageHandled(base, handledMap, (snap && snap.skippedFiles) || []);
   }
 
+  function resolveAllowedModel(actor, cfg, requestedModel) {
+    const fallback = (cfg && cfg.selectedModel && cfg.selectedModel.provider)
+      ? cfg.selectedModel
+      : { provider: 'offline', model: 'offline' };
+    if (!actor || !actor.isAdmin) return fallback;
+    return (requestedModel && requestedModel.provider) ? requestedModel : fallback;
+  }
+
   function computeWorkspaceChangeInfo(snap, td, opts = {}) {
     const autoInit = Boolean(opts && opts.autoInit);
     const actor = (opts && opts.actor) || null;
@@ -1552,12 +1635,18 @@ export function createCommonGroundServer(options = {}) {
     }
     const displayRoot = snap.rootName || (snap.model && snap.model.rootName) || 'workspace';
     const scopeKey = canonicalSnapshotKey(store, sourceId);
-    const curSnap = buildWorkspaceSnapshot(snap.model, {
+    const cachedSnap = snap._curSnapCache && snap._curSnapCache.fp === snap.fingerprint && snap._curSnapCache.root === displayRoot
+      ? snap._curSnapCache.snap
+      : null;
+    const curSnap = cachedSnap || buildWorkspaceSnapshot(snap.model, {
       rootName: displayRoot,
       workspaceFingerprint: snap.fingerprint,
       capturedBy: (actor && actor.displayName) || 'Local Owner',
       capturedById: (actor && actor.id) || 'local'
     });
+    if (!cachedSnap && snap) {
+      snap._curSnapCache = { fp: snap.fingerprint, root: displayRoot, snap: curSnap };
+    }
     const st = autoInit
       ? snapshots.ensureAutoBaseline(scopeKey, curSnap)
       : snapshots.readState(scopeKey);
@@ -1602,19 +1691,14 @@ export function createCommonGroundServer(options = {}) {
       hasUserFiles: true,
       rootName,
       model,
-      packId: cleanPack
+      packId: cleanPack,
+      chatRowIndex: new Map()
     };
     if (wsCache.size > 8) wsCache.clear();
     wsCache.set(cacheKey, entry);
     return { ...entry, cacheHit: false };
   }
-  function getCachedWorkspace(mine, sourceId = '') {
-    const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
-    const includeDrop = !sourceId;
-    const fp = computeWorkspaceFingerprint(dropDir, scoped, includeDrop);
-    const cacheKey = `${sourceId || '*'}::${fp}`;
-    const hit = wsCache.get(cacheKey);
-    if (hit) return { ...hit, cacheHit: true };
+  function buildWorkspaceCacheEntry(fp, scoped, includeDrop) {
     const sourceStatuses = inspectConnectorStatus(scoped);
     const offlineSkipped = sourceStatuses
       .filter(s => !s.online)
@@ -1636,7 +1720,27 @@ export function createCommonGroundServer(options = {}) {
       : (scoped.length === 1 && !dropRes.files.length ? scoped[0].label : 'workspace-sources');
     const model = hasUserFiles ? deconstructFolder(combined, { rootName }) : null;
     if (wsCache.size > 4) wsCache.clear();
-    const entry = { fingerprint: fp, indexedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), combined, skippedFiles, sourceStatuses, hasUserFiles, rootName, model, fullRowsCache: new Map() };
+    return { fingerprint: fp, indexedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), combined, skippedFiles, sourceStatuses, hasUserFiles, rootName, model, fullRowsCache: new Map(), chatRowIndex: new Map() };
+  }
+  function getCachedWorkspace(mine, sourceId = '') {
+    const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
+    const includeDrop = !sourceId;
+    const fp = computeWorkspaceFingerprint(dropDir, scoped, includeDrop);
+    const cacheKey = `${sourceId || '*'}::${fp}`;
+    const hit = wsCache.get(cacheKey);
+    if (hit) return { ...hit, cacheHit: true };
+    const entry = buildWorkspaceCacheEntry(fp, scoped, includeDrop);
+    wsCache.set(cacheKey, entry);
+    return { ...entry, cacheHit: false };
+  }
+  async function getCachedWorkspaceAsync(mine, sourceId = '') {
+    const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
+    const includeDrop = !sourceId;
+    const fp = await computeWorkspaceFingerprintAsync(dropDir, scoped, includeDrop);
+    const cacheKey = `${sourceId || '*'}::${fp}`;
+    const hit = wsCache.get(cacheKey);
+    if (hit) return { ...hit, cacheHit: true };
+    const entry = buildWorkspaceCacheEntry(fp, scoped, includeDrop);
     wsCache.set(cacheKey, entry);
     return { ...entry, cacheHit: false };
   }
@@ -2196,7 +2300,7 @@ export function createCommonGroundServer(options = {}) {
         const reqPack = String(url.searchParams.get('pack') || '').trim();
         const packSnap = reqPack ? getRolePackWorkspace(reqPack) : null;
         const mine = packSnap ? [] : allowedConnectorsForMember(store, localKey.memberId);
-        const snap = packSnap || getCachedWorkspace(mine, '');
+        const snap = packSnap || await getCachedWorkspaceAsync(mine, '');
         let model = snap && snap.model;
         if (!model) model = getDemoSnapshot().model;
         return sendJson(res, 200, { ok: true, teamDecisions: loadTeamDecisionOverlays(store, model) });
@@ -2210,8 +2314,10 @@ export function createCommonGroundServer(options = {}) {
         }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         const snap = getCachedWorkspace(mine, '');
-        let model = snap && snap.model;
-        if (!model) model = getDemoSnapshot().model;
+        const model = snap && snap.hasUserFiles ? snap.model : null;
+        if (!model) {
+          return sendJson(res, 400, { error: 'Shared team decisions require loaded workspace files (cannot persist decisions on built-in demo data).' });
+        }
         const finding = model && Array.isArray(model.findings) ? model.findings.find(f => f.id === b.findingId) : null;
         if (!finding) {
           return sendJson(res, 404, { error: 'Finding not found in current workspace' });
@@ -2287,7 +2393,7 @@ export function createCommonGroundServer(options = {}) {
         if (sourceId && !mine.some(c => c.id === sourceId)) {
           return sendJson(res, 404, { error: `Source not found: ${sourceId}` });
         }
-        const snap = getCachedWorkspace(mine, sourceId);
+        const snap = await getCachedWorkspaceAsync(mine, sourceId);
         const td = loadTeamDecisionOverlays(store, snap.model);
         const ci = computeWorkspaceChangeInfo(snap, td, { autoInit: Boolean(!metaOnly && !sourceId && actor && actor.isAdmin), actor, sourceId });
         if (metaOnly) {
@@ -2324,7 +2430,7 @@ export function createCommonGroundServer(options = {}) {
         if (sourceId && !mine.some(c => c.id === sourceId)) {
           return sendJson(res, 404, { error: `Source not found: ${sourceId}` });
         }
-        const snap = getCachedWorkspace(mine, sourceId);
+        const snap = await getCachedWorkspaceAsync(mine, sourceId);
         const td = loadTeamDecisionOverlays(store, snap.model);
         const ci = computeWorkspaceChangeInfo(snap, td, { autoInit: Boolean(!sourceId && actor && actor.isAdmin), actor, sourceId });
         return sendJson(res, 200, { ok: true, workspaceFingerprint: snap.fingerprint, changeDigest: ci.changeDigest, snapshotHistory: ci.snapshotHistory });
@@ -2341,7 +2447,7 @@ export function createCommonGroundServer(options = {}) {
         if (sourceId && !mine.some(c => c.id === sourceId)) {
           return sendJson(res, 404, { error: `Source not found: ${sourceId}` });
         }
-        const snap = getCachedWorkspace(mine, sourceId);
+        const snap = await getCachedWorkspaceAsync(mine, sourceId);
         if (!snap || !snap.hasUserFiles || !snap.model) {
           return sendJson(res, 400, { error: 'No workspace files loaded to save as a baseline snapshot' });
         }
@@ -2369,7 +2475,7 @@ export function createCommonGroundServer(options = {}) {
         const reqPack = String(url.searchParams.get('pack') || '').trim();
         const packSnap = reqPack ? getRolePackWorkspace(reqPack) : null;
         const mine = packSnap ? [] : allowedConnectorsForMember(store, localKey.memberId);
-        const snap = packSnap || getCachedWorkspace(mine, '');
+        const snap = packSnap || await getCachedWorkspaceAsync(mine, '');
         const triage = resolveTriageForActor(snap, actor, Boolean(packSnap));
         return sendJson(res, 200, { ok: true, triage, isTeamMode: isTeamModeServer() });
       }
@@ -2426,7 +2532,7 @@ export function createCommonGroundServer(options = {}) {
         const reqPack = String((b && b.rolePack) || '').trim();
         const packSnap = reqPack ? getRolePackWorkspace(reqPack) : null;
         const mine = packSnap ? [] : allowedConnectorsForMember(store, localKey.memberId);
-        const snap = packSnap || getCachedWorkspace(mine, '');
+        const snap = packSnap || await getCachedWorkspaceAsync(mine, '');
         const model = (snap && snap.model) || getDemoSnapshot().model;
         const td = packSnap ? { overlays: [], byFindingId: {} } : loadTeamDecisionOverlays(store, model);
         const ci = packSnap ? { changeDigest: null } : computeWorkspaceChangeInfo(snap, td, { autoInit: false, actor, sourceId: '' });
@@ -2468,7 +2574,7 @@ export function createCommonGroundServer(options = {}) {
         const beforeChars = prevSummary.length + allMsgs.reduce((a, m) => a + String((m && m.text) || '').length, 0);
 
         const cfg = store.getLocalConfig();
-        const sel = (b.selectedModel && b.selectedModel.provider) ? b.selectedModel : (cfg.selectedModel || { provider: 'offline', model: 'offline' });
+        const sel = resolveAllowedModel(actor, cfg, b.selectedModel);
         let compactedSummary = '';
         if (sel.provider && sel.provider !== 'offline' && older.length) {
           try {
@@ -2512,7 +2618,7 @@ export function createCommonGroundServer(options = {}) {
         const text = String(b.text || '').trim();
         if (!text) return sendJson(res, 400, { error: 'Message text required' });
         const cfg = store.getLocalConfig();
-        const sel = (b.selectedModel && b.selectedModel.provider) ? b.selectedModel : (cfg.selectedModel || { provider: 'offline', model: 'offline' });
+        const sel = resolveAllowedModel(actor, cfg, b.selectedModel);
         if (!sel.provider || sel.provider === 'offline') {
           return sendJson(res, 200, { mode: 'offline', reply: null });
         }
@@ -2546,7 +2652,7 @@ export function createCommonGroundServer(options = {}) {
         const reqPack = String(b.rolePack || '').trim();
         const packSnap = reqPack ? getRolePackWorkspace(reqPack) : null;
         const mine = packSnap ? [] : allowedConnectorsForMember(store, localKey.memberId);
-        const snap = packSnap || getCachedWorkspace(mine, '');
+        const snap = packSnap || await getCachedWorkspaceAsync(mine, '');
         const indexMeta = {
           fingerprint: snap.fingerprint || String(b.workspaceFingerprint || '').slice(0, 32),
           indexedAt: snap.indexedAt || null,
@@ -2596,7 +2702,8 @@ export function createCommonGroundServer(options = {}) {
             userHomeState,
             activeFilterSection,
             changeDigest: ciChat.changeDigest,
-            messageTriage: triageForChat
+            messageTriage: triageForChat,
+            chatRowIndex: snap.chatRowIndex
           });
           retrievalText = ret.text;
           retrievedFiles = ret.retrievedFiles;
@@ -2655,7 +2762,7 @@ export function createCommonGroundServer(options = {}) {
       if (req.method === 'POST' && url.pathname === '/api/suggest-views') {
         const b = await readBody(req, 256 * 1024);
         const cfg = store.getLocalConfig();
-        const sel = (b.selectedModel && b.selectedModel.provider) ? b.selectedModel : (cfg.selectedModel || { provider: 'offline', model: 'offline' });
+        const sel = resolveAllowedModel(actor, cfg, b.selectedModel);
         if (!sel.provider || sel.provider === 'offline') {
           return sendJson(res, 200, { mode: 'offline', suggestion: null });
         }

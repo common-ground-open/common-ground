@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -15,7 +16,8 @@ import zlib from 'node:zlib';
 import { createCommonGroundServer, detectStandaloneAppLauncher, jcs } from './server.mjs';
 import {
   snapshotPublicUrl, deconstructFolder, loadFolderFiles,
-  parseCsv, parseMoneyCents, listAllowedFiles,
+  parseCsv, parseMoneyCents, summarizeCsvFiles, reconcileCsvPair, listAllowedFiles,
+  isPrivateIp, assertPublicHttpsUrl,
   createWorkspaceStore, grantSourceFolder, revokeSourceFolder, inspectConnectorStatus,
   classifyConnectorPath, isCloudPlaceholderStat, allowedConnectorsForMember,
   readAllowedFile, stageDecisionProposal, approveAndSignProposal,
@@ -3090,7 +3092,302 @@ try {
     }
   }
 
-  console.log('OK: app/smoke_test.mjs passed (40/40 v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 41. v0.5.4 Adversarial Security & Correctness Audit Fixes (Part 1 + F-01 through F-15)
+  {
+    const p1Base = path.join(tmpBase, 'v054-audit');
+    fs.mkdirSync(p1Base, { recursive: true });
+
+    // Part 1: Repro A & A+ (unapproved spoofed profile rejected & not blessed on founder restart)
+    const shareA = path.join(p1Base, 'shareA');
+    const sFounder = createWorkspaceStore(shareA, path.join(p1Base, 'locFounderA'));
+    const kFounder = sFounder.ensureDeviceKey();
+    sFounder.ensureWorkspace(kFounder);
+
+    const sAtt = createWorkspaceStore(shareA, path.join(p1Base, 'locAttA'));
+    const kAtt = sAtt.ensureDeviceKey();
+    sAtt.ensureWorkspace(kAtt);
+    const attProfPath = path.join(shareA, 'members', kAtt.memberId, 'profile.json');
+    fs.writeFileSync(attProfPath, JSON.stringify({
+      ...JSON.parse(fs.readFileSync(attProfPath, 'utf8')),
+      name: 'Founder (This Device)',
+      role: 'founder'
+    }, null, 2));
+    signDecisionReceipt(sAtt, kAtt, { question: 'Approve $250k wire', options: { a: 'Approve', b: 'Reject' }, chosen: 'a' });
+
+    const vA1 = verifyAllMemberReceipts(sFounder);
+    assert.equal(vA1.ok, false, 'Part 1 Repro A: unapproved signer must fail verification');
+    assert.equal(vA1.receipts[0].code, 'E_KEY_UNENROLLED');
+    assert.notEqual(vA1.receipts[0].memberName, 'Founder (This Device)');
+    assert.equal(vA1.receipts[0].role, 'unapproved');
+
+    sFounder.ensureWorkspace(kFounder);
+    const vA2 = verifyAllMemberReceipts(sFounder);
+    assert.equal(vA2.ok, false, 'Part 1 Repro A+: founder restart must NOT bless unsigned profile.json into roster.json');
+    assert.equal(vA2.receipts[0].code, 'E_KEY_UNENROLLED');
+
+    // Legitimate approval uses signed roster name/role even if shared profile.json is later tampered
+    sFounder.enrollMember({ id: kAtt.memberId, name: 'Finance Reviewer', role: 'member', pubKey: 'ed25519:' + kAtt.pubB64u });
+    fs.writeFileSync(attProfPath, JSON.stringify({
+      ...JSON.parse(fs.readFileSync(attProfPath, 'utf8')),
+      name: 'Founder (This Device)',
+      role: 'founder'
+    }, null, 2));
+    const vApproved = verifyAllMemberReceipts(sFounder);
+    assert.equal(vApproved.ok, true);
+    assert.equal(vApproved.receipts[0].memberName, 'Finance Reviewer');
+    assert.equal(vApproved.receipts[0].role, 'member');
+
+    // Receipt deletion caught via local receiptTips high-water mark
+    fs.unlinkSync(path.join(shareA, 'members', kAtt.memberId, 'receipts', 'seq-000000.json'));
+    const vDel = verifyAllMemberReceipts(sFounder);
+    assert.equal(vDel.ok, false, 'Part 1: deleted receipt must fail verification');
+    assert.ok(vDel.alerts.some(a => a.code === 'E_RECEIPT_MISSING' && a.memberId === kAtt.memberId));
+
+    // Part 1: Repro B (total shared-folder wipe & attacker re-init caught by founder and pinned member)
+    const shareB = path.join(p1Base, 'shareB');
+    const sF = createWorkspaceStore(shareB, path.join(p1Base, 'locFB'));
+    const kF = sF.ensureDeviceKey();
+    sF.ensureWorkspace(kF);
+    signDecisionReceipt(sF, kF, { question: 'Original budget freeze', options: { a: 'Freeze', b: 'Spend' }, chosen: 'a' });
+
+    const sM = createWorkspaceStore(shareB, path.join(p1Base, 'locMB'));
+    const kM = sM.ensureDeviceKey();
+    sM.ensureWorkspace(kM);
+    assert.equal(verifyAllMemberReceipts(sM).ok, true);
+
+    fs.rmSync(shareB, { recursive: true, force: true });
+    fs.mkdirSync(shareB, { recursive: true });
+    const sNewAtt = createWorkspaceStore(shareB, path.join(p1Base, 'locNewAtt'));
+    const kNewAtt = sNewAtt.ensureDeviceKey();
+    sNewAtt.ensureWorkspace(kNewAtt);
+    signDecisionReceipt(sNewAtt, kNewAtt, { question: 'Approve $500k transfer', options: { a: 'Approve', b: 'Deny' }, chosen: 'a' });
+
+    for (const st of [sF, sM]) {
+      const v = verifyAllMemberReceipts(st);
+      assert.equal(v.ok, false, 'Part 1 Repro B: shared-folder wipe must fail closed');
+      assert.equal(v.receipts[0].code, 'E_FOUNDER_MISMATCH');
+      assert.ok(v.alerts.some(a => a.code === 'E_FOUNDER_MISMATCH'));
+      assert.ok(v.alerts.some(a => a.code === 'E_RECEIPT_MISSING' && a.memberId === kF.memberId));
+    }
+
+    // F-01 / F-02 / F-04 / F-10: Path jail hardening
+    const jailShare = path.join(p1Base, 'jailShare');
+    const jailLocal = path.join(p1Base, 'cg-local-plain');
+    const sJail = createWorkspaceStore(jailShare, jailLocal);
+    sJail.ensureDeviceKey();
+    const nestedDotSub = path.join(p1Base, '.hidden-app', 'sub');
+    fs.mkdirSync(nestedDotSub, { recursive: true });
+    fs.writeFileSync(path.join(nestedDotSub, 'creds.json'), '{"token":"secret"}', 'utf8');
+    assert.throws(() => grantSourceFolder(sJail, nestedDotSub, 'HiddenSub'), err => err.status === 403, 'F-04: nested dot-dir subdir must be refused');
+
+    // public-snapshots inside dataDir remains allowed
+    const pubSnaps = path.join(jailShare, 'public-snapshots');
+    fs.mkdirSync(pubSnaps, { recursive: true });
+    fs.writeFileSync(path.join(pubSnaps, 'page.html'), '<p>ok</p>', 'utf8');
+    const psGrant = grantSourceFolder(sJail, pubSnaps, 'PubSnaps');
+    assert.ok(psGrant.connector && psGrant.connector.id);
+
+    if (process.platform === 'win32') {
+      assert.throws(() => grantSourceFolder(sJail, '\\\\?\\' + os.homedir(), 'ExtHome'), err => err.status === 403, 'F-02: extended prefix homedir refused');
+      assert.throws(() => grantSourceFolder(sJail, '\\\\?\\' + jailLocal, 'ExtLocal'), err => err.status === 403, 'F-02: extended prefix localDir refused');
+
+      const adsDir = path.join(p1Base, 'ads-src');
+      fs.mkdirSync(adsDir, { recursive: true });
+      fs.writeFileSync(path.join(adsDir, 'note.txt'), 'clean', 'utf8');
+      try { fs.writeFileSync(path.join(adsDir, 'note.txt:secret.txt'), 'ADS_SECRET', 'utf8'); } catch {}
+      const gAds = grantSourceFolder(sJail, adsDir, 'AdsSrc');
+      assert.throws(() => readAllowedFile([gAds.connector], gAds.connector.id, 'note.txt:secret.txt'), err => err.status === 403, 'F-10: NTFS ADS path must be refused');
+
+      // Test 8.3 short name rejection when short names are enabled on the volume
+      const dotLocal = path.join(p1Base, '.common-ground-local');
+      const sDot = createWorkspaceStore(jailShare, dotLocal);
+      sDot.ensureDeviceKey();
+      let shortDot = '';
+      try {
+        shortDot = execFileSync('cmd.exe', ['/d', '/c', `for %I in ("${dotLocal}") do @echo %~sI`], { encoding: 'utf8', windowsVerbatimArguments: true }).trim();
+      } catch {}
+      if (shortDot && shortDot.includes('~') && fs.existsSync(shortDot)) {
+        assert.throws(() => grantSourceFolder(sDot, shortDot, 'ShortLocal'), err => err.status === 403, 'F-01: 8.3 short name to dot-local dir must be refused');
+      }
+    }
+
+    // F-03: loadFolderFiles symlink check (guarded on Windows unprivileged EPERM)
+    const symDir = path.join(p1Base, 'sym-drop');
+    fs.mkdirSync(path.join(symDir, '.hidden'), { recursive: true });
+    fs.writeFileSync(path.join(symDir, '.hidden', 'secret.txt'), 'TOP_SECRET', 'utf8');
+    fs.writeFileSync(path.join(symDir, 'private.pem'), 'KEY_DATA', 'utf8');
+    fs.writeFileSync(path.join(symDir, 'ok.csv'), 'k,v\na,1\n', 'utf8');
+    try {
+      fs.symlinkSync(path.join(symDir, '.hidden', 'secret.txt'), path.join(symDir, 'harmless.txt'));
+      fs.symlinkSync(path.join(symDir, 'private.pem'), path.join(symDir, 'notes.txt'));
+    } catch {}
+    const symLoaded = loadFolderFiles(symDir);
+    assert.ok(!symLoaded.files.some(f => f.name === 'harmless.txt' || f.name === 'notes.txt'), 'F-03: symlinks to hidden files or .pem must never be loaded');
+
+    // F-06 / F-07: Mixed currency, mixed EU/US, ambiguous 3-digit, EU reconcile/summarize, decimalComma=false parity
+    const mixedCur = deconstructFolder([{ name: 'm.csv', rel: 'm.csv', ext: '.csv', text: 'Item,Amount\nA,$100.00\nB,€100.00\nC,£100.00\n' }], { rootName: 'x' }).files[0];
+    assert.equal(mixedCur.numericSummary.cols[0].mixedCurrency, true, 'F-06: mixed symbols must flag mixedCurrency');
+    assert.equal(mixedCur.numericSummary.cols[0].sumCents, null, 'F-06: mixed symbols must not be summed as USD');
+
+    const mixedIso = deconstructFolder([{ name: 'iso.csv', rel: 'iso.csv', ext: '.csv', text: 'Item,Amount\nA,$100.00\nB,$200.00\nC,EUR 500.00\n' }], { rootName: 'x' }).files[0];
+    assert.equal(mixedIso.numericSummary.cols[0].mixedCurrency, true, 'F-06: ISO currency mixed with $ must flag mixedCurrency');
+    assert.equal(mixedIso.numericSummary.cols[0].sumCents, null, 'F-06: ISO currency mixed with $ must not silently drop EUR');
+
+    const mixedFmt = deconstructFolder([{ name: 'mf.csv', rel: 'mf.csv', ext: '.csv', text: 'Item,Amount\nA,"1.234,56"\nB,2.000\nC,10.50\n' }], { rootName: 'x' }).files[0];
+    assert.equal(mixedFmt.numericSummary.cols[0].mixedNumberFormat, true, 'F-06: mixed EU/US formats must flag mixedNumberFormat');
+    assert.equal(mixedFmt.numericSummary.cols[0].sumCents, null);
+
+    const ambigDot = deconstructFolder([{ name: 'ad.csv', rel: 'ad.csv', ext: '.csv', text: 'Item,Amount\nA,1.234\nB,2.500\nC,3.750\n' }], { rootName: 'x' }).files[0];
+    assert.equal(ambigDot.numericSummary.cols[0].ambiguousNumberFormat, true, 'F-06: bare 3-digit dot numbers must flag ambiguousNumberFormat');
+    assert.equal(ambigDot.numericSummary.cols[0].sumCents, null);
+
+    assert.equal(parseMoneyCents('10,50', { decimalComma: false }), null, 'F-07: decimalComma=false must reject comma-decimal cells');
+    const cViewSrc = fs.readFileSync(new URL('./deconstruct_view.mjs', import.meta.url), 'utf8');
+    const extractClientFn = (nm) => {
+      const st = cViewSrc.indexOf(`function ${nm}(`);
+      assert.ok(st > 0, `F-07: missing client function ${nm}`);
+      let d = 0, s = false, e = st;
+      for (let i = st; i < cViewSrc.length; i++) {
+        if (cViewSrc[i] === '{') { d++; s = true; }
+        else if (cViewSrc[i] === '}') { d--; if (s && d === 0) { e = i + 1; break; } }
+      }
+      return cViewSrc.slice(st, e);
+    };
+    const { cFmt, cParse } = new Function(
+      extractClientFn('detectCellCurrencyClient') + '\n' +
+      extractClientFn('analyzeColNumFmtClient') + '\n' +
+      extractClientFn('parseMoneyClient') +
+      '; return { cFmt: analyzeColNumFmtClient, cParse: parseMoneyClient };'
+    )();
+    assert.equal(cParse('10,50', { decimalComma: false }), null, 'F-07: browser parseMoneyClient must match decimalComma=false');
+    const euBiSrv = deconstructFolder([{ name: 'eu-bi.csv', rel: 'eu-bi.csv', ext: '.csv', text: 'Dept;Amount\nIT;1.234\nIT;1.000,50\n' }], { rootName: 'x' }).files[0];
+    const euBiVals = ['1.234', '1.000,50'];
+    const euBiClientFmt = cFmt(euBiVals);
+    const euBiClientSum = euBiVals.reduce((a, v) => a + (cParse(v, { decimalComma: euBiClientFmt.decimalComma }) || 0), 0);
+    assert.equal(euBiSrv.numericSummary.cols[0].sumCents, 223450, 'F-07: server numericSummary sums EU Dept;Amount to 223450 cents');
+    assert.equal(euBiClientSum, 223450, 'F-07: browser BI parser with analyzeColNumFmtClient matches server 223450 cents');
+
+    const euSum = summarizeCsvFiles([{ name: 'eu.csv', text: 'Email;monthly_cost\nalice@example.invalid;1.234\nbob@example.invalid;1.000,50\n' }]);
+    assert.equal(euSum.tables[0].totals.monthly_cost, 2234.5, 'F-06: summarizeCsvFiles must parse EU numbers exactly');
+    const euRec = reconcileCsvPair(
+      { name: 'dir.csv', text: 'Email,Status\nbob@example.invalid,active\n' },
+      { name: 'billing.csv', text: 'Email;monthly_cost\nalice@example.invalid;1.234\nbob@example.invalid;1.000,50\n' },
+      { keyColumn: 'Email' }
+    );
+    assert.equal(euRec.costImpact.totalPeriodCents, 123400, 'F-06: reconcileCsvPair must parse EU numbers with column decimalComma');
+
+    // F-08 / F-09 / F-12 / F-13: Server RBAC model lock, empty workspace decisions, proxy 302 block, accurate landing copy
+    let proxyHits = 0;
+    let redirectTargetHits = 0;
+    const redirTarget = http.createServer((_req, res) => { redirectTargetHits++; res.writeHead(200); res.end('ok'); });
+    await new Promise(r => redirTarget.listen(0, '127.0.0.1', r));
+    const redirPort = redirTarget.address().port;
+    const mockProxy = http.createServer((req, res) => {
+      proxyHits++;
+      if (req.url && req.url.includes('redir')) {
+        res.writeHead(302, { Location: `http://127.0.0.1:${redirPort}/internal` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: 'mock-reply' } }] }));
+    });
+    await new Promise(r => mockProxy.listen(0, '127.0.0.1', r));
+    const mockProxyUrl = `http://127.0.0.1:${mockProxy.address().port}`;
+    const rbacSrv = createCommonGroundServer({
+      port: 0,
+      dataDir: path.join(p1Base, 'rbac-data'),
+      localDir: path.join(p1Base, 'rbac-local'),
+      dropDir: path.join(p1Base, 'rbac-drop'),
+      skipModelProbes: true,
+      skipOpenFolder: true
+    });
+    fs.mkdirSync(path.join(p1Base, 'rbac-drop'), { recursive: true });
+    const rbacStarted = await rbacSrv.start();
+    try {
+      const rbacStore = createWorkspaceStore(path.join(p1Base, 'rbac-data'), path.join(p1Base, 'rbac-local'));
+      const cfg = rbacStore.getLocalConfig();
+      cfg.proxyUrl = mockProxyUrl;
+      cfg.keys.proxy = 'test-key';
+      cfg.selectedModel = { provider: 'offline', model: 'offline' };
+      rbacStore.saveLocalConfig(cfg);
+
+      // F-09: empty workspace must reject /api/team-decisions (no demo overlay writes)
+      const empRes = await fetch(`${rbacStarted.url}/api/team-decisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': rbacStarted.token },
+        body: JSON.stringify({ findingId: 'find-1', chosen: 'a' })
+      });
+      assert.equal(empRes.status, 400, 'F-09: empty workspace must refuse persisting demo finding decisions');
+      assert.equal(fs.existsSync(path.join(p1Base, 'rbac-data', 'overlays')), false, 'F-09: no overlay dir should be created');
+
+      // Invite a non-admin member
+      const invRes = await fetch(`${rbacStarted.url}/api/team-users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': rbacStarted.token },
+        body: JSON.stringify({ displayName: 'Regular Member', role: 'member' })
+      });
+      const invData = await invRes.json();
+      assert.equal(invRes.status, 200);
+      const memToken = invData.token;
+
+      // F-08: member cannot override selectedModel to paid proxy when admin set offline
+      const memChat = await fetch(`${rbacStarted.url}/api/deconstruct-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': memToken },
+        body: JSON.stringify({ text: 'hello', selectedModel: { provider: 'proxy', model: 'paid-model' } })
+      });
+      const memChatJ = await memChat.json();
+      assert.equal(memChatJ.mode, 'offline', 'F-08: member must not override offline selectedModel in chat');
+      const memComp = await fetch(`${rbacStarted.url}/api/deconstruct-compact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': memToken },
+        body: JSON.stringify({ messages: [{ role: 'user', text: 'a' }, { role: 'ai', text: 'b' }, { role: 'user', text: 'c' }, { role: 'ai', text: 'd' }, { role: 'user', text: 'e' }], selectedModel: { provider: 'proxy', model: 'paid-model' } })
+      });
+      assert.equal(memComp.status, 200);
+      const memSug = await fetch(`${rbacStarted.url}/api/suggest-views`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': memToken },
+        body: JSON.stringify({ schemaProfile: [{ fileId: 'f1', name: 'a.csv', headers: ['x'] }], selectedModel: { provider: 'proxy', model: 'paid-model' } })
+      });
+      const memSugJ = await memSug.json();
+      assert.equal(memSugJ.mode, 'offline', 'F-08: member must not override offline selectedModel in suggest-views');
+      assert.equal(proxyHits, 0, 'F-08: proxy must receive 0 hits from non-admin member override');
+
+      // F-12: proxy returning 302 redirect must be rejected with 0 target hits
+      cfg.proxyUrl = `${mockProxyUrl}/redir`;
+      cfg.selectedModel = { provider: 'proxy', model: 'paid-model' };
+      rbacStore.saveLocalConfig(cfg);
+      const redirRes = await fetch(`${rbacStarted.url}/api/deconstruct-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': rbacStarted.token },
+        body: JSON.stringify({ text: 'hello' })
+      });
+      assert.ok(redirRes.status >= 500 || redirRes.status === 502, 'F-12: redirect from proxy must error');
+      assert.equal(redirectTargetHits, 0, 'F-12: redirect target must never be contacted');
+
+      // F-13: team/external landing HTML omits hardcoded "127.0.0.1 · Local only" wording
+      const uiHtml = renderDeconstructionViewHtml({ rootName: 'demo', summary: { filesCount: 0, formats: [] }, files: [], folders: [], entities: [], findings: [] }, {
+        liveToken: 'tok', isTeamMode: true, currentUser: { id: 'm1', role: 'member', isAdmin: false, authMode: 'invite-token' }
+      });
+      assert.ok(uiHtml.includes('Team workspace · Local execution'), 'F-13: landing footer must show team workspace status');
+      assert.ok(uiHtml.includes('Local-only private rationales are only saved in local host owner sessions.'), 'F-13: non-owner rationale disclosure present');
+      assert.ok(uiHtml.includes('Ask your workspace admin to add files to the shared folder'), 'F-13: non-owner drop guidance present');
+    } finally {
+      await rbacSrv.stop();
+      await new Promise(r => mockProxy.close(r));
+      await new Promise(r => redirTarget.close(r));
+    }
+
+    // F-14: SSRF edge gaps
+    assert.equal(isPrivateIp('198.51.100.1'), true, 'F-14: 198.51.100.0/24 must be blocked');
+    assert.equal(isPrivateIp('203.0.113.1'), true, 'F-14: 203.0.113.0/24 must be blocked');
+    assert.equal(isPrivateIp('100::1'), true, 'F-14: 100::/64 must be blocked');
+    assert.equal(isPrivateIp('2001:db8::1'), true, 'F-14: 2001:db8::/32 must be blocked');
+    await assert.rejects(() => assertPublicHttpsUrl('https://localhost../', { skipDns: true }), err => err.status === 403, 'F-14: multiple trailing dots on localhost must be blocked');
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (41/41 v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

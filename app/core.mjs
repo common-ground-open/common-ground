@@ -2746,15 +2746,20 @@ export function summarizeCsvFiles(fileContents) {
   const findings = [];
   for (const fc of fileContents) {
     const parsed = parseCsv(fc.text);
+    const dataRows = parsed.records.filter(r => !isSummaryRow(r, parsed.headers));
     const numCols = {};
     for (const h of parsed.headers) {
-      let sum = 0, count = 0;
-      for (const r of parsed.records) {
-        const cleaned = String(r[h] || '').replace(/[$,\s]/g, '');
-        if (/^-?\d+(\.\d+)?$/.test(cleaned)) { sum += Number(cleaned); count++; }
+      const colVals = dataRows.map(r => String(r[h] ?? '').trim()).filter(Boolean);
+      if (!colVals.length) continue;
+      const fmt = analyzeColumnNumberFormat(colVals);
+      if (fmt.mixedCurrency || fmt.mixedNumberFormat || fmt.ambiguousNumberFormat) continue;
+      let sumCents = 0, count = 0;
+      for (const raw of colVals) {
+        const c = parseMoneyCents(raw, { decimalComma: fmt.decimalComma });
+        if (c !== null) { sumCents += c; count++; }
       }
-      if (count > 0 && count === parsed.records.length) {
-        numCols[h] = Math.round(sum * 100) / 100;
+      if (count > 0 && count === colVals.length) {
+        numCols[h] = sumCents / 100;
       }
     }
     tables.push({ name: fc.name, rel: fc.rel || fc.name, hash: fc.hash || ('sha256:' + sha256(Buffer.from(String(fc.text || ''), 'utf8')).toString('hex')), headers: parsed.headers, rowCount: parsed.records.length, totals: numCols });
@@ -2803,17 +2808,68 @@ function pickKeyColumn(leftHeaders, rightHeaders, requestedKey) {
   return preferred || shared[0];
 }
 
-export function detectColumnDecimalComma(values) {
-  let euHits = 0, usHits = 0;
+export function detectCellCurrency(raw) {
+  const s = String(raw ?? '').trim().replace(/^[(\s+\-\u2212\u2013]+|[)\s+\-\u2212\u2013]+$/g, '').trim();
+  if (!s) return null;
+  if (/^(?:CA\$|C\$)|(?:CA\$|C\$)$/i.test(s)) return 'CAD';
+  if (/^(?:AU\$|A\$)|(?:AU\$|A\$)$/i.test(s)) return 'AUD';
+  if (/^US\$|US\$$/i.test(s)) return 'USD';
+  if (s.startsWith('$') || s.endsWith('$')) return 'USD';
+  if (s.startsWith('€') || s.endsWith('€')) return 'EUR';
+  if (s.startsWith('£') || s.endsWith('£')) return 'GBP';
+  if (s.startsWith('¥') || s.endsWith('¥')) return 'JPY';
+  const isoLead = s.match(/^(USD|EUR|GBP|JPY|CHF|CAD|AUD)\s+/i);
+  if (isoLead) return isoLead[1].toUpperCase();
+  const isoTrail = s.match(/\s+(USD|EUR|GBP|JPY|CHF|CAD|AUD)$/i);
+  if (isoTrail) return isoTrail[1].toUpperCase();
+  return null;
+}
+
+export function analyzeColumnNumberFormat(values) {
+  let euHits = 0, usHits = 0, ambigDot3 = 0, ambigComma3 = 0;
+  const currencies = new Set();
   for (const raw of values || []) {
-    const s = String(raw ?? '').trim().replace(/^[\s(\-+−–$€£]+|[\s)\-$€£]+$/g, '');
+    const rawStr = String(raw ?? '').trim();
+    if (!rawStr) continue;
+    const cur = detectCellCurrency(rawStr);
+    if (cur) currencies.add(cur);
+    const s = rawStr
+      .replace(/^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD)\s+/i, '')
+      .replace(/\s+(?:USD|EUR|GBP|JPY|CHF|CAD|AUD)$/i, '')
+      .replace(/^(?:CA|AU|US|C|A)\$/i, '')
+      .replace(/(?:CA|AU|US|C|A)\$$/i, '')
+      .replace(/^[\s(\-+−–$€£¥]+|[\s)\-$€£¥]+$/g, '');
     if (!s) continue;
     if (/^\d{1,3}(?:\.\d{3})+,\d{1,4}$/.test(s) || /^\d+,\d{1,2}$/.test(s)) euHits++;
     else if (/^\d{1,3}(?:,\d{3})+\.\d{1,4}$/.test(s) || /^\d+\.\d{1,2}$/.test(s)) usHits++;
+    else if (/^\d{1,3}\.\d{3}$/.test(s) && cur !== 'USD' && cur !== 'GBP' && cur !== 'CAD' && cur !== 'AUD') ambigDot3++;
+    else if (/^\d{1,3},\d{3}$/.test(s)) ambigComma3++;
   }
-  if (euHits > 0 && usHits === 0) return true;
-  if (usHits > 0 && euHits === 0) return false;
-  return undefined;
+  const decimalComma = (euHits > 0 && usHits === 0) ? true : ((usHits > 0 && euHits === 0) ? false : undefined);
+  const curList = [...currencies].sort();
+  return {
+    decimalComma,
+    currencies: curList,
+    currency: curList.length === 1 ? curList[0] : 'USD',
+    mixedCurrency: curList.length > 1,
+    mixedNumberFormat: euHits > 0 && usHits > 0,
+    ambiguousNumberFormat: (euHits === 0 && usHits === 0 && ambigDot3 > 0) || (euHits > 0 && usHits === 0 && ambigComma3 > 0)
+  };
+}
+
+export function detectColumnDecimalComma(values) {
+  return analyzeColumnNumberFormat(values).decimalComma;
+}
+
+export function fmtCurrencyCents(cents, currency = 'USD') {
+  const neg = cents < 0 ? '-' : '';
+  const abs = Math.abs(cents);
+  const num = (abs / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (currency === 'EUR') return `${neg}€${num}`;
+  if (currency === 'GBP') return `${neg}£${num}`;
+  if (currency === 'JPY') return `${neg}¥${num}`;
+  if (currency && currency !== 'USD') return `${neg}${currency} ${num}`;
+  return `${neg}$${num}`;
 }
 
 export function parseMoneyCents(val, opts = {}) {
@@ -2850,6 +2906,9 @@ export function parseMoneyCents(val, opts = {}) {
   } else if (hasComma) {
     if (opts.decimalComma === true) {
       if (/^\d+,\d{1,4}$/.test(s)) s = s.replace(',', '.');
+      else return null;
+    } else if (opts.decimalComma === false) {
+      if (/^\d{1,3}(?:,\d{3})+$/.test(s)) s = s.replace(/,/g, '');
       else return null;
     } else if (/^\d+,\d{1,2}$/.test(s)) {
       // Unambiguous European decimal comma (1-2 decimal digits; US thousands always have 3)
@@ -2965,6 +3024,11 @@ export function reconcileCsvPair(leftFile, rightFile, options = {}) {
   const rightCost = detectCostColumn(right.headers);
   const leftCost = detectCostColumn(left.headers);
   const costSpec = rightCost ? { side: 'right', ...rightCost } : (leftCost ? { side: 'left', ...leftCost } : null);
+  const costFmt = costSpec
+    ? analyzeColumnNumberFormat((costSpec.side === 'right' ? right.records : left.records).map(r => r[costSpec.header]))
+    : null;
+  const costUnsummable = Boolean(costFmt && (costFmt.mixedCurrency || costFmt.mixedNumberFormat || costFmt.ambiguousNumberFormat));
+  const costParseOpts = costFmt ? { decimalComma: costFmt.decimalComma } : {};
   let onlyInCostCents = 0;
   let mismatchCostCents = 0;
   let dupCostCents = 0;
@@ -2981,8 +3045,8 @@ export function reconcileCsvPair(leftFile, rightFile, options = {}) {
   for (const [key, lRow] of leftMap.entries()) {
     if (!rightMap.has(key)) {
       const entry = { key, row: lRow.__row, citation: `[row ${lRow.__row} · ${leftFile.name}]`, leftRecord: cleanRow(lRow) };
-      if (costSpec && costSpec.side === 'left') {
-        const c = parseMoneyCents(lRow[costSpec.header]);
+      if (costSpec && costSpec.side === 'left' && !costUnsummable) {
+        const c = parseMoneyCents(lRow[costSpec.header], costParseOpts);
         if (c !== null) { onlyInCostCents += c; flaggedCostItems++; entry.costCents = c; }
       }
       result.onlyInLeft.push(entry);
@@ -3019,18 +3083,18 @@ export function reconcileCsvPair(leftFile, rightFile, options = {}) {
   for (const [key, rRow] of rightMap.entries()) {
     if (!leftMap.has(key)) {
       const entry = { key, row: rRow.__row, citation: `[row ${rRow.__row} · ${rightFile.name}]`, rightRecord: cleanRow(rRow) };
-      if (costSpec && costSpec.side === 'right') {
-        const c = parseMoneyCents(rRow[costSpec.header]);
+      if (costSpec && costSpec.side === 'right' && !costUnsummable) {
+        const c = parseMoneyCents(rRow[costSpec.header], costParseOpts);
         if (c !== null) { onlyInCostCents += c; flaggedCostItems++; entry.costCents = c; }
       }
       result.onlyInRight.push(entry);
     }
   }
 
-  if (costSpec) {
+  if (costSpec && !costUnsummable) {
     const dupSource = costSpec.side === 'right' ? result.duplicateKeys.right : result.duplicateKeys.left;
     for (const d of dupSource) {
-      const c = parseMoneyCents(d.duplicateRow[costSpec.header]);
+      const c = parseMoneyCents(d.duplicateRow[costSpec.header], costParseOpts);
       if (c !== null) { dupCostCents += c; flaggedCostItems++; d.costCents = c; }
     }
   }
@@ -3041,22 +3105,48 @@ export function reconcileCsvPair(leftFile, rightFile, options = {}) {
     key, rows, rightRecord: cleanRow(duplicateRow), ...(typeof costCents === 'number' ? { costCents } : {})
   }));
 
-  if (costSpec && flaggedCostItems > 0) {
-    const totalPeriodCents = onlyInCostCents + mismatchCostCents + dupCostCents;
-    const annualCents = costSpec.period === 'monthly' ? totalPeriodCents * 12
-      : costSpec.period === 'annual' ? totalPeriodCents : null;
+  if (costSpec && costUnsummable) {
+    const reasons = [];
+    if (costFmt.mixedCurrency) reasons.push(`mixed currencies (${costFmt.currencies.join('/')})`);
+    if (costFmt.mixedNumberFormat) reasons.push('mixed EU/US number formats');
+    if (costFmt.ambiguousNumberFormat) reasons.push('ambiguous 3-digit separator format');
     result.costImpact = {
       column: costSpec.header,
       side: costSpec.side,
       period: costSpec.period,
+      flaggedItems: 0,
+      onlyInSideCents: 0,
+      mismatchCents: 0,
+      duplicateCents: 0,
+      totalPeriodCents: null,
+      totalPeriodFormatted: null,
+      annualizedCents: null,
+      annualizedFormatted: null,
+      warning: `Cost column "${costSpec.header}" was not summed due to ${reasons.join(' and ')}.`,
+      currencies: costFmt.currencies,
+      mixedCurrency: costFmt.mixedCurrency,
+      mixedNumberFormat: costFmt.mixedNumberFormat,
+      ambiguousNumberFormat: costFmt.ambiguousNumberFormat,
+      basis: 'plain-code safety check (0 AI calls)'
+    };
+  } else if (costSpec && flaggedCostItems > 0) {
+    const totalPeriodCents = onlyInCostCents + mismatchCostCents + dupCostCents;
+    const annualCents = costSpec.period === 'monthly' ? totalPeriodCents * 12
+      : costSpec.period === 'annual' ? totalPeriodCents : null;
+    const curCode = (costFmt && costFmt.currency) || 'USD';
+    result.costImpact = {
+      column: costSpec.header,
+      side: costSpec.side,
+      period: costSpec.period,
+      currency: curCode,
       flaggedItems: flaggedCostItems,
       onlyInSideCents: onlyInCostCents,
       mismatchCents: mismatchCostCents,
       duplicateCents: dupCostCents,
       totalPeriodCents,
-      totalPeriodFormatted: fmtUsd(totalPeriodCents),
+      totalPeriodFormatted: fmtCurrencyCents(totalPeriodCents, curCode),
       annualizedCents: annualCents,
-      annualizedFormatted: annualCents !== null ? fmtUsd(annualCents) : null,
+      annualizedFormatted: annualCents !== null ? fmtCurrencyCents(annualCents, curCode) : null,
       basis: 'plain-code integer cents (0 AI calls)'
     };
   }
@@ -3080,13 +3170,19 @@ function formatReconcileMarkdown(r) {
   }
   if (r.costImpact) {
     const ci = r.costImpact;
-    const perLabel = ci.period === 'monthly' ? '/mo' : ci.period === 'annual' ? '/yr' : '';
-    const annText = ci.annualizedFormatted ? ` (**${ci.annualizedFormatted}/yr annualized**)` : '';
-    lines.push('', '#### Flagged Cost Impact (Plain Code — Integer Cents)');
-    lines.push(`- **${ci.flaggedItems} flagged item(s)** using \`${ci.column}\`: **${ci.totalPeriodFormatted}${perLabel}**${annText}`);
-    if (ci.onlyInSideCents) lines.push(`  - Unmatched rows: ${fmtUsd(ci.onlyInSideCents)}${perLabel}`);
-    if (ci.mismatchCents) lines.push(`  - Field/status mismatches: ${fmtUsd(ci.mismatchCents)}${perLabel}`);
-    if (ci.duplicateCents) lines.push(`  - Duplicate key rows: ${fmtUsd(ci.duplicateCents)}${perLabel}`);
+    if (ci.warning) {
+      lines.push('', '#### Flagged Cost Impact (Not Summed)');
+      lines.push(`- **Warning:** ${ci.warning}`);
+    } else {
+      const perLabel = ci.period === 'monthly' ? '/mo' : ci.period === 'annual' ? '/yr' : '';
+      const annText = ci.annualizedFormatted ? ` (**${ci.annualizedFormatted}/yr annualized**)` : '';
+      const curCode = ci.currency || 'USD';
+      lines.push('', '#### Flagged Cost Impact (Plain Code — Integer Cents)');
+      lines.push(`- **${ci.flaggedItems} flagged item(s)** using \`${ci.column}\`: **${ci.totalPeriodFormatted}${perLabel}**${annText}`);
+      if (ci.onlyInSideCents) lines.push(`  - Unmatched rows: ${fmtCurrencyCents(ci.onlyInSideCents, curCode)}${perLabel}`);
+      if (ci.mismatchCents) lines.push(`  - Field/status mismatches: ${fmtCurrencyCents(ci.mismatchCents, curCode)}${perLabel}`);
+      if (ci.duplicateCents) lines.push(`  - Duplicate key rows: ${fmtCurrencyCents(ci.duplicateCents, curCode)}${perLabel}`);
+    }
   }
   if (r.numericSummary.findings.length) {
     lines.push('', '#### Numeric Totals Variance');
@@ -3192,23 +3288,47 @@ export function createWorkspaceStore(dataDir, localDir) {
     return k.length <= 8 ? '••••' : k.slice(0, 4) + '…' + k.slice(-4);
   }
 
-  // Machine-local trust pins (TOFU member pubkeys + founder anchor; NEVER stored in shared CG_DATA_DIR)
+  // Machine-local trust pins (TOFU founder anchor, approved roster source, receipt high-water marks; NEVER in CG_DATA_DIR)
   function getTrustPins() {
     const p = path.join(localDir, 'trust-pins.json');
-    const pins = readJson(p, { founderMemberId: null, founderPubKey: null, members: {} });
+    const pins = readJson(p, { workspaceId: null, founderMemberId: null, founderPubKey: null, members: {}, approvedMembers: {}, receiptTips: {} });
     if (!pins.members || typeof pins.members !== 'object') pins.members = {};
+    if (!pins.approvedMembers || typeof pins.approvedMembers !== 'object') pins.approvedMembers = {};
+    if (!pins.receiptTips || typeof pins.receiptTips !== 'object') pins.receiptTips = {};
     return pins;
   }
   const saveTrustPins = pins => writeJsonAtomic(path.join(localDir, 'trust-pins.json'), pins, 0o600);
 
   function signMemberRoster(localKey, ws) {
     if (!localKey || !localKey.privPem || !ws || localKey.memberId !== ws.founderMemberId) return null;
-    const members = listMembers().map(m => ({ id: m.id, name: m.name, role: m.role, pubKey: m.pubKey || null, allowedSources: m.allowedSources || [] }));
+    const pins = getTrustPins();
+    const founderPub = 'ed25519:' + localKey.pubB64u;
+    if (pins.founderMemberId && pins.founderMemberId !== localKey.memberId) return null;
+    const approved = { ...pins.approvedMembers };
+    if (!approved[localKey.memberId]) {
+      approved[localKey.memberId] = {
+        id: localKey.memberId,
+        name: 'Founder (This Device)',
+        role: 'founder',
+        pubKey: founderPub,
+        allowedSources: ['*']
+      };
+    }
+    const members = Object.values(approved)
+      .filter(m => m && m.id && m.pubKey)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      .map(m => ({
+        id: m.id,
+        name: String(m.name || m.id).slice(0, 80),
+        role: m.id === localKey.memberId ? 'founder' : (m.role === 'founder' ? 'member' : (VALID_ROLES.has(m.role) ? m.role : 'member')),
+        pubKey: m.pubKey,
+        allowedSources: Array.isArray(m.allowedSources) ? m.allowedSources.map(String) : []
+      }));
     const unsigned = {
       gp: 'grove-roster.v1',
       workspaceId: ws.id,
       issued_at: nowISO(),
-      issuer: { memberId: localKey.memberId, key: 'ed25519:' + localKey.pubB64u },
+      issuer: { memberId: localKey.memberId, key: founderPub },
       members
     };
     const digest = sha256(Buffer.from(jcs(unsigned), 'utf8'));
@@ -3254,9 +3374,10 @@ export function createWorkspaceStore(dataDir, localDir) {
       }, 0o644);
       fs.mkdirSync(path.join(dataDir, 'members', localKey.memberId, 'receipts'), { recursive: true });
     }
-    // Pin founder + own key in machine-local trust-pins.json (TOFU; immune to share-side tampering)
+    // Pin workspaceId + founder + own key in machine-local trust-pins.json (TOFU; immune to share-side tampering)
     const pins = getTrustPins();
     let pinsChanged = false;
+    if (!pins.workspaceId && ws.id) { pins.workspaceId = ws.id; pinsChanged = true; }
     if (!pins.founderMemberId && ws.founderMemberId) { pins.founderMemberId = ws.founderMemberId; pinsChanged = true; }
     if (!pins.founderPubKey) {
       const fPub = isFounder ? ('ed25519:' + localKey.pubB64u) : (ws.founderPubKey || (readJson(path.join(dataDir, 'members', ws.founderMemberId || '', 'profile.json'), null) || {}).pubKey || null);
@@ -3270,8 +3391,30 @@ export function createWorkspaceStore(dataDir, localDir) {
       pins.members[localKey.memberId] = 'ed25519:' + localKey.pubB64u;
       pinsChanged = true;
     }
+    if (isFounder && pins.founderMemberId === localKey.memberId) {
+      // One-time upgrade seed from an existing valid founder-signed roster (never from unsigned profiles)
+      if (!Object.keys(pins.approvedMembers).length) {
+        const existingRoster = verifySignedRoster(getSignedRoster(), 'ed25519:' + localKey.pubB64u, ws.id);
+        if (existingRoster) {
+          for (const [mid, entry] of existingRoster.entries()) {
+            pins.approvedMembers[mid] = { ...entry };
+            pins.members[mid] = entry.pubKey;
+          }
+        }
+      }
+      if (!pins.approvedMembers[localKey.memberId]) {
+        pins.approvedMembers[localKey.memberId] = {
+          id: localKey.memberId,
+          name: 'Founder (This Device)',
+          role: 'founder',
+          pubKey: 'ed25519:' + localKey.pubB64u,
+          allowedSources: ['*']
+        };
+      }
+      pinsChanged = true;
+    }
     if (pinsChanged) saveTrustPins(pins);
-    if (isFounder) signMemberRoster(localKey, ws);
+    if (isFounder && pins.founderMemberId === localKey.memberId) signMemberRoster(localKey, ws);
     return ws;
   }
 
@@ -3309,14 +3452,24 @@ export function createWorkspaceStore(dataDir, localDir) {
     const mDir = path.join(dataDir, 'members', cleanId);
     fs.mkdirSync(path.join(mDir, 'receipts'), { recursive: true });
     writeJsonAtomic(path.join(mDir, 'profile.json'), profile, 0o644);
-    // Pin enrolled member pubKey locally and re-sign roster if this device is founder
+    // Pin enrolled member locally (key + signed metadata) and re-sign roster if this device is founder
+    const devKey = readJson(path.join(localDir, 'device-key.json'), null);
+    const ws = getWorkspace();
     if (profile.pubKey) {
       const pins = getTrustPins();
       pins.members[profile.id] = profile.pubKey;
+      if (devKey && devKey.memberId === ws.founderMemberId) {
+        const assignedRole = profile.id === devKey.memberId ? 'founder' : (profile.role === 'founder' ? 'member' : profile.role);
+        pins.approvedMembers[profile.id] = {
+          id: profile.id,
+          name: profile.name,
+          role: assignedRole,
+          pubKey: profile.pubKey,
+          allowedSources: profile.allowedSources
+        };
+      }
       saveTrustPins(pins);
     }
-    const devKey = readJson(path.join(localDir, 'device-key.json'), null);
-    const ws = getWorkspace();
     if (devKey && devKey.memberId === ws.founderMemberId) signMemberRoster(devKey, ws);
     return profile;
   }
@@ -3527,6 +3680,14 @@ export function signDecisionReceipt(store, localKey, { question, options, chosen
   const packet = { ...unsigned, id, sig: { alg: 'Ed25519', value: b64u(sigBytes) } };
   const sharedRecord = { packet, memberId: localKey.memberId };
   store.writeMemberReceipt(localKey.memberId, seq, sharedRecord);
+  if (typeof store.getTrustPins === 'function' && typeof store.saveTrustPins === 'function') {
+    const pins = store.getTrustPins();
+    const prevTip = pins.receiptTips && pins.receiptTips[localKey.memberId];
+    if (!prevTip || seq >= prevTip.seq) {
+      pins.receiptTips[localKey.memberId] = { seq, id, count: seq + 1 };
+      store.saveTrustPins(pins);
+    }
+  }
   if (Object.keys(disclosures).length) {
     const locDiscPath = path.join(store.localDir, 'disclosures.json');
     let all = {};
@@ -3565,9 +3726,10 @@ export function verifySinglePacket(packet, enrolledPubKey) {
   }
 }
 
-function verifySignedRoster(roster, founderPubKey) {
+function verifySignedRoster(roster, founderPubKey, expectedWorkspaceId = null) {
   if (!roster || roster.gp !== 'grove-roster.v1' || !founderPubKey) return null;
   if (!roster.issuer || roster.issuer.key !== founderPubKey) return null;
+  if (expectedWorkspaceId && roster.workspaceId !== expectedWorkspaceId) return null;
   if (!roster.sig || roster.sig.alg !== 'Ed25519' || typeof roster.sig.value !== 'string') return null;
   try {
     const unsigned = { ...roster };
@@ -3581,7 +3743,17 @@ function verifySignedRoster(roster, founderPubKey) {
     const sigBytes = Buffer.from(roster.sig.value, 'base64url');
     if (sigBytes.length !== 64 || !crypto.verify(null, sigInput, pubKey, sigBytes)) return null;
     const map = new Map();
-    for (const m of roster.members || []) if (m && m.id && m.pubKey) map.set(m.id, m.pubKey);
+    for (const m of roster.members || []) {
+      if (m && m.id && m.pubKey) {
+        map.set(m.id, {
+          id: m.id,
+          name: String(m.name || m.id).slice(0, 80),
+          role: m.id === roster.issuer.memberId ? 'founder' : (m.role === 'founder' ? 'member' : (VALID_ROLES.has(m.role) ? m.role : 'member')),
+          pubKey: m.pubKey,
+          allowedSources: Array.isArray(m.allowedSources) ? m.allowedSources.map(String) : []
+        });
+      }
+    }
     return map;
   } catch {
     return null;
@@ -3589,34 +3761,101 @@ function verifySignedRoster(roster, founderPubKey) {
 }
 
 export function verifyAllMemberReceipts(store) {
+  const ws = typeof store.getWorkspace === 'function' ? store.getWorkspace() : null;
   const members = store.listMembers();
-  const pins = typeof store.getTrustPins === 'function' ? store.getTrustPins() : { members: {} };
+  const pins = typeof store.getTrustPins === 'function'
+    ? store.getTrustPins()
+    : { workspaceId: null, founderMemberId: null, founderPubKey: null, members: {}, approvedMembers: {}, receiptTips: {} };
+  const expectedWsId = pins.workspaceId || (ws && ws.id) || null;
+  const alerts = [];
+
+  const founderMismatch = Boolean(
+    (pins.founderMemberId && (!ws || ws.founderMemberId !== pins.founderMemberId))
+    || (pins.founderPubKey && ws && ws.founderPubKey && ws.founderPubKey !== pins.founderPubKey)
+    || (pins.workspaceId && (!ws || ws.id !== pins.workspaceId))
+  );
+  if (founderMismatch) {
+    alerts.push({
+      code: 'E_FOUNDER_MISMATCH',
+      message: 'Workspace founder or workspace ID does not match local trust pin (possible shared-folder wipe or takeover).'
+    });
+  }
+
   const rosterRaw = typeof store.getSignedRoster === 'function' ? store.getSignedRoster() : null;
-  const rosterKeys = pins.founderPubKey ? verifySignedRoster(rosterRaw, pins.founderPubKey) : null;
+  const roster = (!founderMismatch && pins.founderPubKey)
+    ? verifySignedRoster(rosterRaw, pins.founderPubKey, expectedWsId)
+    : null;
+  if (!founderMismatch && pins.founderPubKey && !roster) {
+    alerts.push({
+      code: 'E_ROSTER_INVALID',
+      message: 'Founder-signed members/roster.json is missing, corrupted, or not signed by the pinned founder key.'
+    });
+  }
+
+  const memberById = new Map(members.map(m => [m.id, m]));
+  const allMemberIds = new Set(memberById.keys());
+  try {
+    for (const ent of fs.readdirSync(path.join(store.dataDir, 'members'), { withFileTypes: true })) {
+      if (ent.isDirectory()) allMemberIds.add(ent.name);
+    }
+  } catch {}
+  if (pins.receiptTips) {
+    for (const mid of Object.keys(pins.receiptTips)) allMemberIds.add(mid);
+  }
+
   const results = [];
   let validCount = 0, badCount = 0;
+  let pinsDirty = false;
+  if (!pins.receiptTips || typeof pins.receiptTips !== 'object') pins.receiptTips = {};
 
-  for (const m of members) {
-    const pkts = store.listMemberReceipts(m.id);
-    const pinnedKey = (pins.members && pins.members[m.id]) || null;
-    const rosterKey = rosterKeys ? (rosterKeys.get(m.id) || null) : null;
-    const trustedKey = pinnedKey || rosterKey || m.pubKey;
-    const keyTampered = Boolean((pinnedKey && m.pubKey && m.pubKey !== pinnedKey) || (rosterKey && m.pubKey && m.pubKey !== rosterKey));
+  for (const memberId of [...allMemberIds].sort()) {
+    const m = memberById.get(memberId) || null;
+    const pkts = store.listMemberReceipts(memberId);
+    const pinnedKey = (pins.members && pins.members[memberId]) || null;
+    const rosterEntry = roster ? (roster.get(memberId) || null) : null;
+
+    const verifiedName = rosterEntry ? rosterEntry.name : memberId;
+    const verifiedRole = rosterEntry ? rosterEntry.role : 'unapproved';
+    const trustedKey = rosterEntry ? rosterEntry.pubKey : null;
+    const keyTampered = Boolean(
+      rosterEntry && (
+        (pinnedKey && rosterEntry.pubKey !== pinnedKey)
+        || (m && m.pubKey && m.pubKey !== rosterEntry.pubKey)
+      )
+    );
     let expectedSeq = 0;
     let expectedPrev = null;
+    const validIdsBySeq = new Map();
+    let memberValidCount = 0;
+    let lastValidSeq = -1;
+    let lastValidId = null;
+
     for (const item of pkts) {
       const p = item.record.packet;
-      const v = keyTampered ? { ok: false, code: 'E_KEY_MISMATCH' } : verifySinglePacket(p, trustedKey);
-      let ok = v.ok, code = v.code;
-      if (ok && (!p.chain || p.chain.seq !== expectedSeq || p.chain.prev !== expectedPrev)) {
-        ok = false; code = 'E_CHAIN';
+      let ok = false;
+      let code = 'E_KEY_UNENROLLED';
+      if (founderMismatch) code = 'E_FOUNDER_MISMATCH';
+      else if (!roster) code = 'E_ROSTER_INVALID';
+      else if (!rosterEntry) code = 'E_KEY_UNENROLLED';
+      else if (keyTampered) code = 'E_KEY_MISMATCH';
+      else {
+        const v = verifySinglePacket(p, trustedKey);
+        ok = v.ok; code = v.code;
+        if (ok && expectedWsId && (!p.audience || p.audience.grove !== expectedWsId)) { ok = false; code = 'E_WORKSPACE'; }
+        if (ok && (!p.chain || p.chain.seq !== expectedSeq || p.chain.prev !== expectedPrev)) { ok = false; code = 'E_CHAIN'; }
       }
-      if (ok) { validCount++; expectedSeq++; expectedPrev = p.id; }
-      else { badCount++; }
+      if (ok) {
+        validCount++; memberValidCount++;
+        validIdsBySeq.set(expectedSeq, p.id);
+        lastValidSeq = expectedSeq; lastValidId = p.id;
+        expectedSeq++; expectedPrev = p.id;
+      } else {
+        badCount++;
+      }
       results.push({
-        memberId: m.id,
-        memberName: m.name,
-        role: m.role,
+        memberId,
+        memberName: verifiedName,
+        role: verifiedRole,
         file: item.file,
         id: p.id,
         seq: p.chain ? p.chain.seq : null,
@@ -3627,13 +3866,66 @@ export function verifyAllMemberReceipts(store) {
         code
       });
     }
+
+    const tip = pins.receiptTips[memberId];
+    if (tip && tip.count > 0) {
+      const tipIdMatches = validIdsBySeq.get(tip.seq) === tip.id;
+      if (memberValidCount < tip.count || !tipIdMatches) {
+        alerts.push({
+          code: 'E_RECEIPT_MISSING',
+          memberId,
+          expectedCount: tip.count,
+          foundValidCount: memberValidCount,
+          expectedTipSeq: tip.seq,
+          expectedTipId: tip.id
+        });
+      }
+    }
+    if (!founderMismatch && rosterEntry && memberValidCount > 0 && (!tip || lastValidSeq > tip.seq)) {
+      pins.receiptTips[memberId] = { seq: lastValidSeq, id: lastValidId, count: memberValidCount };
+      pinsDirty = true;
+    }
   }
-  return { ok: badCount === 0, total: results.length, valid: validCount, invalid: badCount, receipts: results };
+  if (pinsDirty && typeof store.saveTrustPins === 'function') {
+    store.saveTrustPins(pins);
+  }
+  const ok = badCount === 0 && alerts.length === 0;
+  return { ok, total: results.length, valid: validCount, invalid: badCount, alerts, receipts: results };
+}
+
+function hasExtendedOrDevicePrefix(p) {
+  return /^[\\/]{2}[?.][\\/]/.test(String(p || ''));
+}
+
+function stripWinExtendedPrefix(p) {
+  const s = String(p || '');
+  if (process.platform !== 'win32') return s;
+  if (/^\\\\\?\\UNC\\/i.test(s)) return '\\\\' + s.slice(8);
+  if (/^\\\\\?\\/.test(s)) return s.slice(4);
+  return s;
+}
+
+function canonicalPath(p) {
+  const rp = typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native : fs.realpathSync;
+  return stripWinExtendedPrefix(rp(p));
+}
+
+function hasUnsafeRelPathChars(relPath) {
+  const s = String(relPath || '');
+  if (!s) return false;
+  if (hasExtendedOrDevicePrefix(s)) return true;
+  if (/[\x00-\x1f]/.test(s)) return true;
+  if (s.includes(':')) return true;
+  if (process.platform === 'win32') {
+    const parts = s.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (parts.some(seg => seg !== '.' && seg !== '..' && /[.\s]$/.test(seg))) return true;
+  }
+  return false;
 }
 
 function normFsPath(p) {
-  const r = path.resolve(p);
-  return process.platform === 'win32' ? r.toLowerCase() : r;
+  const r = path.resolve(stripWinExtendedPrefix(p));
+  return (process.platform === 'win32' || process.platform === 'darwin') ? r.toLowerCase() : r;
 }
 
 function isPathInsideDir(targetPath, dirPath) {
@@ -3706,33 +3998,45 @@ export function revokeSourceFolder(store, sourceId) {
 
 export function grantSourceFolder(store, rawPath, label = '') {
   const rawClean = String(rawPath || '').trim();
+  if (hasExtendedOrDevicePrefix(rawClean)) {
+    throw Object.assign(new Error('Refusing to grant a Windows extended-length or device path prefix'), { status: 403 });
+  }
   const clean = (rawClean.startsWith('~/') || rawClean.startsWith('~\\'))
     ? path.join(os.homedir(), rawClean.slice(2))
     : rawClean;
   if (!clean) throw Object.assign(new Error('Folder path is required'), { status: 400 });
+  if (hasExtendedOrDevicePrefix(clean)) {
+    throw Object.assign(new Error('Refusing to grant a Windows extended-length or device path prefix'), { status: 403 });
+  }
   let real;
-  try { real = fs.realpathSync(clean); } catch { throw Object.assign(new Error(`Folder does not exist: ${clean}`), { status: 400 }); }
+  try { real = canonicalPath(clean); } catch { throw Object.assign(new Error(`Folder does not exist: ${clean}`), { status: 400 }); }
   if (!fs.statSync(real).isDirectory()) throw Object.assign(new Error(`Path is not a directory: ${clean}`), { status: 400 });
   // Refuse granting filesystem roots, home directory, hidden folders, or any ancestor/descendant of localDir
   if (path.dirname(real) === real) {
     throw Object.assign(new Error('Refusing to grant a filesystem root directory'), { status: 403 });
   }
   try {
-    const homeReal = fs.realpathSync(os.homedir());
+    const homeReal = canonicalPath(os.homedir());
     if (normFsPath(real) === normFsPath(homeReal)) {
       throw Object.assign(new Error('Refusing to grant your home directory directly; grant a specific project subfolder instead'), { status: 403 });
     }
   } catch (e) { if (e && e.status === 403) throw e; }
   if (store && store.localDir) {
-    let locReal = path.resolve(store.localDir);
-    try { locReal = fs.realpathSync(store.localDir); } catch {}
+    let locReal = path.resolve(stripWinExtendedPrefix(store.localDir));
+    try { locReal = canonicalPath(store.localDir); } catch {}
     if (isPathInsideDir(locReal, real) || isPathInsideDir(real, locReal)) {
       throw Object.assign(new Error('Refusing to grant a folder containing or inside machine-local secrets'), { status: 403 });
     }
   }
+  let dataDirReal = null;
+  if (store && store.dataDir) {
+    dataDirReal = path.resolve(stripWinExtendedPrefix(store.dataDir));
+    try { dataDirReal = canonicalPath(store.dataDir); } catch {}
+  }
+  const pubSnapsDir = dataDirReal ? path.join(dataDirReal, 'public-snapshots') : null;
+  const inPubSnaps = Boolean(pubSnapsDir && isPathInsideDir(real, pubSnapsDir) && !hasHiddenOrTempSegment(path.relative(pubSnapsDir, real)));
   const relParts = real.replace(/\\/g, '/').split('/').filter(Boolean);
-  const sensitiveDotDirs = new Set(['.ssh', '.aws', '.gnupg', '.kube', '.config', '.npm', '.docker', '.git', '.common-ground']);
-  if (path.basename(real).startsWith('.') || (relParts.some(seg => sensitiveDotDirs.has(seg.toLowerCase())) && !(store && store.dataDir && isPathInsideDir(real, store.dataDir)))) {
+  if (!inPubSnaps && relParts.some(seg => seg.startsWith('.'))) {
     throw Object.assign(new Error('Refusing to grant a hidden or sensitive dot-directory'), { status: 403 });
   }
   const list = store.getConnectors();
@@ -3772,6 +4076,7 @@ export function listAllowedFiles(connectors, query = '', opts = {}) {
     for (const ent of entries) {
       if (state.count >= maxPerSource) break;
       if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
+      if (typeof ent.isSymbolicLink === 'function' && ent.isSymbolicLink()) continue;
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) { walk(conn, rootReal, full, depth + 1, state); continue; }
       if (!ent.isFile()) continue;
@@ -3788,7 +4093,8 @@ export function listAllowedFiles(connectors, query = '', opts = {}) {
 
   for (const conn of connectors) {
     try {
-      const rootReal = fs.realpathSync(conn.path);
+      if (hasExtendedOrDevicePrefix(conn.path)) continue;
+      const rootReal = canonicalPath(conn.path);
       if (fs.statSync(rootReal).isDirectory()) walk(conn, rootReal, rootReal, 0, { count: 0 });
     } catch { /* skip missing path */ }
   }
@@ -3798,13 +4104,16 @@ export function listAllowedFiles(connectors, query = '', opts = {}) {
 export function readAllowedFile(connectors, sourceId, relPath, opts = {}) {
   const conn = connectors.find(c => c.id === sourceId);
   if (!conn) throw Object.assign(new Error('Source not granted to this member'), { status: 403 });
+  if (hasExtendedOrDevicePrefix(conn.path) || hasUnsafeRelPathChars(relPath)) {
+    throw Object.assign(new Error('Refusing unsafe or extended path syntax'), { status: 403 });
+  }
   if (hasHiddenOrTempSegment(relPath)) {
     throw Object.assign(new Error('Refusing to read hidden or temporary path'), { status: 403 });
   }
-  const rootReal = fs.realpathSync(conn.path);
+  const rootReal = canonicalPath(conn.path);
   const resolved = path.resolve(rootReal, relPath);
   let realTarget;
-  try { realTarget = fs.realpathSync(resolved); }
+  try { realTarget = canonicalPath(resolved); }
   catch { throw Object.assign(new Error('File not found'), { status: 404 }); }
   if (!isPathInsideDir(realTarget, rootReal)) {
     throw Object.assign(new Error('Path traversal blocked'), { status: 403 });
@@ -3819,8 +4128,8 @@ export function readAllowedFile(connectors, sourceId, relPath, opts = {}) {
   if (conn._localDir) localDirsToBlock.add(conn._localDir);
   try { localDirsToBlock.add(resolveDefaultDirs().localDir); } catch {}
   for (const ld of localDirsToBlock) {
-    let locReal = path.resolve(ld);
-    try { locReal = fs.realpathSync(ld); } catch {}
+    let locReal = path.resolve(stripWinExtendedPrefix(ld));
+    try { locReal = canonicalPath(ld); } catch {}
     if (isPathInsideDir(realTarget, locReal)) {
       throw Object.assign(new Error('Refusing to read machine-local secrets directory'), { status: 403 });
     }
@@ -4597,26 +4906,50 @@ function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRe
     if (isDocPseudo && w !== 'amount') continue;
     const colVals = dataRows.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
     if (!colVals.length) continue;
-    const decComma = detectColumnDecimalComma(colVals);
+    const numFmt = analyzeColumnNumberFormat(colVals);
     let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
     for (const raw of colVals) {
-      const c = parseMoneyCents(raw, { decimalComma: decComma });
+      if (detectCellCurrency(raw) !== null || CURRENCY_SYM_RE.test(raw)) dollarCount++;
+      const c = parseMoneyCents(raw, { decimalComma: numFmt.decimalComma });
       if (c !== null) {
         sumCents += c;
         cnt++;
-        if (CURRENCY_SYM_RE.test(raw)) dollarCount++;
       }
     }
-    if (!cnt) continue;
-    const parseRatio = cnt / nonEmpty;
-    const dollarRatio = dollarCount / cnt;
     const hasMoneyHeader = MONEY_HEADER_RE.test(w) && !NON_MONEY_HINT_RE.test(w);
-    const isMoney = parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader));
+    const mixedCurMoney = numFmt.mixedCurrency && (hasMoneyHeader || dollarCount >= 2 || dm === 'money');
+    if (!cnt && !mixedCurMoney) continue;
+    const parseRatio = cnt / nonEmpty;
+    const dollarRatio = cnt ? (dollarCount / cnt) : (dollarCount / nonEmpty);
+    const isMoney = mixedCurMoney || (parseRatio >= 0.6 && (dollarRatio >= 0.5 || (dm === 'money' && hasMoneyHeader)));
     const isCountHint = !isMoney && TRAILING_COUNT_COL_RE.test(w);
     if (isMoney) {
-      cols.push({ header: hd, sumCents, isMoney: true, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount: nonEmpty - cnt });
+      const unsummable = numFmt.mixedCurrency || numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
+      if (unsummable) {
+        cols.push({
+          header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: isDocPseudo,
+          count: cnt, unparsedCount: nonEmpty - cnt,
+          currency: numFmt.mixedCurrency ? null : numFmt.currency,
+          currencies: numFmt.currencies,
+          mixedCurrency: numFmt.mixedCurrency,
+          mixedNumberFormat: numFmt.mixedNumberFormat,
+          ambiguousNumberFormat: numFmt.ambiguousNumberFormat
+        });
+      } else {
+        cols.push({
+          header: hd, sumCents, isMoney: true, currency: numFmt.currency,
+          unitVerified: !isDocPseudo, fromDocument: isDocPseudo,
+          count: cnt, unparsedCount: nonEmpty - cnt
+        });
+      }
     } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(dataRows.length * 0.5)) {
-      cols.push({ header: hd, sumCents, isMoney: false, unitVerified: true, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt });
+      const unsummable = numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
+      cols.push({
+        header: hd, sumCents: unsummable ? null : sumCents, isMoney: false,
+        unitVerified: !unsummable, fromDocument: false,
+        count: cnt, unparsedCount: nonEmpty - cnt,
+        ...(unsummable ? { mixedNumberFormat: numFmt.mixedNumberFormat, ambiguousNumberFormat: numFmt.ambiguousNumberFormat } : {})
+      });
     }
   }
   let dupCount = 0, dupCol = '';
@@ -4727,11 +5060,10 @@ function classifyFileRole(rel, format, fieldDims, structurePath = '', moneyRowCo
 }
 
 export function loadFolderFiles(rootDir, maxFiles = 2000, maxDepth = 10, maxTotalBytes = 120 * 1024 * 1024) {
-  const realRoot = fs.realpathSync(rootDir);
+  const realRoot = canonicalPath(rootDir);
   if (!fs.statSync(realRoot).isDirectory()) {
     throw Object.assign(new Error(`Not a directory: ${rootDir}`), { status: 400 });
   }
-  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep;
   const files = [];
   const skipped = [];
   let totalReadBytes = 0;
@@ -4758,15 +5090,17 @@ export function loadFolderFiles(rootDir, maxFiles = 2000, maxDepth = 10, maxTota
         break;
       }
       if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
+      if (typeof ent.isSymbolicLink === 'function' && ent.isSymbolicLink()) continue;
       const full = path.join(dir, ent.name);
       let realFull;
-      try { realFull = fs.realpathSync(full); } catch { continue; }
-      if (realFull !== realRoot && !realFull.startsWith(rootPrefix)) continue;
+      try { realFull = canonicalPath(full); } catch { continue; }
+      if (!isPathInsideDir(realFull, realRoot)) continue;
+      if (hasHiddenOrTempSegment(path.relative(realRoot, realFull))) continue;
       let st;
       try { st = fs.statSync(realFull); } catch { skipped.push({ name: ent.name, reason: 'unreadable' }); continue; }
       if (st.isDirectory()) { walk(realFull, depth + 1); continue; }
       if (!st.isFile()) continue;
-      const ext = path.extname(ent.name).toLowerCase();
+      const ext = path.extname(realFull).toLowerCase();
       if (SENSITIVE_KEY_EXTS.has(ext)) {
         skipped.push({ name: ent.name, ext, reason: 'sensitive-key' });
         continue;
@@ -4991,7 +5325,8 @@ export function deconstructFolder(fileList, options = {}) {
         const dim = detectFieldDimension(h, vals, { isDocPseudoTable: isDocPseudo });
         fieldDims[h] = dim;
         if (dim === 'money') {
-          const hits = vals.filter(v => v !== '' && parseMoneyCents(v) !== null).length;
+          const dc = detectColumnDecimalComma(vals);
+          const hits = vals.filter(v => v !== '' && parseMoneyCents(v, { decimalComma: dc }) !== null).length;
           if (hits > moneyRowCount) moneyRowCount = hits;
         }
         if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) {
@@ -5357,13 +5692,16 @@ export function deconstructFolder(fileList, options = {}) {
 
   // 1. Billing vs Identity + Offboarding + Markdown Exceptions + Duplicate lines
   for (const bf of billingFiles) {
+    const bfMoneyDc = bf.moneyField
+      ? detectColumnDecimalComma(bf._allRecords.filter(r => !isSummaryRow(r.fields, bf.headers)).map(r => r.fields[bf.moneyField]))
+      : undefined;
     const seenCounts = new Map();
     const dupFindingByPerson = new Map();
     for (const rec of bf._allRecords) {
       if (isSummaryRow(rec.fields, bf.headers)) continue;
       const person = extractEmailKey(rec.fields[bf.joinFields.person]);
       if (!person) continue;
-      const cents = bf.moneyField ? parseMoneyCents(rec.fields[bf.moneyField]) : null;
+      const cents = bf.moneyField ? parseMoneyCents(rec.fields[bf.moneyField], { decimalComma: bfMoneyDc }) : null;
       const seatStatus = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
       const count = (seenCounts.get(person) || 0) + 1;
       seenCounts.set(person, count);
@@ -5833,6 +6171,8 @@ function isPrivateIpv4Octets(a, b, c) {
   if (a === 192 && b === 0 && c === 2) return true;  // 192.0.2.0/24 (TEST-NET-1)
   if (a === 192 && b === 168) return true;           // 192.168.0.0/16 (RFC 1918)
   if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (benchmark)
+  if (a === 198 && b === 51 && c === 100) return true;  // 198.51.100.0/24 (TEST-NET-2)
+  if (a === 203 && b === 0 && c === 113) return true;   // 203.0.113.0/24 (TEST-NET-3)
   if (a >= 224) return true;                         // 224.0.0.0/4+ (multicast/reserved/broadcast)
   return false;
 }
@@ -5879,6 +6219,8 @@ export function isPrivateIp(rawIp) {
     if ((w[0] & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
     if (w[0] === 0x2002) return true;            // 2002::/16 (6to4)
     if (w[0] === 0x2001 && w[1] === 0x0000) return true; // 2001::/32 (Teredo)
+    if (w[0] === 0x2001 && w[1] === 0x0db8) return true; // 2001:db8::/32 (documentation)
+    if (w[0] === 0x0100 && w[1] === 0 && w[2] === 0 && w[3] === 0) return true; // 100::/64 (discard)
     if (w[0] === 0x0064 && w[1] === 0xff9b && w[2] === 0x0001) return true; // 64:ff9b:1::/48 (local NAT64)
     // IPv4-mapped (::ffff:a.b.c.d), IPv4-translated (::ffff:0:a.b.c.d), or IPv4-compatible (::a.b.c.d)
     const isV4Mapped = w.slice(0, 5).every(x => x === 0) && (w[5] === 0xffff || w[5] === 0);
@@ -5913,7 +6255,7 @@ export async function assertPublicHttpsUrl(rawUrl, options = {}) {
   if (u.port && u.port !== '443') {
     throw Object.assign(new Error(`Non-standard HTTPS port blocked: :${u.port} (only default port 443 is allowed)`), { status: 403 });
   }
-  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
   if (!host) throw Object.assign(new Error('URL hostname is required'), { status: 400 });
 
   if (
@@ -5969,13 +6311,14 @@ function pinnedHttpsGet(targetUrl, pinnedIp, timeoutMs, maxBytes) {
       if (err) reject(err);
       else resolve(val);
     };
-    const req = https.request({
+    const cleanHost = u.hostname.replace(/^\[|\]$/g, '');
+    const reqOpts = {
       protocol: 'https:',
       hostname: u.hostname,
       port: 443,
       path: `${u.pathname}${u.search}`,
       method: 'GET',
-      servername: u.hostname,
+      ...(net.isIP(cleanHost) ? {} : { servername: cleanHost }),
       lookup: (_host, opts, cb) => {
         const callback = typeof opts === 'function' ? opts : cb;
         if (typeof opts === 'object' && opts && opts.all) {
@@ -5989,7 +6332,8 @@ function pinnedHttpsGet(targetUrl, pinnedIp, timeoutMs, maxBytes) {
         'accept': 'text/html,application/xhtml+xml,text/plain;q=0.9',
         'host': u.hostname
       }
-    }, res => {
+    };
+    const req = https.request(reqOpts, res => {
       const status = res.statusCode || 0;
       const headers = new Map(Object.entries(res.headers || {}).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(', ') : String(v || '')]));
       if ([301, 302, 303, 307, 308].includes(status)) {
@@ -6523,9 +6867,13 @@ export function buildWorkspaceSnapshot(model, opts = {}) {
       const cols = (fl.numericSummary && Array.isArray(fl.numericSummary.cols))
         ? fl.numericSummary.cols.slice(0, 24).map(c => ({
             header: sanitizeDecisionText(c.header || '', 80),
-            sumCents: Number(c.sumCents) || 0,
+            sumCents: c.sumCents == null ? null : (Number(c.sumCents) || 0),
             isMoney: Boolean(c.isMoney),
-            count: Number(c.count) || 0
+            count: Number(c.count) || 0,
+            ...(c.currency ? { currency: String(c.currency) } : {}),
+            ...(c.mixedCurrency ? { mixedCurrency: true } : {}),
+            ...(c.mixedNumberFormat ? { mixedNumberFormat: true } : {}),
+            ...(c.ambiguousNumberFormat ? { ambiguousNumberFormat: true } : {})
           })).filter(c => c.header)
         : [];
       return {
