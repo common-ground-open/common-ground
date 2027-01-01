@@ -17,6 +17,7 @@ import { createCommonGroundServer, detectStandaloneAppLauncher, jcs } from './se
 import {
   snapshotPublicUrl, deconstructFolder, loadFolderFiles,
   parseCsv, parseMoneyCents, summarizeCsvFiles, reconcileCsvPair, listAllowedFiles,
+  detectCurrencyColumn, detectCellCurrency, detectHeaderCurrency, normalizeCurrencyCode,
   isPrivateIp, assertPublicHttpsUrl,
   createWorkspaceStore, grantSourceFolder, revokeSourceFolder, inspectConnectorStatus,
   classifyConnectorPath, isCloudPlaceholderStat, allowedConnectorsForMember,
@@ -3676,7 +3677,218 @@ try {
     }
   }
 
-  console.log('OK: app/smoke_test.mjs passed (42/42 review hardening of 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 43. Review hardening of 2b6e2c4: Items #1-#10 (unversioned roster rejection, unknown currencies & header aliases,
+  // async worker latency <250ms on all routes, confirmWorkspaceReset API/UI/CLI, middle-receipt recovery,
+  // NAS system folders, placeholder cells, legacy trust-pins mismatch notice, /deconstruct alert banner, homoglyphs/RMB/digest)
+  {
+    const r43 = path.join(tmpBase, 'r43');
+    fs.mkdirSync(r43, { recursive: true });
+    const makeDev = (sh, lo) => {
+      const s = createWorkspaceStore(sh, lo);
+      const k = s.ensureDeviceKey();
+      s.ensureWorkspace(k);
+      return { s, k, lo };
+    };
+    const signQ = (d, q) => signDecisionReceipt(d.s, d.k, { question: q, options: { a: 'Approve', b: 'Reject' }, chosen: 'a' });
+    const signLegacyUnversionedRoster = (privPem, wsId, founderMemberId, founderPub, members) => {
+      const unsigned = { gp: 'grove-roster.v1', workspaceId: wsId, issued_at: '2026-12-01T00:00:00Z', issuer: { memberId: founderMemberId, key: founderPub }, members };
+      const digest = crypto.createHash('sha256').update(Buffer.from(jcs(unsigned), 'utf8')).digest();
+      const sigInput = Buffer.concat([Buffer.from('grove-roster.v1/sig\n', 'utf8'), digest]);
+      const sigBytes = crypto.sign(null, sigInput, crypto.createPrivateKey(privPem));
+      return { ...unsigned, id: 'gr1:sha256:' + digest.toString('hex'), sig: { alg: 'Ed25519', value: sigBytes.toString('base64url') } };
+    };
+
+    // #1 Unversioned roster rejected on existing member AND brand-new device (verify + allowedConnectorsForMember)
+    const u1Sh = path.join(r43, 'u1-sh');
+    const u1Src = path.join(r43, 'u1-src');
+    fs.mkdirSync(u1Src, { recursive: true });
+    fs.writeFileSync(path.join(u1Src, 'a.csv'), 'a,b\n1,2\n', 'utf8');
+    const u1F = makeDev(u1Sh, path.join(r43, 'u1-f'));
+    const u1M = makeDev(u1Sh, path.join(r43, 'u1-m'));
+    const u1N = makeDev(u1Sh, path.join(r43, 'u1-n'));
+    grantSourceFolder(u1F.s, u1Src, 'src');
+    u1F.s.enrollMember({ id: u1M.k.memberId, name: 'Bob', role: 'member', pubKey: 'ed25519:' + u1M.k.pubB64u });
+    const ws1 = u1F.s.getWorkspace();
+    const unvRoster = signLegacyUnversionedRoster(u1F.k.privPem, ws1.id, u1F.k.memberId, 'ed25519:' + u1F.k.pubB64u, [
+      { id: u1F.k.memberId, name: 'Founder (This Device)', role: 'founder', pubKey: 'ed25519:' + u1F.k.pubB64u, allowedSources: ['*'] },
+      { id: u1M.k.memberId, name: 'Bob', role: 'member', pubKey: 'ed25519:' + u1M.k.pubB64u, allowedSources: ['*'] }
+    ]);
+    // Reset member rosterVersion pin to simulate a device that never saw a v1+ roster
+    fs.writeFileSync(path.join(u1Sh, 'members', 'roster.json'), JSON.stringify(unvRoster, null, 2), 'utf8');
+    const u1New = makeDev(u1Sh, path.join(r43, 'u1-fresh'));
+    const vuM = verifyAllMemberReceipts(u1M.s);
+    const vuN = verifyAllMemberReceipts(u1New.s);
+    assert.equal(vuM.ok, false, '#1: existing member must reject unversioned roster');
+    assert.ok(vuM.alerts.some(a => a.code === 'E_ROSTER_UNVERSIONED' && /founder must upgrade first/i.test(a.message)), '#1: existing member must see E_ROSTER_UNVERSIONED');
+    assert.equal(vuN.ok, false, '#1: brand-new device must reject unversioned roster');
+    assert.ok(vuN.alerts.some(a => a.code === 'E_ROSTER_UNVERSIONED' && /founder must upgrade first/i.test(a.message)), '#1: brand-new device must see E_ROSTER_UNVERSIONED');
+    assert.deepEqual(allowedConnectorsForMember(u1F.s, u1F.k.memberId), [], '#1: allowedConnectorsForMember must reject unversioned roster');
+    assert.deepEqual(allowedConnectorsForMember(u1M.s, u1M.k.memberId), [], '#1: member allowedConnectorsForMember must reject unversioned roster');
+
+    // #2 Unknown currencies, full names, header aliases, conflicts, reconcile, client parity, and false-currency guards
+    const cThb = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'vendor,amount,currency\nA,100.00,USD\nB,3000.00,THB\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(cThb.sumCents, null);
+    assert.equal(cThb.mixedCurrency, true, '#2: USD+THB must withhold total');
+    const cTry = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'vendor,amount,currency\nA,100.00,TRY\nB,200.00,TRY\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(cTry.currency, 'TRY', '#2: TRY column must retain TRY');
+    const cZzz = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'vendor,amount,currency\nA,100.00,ZZZ\nB,200.00,USD\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(cZzz.sumCents, null, '#2: unknown code ZZZ must never coerce to USD');
+    const cNames = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'vendor,amount,currency\nA,100.00,US Dollar\nB,100.00,Euro\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(cNames.sumCents, null, '#2: US Dollar + Euro must not sum');
+    const cBlank = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'vendor,amount,currency\nA,100.00,EUR\nB,100.00,\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(cBlank.sumCents, null, '#2: EUR + blank currency cell must not sum');
+    for (const hName of ['Transaction Currency', 'billing_currency', 'currencyCode', 'Currency (ISO)', 'cur']) {
+      assert.equal(detectCurrencyColumn(['vendor', 'amount', hName]), hName, `#2: detectCurrencyColumn must recognise "${hName}"`);
+    }
+    const cHdrConflict = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'vendor,cost_eur\nA,$100.00\nB,$200.00\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(cHdrConflict.sumCents, null, '#2: cost_eur header with $ cells must not sum');
+    assert.equal(cHdrConflict.mixedCurrency, true, '#2: cost_eur header with $ cells must flag mixedCurrency');
+    assert.equal(detectCellCurrency('₺3000.00'), 'TRY', '#2: ₺ symbol must map to TRY');
+    assert.equal(detectHeaderCurrency('cost_thb'), 'THB', '#2: cost_thb header must map to THB');
+    const recThb = reconcileCsvPair({ name: 'l.csv', text: 'id,status\n1,x\n' }, { name: 'r.csv', text: 'id,monthly_cost,currency\n1,5.00,USD\n2,100.00,USD\n3,3000.00,THB\n' }, { keyColumn: 'id' });
+    assert.equal(recThb.costImpact.mixedCurrency, true, '#2: reconcile USD+THB must be mixedCurrency');
+    assert.equal(recThb.costImpact.totalPeriodCents, null, '#2: reconcile USD+THB must withhold total');
+    assert.deepEqual(deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'job,dauer_sek\nA,10\nB,20\n' }], { rootName: 'x' }).files[0].numericSummary.cols, [], '#2 guard: dauer_sek stays non-money');
+    assert.deepEqual(deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'part,cad_files\nA,3\nB,4\n' }], { rootName: 'x' }).files[0].numericSummary.cols, [], '#2 guard: cad_files stays non-money');
+
+    // #3 No sync getCachedWorkspace calls left in request handlers + concurrent wait <250ms across all routes
+    const srvSrc43 = fs.readFileSync(new URL('./server.mjs', import.meta.url), 'utf8');
+    assert.equal(/\bgetCachedWorkspace\(/.test(srvSrc43), false, '#3: server.mjs must not call sync getCachedWorkspace()');
+    const r3Drop = path.join(r43, 'r3-drop');
+    fs.mkdirSync(r3Drop, { recursive: true });
+    for (let i = 0; i < 12; i++) {
+      const lines = ['email,team,vendor,monthly_cost,status'];
+      for (let r = 0; r < 2000; r++) lines.push(`u${r}@example.invalid,team-${r % 20},vendor-${r % 40},$${(r % 9) + 1}.00,Active`);
+      fs.writeFileSync(path.join(r3Drop, `w-${i}.csv`), lines.join('\n'), 'utf8');
+    }
+    const r3Srv = createCommonGroundServer({ port: 0, dataDir: path.join(r43, 'r3-d'), localDir: path.join(r43, 'r3-l'), dropDir: r3Drop, outputDir: path.join(r43, 'r3-o'), skipModelProbes: true, skipOpenFolder: true });
+    const r3St = await r3Srv.start();
+    try {
+      const H = { 'x-cg-token': r3St.token, connection: 'close' };
+      const pg = await fetch(`${r3St.url}/deconstruct?t=${r3St.token}`, { redirect: 'manual', headers: { connection: 'close' } });
+      const ck = (pg.headers.getSetCookie() || []).map(c => c.split(';')[0]).join('; ');
+      await pg.text();
+      for (const [label, fire] of [
+        ['GET /deconstruct', () => fetch(`${r3St.url}/deconstruct`, { headers: { ...H, cookie: ck } }).then(r => r.text())],
+        ['POST /api/team-decisions', () => fetch(`${r3St.url}/api/team-decisions`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ findingId: 'nope', chosen: 'a' }) }).then(r => r.text())],
+        ['POST /api/file-rows', () => fetch(`${r3St.url}/api/file-rows`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ fileId: 'file-1', limit: 10 }) }).then(r => r.text())],
+        ['POST /api/message-triage/handled', () => fetch(`${r3St.url}/api/message-triage/handled`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ rel: 'nope.eml', hash: 'sha256:00', handled: true }) }).then(r => r.text())]
+      ]) {
+        fs.appendFileSync(path.join(r3Drop, 'w-0.csv'), '\nextra@example.invalid,team-1,vendor-1,$1.00,Active', 'utf8');
+        let stop = false, maxWait = 0;
+        const p = fire().finally(() => { stop = true; });
+        while (!stop) {
+          const a = performance.now();
+          await (await fetch(`${r3St.url}/api/nope`, { headers: H })).text();
+          maxWait = Math.max(maxWait, performance.now() - a);
+          await new Promise(r => setTimeout(r, 15));
+        }
+        await p;
+        assert.ok(maxWait < 250, `#3: ${label} blocked concurrent request for ${maxWait.toFixed(0)}ms`);
+      }
+
+      // #4 Owner-only /api/workspace/confirm-reset requires exact typed phrase
+      const memTok = r3Srv.teamUsers.addUser({ displayName: 'Member', role: 'member' }).token;
+      const wsInfo = await (await fetch(`${r3St.url}/api/state`, { headers: H })).json();
+      assert.equal((await fetch(`${r3St.url}/api/workspace/confirm-reset`, { method: 'POST', headers: { 'x-cg-token': memTok, 'content-type': 'application/json' }, body: JSON.stringify({ confirmText: 'RESET ' + wsInfo.workspace.id }) })).status, 403, '#4: member cannot confirm workspace reset');
+      assert.equal((await fetch(`${r3St.url}/api/workspace/confirm-reset`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ confirmText: 'WRONG' }) })).status, 400, '#4: wrong typed phrase must be refused');
+      const okReset = await fetch(`${r3St.url}/api/workspace/confirm-reset`, { method: 'POST', headers: { ...H, 'content-type': 'application/json' }, body: JSON.stringify({ confirmText: 'RESET ' + wsInfo.workspace.id, reason: 'Owner approved reset' }) });
+      assert.equal(okReset.status, 200, '#4: owner with exact phrase confirms reset');
+    } finally {
+      await r3Srv.stop();
+    }
+
+    // #5 Middle-receipt deletion recovery keeps gap visible on self & peer and blocks junk-count spoofing
+    const m5Sh = path.join(r43, 'm5-sh');
+    const m5A = makeDev(m5Sh, path.join(r43, 'm5-a'));
+    const m5C = makeDev(m5Sh, path.join(r43, 'm5-c'));
+    ['1', '2', '3'].forEach(q => signQ(m5A, q));
+    verifyAllMemberReceipts(m5C.s);
+    fs.unlinkSync(path.join(m5Sh, 'members', m5A.k.memberId, 'receipts', 'seq-000001.json'));
+    assert.throws(() => signQ(m5A, '4'), e => e.code === 'E_RECEIPT_GAP', '#5: signing must fail on deleted middle receipt');
+    recoverReceiptLogGap(m5A.s, m5A.k, { reason: 'lost middle file' });
+    const v5Self = verifyAllMemberReceipts(m5A.s);
+    const v5Peer = verifyAllMemberReceipts(m5C.s);
+    assert.equal(v5Self.ok, true, '#5: self verify ok after middle recovery');
+    assert.equal(v5Self.gaps.length, 1, '#5: gap stays visible on self');
+    assert.deepEqual(v5Self.gaps[0].missingSeqs, [1], '#5: missingSeqs records seq 1');
+    assert.equal(v5Peer.ok, true, '#5: peer verify ok after middle recovery');
+    assert.equal(v5Peer.gaps.length, 1, '#5: gap stays visible on peer');
+    signQ(m5A, '5');
+    assert.equal(verifyAllMemberReceipts(m5A.s).ok, true, '#5: subsequent signing works after middle recovery');
+
+    // #6 NAS system folders ignored unless profile/receipts present
+    const n6Sh = path.join(r43, 'n6-sh');
+    const n6A = makeDev(n6Sh, path.join(r43, 'n6-a'));
+    signQ(n6A, 'ok');
+    for (const sysName of ['@eaDir', '.snapshot', '#recycle', '$RECYCLE.BIN']) {
+      fs.mkdirSync(path.join(n6Sh, 'members', sysName), { recursive: true });
+    }
+    assert.equal(verifyAllMemberReceipts(n6A.s).ok, true, '#6: empty NAS helper dirs ignored');
+    fs.writeFileSync(path.join(n6Sh, 'members', '@eaDir', 'profile.json'), JSON.stringify({ id: '@eaDir' }), 'utf8');
+    assert.equal(verifyAllMemberReceipts(n6A.s).ok, false, '#6: NAS dir containing profile.json must alert');
+
+    // #7 Placeholder cells N/A, n/a, -, blank skipped while Free still withholds total
+    const phCol = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'v,monthly_cost\nA,$100.00\nB,$100.00\nC,N/A\nD,n/a\nE,-\nF,\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(phCol.sumCents, 20000, '#7: placeholders N/A, n/a, -, blank allow summing rest');
+    assert.equal(phCol.skippedCount, 4, '#7: skippedCount equals 4');
+    const freeCol = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'v,monthly_cost\nA,$100.00\nB,Free\nC,$50.00\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(freeCol.sumCents, null, '#7: Free still withholds total');
+    assert.equal(freeCol.unreadableMoney, true, '#7: Free sets unreadableMoney');
+
+    // #8 Legacy flat trust-pins.json mismatch notice naming old & new founder
+    const l8Sh = path.join(r43, 'l8-sh');
+    const l8Loc = path.join(r43, 'l8-loc');
+    const l8Old = makeDev(l8Sh, l8Loc);
+    const l8OldWs = l8Old.s.getWorkspace();
+    // Write a legacy flat v1 trust-pins.json pointing to the original founder
+    fs.writeFileSync(path.join(l8Loc, 'trust-pins.json'), JSON.stringify({
+      workspaceId: l8OldWs.id,
+      founderMemberId: l8Old.k.memberId,
+      founderPubKey: 'ed25519:' + l8Old.k.pubB64u,
+      members: { [l8Old.k.memberId]: 'ed25519:' + l8Old.k.pubB64u },
+      approvedMembers: { [l8Old.k.memberId]: { id: l8Old.k.memberId, name: 'Founder (This Device)', role: 'founder', pubKey: 'ed25519:' + l8Old.k.pubB64u } },
+      receiptTips: {}
+    }), 'utf8');
+    fs.rmSync(l8Sh, { recursive: true, force: true });
+    const l8Att = makeDev(l8Sh, path.join(r43, 'l8-att'));
+    signQ(l8Att, 'FORGED');
+    const l8Up = makeDev(l8Sh, l8Loc);
+    const v8 = verifyAllMemberReceipts(l8Up.s);
+    assert.equal(v8.ok, false, '#8: legacy trust-pins mismatch must fail closed');
+    assert.ok(v8.alerts.some(a => a.code === 'E_LEGACY_PIN_MISMATCH' && a.oldFounderMemberId === l8Old.k.memberId && a.newFounderMemberId === l8Att.k.memberId), '#8: notice must name old and new founder');
+
+    // #9 /deconstruct HTML renders pending re-approval members and receipt alerts
+    const html9 = renderDeconstructionViewHtml(deconstructFolder([], { rootName: 'e' }), {
+      initialStage: 'import', isDemo: true, liveToken: 't',
+      verification: { ok: false, total: 0, valid: 0, invalid: 0, alerts: [{ code: 'E_RECEIPT_MISSING', message: 'Missing receipt' }], gaps: [], pendingMembers: [{ id: 'm-1', name: 'Alder', pubKey: 'ed25519:' + 'A'.repeat(43) }], receipts: [] }
+    });
+    assert.ok(html9.includes('E_RECEIPT_MISSING') && html9.includes('Members waiting for re-approval') && html9.includes('btnToggleResetForm'), '#9/#4: /deconstruct HTML must include alert banner, pending members, and reset UI');
+
+    // #10 Homoglyphs/zero-width founder names, RMB->CNY, and digest formatting without "+ +€"
+    const h10Sh = path.join(r43, 'h10-sh');
+    const h10F = makeDev(h10Sh, path.join(r43, 'h10-f'));
+    const h10M = makeDev(h10Sh, path.join(r43, 'h10-m'));
+    for (const badName of ['F\u043eunder (This Device)', 'F\u03bfunder (This Device)', 'Foun\u200bder (This Device)', 'The Founder (This Device)', 'Co-Founder']) {
+      assert.throws(() => h10F.s.enrollMember({ id: h10M.k.memberId, name: badName, pubKey: 'ed25519:' + h10M.k.pubB64u }), `#10: must refuse ${JSON.stringify(badName)}`);
+    }
+    assert.equal(normalizeCurrencyCode('RMB'), 'CNY', '#10: RMB maps to CNY');
+    const rmbCol = deconstructFolder([{ name: 'a.csv', rel: 'a.csv', ext: '.csv', text: 'vendor,amount\nA,100.00 RMB\nB,100.00 CNY\n' }], { rootName: 'x' }).files[0].numericSummary.cols[0];
+    assert.equal(rmbCol.currency, 'CNY');
+    assert.equal(rmbCol.sumCents, 20000);
+    const mkDigModel = b => deconstructFolder([
+      { name: 'billing-vendor.csv', rel: 'billing-vendor.csv', ext: '.csv', text: 'email,cost_center,monthly_cost,status\n' + b },
+      { name: 'identity-sso.csv', rel: 'identity-sso.csv', ext: '.csv', text: 'email,status\na@example.invalid,Suspended\nb@example.invalid,Suspended\n' }
+    ], { rootName: 'x' });
+    const digRes = computeWorkspaceChangeDigest(
+      buildWorkspaceSnapshot(mkDigModel('a@example.invalid,CC-1,$900.00,Active\nb@example.invalid,CC-1,€900.00,Active\n'), {}),
+      buildWorkspaceSnapshot(mkDigModel('a@example.invalid,CC-1,$900.00,Active\nb@example.invalid,CC-1,€1900.00,Active\n'), {}),
+      {}
+    );
+    assert.ok(!digRes.markdown.includes('+ +€') && !digRes.markdown.includes('$0.00 + +€'), `#10: digest must not contain "+ +€": ${digRes.headline}`);
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (43/43 review hardening of 2b6e2c4 Items #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

@@ -58,6 +58,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     changeDigest: options.changeDigest || null,
     snapshotHistory: Array.isArray(options.snapshotHistory) ? options.snapshotHistory : [],
     playbooks: Array.isArray(options.playbooks) ? options.playbooks : [],
+    verification: options.verification || null,
     liveToken,
     rootName: model.rootName || 'workspace',
     computedBy: model.computedBy || 'plain-code (0 AI calls)',
@@ -772,6 +773,10 @@ let showTriageSkips = false;
 let triageBusyRel = '';
 let highlightedPara = null;
 let changeDigest = (INITIAL.changeDigest && typeof INITIAL.changeDigest === 'object') ? INITIAL.changeDigest : null;
+let verificationState = (INITIAL.verification && typeof INITIAL.verification === 'object') ? INITIAL.verification : null;
+let showResetForm = false;
+let showRecoverForm = false;
+let trustActionBusy = false;
 let snapshotHistory = Array.isArray(INITIAL.snapshotHistory) ? INITIAL.snapshotHistory : [];
 let showChangeDetails = true;
 let dismissChangeBanner = false;
@@ -1672,7 +1677,7 @@ const h = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
 const fmtUsd = c => fmtCurrencyCentsClient(c, 'USD');
 function addCurrencyCentsClient(map, currency, cents) {
   if (cents == null || !Number.isFinite(Number(cents))) return map;
-  const cur = normalizeCurrencyCodeClient(currency) || 'USD';
+  const cur = normalizeCurrencyCodeClient(currency, { allowUnknown: true }) || 'USD';
   map[cur] = (map[cur] || 0) + Number(cents);
   return map;
 }
@@ -2339,7 +2344,8 @@ function flattenClient(obj, pre = '', out = {}, depth = 0) {
   return out;
 }
 
-const CLIENT_CURRENCY_SYM_RE = /[$€£¥₹₩]/;
+const CLIENT_CURRENCY_SYM_RE = /[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]|\p{Sc}/u;
+const CLIENT_EMPTY_PLACEHOLDER_RE = /^(?:n\/a|-|\u2014|\u2013)$/i;
 const CLIENT_FREE_TEXT_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key|id|ids|num|number|no|ref|code)($|_)/i;
 const CLIENT_MONEY_HDR_RE = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
 const CLIENT_NON_MONEY_HDR_RE = /(^|_)(date|year|id|ids|code|num|number|no|ref|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
@@ -2349,13 +2355,48 @@ function splitWordsClient(h) {
   return String(h || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 }
 
-const CLIENT_ISO_CUR_STR = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB';
+const CLIENT_ISO_CUR_STR = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF';
 const CLIENT_ISO_LEAD_RE = new RegExp('^(' + CLIENT_ISO_CUR_STR + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
 const CLIENT_ISO_TRAIL_RE = new RegExp('(?:^|[\\s\\d.)])(' + CLIENT_ISO_CUR_STR + ')$', 'i');
 const CLIENT_ISO_STRIP_LEAD_RE = new RegExp('^(?:' + CLIENT_ISO_CUR_STR + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
 const CLIENT_ISO_CODE_ONLY_RE = new RegExp('^(?:' + CLIENT_ISO_CUR_STR + ')$', 'i');
 const CLIENT_ISO_HDR_TOKEN_RE = new RegExp('(?:^|_)(?:' + CLIENT_ISO_CUR_STR.toLowerCase() + ')(?:$|_)');
-const CLIENT_DEC_COMMA_CURS = new Set(['EUR', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'BRL']);
+const CLIENT_ISO_HDR_SAFE_RE = /(?:^|_)(?:usd|eur|gbp|jpy|chf)(?:$|_)/;
+const CLIENT_ISO_HDR_PAREN_RE = new RegExp('\\(\\s*(' + CLIENT_ISO_CUR_STR + ')\\s*\\)', 'i');
+const CLIENT_DEC_COMMA_CURS = new Set(['EUR', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'BRL', 'TRY', 'IDR', 'VND', 'ARS', 'CLP', 'COP']);
+const CLIENT_SYM_MAP = {
+  '$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR', '₩': 'KRW',
+  '₺': 'TRY', '฿': 'THB', '₽': 'RUB', '₱': 'PHP', '₫': 'VND', '₪': 'ILS',
+  '₴': 'UAH', '₦': 'NGN', '₵': 'GHS', '₸': 'KZT', '₼': 'AZN', '₾': 'GEL'
+};
+const CLIENT_CUR_NAME_MAP = {
+  'us dollar': 'USD', 'us dollars': 'USD', 'u.s. dollar': 'USD', 'u.s. dollars': 'USD', 'dollar': 'USD', 'dollars': 'USD', 'american dollar': 'USD',
+  'euro': 'EUR', 'euros': 'EUR',
+  'british pound': 'GBP', 'british pounds': 'GBP', 'pound': 'GBP', 'pounds': 'GBP', 'pound sterling': 'GBP', 'pounds sterling': 'GBP',
+  'japanese yen': 'JPY', 'yen': 'JPY',
+  'thai baht': 'THB', 'baht': 'THB',
+  'turkish lira': 'TRY', 'lira': 'TRY',
+  'swiss franc': 'CHF', 'swiss francs': 'CHF',
+  'canadian dollar': 'CAD', 'canadian dollars': 'CAD',
+  'australian dollar': 'AUD', 'australian dollars': 'AUD',
+  'new zealand dollar': 'NZD', 'new zealand dollars': 'NZD',
+  'singapore dollar': 'SGD', 'singapore dollars': 'SGD',
+  'hong kong dollar': 'HKD', 'hong kong dollars': 'HKD',
+  'chinese yuan': 'CNY', 'yuan': 'CNY', 'renminbi': 'CNY', 'rmb': 'CNY',
+  'indian rupee': 'INR', 'indian rupees': 'INR', 'rupee': 'INR', 'rupees': 'INR',
+  'south korean won': 'KRW', 'korean won': 'KRW', 'won': 'KRW',
+  'mexican peso': 'MXN', 'mexican pesos': 'MXN',
+  'brazilian real': 'BRL', 'brazilian reais': 'BRL', 'reais': 'BRL',
+  'swedish krona': 'SEK', 'swedish kronor': 'SEK',
+  'norwegian krone': 'NOK', 'norwegian kroner': 'NOK',
+  'danish krone': 'DKK', 'danish kroner': 'DKK',
+  'polish zloty': 'PLN', 'south african rand': 'ZAR',
+  'taiwan dollar': 'TWD', 'taiwan dollars': 'TWD',
+  'philippine peso': 'PHP', 'philippine pesos': 'PHP',
+  'indonesian rupiah': 'IDR', 'malaysian ringgit': 'MYR',
+  'vietnamese dong': 'VND', 'israeli shekel': 'ILS', 'israeli shekels': 'ILS',
+  'uae dirham': 'AED', 'uae dirhams': 'AED', 'saudi riyal': 'SAR', 'saudi riyals': 'SAR'
+};
 const CLIENT_MULTI_DOLLAR = [
   ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
   ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
@@ -2371,26 +2412,28 @@ function stripIsoTrailClient(s) {
   return String(s || '').slice(0, -m[1].length).trim();
 }
 
-function normalizeCurrencyCodeClient(raw) {
-  const s = String(raw ?? '').trim().toUpperCase();
-  if (!s) return null;
-  for (const [tok, iso] of CLIENT_MULTI_DOLLAR) {
-    if (s === tok.toUpperCase()) return iso;
+function normalizeCurrencyCodeClient(raw, opts) {
+  const trimmed = String(raw ?? '').trim().replace(/\s+/g, ' ');
+  if (!trimmed || CLIENT_EMPTY_PLACEHOLDER_RE.test(trimmed)) return null;
+  if (CLIENT_SYM_MAP[trimmed]) return CLIENT_SYM_MAP[trimmed];
+  const low = trimmed.toLowerCase();
+  if (CLIENT_CUR_NAME_MAP[low]) return CLIENT_CUR_NAME_MAP[low];
+  const up = trimmed.toUpperCase();
+  if (up.indexOf('$') >= 0) {
+    for (const [tok, iso] of CLIENT_MULTI_DOLLAR) {
+      if (up === tok.toUpperCase()) return iso;
+    }
   }
-  if (s === '$') return 'USD';
-  if (s === '€') return 'EUR';
-  if (s === '£') return 'GBP';
-  if (s === '¥') return 'JPY';
-  if (s === '₹') return 'INR';
-  if (s === '₩') return 'KRW';
-  if (CLIENT_ISO_CODE_ONLY_RE.test(s)) return s;
+  if (CLIENT_ISO_CODE_ONLY_RE.test(up)) return up === 'RMB' ? 'CNY' : up;
+  if (opts && opts.allowUnknown) return up.slice(0, 24);
   return null;
 }
 
 function detectCurrencyColClient(headers) {
   for (const hd of headers || []) {
-    const n = String(hd || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
-    if (/^(currency|curr|ccy|currency_code|iso_currency|money_currency)$/.test(n)) return hd;
+    const w = splitWordsClient(hd);
+    if (w === 'cur' || w === 'curr' || w === 'ccy' || w === 'currency') return hd;
+    if (/(?:^|_)(?:currency|ccy)(?:$|_)/.test(w) && !/(?:^|_)(?:rate|exchange|fx|factor|multiplier|conversion|pair)(?:$|_)/.test(w)) return hd;
   }
   return null;
 }
@@ -2398,114 +2441,199 @@ function detectCurrencyColClient(headers) {
 function detectHeaderCurrencyClient(header) {
   const raw = String(header || '');
   if (!raw) return null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch !== '$' && CLIENT_SYM_MAP[ch]) return CLIENT_SYM_MAP[ch];
+  }
+  if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
+  const parenM = raw.match(CLIENT_ISO_HDR_PAREN_RE);
+  if (parenM) { const p = parenM[1].toUpperCase(); return p === 'RMB' ? 'CNY' : p; }
   const w = splitWordsClient(raw);
   const m = w.match(CLIENT_ISO_HDR_TOKEN_RE);
-  if (m) return m[0].replace(/^_|_$/g, '').toUpperCase();
-  if (raw.includes('€')) return 'EUR';
-  if (raw.includes('£')) return 'GBP';
-  if (raw.includes('¥')) return 'JPY';
-  if (raw.includes('₹')) return 'INR';
-  if (raw.includes('₩')) return 'KRW';
-  if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
+  if (m) {
+    const tok = m[0].replace(/^_|_$/g, '').toUpperCase();
+    if (CLIENT_ISO_HDR_SAFE_RE.test(w) || (CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w))) {
+      return tok === 'RMB' ? 'CNY' : tok;
+    }
+  }
   return null;
 }
 
 function detectCellCurrencyClient(raw) {
+  const SYM = {
+    '$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR', '₩': 'KRW',
+    '₺': 'TRY', '฿': 'THB', '₽': 'RUB', '₱': 'PHP', '₫': 'VND', '₪': 'ILS',
+    '₴': 'UAH', '₦': 'NGN', '₵': 'GHS', '₸': 'KZT', '₼': 'AZN', '₾': 'GEL'
+  };
   const MULTI = [
     ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
     ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
   ];
-  const ISO = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB';
-  const s = String(raw ?? '').trim().replace(/^[(\s+\-\u2212\u2013]+|[)\s+\-\u2212\u2013]+$/g, '').trim();
-  if (!s) return null;
-  const up = s.toUpperCase();
-  for (let i = 0; i < MULTI.length; i++) {
-    const t = MULTI[i][0].toUpperCase();
-    if (up.startsWith(t) || up.endsWith(t)) return MULTI[i][1];
+  const ISO_LEAD = /^(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)(?:\s+|(?=[(\-+\u2212\u2013.\d]))/i;
+  const ISO_TRAIL = /(?:^|[\s\d.)])(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)$/i;
+  const rawStr = String(raw ?? '').trim();
+  if (!rawStr) return null;
+  if (SYM[rawStr[0]] && rawStr.length >= 2) {
+    const c1 = rawStr.charCodeAt(1);
+    if (c1 >= 48 && c1 <= 57) return SYM[rawStr[0]];
   }
-  if (s.startsWith('$') || s.endsWith('$')) return 'USD';
-  if (s.startsWith('€') || s.endsWith('€')) return 'EUR';
-  if (s.startsWith('£') || s.endsWith('£')) return 'GBP';
-  if (s.startsWith('¥') || s.endsWith('¥')) return 'JPY';
-  if (s.startsWith('₹') || s.endsWith('₹')) return 'INR';
-  if (s.startsWith('₩') || s.endsWith('₩')) return 'KRW';
-  const isoLead = s.match(new RegExp('^(' + ISO + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i'));
-  if (isoLead) return isoLead[1].toUpperCase();
-  const isoTrail = s.match(new RegExp('(?:^|[\\s\\d.)])(' + ISO + ')$', 'i'));
-  if (isoTrail) return isoTrail[1].toUpperCase();
+  const s = rawStr.replace(/^[(\s+\-\u2212\u2013]+|[)\s+\-\u2212\u2013]+$/g, '').trim();
+  if (!s) return null;
+  if (s.indexOf('$') >= 0) {
+    const up = s.toUpperCase();
+    for (let i = 0; i < MULTI.length; i++) {
+      const t = MULTI[i][0].toUpperCase();
+      if (up.startsWith(t) || up.endsWith(t)) return MULTI[i][1];
+    }
+  }
+  if (SYM[s[0]]) return SYM[s[0]];
+  if (SYM[s[s.length - 1]]) return SYM[s[s.length - 1]];
+  const c0 = s.charCodeAt(0);
+  if ((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122)) {
+    const isoLead = s.match(ISO_LEAD);
+    if (isoLead) { const c = isoLead[1].toUpperCase(); return c === 'RMB' ? 'CNY' : c; }
+  }
+  const cl = s.charCodeAt(s.length - 1);
+  if ((cl >= 65 && cl <= 90) || (cl >= 97 && cl <= 122)) {
+    const isoTrail = s.match(ISO_TRAIL);
+    if (isoTrail) { const c = isoTrail[1].toUpperCase(); return c === 'RMB' ? 'CNY' : c; }
+  }
+  if (c0 > 127 && /^\p{Sc}/u.test(s)) return s[0];
+  if (cl > 127 && /\p{Sc}$/u.test(s)) return s[s.length - 1];
   return null;
 }
 
 function analyzeColNumFmtClient(values, opts) {
+  const SYM = {
+    '$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR', '₩': 'KRW',
+    '₺': 'TRY', '฿': 'THB', '₽': 'RUB', '₱': 'PHP', '₫': 'VND', '₪': 'ILS',
+    '₴': 'UAH', '₦': 'NGN', '₵': 'GHS', '₸': 'KZT', '₼': 'AZN', '₾': 'GEL'
+  };
   const MULTI = [
     ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
     ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
   ];
-  const ISO = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB';
-  const isoStripLead = new RegExp('^(?:' + ISO + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
-  const isoTrailRe = new RegExp('(?:^|[\\s\\d.)])(' + ISO + ')$', 'i');
-  const isoOnlyRe = new RegExp('^(?:' + ISO + ')$', 'i');
-  const isoHdrRe = new RegExp('(?:^|_)(?:' + ISO.toLowerCase() + ')(?:$|_)');
-  const decCommaCurs = { EUR: 1, CHF: 1, SEK: 1, NOK: 1, DKK: 1, PLN: 1, BRL: 1 };
+  const NAMES = {
+    'us dollar': 'USD', 'us dollars': 'USD', 'u.s. dollar': 'USD', 'u.s. dollars': 'USD', 'dollar': 'USD', 'dollars': 'USD', 'american dollar': 'USD',
+    'euro': 'EUR', 'euros': 'EUR', 'british pound': 'GBP', 'british pounds': 'GBP', 'pound': 'GBP', 'pounds': 'GBP', 'pound sterling': 'GBP', 'pounds sterling': 'GBP',
+    'japanese yen': 'JPY', 'yen': 'JPY', 'thai baht': 'THB', 'baht': 'THB', 'turkish lira': 'TRY', 'lira': 'TRY',
+    'swiss franc': 'CHF', 'swiss francs': 'CHF', 'canadian dollar': 'CAD', 'canadian dollars': 'CAD',
+    'australian dollar': 'AUD', 'australian dollars': 'AUD', 'new zealand dollar': 'NZD', 'new zealand dollars': 'NZD',
+    'singapore dollar': 'SGD', 'singapore dollars': 'SGD', 'hong kong dollar': 'HKD', 'hong kong dollars': 'HKD',
+    'chinese yuan': 'CNY', 'yuan': 'CNY', 'renminbi': 'CNY', 'rmb': 'CNY', 'indian rupee': 'INR', 'indian rupees': 'INR', 'rupee': 'INR', 'rupees': 'INR',
+    'south korean won': 'KRW', 'korean won': 'KRW', 'won': 'KRW', 'mexican peso': 'MXN', 'mexican pesos': 'MXN',
+    'brazilian real': 'BRL', 'brazilian reais': 'BRL', 'reais': 'BRL', 'swedish krona': 'SEK', 'swedish kronor': 'SEK',
+    'norwegian krone': 'NOK', 'norwegian kroner': 'NOK', 'danish krone': 'DKK', 'danish kroner': 'DKK',
+    'polish zloty': 'PLN', 'south african rand': 'ZAR', 'taiwan dollar': 'TWD', 'taiwan dollars': 'TWD',
+    'philippine peso': 'PHP', 'philippine pesos': 'PHP', 'indonesian rupiah': 'IDR', 'malaysian ringgit': 'MYR',
+    'vietnamese dong': 'VND', 'israeli shekel': 'ILS', 'israeli shekels': 'ILS', 'uae dirham': 'AED', 'uae dirhams': 'AED', 'saudi riyal': 'SAR', 'saudi riyals': 'SAR'
+  };
+  const EMPTY_PH = /^(?:n\/a|-|\u2014|\u2013)$/i;
+  const ISO_STRIP_LEAD = /^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)(?:\s+|(?=[(\-+\u2212\u2013.\d]))/i;
+  const ISO_TRAIL = /(?:^|[\s\d.)])(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)$/i;
+  const ISO_ONLY = /^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)$/i;
+  const ISO_HDR = /(?:^|_)(?:usd|eur|gbp|jpy|chf|cad|aud|nzd|hkd|brl|mxn|inr|sek|nok|dkk|pln|sgd|krw|zar|cny|rmb|thb|try|twd|idr|myr|php|vnd|ils|aed|sar|qar|kwd|bhd|omr|jod|egp|ngn|kes|ghs|mad|czk|huf|ron|bgn|hrk|isk|uah|rub|kzt|ars|clp|cop|pen|uyu|pkr|bdt|lkr|npr|crc|dop|gtq|hnl|nio|pab|pyg|bob|xof|xaf|xcd|xpf)(?:$|_)/;
+  const ISO_HDR_SAFE = /(?:^|_)(?:usd|eur|gbp|jpy|chf)(?:$|_)/;
+  const ISO_HDR_PAREN = /\(\s*(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)\s*\)/i;
+  const MONEY_HDR = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
+  const NON_MONEY_HDR = /(^|_)(date|year|id|ids|code|num|number|no|ref|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
+  const SYM_LEAD = /^[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]/;
+  const SYM_TRAIL = /[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]$/;
+  const FAST_FMT = /^([+-]?)([$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾])?(\d+)(?:\.(\d{1,2}))?$/;
+  const decCommaCurs = { EUR: 1, CHF: 1, SEK: 1, NOK: 1, DKK: 1, PLN: 1, BRL: 1, TRY: 1, IDR: 1, VND: 1, ARS: 1, CLP: 1, COP: 1 };
+  const isLet = c => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
   const normCur = raw => {
-    const u = String(raw ?? '').trim().toUpperCase();
-    if (!u) return null;
-    for (let i = 0; i < MULTI.length; i++) if (u === MULTI[i][0].toUpperCase()) return MULTI[i][1];
-    if (u === '$') return 'USD';
-    if (u === '€') return 'EUR';
-    if (u === '£') return 'GBP';
-    if (u === '¥') return 'JPY';
-    if (u === '₹') return 'INR';
-    if (u === '₩') return 'KRW';
-    return isoOnlyRe.test(u) ? u : null;
+    const t = String(raw ?? '').trim().replace(/\s+/g, ' ');
+    if (!t || EMPTY_PH.test(t)) return null;
+    if (SYM[t]) return SYM[t];
+    const lo = t.toLowerCase();
+    if (NAMES[lo]) return NAMES[lo];
+    const u = t.toUpperCase();
+    if (u.indexOf('$') >= 0) {
+      for (let i = 0; i < MULTI.length; i++) if (u === MULTI[i][0].toUpperCase()) return MULTI[i][1];
+    }
+    if (ISO_ONLY.test(u)) return u === 'RMB' ? 'CNY' : u;
+    return u.slice(0, 24);
   };
   const hdrCurOf = h => {
     const raw = String(h || '');
     if (!raw) return null;
-    const w = raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-    const m = w.match(isoHdrRe);
-    if (m) return m[0].replace(/^_|_$/g, '').toUpperCase();
-    if (raw.includes('€')) return 'EUR';
-    if (raw.includes('£')) return 'GBP';
-    if (raw.includes('¥')) return 'JPY';
-    if (raw.includes('₹')) return 'INR';
-    if (raw.includes('₩')) return 'KRW';
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch !== '$' && SYM[ch]) return SYM[ch];
+    }
     if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
+    const pm = raw.match(ISO_HDR_PAREN);
+    if (pm) { const p = pm[1].toUpperCase(); return p === 'RMB' ? 'CNY' : p; }
+    const w = raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const m = w.match(ISO_HDR);
+    if (m && (ISO_HDR_SAFE.test(w) || (MONEY_HDR.test(w) && !NON_MONEY_HDR.test(w)))) {
+      const tok = m[0].replace(/^_|_$/g, '').toUpperCase();
+      return tok === 'RMB' ? 'CNY' : tok;
+    }
     return null;
   };
   let euHits = 0, usHits = 0, ambigDot3 = 0, ambigComma3 = 0;
-  let bareCount = 0, taggedCount = 0;
+  let bareCount = 0, taggedCount = 0, placeholderCount = 0, blankCount = 0;
   const currencies = new Set();
   const rowCurrencies = opts && Array.isArray(opts.rowCurrencies) ? opts.rowCurrencies : null;
   const headerCur = opts && opts.header ? hdrCurOf(opts.header) : null;
   const valsArr = Array.isArray(values) ? values : [];
   for (let i = 0; i < valsArr.length; i++) {
-    const rawStr = String(valsArr[i] ?? '').trim();
-    if (!rawStr) continue;
+    const rawVal = valsArr[i];
+    if (rawVal == null || rawVal === '') { blankCount++; continue; }
+    const rawStr = typeof rawVal === 'string' ? rawVal.trim() : String(rawVal).trim();
+    if (!rawStr) { blankCount++; continue; }
+    if (EMPTY_PH.test(rawStr)) { placeholderCount++; continue; }
+    const fm = FAST_FMT.exec(rawStr);
+    if (fm) {
+      const cellCur = fm[2] ? SYM[fm[2]] : null;
+      const rowCur = rowCurrencies ? normCur(rowCurrencies[i]) : null;
+      if (cellCur && rowCur && cellCur !== rowCur) {
+        currencies.add(cellCur);
+        currencies.add(rowCur);
+        taggedCount++;
+      } else {
+        const cur = cellCur || rowCur || null;
+        if (cur) { currencies.add(cur); taggedCount++; }
+        else { bareCount++; }
+      }
+      if (fm[4] !== undefined) usHits++;
+      continue;
+    }
     const cellCur = detectCellCurrencyClient(rawStr);
     const rowCur = rowCurrencies ? normCur(rowCurrencies[i]) : null;
     const cur = cellCur || rowCur || null;
-    if (cur) { currencies.add(cur); taggedCount++; }
+    if (cellCur && rowCur && cellCur !== rowCur) {
+      currencies.add(cellCur);
+      currencies.add(rowCur);
+      taggedCount++;
+    } else if (cur) { currencies.add(cur); taggedCount++; }
     else { bareCount++; }
-    let s = rawStr.replace(/[\u2212\u2013]/g, '-');
+    if (rawStr.indexOf('@') >= 0 || !/\d/.test(rawStr)) continue;
+    let s = rawStr.indexOf('\u2212') >= 0 || rawStr.indexOf('\u2013') >= 0 ? rawStr.replace(/[\u2212\u2013]/g, '-') : rawStr;
     for (let pass = 0; pass < 4; pass++) {
       const prev = s;
       s = s.trim();
       if (s.startsWith('(') && s.endsWith(')')) s = s.slice(1, -1).trim();
       if (s.endsWith('-')) s = s.slice(0, -1).trim();
-      if (/^[-+]/.test(s)) s = s.slice(1).trim();
-      s = s.replace(isoStripLead, '').trim();
-      const tm = s.match(isoTrailRe);
-      if (tm) s = s.slice(0, -tm[1].length).trim();
-      for (let j = 0; j < MULTI.length; j++) {
-        const tok = MULTI[j][0];
-        const up = s.toUpperCase();
-        const t = tok.toUpperCase();
-        if (up.startsWith(t)) s = s.slice(tok.length).trim();
-        else if (up.endsWith(t)) s = s.slice(0, -tok.length).trim();
+      if (s.length && (s[0] === '-' || s[0] === '+')) s = s.slice(1).trim();
+      if (s.length && isLet(s.charCodeAt(0))) s = s.replace(ISO_STRIP_LEAD, '').trim();
+      if (s.length && isLet(s.charCodeAt(s.length - 1))) {
+        const tm = s.match(ISO_TRAIL);
+        if (tm) s = s.slice(0, -tm[1].length).trim();
       }
-      if (/^[$€£¥₹₩]/.test(s)) s = s.slice(1).trim();
-      if (/[$€£¥₹₩]$/.test(s)) s = s.slice(0, -1).trim();
+      if (s.indexOf('$') >= 0) {
+        for (let j = 0; j < MULTI.length; j++) {
+          const tok = MULTI[j][0];
+          const up = s.toUpperCase();
+          const t = tok.toUpperCase();
+          if (up.startsWith(t)) s = s.slice(tok.length).trim();
+          else if (up.endsWith(t)) s = s.slice(0, -tok.length).trim();
+        }
+      }
+      if (s.length && (SYM_LEAD.test(s) || (s.charCodeAt(0) > 127 && /^\p{Sc}/u.test(s)))) s = s.slice(1).trim();
+      if (s.length && (SYM_TRAIL.test(s) || (s.charCodeAt(s.length - 1) > 127 && /\p{Sc}$/u.test(s)))) s = s.slice(0, -1).trim();
       if (s === prev) break;
     }
     if (!s) continue;
@@ -2516,12 +2644,15 @@ function analyzeColNumFmtClient(values, opts) {
     else if (/^\d{1,3}\.\d{3}$/.test(s) && cur !== 'USD' && cur !== 'GBP' && cur !== 'CAD' && cur !== 'AUD') ambigDot3++;
     else if (/^\d{1,3},\d{3}$/.test(s)) ambigComma3++;
   }
-  if (currencies.size === 0 && headerCur) currencies.add(headerCur);
+  const hasHeaderConflict = Boolean(headerCur && currencies.size > 0 && (!currencies.has(headerCur) || currencies.size > 1));
+  if (hasHeaderConflict) currencies.add(headerCur);
+  else if (currencies.size === 0 && headerCur) currencies.add(headerCur);
   const decimalComma = (euHits > 0 && usHits === 0) ? true : ((usHits > 0 && euHits === 0) ? false : undefined);
   const curList = [...currencies].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : String(a).localeCompare(String(b))));
   const hasNonUsd = curList.some(c => c !== 'USD');
-  const bareMixed = hasNonUsd && taggedCount > 0 && bareCount > 0 && !headerCur && !rowCurrencies;
-  const mixedCurrency = curList.length > 1 || bareMixed;
+  const bareMixed = (hasNonUsd && taggedCount > 0 && bareCount > 0 && !headerCur)
+    || (Boolean(rowCurrencies) && taggedCount > 0 && bareCount > 0 && !headerCur);
+  const mixedCurrency = curList.length > 1 || bareMixed || hasHeaderConflict;
   const singleCur = curList.length === 1 && !mixedCurrency ? curList[0] : (curList.length === 0 ? (headerCur || 'USD') : null);
   const ambigCommaCur = singleCur && Boolean(decCommaCurs[singleCur]);
   return {
@@ -2532,19 +2663,34 @@ function analyzeColNumFmtClient(values, opts) {
     hasExplicitCurrency: curList.length > 0,
     mixedCurrency,
     mixedNumberFormat: euHits > 0 && usHits > 0,
-    ambiguousNumberFormat: (euHits === 0 && usHits === 0 && ambigDot3 > 0) || (euHits > 0 && usHits === 0 && ambigComma3 > 0) || (euHits === 0 && usHits === 0 && ambigComma3 > 0 && Boolean(ambigCommaCur))
+    ambiguousNumberFormat: (euHits === 0 && usHits === 0 && ambigDot3 > 0) || (euHits > 0 && usHits === 0 && ambigComma3 > 0) || (euHits === 0 && usHits === 0 && ambigComma3 > 0 && Boolean(ambigCommaCur)),
+    ...(placeholderCount > 0 ? { placeholderCount } : {}),
+    ...(blankCount > 0 ? { blankCount } : {})
   };
 }
 
 function fmtCurrencyCentsClient(cents, currency) {
   const neg = cents < 0 ? '-' : '';
-  const abs = Math.abs(cents);
-  const num = (abs / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rounded = Math.round(Math.abs(cents));
+  const whole = Math.floor(rounded / 100);
+  const frac = rounded % 100;
+  const fStr = frac < 10 ? '0' + frac : String(frac);
+  let num = whole + '.' + fStr;
+  if (whole >= 1000) {
+    const ws = String(whole);
+    let out = '';
+    const rem = ws.length % 3;
+    if (rem > 0) out = ws.slice(0, rem);
+    for (let i = rem; i < ws.length; i += 3) out += (out ? ',' : '') + ws.slice(i, i + 3);
+    num = out + '.' + fStr;
+  }
   if (currency === 'EUR') return neg + '€' + num;
   if (currency === 'GBP') return neg + '£' + num;
   if (currency === 'JPY') return neg + '¥' + num;
   if (currency === 'INR') return neg + '₹' + num;
   if (currency === 'KRW') return neg + '₩' + num;
+  if (currency === 'TRY') return neg + '₺' + num;
+  if (currency === 'THB') return neg + '฿' + num;
   if (currency && currency !== 'USD') return neg + currency + ' ' + num;
   return neg + '$' + num;
 }
@@ -2554,35 +2700,57 @@ function detectColDecCommaClient(values) {
 }
 
 function parseMoneyClient(v, opts) {
+  if (v == null || v === '') return null;
+  const s0 = typeof v === 'string' ? v.trim() : String(v).trim();
+  if (!s0) return null;
+  const FAST = /^([+-]?)([$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾])?(\d{1,12})(?:\.(\d{1,2}))?$/;
+  const fm = FAST.exec(s0);
+  if (fm) {
+    const intRaw = fm[3].replace(/^0+(?=\d)/, '') || '0';
+    if (intRaw.length > 12) return null;
+    const intVal = Number(intRaw);
+    if (!Number.isSafeInteger(intVal)) return null;
+    const frac = fm[4] || '';
+    const d1 = frac.length >= 1 ? frac.charCodeAt(0) - 48 : 0;
+    const d2 = frac.length >= 2 ? frac.charCodeAt(1) - 48 : 0;
+    const c = intVal * 100 + d1 * 10 + d2;
+    if (!Number.isSafeInteger(c)) return null;
+    return fm[1] === '-' ? -c : c;
+  }
+  if (s0.length > 64 || s0.indexOf('@') >= 0 || !/\d/.test(s0)) return null;
   const MULTI = [
     ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
     ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
   ];
-  const ISO = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB';
-  const isoStripLead = new RegExp('^(?:' + ISO + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
-  const isoTrailRe = new RegExp('(?:^|[\\s\\d.)])(' + ISO + ')$', 'i');
-  let s = String(v ?? '').trim();
-  if (!s) return null;
-  s = s.replace(/[\u2212\u2013]/g, '-');
+  const ISO_STRIP_LEAD = /^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)(?:\s+|(?=[(\-+\u2212\u2013.\d]))/i;
+  const ISO_TRAIL = /(?:^|[\s\d.)])(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)$/i;
+  const SYM_LEAD = /^[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]/;
+  const SYM_TRAIL = /[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]$/;
+  const isLet = c => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  let s = s0.indexOf('\u2212') >= 0 || s0.indexOf('\u2013') >= 0 ? s0.replace(/[\u2212\u2013]/g, '-') : s0;
   let neg = false;
   for (let pass = 0; pass < 6; pass++) {
     const prev = s;
     s = s.trim();
     if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
     if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
-    if (/^[-+]/.test(s)) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
-    s = s.replace(isoStripLead, '').trim();
-    const tm = s.match(isoTrailRe);
-    if (tm) s = s.slice(0, -tm[1].length).trim();
-    for (let j = 0; j < MULTI.length; j++) {
-      const tok = MULTI[j][0];
-      const up = s.toUpperCase();
-      const t = tok.toUpperCase();
-      if (up.startsWith(t)) s = s.slice(tok.length).trim();
-      else if (up.endsWith(t)) s = s.slice(0, -tok.length).trim();
+    if (s.length && (s[0] === '-' || s[0] === '+')) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
+    if (s.length && isLet(s.charCodeAt(0))) s = s.replace(ISO_STRIP_LEAD, '').trim();
+    if (s.length && isLet(s.charCodeAt(s.length - 1))) {
+      const tm = s.match(ISO_TRAIL);
+      if (tm) s = s.slice(0, -tm[1].length).trim();
     }
-    if (/^[$€£¥₹₩]/.test(s)) { s = s.slice(1).trim(); }
-    if (/[$€£¥₹₩]$/.test(s)) { s = s.slice(0, -1).trim(); }
+    if (s.indexOf('$') >= 0) {
+      for (let j = 0; j < MULTI.length; j++) {
+        const tok = MULTI[j][0];
+        const up = s.toUpperCase();
+        const t = tok.toUpperCase();
+        if (up.startsWith(t)) s = s.slice(tok.length).trim();
+        else if (up.endsWith(t)) s = s.slice(0, -tok.length).trim();
+      }
+    }
+    if (s.length && (SYM_LEAD.test(s) || (s.charCodeAt(0) > 127 && /^\p{Sc}/u.test(s)))) { s = s.slice(1).trim(); }
+    if (s.length && (SYM_TRAIL.test(s) || (s.charCodeAt(s.length - 1) > 127 && /\p{Sc}$/u.test(s)))) { s = s.slice(0, -1).trim(); }
     if (s === prev) break;
   }
   if (!s) return null;
@@ -4702,15 +4870,19 @@ function deconstructClientFiles(fileObjs, rootName) {
     if (isWholeEmail(s)) return s.toLowerCase();
     return (firstEmail(s) || s).toLowerCase();
   };
+  const totSumRe = /\b(?:grand\s+|sub-?\s*)?totals?\b:?/i;
+  const fastSumNumRe = /^[+-]?[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]?\d{1,12}(?:\.\d{1,2})?$/;
   const isSumRow = (fields, headers) => {
-    const totRe = /\b(?:grand\s+|sub-?\s*)?totals?\b:?/i;
     let checked = 0;
     for (const hd of headers || []) {
-      const v = String((fields && fields[hd]) ?? '').trim();
+      const raw = fields && fields[hd];
+      if (raw == null || raw === '') continue;
+      const v = typeof raw === 'string' ? raw.trim() : String(raw).trim();
       if (!v) continue;
+      if (fastSumNumRe.test(v)) continue;
+      if (v.length <= 48 && totSumRe.test(v)) return true;
       if (parseMoneyClient(v) !== null) continue;
       checked++;
-      if (v.length <= 48 && totRe.test(v)) return true;
       if (checked >= 3) break;
     }
     return false;
@@ -5047,9 +5219,11 @@ function deconstructClientFiles(fileObjs, rootName) {
     const curCol = isDocPseudo ? null : detectCurrencyColClient(parsed.headers);
     const rowCurs = curCol ? parsed.records.map(r => r.fields[curCol]) : null;
     const isTabular = !isDocPseudo && format !== 'EML' && format !== 'TEXT' && format !== 'LOG' && format !== 'INI' && format !== 'TOML';
+    const colCache = new Map();
     for (const hd of parsed.headers) {
       if (curCol && hd === curCol) { fieldDims[hd] = 'attribute'; continue; }
-      const vals = parsed.records.map(r => String(r.fields[hd] ?? '').trim()).filter(Boolean);
+      const rawVals = parsed.records.map(r => String(r.fields[hd] ?? '').trim());
+      const vals = rawVals.filter(v => v && !CLIENT_EMPTY_PLACEHOLDER_RE.test(v));
       const nh = normH(hd);
       const w = splitWordsClient(hd);
       let dim = 'attribute';
@@ -5060,16 +5234,24 @@ function deconstructClientFiles(fileObjs, rootName) {
       else if (!isDocPseudo && (vals.filter(v => assetRe.test(v) && !ccRe.test(v) && !/^OFF-/i.test(v)).length >= Math.max(1, Math.ceil(vals.length * 0.5)) || /^(asset_tag|asset_id|device_id|serial|serial_number)$/.test(nh))) dim = 'asset';
       else if (!CLIENT_FREE_TEXT_COL_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w) && vals.length > 0) {
         const hdrCur = detectHeaderCurrencyClient(hd);
-        const colFmt = analyzeColNumFmtClient(parsed.records.map(r => r.fields[hd]), { header: hd, rowCurrencies: rowCurs });
+        const colFmt = analyzeColNumFmtClient(rawVals, { header: hd, rowCurrencies: rowCurs });
         const dc = colFmt.decimalComma;
-        const mHits = vals.filter(v => parseMoneyClient(v, { decimalComma: dc }) !== null).length;
-        const dHits = vals.filter(v => (detectCellCurrencyClient(v) !== null || CLIENT_CURRENCY_SYM_RE.test(v)) && parseMoneyClient(v, { decimalComma: dc }) !== null).length;
+        let mHits = 0, dHits = 0;
+        for (let vi = 0; vi < vals.length; vi++) {
+          const v = vals[vi];
+          if (parseMoneyClient(v, { decimalComma: dc }) !== null) {
+            mHits++;
+            if (detectCellCurrencyClient(v) !== null || CLIENT_CURRENCY_SYM_RE.test(v)) dHits++;
+          }
+        }
+        colCache.set(hd, { rawVals, colFmt });
         const ratioOk = mHits >= Math.ceil(vals.length * 0.6);
         if (isDocPseudo ? (w === 'amount' && dHits > 0 && ratioOk) : (ratioOk && (CLIENT_MONEY_HDR_RE.test(w) || hdrCur || dHits >= Math.ceil(vals.length * 0.6)))) {
           dim = 'money';
           if (mHits > moneyRowCount) moneyRowCount = mHits;
         }
       }
+      if (!colCache.has(hd)) colCache.set(hd, { rawVals, colFmt: null });
       if (dim === 'attribute' && !isDocPseudo && /(^|_)(status|state|action)$/.test(nh)) dim = 'status';
       fieldDims[hd] = dim;
       if ((dim === 'person' || dim === 'asset' || dim === 'cost_center') && !joinFields[dim]) joinFields[dim] = hd;
@@ -5114,12 +5296,22 @@ function deconstructClientFiles(fileObjs, rootName) {
       const w = splitWordsClient(hd);
       if (CLIENT_FREE_TEXT_COL_RE.test(w)) continue;
       if (isDocPseudo && w !== 'amount') continue;
-      const rawAligned = dataRows.map(r => String(r.fields[hd] ?? '').trim());
-      const colVals = rawAligned.filter(Boolean);
-      if (!colVals.length) continue;
-      const numFmt = analyzeColNumFmtClient(rawAligned, { header: hd, rowCurrencies: dataRowCurs });
-      let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
-      for (const raw of colVals) {
+      const cachedCol = excludedSummaryRows === 0 ? colCache.get(hd) : null;
+      const rawAligned = (cachedCol && cachedCol.rawVals) ? cachedCol.rawVals : dataRows.map(r => String(r.fields[hd] ?? '').trim());
+      let nonEmpty = 0, placeholderCount = 0, blankCount = 0;
+      const colVals = [];
+      for (let ri = 0; ri < rawAligned.length; ri++) {
+        const rv = rawAligned[ri];
+        if (!rv) { blankCount++; continue; }
+        if (CLIENT_EMPTY_PLACEHOLDER_RE.test(rv)) { placeholderCount++; continue; }
+        colVals.push(rv);
+        nonEmpty++;
+      }
+      if (!nonEmpty) continue;
+      const numFmt = (cachedCol && cachedCol.colFmt) ? cachedCol.colFmt : analyzeColNumFmtClient(rawAligned, { header: hd, rowCurrencies: dataRowCurs });
+      let sumCents = 0, cnt = 0, dollarCount = 0;
+      for (let ri = 0; ri < colVals.length; ri++) {
+        const raw = colVals[ri];
         if (detectCellCurrencyClient(raw) !== null || CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
         const c = parseMoneyClient(raw, { decimalComma: numFmt.decimalComma });
         if (c !== null) {
@@ -5127,6 +5319,7 @@ function deconstructClientFiles(fileObjs, rootName) {
           cnt++;
         }
       }
+      const skippedCount = placeholderCount + blankCount;
       const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
       const mixedCurMoney = numFmt.mixedCurrency && (hasMoneyHeader || dollarCount >= 2 || dm === 'money');
       const unreadableMoney = isTabular && (hasMoneyHeader || dollarCount >= 2) && (cnt === 0 || cnt < nonEmpty);
@@ -5142,6 +5335,7 @@ function deconstructClientFiles(fileObjs, rootName) {
           numCols.push({
             header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: isDocPseudo,
             count: cnt, unparsedCount,
+            ...(skippedCount > 0 ? { skippedCount, skippedPlaceholderCount: placeholderCount } : {}),
             currency: numFmt.mixedCurrency ? null : numFmt.currency,
             currencies: numFmt.currencies,
             mixedCurrency: numFmt.mixedCurrency,
@@ -5150,12 +5344,13 @@ function deconstructClientFiles(fileObjs, rootName) {
             ...(unparsedCount > 0 ? { unreadableMoney: true } : {})
           });
         } else {
-          numCols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount, ...(unparsedCount > 0 ? { unreadableMoney: true } : {}) });
+          numCols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount, ...(skippedCount > 0 ? { skippedCount, skippedPlaceholderCount: placeholderCount } : {}), ...(unparsedCount > 0 ? { unreadableMoney: true } : {}) });
         }
       } else if (unreadableMoney && dollarCount >= 2) {
         numCols.push({
           header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: false,
           count: cnt, unparsedCount: nonEmpty - cnt,
+          ...(skippedCount > 0 ? { skippedCount, skippedPlaceholderCount: placeholderCount } : {}),
           currency: numFmt.mixedCurrency ? null : numFmt.currency,
           currencies: numFmt.currencies,
           mixedCurrency: numFmt.mixedCurrency,
@@ -5168,6 +5363,7 @@ function deconstructClientFiles(fileObjs, rootName) {
         numCols.push({
           header: hd, sumCents: unsummable ? null : sumCents, isMoney: false,
           unitVerified: !unsummable, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt,
+          ...(skippedCount > 0 ? { skippedCount, skippedPlaceholderCount: placeholderCount } : {}),
           ...(unsummable ? { mixedNumberFormat: numFmt.mixedNumberFormat, ambiguousNumberFormat: numFmt.ambiguousNumberFormat } : {})
         });
       }
@@ -5335,16 +5531,18 @@ function deconstructClientFiles(fileObjs, rootName) {
     const rowCur = rec => {
       if (!bf.moneyField) return 'USD';
       return detectCellCurrencyClient(rec.fields[bf.moneyField])
-        || (bfCurCol ? normalizeCurrencyCodeClient(rec.fields[bfCurCol]) : null)
+        || (bfCurCol ? normalizeCurrencyCodeClient(rec.fields[bfCurCol], { allowUnknown: true }) : null)
         || bfHdrCur
         || (bfMoneyFmt && !bfMoneyFmt.mixedCurrency && bfMoneyFmt.currency)
-        || 'USD';
+        || (bfCurCol ? 'UNKNOWN' : 'USD');
     };
     const seen = new Map();
     bf._allRecords.forEach(rec => {
       if (isSumRow(rec.fields, bf.headers)) return;
       const p = getEmail(rec.fields[bf.joinFields.person]); if (!p) return;
-      const cents = (bf.moneyField && !bfBadFmt) ? parseMoneyClient(rec.fields[bf.moneyField], { decimalComma: bfMoneyDc }) : null;
+      const cellCurRaw = bf.moneyField ? detectCellCurrencyClient(rec.fields[bf.moneyField]) : null;
+      const hasRowHdrCurConflict = Boolean(bfHdrCur && cellCurRaw && cellCurRaw !== bfHdrCur);
+      const cents = (bf.moneyField && !bfBadFmt && !hasRowHdrCurConflict) ? parseMoneyClient(rec.fields[bf.moneyField], { decimalComma: bfMoneyDc }) : null;
       const cur = rowCur(rec);
       const st = bf.statusField ? String(rec.fields[bf.statusField] || '') : 'Active';
       const cnt = (seen.get(p) || 0) + 1; seen.set(p, cnt);
@@ -5819,7 +6017,7 @@ function answerChatQuestion(rawQ) {
     for (const r of numRolls.slice(0, 5)) {
       const cStr = r.cols.slice(0, 3).map(c => {
         const uns = c.sumCents == null || c.mixedCurrency || c.mixedNumberFormat || c.ambiguousNumberFormat;
-        return c.header + ': **' + (uns ? (c.unreadableMoney && c.unparsedCount > 0 ? ('not summed (' + c.unparsedCount + ' unreadable)') : 'not summed (mixed/ambig.)') : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US'))) + '**';
+        return c.header + ': **' + (uns ? (c.unreadableMoney && c.unparsedCount > 0 ? ('not summed (' + c.unparsedCount + ' unreadable)') : 'not summed (mixed/ambig.)') : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US')) + (c.skippedCount > 0 ? (' (' + c.skippedCount + ' skipped)') : '')) + '**';
       }).join(' · ');
       if (cStr) totalBullets.push('- **' + r.rel + '**: ' + cStr);
     }
@@ -7700,7 +7898,7 @@ function buildCostCenterRollup() {
     const signFmt = fmtForCol(signH);
     const moneyFmt = fmtForCol(fl.moneyField);
     const actualFmt = fmtForCol(actualH);
-    const cellCur = (rec, colH, colFmt) => detectCellCurrencyClient(rec.fields[colH]) || (flCurCol ? normalizeCurrencyCodeClient(rec.fields[flCurCol]) : null) || detectHeaderCurrencyClient(colH) || (colFmt && !colFmt.mixedCurrency && colFmt.currency) || 'USD';
+    const cellCur = (rec, colH, colFmt) => detectCellCurrencyClient(rec.fields[colH]) || (flCurCol ? normalizeCurrencyCodeClient(rec.fields[flCurCol], { allowUnknown: true }) : null) || detectHeaderCurrencyClient(colH) || (colFmt && !colFmt.mixedCurrency && colFmt.currency) || (flCurCol ? 'UNKNOWN' : 'USD');
     for (const r of fl.records) {
       const firstVal = Object.values(r.fields || {}).find(v => String(v ?? '').trim() !== '');
       if (firstVal && sumRowRe.test(String(firstVal).trim())) continue;
@@ -7868,15 +8066,25 @@ function buildUniversalNumericRollup() {
       if (CLIENT_FREE_TEXT_COL_RE.test(w)) continue;
       if (isDocPseudo && w !== 'amount') continue;
       const rawAligned = fl.records.map(r => String(r.fields[hd] ?? '').trim());
-      const colVals = rawAligned.filter(Boolean);
-      if (!colVals.length) continue;
+      let nonEmpty = 0, placeholderCount = 0, blankCount = 0;
+      const colVals = [];
+      for (let ri = 0; ri < rawAligned.length; ri++) {
+        const rv = rawAligned[ri];
+        if (!rv) { blankCount++; continue; }
+        if (CLIENT_EMPTY_PLACEHOLDER_RE.test(rv)) { placeholderCount++; continue; }
+        colVals.push(rv);
+        nonEmpty++;
+      }
+      if (!nonEmpty) continue;
       const numFmt = analyzeColNumFmtClient(rawAligned, { header: hd, rowCurrencies: fbRowCurs });
-      let sumCents = 0, cnt = 0, nonEmpty = colVals.length, dollarCount = 0;
-      for (const raw of colVals) {
+      let sumCents = 0, cnt = 0, dollarCount = 0;
+      for (let ri = 0; ri < colVals.length; ri++) {
+        const raw = colVals[ri];
         if (detectCellCurrencyClient(raw) !== null || CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
         const c = parseMoneyClient(raw, { decimalComma: numFmt.decimalComma });
         if (c !== null) { sumCents += c; cnt++; }
       }
+      const skippedCount = placeholderCount + blankCount;
       const hasMoneyHeader = CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w);
       const mixedCurMoney = numFmt.mixedCurrency && (hasMoneyHeader || dollarCount >= 2 || dm === 'money');
       const unreadableMoney = fbIsTabular && (hasMoneyHeader || dollarCount >= 2) && (cnt === 0 || cnt < nonEmpty);
@@ -7892,6 +8100,7 @@ function buildUniversalNumericRollup() {
           cols.push({
             header: hd, sumCents: null, isMoney: true, unitVerified: false, fromDocument: isDocPseudo,
             count: cnt, unparsedCount,
+            ...(skippedCount > 0 ? { skippedCount, skippedPlaceholderCount: placeholderCount } : {}),
             currency: numFmt.mixedCurrency ? null : numFmt.currency,
             currencies: numFmt.currencies,
             mixedCurrency: numFmt.mixedCurrency,
@@ -7900,13 +8109,14 @@ function buildUniversalNumericRollup() {
             ...(unparsedCount > 0 ? { unreadableMoney: true } : {})
           });
         } else {
-          cols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount });
+          cols.push({ header: hd, sumCents, isMoney: true, currency: numFmt.currency, unitVerified: !isDocPseudo, fromDocument: isDocPseudo, count: cnt, unparsedCount, ...(skippedCount > 0 ? { skippedCount, skippedPlaceholderCount: placeholderCount } : {}) });
         }
       } else if (isCountHint && cnt >= 2 && parseRatio >= 0.6 && cnt >= Math.ceil(fl.records.length * 0.5)) {
         const unsummable = numFmt.mixedNumberFormat || numFmt.ambiguousNumberFormat;
         cols.push({
           header: hd, sumCents: unsummable ? null : sumCents, isMoney: false,
           unitVerified: !unsummable, fromDocument: false, count: cnt, unparsedCount: nonEmpty - cnt,
+          ...(skippedCount > 0 ? { skippedCount, skippedPlaceholderCount: placeholderCount } : {}),
           ...(unsummable ? { mixedNumberFormat: numFmt.mixedNumberFormat, ambiguousNumberFormat: numFmt.ambiguousNumberFormat } : {})
         });
       }
@@ -7961,7 +8171,7 @@ function renderUniversalRollupPanel() {
                     ? (c.mixedCurrency
                       ? ('mixed currencies' + (Array.isArray(c.currencies) && c.currencies.length ? ' (' + c.currencies.join('/') + ')' : '') + ' — not summed')
                       : (c.unreadableMoney && c.unparsedCount > 0 ? ('not summed (' + c.unparsedCount + ' unreadable value(s))') : 'mixed/ambiguous format — not summed'))
-                    : (c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US'));
+                    : ((c.isMoney ? (fmtCurrencyCentsClient(c.sumCents, c.currency || 'USD') + (c.fromDocument ? ' (doc)' : '')) : Math.round(c.sumCents / 100).toLocaleString('en-US')) + (c.skippedCount > 0 ? (' (' + c.skippedCount + ' skipped)') : ''));
                   return '<span class="pill ' + (unsummable ? 'p-amber' : (c.isMoney ? 'p-amber' : 'p-muted')) + '" title="' + h(unsummable ? 'Not summed to prevent misleading mixed/ambiguous totals' : (c.isMoney ? (c.fromDocument ? 'Document currency mentions extracted from text' : 'Verified currency column total') : 'Unit-less numeric sum (not currency)')) + '">' + h(c.header) + ': ' + h(lbl) + '</span>';
                 }).join('') || '<span class="tiny muted">—</span>'}</div></td>
                 <td>${r.dupCount ? '<span class="pill p-amber">' + r.dupCount + ' dup (' + h(r.dupCol) + ')</span>' : '<span class="pill p-sage">None</span>'}</td>
@@ -10896,29 +11106,82 @@ function selectOptionInPlace(optKey) {
   if (note && fn) note.textContent = 'Action Pack effect: ' + describeDecisionImpact(fn, optKey);
 }
 
+function renderWorkspaceTrustBanner() {
+  const v = verificationState;
+  if (!v || !INITIAL.liveToken) return '';
+  const alerts = Array.isArray(v.alerts) ? v.alerts : [];
+  const gaps = Array.isArray(v.gaps) ? v.gaps : [];
+  const pending = Array.isArray(v.pendingMembers) ? v.pendingMembers : [];
+  if (!alerts.length && !gaps.length && !pending.length) return '';
+  const owner = isLocalOwnerSession();
+  const mismatch = alerts.find(a => a && (a.code === 'E_LEGACY_PIN_MISMATCH' || a.code === 'E_FOUNDER_MISMATCH'));
+  const hasMissing = alerts.some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_CHAIN'));
+  const phrase = (mismatch && mismatch.confirmationPhrase) || 'RESET workspace';
+  let out = '<section class="panel" id="trustAlertBanner" style="margin:0 0 .85rem;border-color:rgba(217,98,98,.5);background:rgba(217,98,98,.08)">';
+  if (alerts.length) {
+    out += '<div style="font-weight:650;margin-bottom:.35rem">Verification alert' + (alerts.length === 1 ? '' : 's') + ' (' + alerts.length + ')</div>';
+    out += alerts.map(a => '<div class="tiny" style="margin-bottom:.25rem"><span class="mono" style="font-weight:650">' + h(a.code) + '</span>' + (a.memberId ? (' (' + h(a.memberId) + ')') : '') + ': ' + h(a.message || 'Verification failed') + '</div>').join('');
+    if (mismatch) {
+      out += '<div class="tiny muted" style="margin:.3rem 0">Old workspace: <span class="mono">' + h(mismatch.oldWorkspaceId || '(none)') + '</span> · Old founder: <strong>' + h(mismatch.oldFounderName || mismatch.oldFounderMemberId || 'unknown') + '</strong> (' + h(mismatch.oldFounderMemberId || 'none') + ')<br>New workspace: <span class="mono">' + h(mismatch.newWorkspaceId || '(none)') + '</span> · New founder: <strong>' + h(mismatch.newFounderName || mismatch.newFounderMemberId || 'unknown') + '</strong> (' + h(mismatch.newFounderMemberId || 'none') + ')</div>';
+      if (owner) {
+        out += '<div class="row" style="margin-top:.4rem"><button class="btn" id="btnToggleResetForm">' + (showResetForm ? 'Hide Reset Form' : 'Confirm Workspace Reset…') + '</button></div>';
+        if (showResetForm) {
+          out += '<div id="confirmResetForm" style="margin-top:.5rem;padding:.55rem;border:1px solid var(--border-strong);border-radius:8px;background:var(--card)">' +
+            '<div class="tiny" style="margin-bottom:.35rem">Type <span class="mono"><strong>' + h(phrase) + '</strong></span> to replace the old trust pin with this workspace:</div>' +
+            '<input class="ai-in mono" id="resetConfirmTextIn" placeholder="' + h(phrase) + '" autocomplete="off">' +
+            '<input class="ai-in" id="resetReasonIn" placeholder="Reason for workspace reset" style="margin-top:.35rem">' +
+            '<div class="row" style="margin-top:.45rem"><button class="btn primary" id="btnSubmitWorkspaceReset" data-endpoint="/api/workspace/confirm-reset" ' + (trustActionBusy ? 'disabled' : '') + '>Confirm Workspace Reset</button></div>' +
+            '</div>';
+        }
+      }
+    }
+    if (hasMissing && owner) {
+      out += '<div class="row" style="margin-top:.4rem"><button class="btn" id="btnToggleRecoverForm">' + (showRecoverForm ? 'Hide Recovery Form' : 'Recover Receipt Gap…') + '</button></div>';
+      if (showRecoverForm) {
+        out += '<div id="recoverGapForm" style="margin-top:.5rem;padding:.55rem;border:1px solid var(--border-strong);border-radius:8px;background:var(--card)">' +
+          '<input class="ai-in" id="recoverReasonIn" placeholder="Explain the missing or altered receipt (stays permanently visible)">' +
+          '<div class="row" style="margin-top:.45rem"><button class="btn primary" id="btnSubmitRecoverGap" data-endpoint="/api/receipts/recover-gap" ' + (trustActionBusy ? 'disabled' : '') + '>Record Gap Recovery</button></div>' +
+          '</div>';
+      }
+    }
+  }
+  if (pending.length) {
+    out += '<div style="font-weight:650;margin:' + (alerts.length ? '.55rem' : '0') + ' 0 .25rem">Members waiting for re-approval (' + pending.length + ')</div>';
+    out += pending.map(m => '<div class="row tiny" style="margin-bottom:.25rem"><span><strong>' + h(m.name || m.id) + '</strong> (<span class="mono">' + h(m.id) + '</span>) — pending re-approval</span>' +
+      (owner && m.pubKey ? ('<button class="btn" data-reapprove-member="' + h(m.id) + '" data-reapprove-name="' + h(m.name || m.id) + '" data-reapprove-key="' + h(m.pubKey) + '">Re-approve</button>') : '') + '</div>').join('');
+  }
+  if (gaps.length) {
+    out += '<div style="font-weight:650;margin:' + ((alerts.length || pending.length) ? '.55rem' : '0') + ' 0 .25rem">Recovered receipt gap' + (gaps.length === 1 ? '' : 's') + ' (' + gaps.length + ')</div>';
+    out += gaps.map(g => '<div class="tiny muted">seq ' + h(String(g.seq)) + ' · ' + h(g.memberName || g.memberId) + (Array.isArray(g.missingSeqs) && g.missingSeqs.length ? (' [missing seq ' + h(g.missingSeqs.join(', ')) + ']') : '') + ': ' + h(g.reason || 'gap acknowledged') + '</div>').join('');
+  }
+  out += '</section>';
+  return out;
+}
+
 function render() {
   renderNavRail();
   renderNavBar();
   renderChatPane();
   const app = document.getElementById('app');
   if (stage === 'auth' || INITIAL.authRequired) { app.innerHTML = renderAuthGate(''); return; }
-  if (stage === 'import') { app.innerHTML = renderLanding(); return; }
+  const trustHtml = renderWorkspaceTrustBanner();
+  if (stage === 'import') { app.innerHTML = trustHtml + renderLanding(); return; }
   if (stage === 'scanning') { app.innerHTML = renderScanning(); return; }
-  if (stage === 'focus') { app.innerHTML = renderFocusPicker(); return; }
+  if (stage === 'focus') { app.innerHTML = trustHtml + renderFocusPicker(); return; }
 
   const st = cur();
   if (st.screen === 'root') {
-    if (st.tab === 'home') app.innerHTML = renderHomeView();
-    else if (st.tab === 'visuals') app.innerHTML = renderVisualsView();
-    else if (st.tab === 'findings') app.innerHTML = renderFindingsView();
-    else if (st.tab === 'files') app.innerHTML = renderFilesView();
-    else if (st.tab === 'entities') app.innerHTML = renderEntitiesView();
-    else app.innerHTML = renderFocusView();
-  } else if (st.screen === 'finding') app.innerHTML = renderFindingDetail(st.id);
-  else if (st.screen === 'file') app.innerHTML = renderFileDetail(st.id);
-  else if (st.screen === 'entity') app.innerHTML = renderEntityDetail(st.id);
-  else if (st.screen === 'edge') app.innerHTML = renderEdgeDetail(st.id);
-  else if (st.screen === 'export') app.innerHTML = renderExportView();
+    if (st.tab === 'home') app.innerHTML = trustHtml + renderHomeView();
+    else if (st.tab === 'visuals') app.innerHTML = trustHtml + renderVisualsView();
+    else if (st.tab === 'findings') app.innerHTML = trustHtml + renderFindingsView();
+    else if (st.tab === 'files') app.innerHTML = trustHtml + renderFilesView();
+    else if (st.tab === 'entities') app.innerHTML = trustHtml + renderEntitiesView();
+    else app.innerHTML = trustHtml + renderFocusView();
+  } else if (st.screen === 'finding') app.innerHTML = trustHtml + renderFindingDetail(st.id);
+  else if (st.screen === 'file') app.innerHTML = trustHtml + renderFileDetail(st.id);
+  else if (st.screen === 'entity') app.innerHTML = trustHtml + renderEntityDetail(st.id);
+  else if (st.screen === 'edge') app.innerHTML = trustHtml + renderEdgeDetail(st.id);
+  else if (st.screen === 'export') app.innerHTML = trustHtml + renderExportView();
 
   if (st.screen === 'root' && ((st.tab === 'visuals' && biVisuals.flow) || (st.tab === 'focus' && focusViewMode === 'treemap' && biVisuals.flow) || (st.tab === 'home' && homeWidgets.flow))) {
     requestAnimationFrame(() => drawWires());
@@ -10947,6 +11210,7 @@ function downloadOfflineCopy() {
     parsed.changeDigest = null;
     parsed.snapshotHistory = [];
     parsed.playbooks = [];
+    parsed.verification = null;
     parsed.sourceStatuses = [];
     safePayloadText = JSON.stringify(parsed)
       .replace(/</g, '\\u003c')
@@ -11099,6 +11363,61 @@ document.addEventListener('click', e => {
         }
       }
     }
+    return;
+  }
+  if (t.closest('#btnToggleResetForm')) { showResetForm = !showResetForm; render(); return; }
+  if (t.closest('#btnToggleRecoverForm')) { showRecoverForm = !showRecoverForm; render(); return; }
+  if (t.closest('#btnSubmitWorkspaceReset')) {
+    if (!INITIAL.liveToken || trustActionBusy) return;
+    const cEl = document.getElementById('resetConfirmTextIn');
+    const rEl = document.getElementById('resetReasonIn');
+    const confirmText = cEl ? cEl.value.trim() : '';
+    const reason = rEl ? rEl.value.trim() : '';
+    trustActionBusy = true; render();
+    fetch('/api/workspace/confirm-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ confirmText, reason })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok) throw new Error((j && j.error) || 'Workspace reset failed');
+      verificationState = j.verification || null;
+      showResetForm = false;
+      notify('Workspace trust pin reset confirmed.');
+    }).catch(err => notify(err.message)).finally(() => { trustActionBusy = false; render(); });
+    return;
+  }
+  if (t.closest('#btnSubmitRecoverGap')) {
+    if (!INITIAL.liveToken || trustActionBusy) return;
+    const rEl = document.getElementById('recoverReasonIn');
+    const reason = rEl ? rEl.value.trim() : '';
+    trustActionBusy = true; render();
+    fetch('/api/receipts/recover-gap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ reason })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok) throw new Error((j && j.error) || 'Gap recovery failed');
+      verificationState = j.verification || null;
+      showRecoverForm = false;
+      notify('Receipt gap recovery recorded.');
+    }).catch(err => notify(err.message)).finally(() => { trustActionBusy = false; render(); });
+    return;
+  }
+  const reapBtn = t.closest('[data-reapprove-member]');
+  if (reapBtn) {
+    if (!INITIAL.liveToken) return;
+    fetch('/api/members', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ id: reapBtn.dataset.reapproveMember, name: reapBtn.dataset.reapproveName, role: 'member', pubKey: reapBtn.dataset.reapproveKey })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok) throw new Error((j && j.error) || 'Re-approval failed');
+      return fetch('/api/receipts/verify', { headers: { 'x-cg-token': INITIAL.liveToken } }).then(vr => vr.json());
+    }).then(v => {
+      verificationState = v;
+      notify('Member re-approved.');
+      render();
+    }).catch(err => notify(err.message));
     return;
   }
   if (t.closest('#btnOpenDropDir')) { showDisplayPop = false; openLocalFolder('drop'); return; }

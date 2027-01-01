@@ -1526,7 +1526,7 @@ function sanitizeUntrustedFence(raw) {
     .replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
     .replace(/\uff3b/g, '[')
     .replace(/\uff3d/g, ']')
-    .replace(/\[[ \t]{0,64}(?:BEGIN|END)[ \t/_-]{1,64}UNTRUSTED(?:[^\]]{0,512}\])?/gi, '[redacted-fence]');
+    .replace(/\[[\s]{0,64}(?:BEGIN|END)[\s/_.-]{1,64}UNTRUSTED(?:[^\]]{0,512}\])?/gi, '[redacted-fence]');
 }
 
 async function callLLM(store, { provider, model, messages, systemRules, contextSummary, timeoutMs }) {
@@ -1796,17 +1796,6 @@ export function createCommonGroundServer(options = {}) {
       });
     });
   }
-  function getCachedWorkspace(mine, sourceId = '') {
-    const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
-    const includeDrop = !sourceId;
-    const fp = computeWorkspaceFingerprint(dropDir, scoped, includeDrop);
-    const cacheKey = `${sourceId || '*'}::${fp}`;
-    const hit = wsCache.get(cacheKey);
-    if (hit) return { ...hit, cacheHit: true };
-    const entry = buildWorkspaceCacheEntry(fp, scoped, includeDrop);
-    wsCache.set(cacheKey, entry);
-    return { ...entry, cacheHit: false };
-  }
   async function getCachedWorkspaceAsync(mine, sourceId = '') {
     const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
     const includeDrop = !sourceId;
@@ -2068,7 +2057,10 @@ export function createCommonGroundServer(options = {}) {
         let workspaceFingerprint = '';
         let teamDecisions = { overlays: [], byFindingId: {} };
         let activeSnapForTriage = null;
+        let verification = null;
+        let liveUserSnap = null;
         if (authed) {
+          verification = verifyAllMemberReceipts(store);
           const packSnap = reqPack ? getRolePackWorkspace(reqPack) : null;
           if (packSnap) {
             activeRolePack = packSnap.packId;
@@ -2080,7 +2072,8 @@ export function createCommonGroundServer(options = {}) {
             activeSnapForTriage = packSnap;
           } else {
             const mine = allowedConnectorsForMember(store, localKey.memberId);
-            const snap = getCachedWorkspace(mine, '');
+            const snap = await getCachedWorkspaceAsync(mine, '');
+            liveUserSnap = snap;
             hasUserFiles = snap.hasUserFiles;
             skippedFiles = snap.skippedFiles;
             sourceStatuses = snap.sourceStatuses || [];
@@ -2098,10 +2091,8 @@ export function createCommonGroundServer(options = {}) {
         const messageTriage = authed && activeSnapForTriage ? resolveTriageForActor(activeSnapForTriage, pageActor, Boolean(activeRolePack || !hasUserFiles)) : null;
         let changeDigest = null;
         let snapshotHistory = [];
-        if (authed && !activeRolePack && hasUserFiles && model) {
-          const mineForSnap = allowedConnectorsForMember(store, localKey.memberId);
-          const snapForChange = getCachedWorkspace(mineForSnap, '');
-          const ci = computeWorkspaceChangeInfo(snapForChange, teamDecisions, { autoInit: Boolean(pageActor && pageActor.isAdmin), actor: pageActor, sourceId: '' });
+        if (authed && !activeRolePack && hasUserFiles && model && liveUserSnap) {
+          const ci = computeWorkspaceChangeInfo(liveUserSnap, teamDecisions, { autoInit: Boolean(pageActor && pageActor.isAdmin), actor: pageActor, sourceId: '' });
           changeDigest = ci.changeDigest;
           snapshotHistory = ci.snapshotHistory;
         }
@@ -2124,6 +2115,7 @@ export function createCommonGroundServer(options = {}) {
           changeDigest,
           snapshotHistory,
           playbooks: authed ? playbooks.listPlaybooks() : [],
+          verification,
           liveToken: pageActor ? pageActor.clientToken : '',
           title: activeRolePack ? `Common Ground — Role Sample (${activeRolePack})` : 'Common Ground — Deconstruction Studio'
         });
@@ -2360,6 +2352,22 @@ export function createCommonGroundServer(options = {}) {
         return sendJson(res, 200, { ok: true, record, verification: verifyAllMemberReceipts(store) });
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/workspace/confirm-reset') {
+        if (!requireLocalOwner(actor, res)) return;
+        const b = await readBody(req);
+        const ws = store.getWorkspace();
+        const expected = 'RESET ' + ws.id;
+        if (String(b.confirmText || '').trim() !== expected) {
+          return sendJson(res, 400, { error: `Typed confirmation required: enter exact phrase "${expected}"`, expectedConfirmation: expected });
+        }
+        const resetResult = store.confirmWorkspaceReset(localKey, {
+          reason: String(b.reason || ''),
+          confirmText: String(b.confirmText || '')
+        });
+        wsCache.clear();
+        return sendJson(res, 200, { ok: true, reset: resetResult.resetSummary, workspace: store.getWorkspace(), verification: verifyAllMemberReceipts(store) });
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/proposals/approve') {
         if (!requireLocalOwner(actor, res)) return;
         const b = await readBody(req);
@@ -2389,7 +2397,7 @@ export function createCommonGroundServer(options = {}) {
         let snap = packSnap;
         if (!snap) {
           const mine = allowedConnectorsForMember(store, localKey.memberId);
-          snap = getCachedWorkspace(mine, '');
+          snap = await getCachedWorkspaceAsync(mine, '');
           if (!snap.model) snap = getDemoSnapshot();
         }
         return sendJson(res, 200, queryWorkspaceFileRows(snap, b || {}));
@@ -2412,7 +2420,7 @@ export function createCommonGroundServer(options = {}) {
           return sendJson(res, 400, { error: 'Shared team decisions cannot be persisted on synthetic Role Samples' });
         }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const snap = getCachedWorkspace(mine, '');
+        const snap = await getCachedWorkspaceAsync(mine, '');
         const model = snap && snap.hasUserFiles ? snap.model : null;
         if (!model) {
           return sendJson(res, 400, { error: 'Shared team decisions require loaded workspace files (cannot persist decisions on built-in demo data).' });
@@ -2518,6 +2526,7 @@ export function createCommonGroundServer(options = {}) {
         out.changeDigest = ci.changeDigest;
         out.snapshotHistory = ci.snapshotHistory;
         out.playbooks = playbooks.listPlaybooks();
+        out.verification = verifyAllMemberReceipts(store);
         out.currentUser = { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode };
         out.cacheHit = snap.cacheHit;
         return sendJson(res, 200, out);
@@ -2591,7 +2600,7 @@ export function createCommonGroundServer(options = {}) {
           return sendJson(res, 400, { error: 'rel and hash are required' });
         }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const snap = getCachedWorkspace(mine, '');
+        const snap = await getCachedWorkspaceAsync(mine, '');
         const files = (snap && snap.model && Array.isArray(snap.model.files)) ? snap.model.files : [];
         const relMatches = files.filter(f => f.rel === rel);
         if (!relMatches.length) {
