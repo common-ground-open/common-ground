@@ -419,8 +419,8 @@ const MSG_AMBIGUOUS_PERSON_COL_RE = /^(?:email|e_?mail|mail|contact_?email|depar
 const MSG_STRICT_PRODUCT_COL_RE = /^(?:software|app|application|product|vendor|vendor_name|product_name|service_name|system_name|package|package_name|tool|version|app_version|software_version|license_type|license_key|license_count|licenses|seats?|seat_count|asset_tag|hostname|host_name|ip_address|operating_system|serial_number|annual_cost|monthly_cost|unit_cost|unit_price|annual_spend|monthly_spend|sku|cve|patch_level|eol_date|support_tier)$/i;
 const MSG_CTA_NEGATION_RE = /(?:^\s*(?:(?:although|though|because|since|while|as|if|that|there\s+is|there\s+are)\s+)?(?:no|neither|none|nothing)\b(?!\s+(?:later|exceptions?)\b)|\b(?:not|never|no\s+longer|neither|nor)\s+(?:[a-z]+ly\s+)?$)/i;
 const MSG_CTA_NEGATABLE_RE = /^(?:(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|needed|due|overdue|enforced)|(?:mandatory|compulsory)\b)/i;
-const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|turn\s+on|turn\s+off|log\s?in|sign\s?in|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change|remove|uninstall|enable|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|(?:are|is)\s+(?:asked|requested|instructed|advised|required)\s+to\b|were\s+(?:asked|requested|instructed|advised|required)\s+to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|attend|claim|act|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|uninstall(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act|enable[d]?|turn(?:ed)?\s+on|turn(?:ed)?\s+off|fill(?:ed)?\s+(?:in|out)|upload(?:ed)?|export(?:ed)?|reboot(?:ed)?|restart(?:ed)?|reconnect(?:ed)?|re-?authenticate[d]?|opt(?:ed)?\s+in|pick(?:ed)?\s+up|drop(?:ped)?\s+off|report(?:ed)?|notified|notify)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:log\s?in|sign\s?in|click\s+here|visit|go\s+to|open)\s+to\s+(?:keep|maintain|confirm|verify|complete|update|renew|reset|protect|secure|activate|retain|avoid|prevent)\b|(?:stop|cease|discontinue|avoid)\s+using\b|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down\s+(?:for|from|until|during|on|starting|between|tonight|tomorrow|today|this|next)|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|(?:(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive(?!-in\b)|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|v\d)\b|(?:legacy|old|current|classic)\s+(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive(?!-in\b)|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|login|sign-?in|page|interface|console|dashboard|mailbox|network|cert|certificate|token|key|badge|hardware|device|model|router|switch|printer|laptop|workstation)\b)[^.!?\n]{0,30}\bretires?\b|(?:retiring|sunsetting|decommissioning|discontinuing|deprecating|phasing\s+out)\s+(?:the|our|all|legacy|old|v\d|version)|is\s+(?:unsupported|deprecated|obsolete|retired|decommissioned|discontinued)|has\s+(?:reached|entered)\s+(?:end[- ]of[- ](?:life|support|service)|eol|eos)|(?:support|service|access|hosting|maintenance|coverage|compatibility)\s+(?:for\s+[^.!?\n]{1,50}\s+)?(?:ends?|stops?|ceases?|terminates?|will\s+(?:end|stop|cease|terminate))\b|no longer\s+(?:supported|available|active|valid|accessible|working|accepted|maintained)|(?:switching off|turning off|shutting down|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)\s+(?:address|url|domain|server|host|portal|system|platform|service|provider|tool|client|version|drive|share|folder|site|login|sign-?in|sso|mfa|network|gateway|cluster|database|queue|vpn|endpoint|app|account|process|workflow|form|environment|tenant)\b|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full(?!\s+of\b)|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|nominations?|voting|proposals?|bids?|orders?|requests?|surveys?|forms?|timesheets?|payroll|expenses?|reimbursements?|claims?|benefits?|sign-?ups?|portal|access|migration|window)\s+(?:closes?|ends?|locks?|expires?)(?=\s*(?:$|[.,!?;:\n]|on\b|at\b|by\b|today\b|tomorrow\b|tonight\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b|\d))|(?:submission|registration|enrollment|maintenance|application|voting|change|open|renewal|order|feedback)\s+window\s+(?:closes?|ends?)|(?:closes?|closed|closing|shut(?:s|ting)?\s+down|out\s+of\s+service)\b[^.!?\n]{0,36}\bfor\s+(?:repairs?|maintenance|upgrades?|renovations?|construction|service|inspection|testing|patching|work)\b|(?:password|passphrase|credential|token|certificate|cert|key|license|licence|subscription|membership|account|access|badge|permit|session|contract|trial|domain)s?\b[^.!?\n]{0,24}\b(?:has\s+expired|have\s+expired|is\s+expired|expired|expires?|lapsed?|lapses?|expiring|run\s+out|ran\s+out|been\s+(?:revoked|disabled|locked|suspended|deactivated|compromised))|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|exploitation\s+(?:is\s+)?(?:under\s?way|active|ongoing|confirmed)|security advisory|malware|ransomware|spyware|trojan|backdoor|data\s+breach|security\s+breach|unauthorized\s+access|phishing\s+(?:campaign|attack|alert|attempt)|credential\s+theft)|(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|overdue|due|enforced)\b|(?:mandatory|compulsory)\s+(?:update|upgrade|patch|migration|training|review|change|reset|action|compliance|enrollment|registration|attestation|submission|policy)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ](?:life|support|service)|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
-const MSG_CTA_IMP_START_RE = /(?:^|[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)(?:(?:update|upgrade|patch|rotate|reset|change|migrate|install|uninstall|remove|reinstall|enable|disable|turn\s+on|turn\s+off|switch\s+on|switch\s+off|submit|complete|verify|confirm|back\s?up|renew|register|enroll|re-?enroll|review|return|sign|approve|activate|deactivate|revoke|replace|delete|clear|run|download|apply|configure|set\s+up|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)\s+(?:your|all|any|the|this|these|version\s+\d|v\d|multi-?factor|two-?factor|2fa|mfa|sso|now|immediately)\b|patch\s+now\b)/i;
+const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|turn\s+on|turn\s+off|log\s?in|sign\s?in|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change|remove|uninstall|enable|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|(?:are|is)\s+(?:asked|requested|instructed|advised|required)\s+to\b|were\s+(?:asked|requested|instructed|advised|required)\s+to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|attend|claim|act|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|uninstall(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act|enable[d]?|turn(?:ed)?\s+on|turn(?:ed)?\s+off|fill(?:ed)?\s+(?:in|out)|upload(?:ed)?|export(?:ed)?|reboot(?:ed)?|restart(?:ed)?|reconnect(?:ed)?|re-?authenticate[d]?|opt(?:ed)?\s+in|pick(?:ed)?\s+up|drop(?:ped)?\s+off|report(?:ed)?|notified|notify)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:log\s?in|sign\s?in|click\s+here|visit|go\s+to|open)\s+to\s+(?:keep|maintain|confirm|verify|complete|update|renew|reset|protect|secure|activate|retain|avoid|prevent)\b|(?:stop|cease|discontinue|avoid)\s+using\b|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down\s+(?:for|from|until|during|on|starting|between|tonight|tomorrow|today|this|next)|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|(?:(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive(?!-in\b)|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|v\d)\b|(?:legacy|old|current|classic)\b(?![^.!?\n]{0,30}\b(?:friend|colleague|co-?worker|neighbou?r|boss|director|manager|officer|administrator|analyst|engineer|developer|technician|assistant|secretary|supervisor|coordinator|professor|teacher|instructor|coach|dean|provost|president|chair(?:man|woman|person)?|chief|captain|sergeant|judge|mayor|nurse|doctor|dr|dj|player|member|staff(?:er)?|employee|librarian|custodian|house|drive-in|theat(?:er|re)|band|team|horse|dog)\b))[^.!?\n]{0,30}\bretires?\b|(?:retiring|sunsetting|decommissioning|discontinuing|deprecating|phasing\s+out)\s+(?:the|our|all|legacy|old|v\d|version)|is\s+(?:unsupported|deprecated|obsolete|retired|decommissioned|discontinued)|has\s+(?:reached|entered)\s+(?:end[- ]of[- ](?:life|support|service)|eol|eos)|(?:support|service|access|hosting|maintenance|coverage|compatibility)\s+(?:for\s+[^.!?\n]{1,50}\s+)?(?:ends?|stops?|ceases?|terminates?|will\s+(?:end|stop|cease|terminate))\b|no longer\s+(?:supported|available|active|valid|accessible|working|accepted|maintained)|(?:switching off|turning off|shutting down|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)\s+(?:address|url|domain|server|host|portal|system|platform|service|provider|tool|client|version|drive|share|folder|site|login|sign-?in|sso|mfa|network|gateway|cluster|database|queue|vpn|endpoint|app|account|process|workflow|form|environment|tenant)\b|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full(?!\s+of\b)|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|nominations?|voting|proposals?|bids?|orders?|requests?|surveys?|forms?|timesheets?|payroll|expenses?|reimbursements?|claims?|benefits?|sign-?ups?|portal|access|migration|window)\s+(?:closes?|ends?|locks?|expires?)(?=\s*(?:$|[.,!?;:\n]|on\b|at\b|by\b|today\b|tomorrow\b|tonight\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b|\d))|(?:submission|registration|enrollment|maintenance|application|voting|change|open|renewal|order|feedback)\s+window\s+(?:closes?|ends?)|(?:closes?|closed|closing|shut(?:s|ting)?\s+down|out\s+of\s+service)\b[^.!?\n]{0,36}\bfor\s+(?:repairs?|maintenance|upgrades?|renovations?|construction|service|inspection|testing|patching|work)\b|(?:password|passphrase|credential|token|certificate|cert|key|license|licence|subscription|membership|account|access|badge|permit|session|contract|trial|domain)s?\b[^.!?\n]{0,24}\b(?:has\s+expired|have\s+expired|is\s+expired|expired|expires?|lapsed?|lapses?|expiring|run\s+out|ran\s+out|been\s+(?:revoked|disabled|locked|suspended|deactivated|compromised))|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|exploitation\s+(?:is\s+)?(?:under\s?way|active|ongoing|confirmed)|security advisory|malware|ransomware|spyware|trojan|backdoor|data\s+breach|security\s+breach|unauthorized\s+access|phishing\s+(?:campaign|attack|alert|attempt)|credential\s+theft)|(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|overdue|due|enforced)\b|(?:mandatory|compulsory)\s+(?:update|upgrade|patch|migration|training|review|change|reset|action|compliance|enrollment|registration|attestation|submission|policy)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ](?:life|support|service)|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
+const MSG_CTA_IMP_START_RE = /(?:^|[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)(?:(?:update|upgrade|patch|rotate|reset|change|migrate|install|uninstall|remove|reinstall|enable|disable|turn\s+on|turn\s+off|switch\s+on|switch\s+off|submit|complete|verify|confirm|back\s?up|renew|register|enroll|re-?enroll|review|return|sign|approve|activate|deactivate|revoke|replace|delete|clear|run|download|apply|configure|set\s+up|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)\s+(?:your|all|any|the|this|these|version\s+\d|v\d|multi-?factor|two-?factor|2fa|mfa|sso|now|immediately)\b|patch\s+now\b|(?:opt\s+(?:in|out)\s+(?:to|of|by)|reconnect\s+to|(?:restart|reboot)\s+(?!is\b|was\b|of\b|needed\b|required\b|times?\b)[a-z]+|drop\s+off\s+[a-z]+|report\s+(?:suspicious|phishing|lost|stolen|issues?|problems?|outages?))\b)/i;
 const MSG_DEADLINE_RE = /\b(?:(?:by|before|until|due|deadline|cut-?off|no later than|expires?\s+(?:on|by|before)|ends\s+on)\s+(?:the\s+)?(?:\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s+(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?|(?:next\s+|this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*)?|eod|cob|noon|midnight|end of (?:day|week|month|quarter|year)|tomorrow|today|tonight|\d{1,2}(?:st|nd|rd|th)\b)|expires?\s+(?:tomorrow|today|tonight|this week|next week)|within\s+\d+\s+(?:hour|hr|day|week|minute)s?|(?:last|final)\s+day\s+to|(?:registration|enrollment|submission|applications?)\s+(?:closes|ends)\s+(?:on\s+|at\s+)?(?:noon\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}))\b/i;
 
 function emlFindCtaRaw(text) {
@@ -11331,6 +11331,7 @@ const ROOM_STATUS_ACTIONS = new Set(['rename', 'archive', 'reopen', 'pin_files',
 const ROOM_META_FIELDS = new Set(['title', 'topic']);
 const ROOM_MULTILINE_STRIP_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 const ROOM_PUBKEY_RE = /^ed25519:[A-Za-z0-9_-]{42,44}$/;
+const ROOM_REQ_HASH_RE = /^sha256:[a-f0-9]{64}$/;
 
 export function sanitizeRoomMultilineText(raw) {
   return String(raw ?? '')
@@ -11546,17 +11547,13 @@ function actorRoomSlug(rawId) {
   return /^[a-z0-9]/.test(s) ? s : `u-${s}`.slice(0, 40);
 }
 
-function deriveRoomId(rawIdOrTitle, roomsRoot) {
-  let base = safeSlug(String(rawIdOrTitle || '')).toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 50);
-  if (!base) base = 'room';
-  if (!/^[a-z0-9]/.test(base)) base = `r-${base}`.slice(0, 50);
+function deriveRoomId(roomsRoot) {
+  // Never built from the title: IDs are permanent and public, so a redacted title would live on in them.
   for (let i = 0; i < 16; i++) {
-    const candidate = `${base}-${crypto.randomBytes(4).toString('hex')}`;
-    if (ROOM_ID_RE.test(candidate) && !fs.existsSync(path.join(roomsRoot, candidate))) {
-      return candidate;
-    }
+    const candidate = `room-${crypto.randomBytes(2).toString('hex')}-${crypto.randomBytes(4).toString('hex')}`;
+    if (!fs.existsSync(path.join(roomsRoot, candidate))) return candidate;
   }
-  return `room-${crypto.randomBytes(6).toString('hex')}`;
+  return `room-${crypto.randomBytes(8).toString('hex')}-${crypto.randomBytes(4).toString('hex')}`;
 }
 
 export function isRedactableRoomEvent(ev) {
@@ -11583,11 +11580,17 @@ function sanitizeRoomMetaFields(raw) {
   return out;
 }
 
+// The one field that names who did it, per kind. Must match what normalizeRoomEvent keeps and the page shows.
+function roomEventActorId(ev) {
+  const v = ev.kind === 'ai_reply' ? ev.triggeredById : (ev.kind === 'status' ? ev.actorId : ev.authorId);
+  return typeof v === 'string' ? v : '';
+}
+
 function signRoomEventRecord(record, localKey) {
   if (!localKey || !localKey.privPem || !localKey.pubB64u || !localKey.memberId) {
     throw Object.assign(new Error('Device signing key unavailable'), { status: 500, code: 'E_SIGN_KEY' });
   }
-  const claimedActorId = record.authorId || record.triggeredById || record.actorId || '';
+  const claimedActorId = roomEventActorId(record);
   if (claimedActorId !== localKey.memberId) {
     throw Object.assign(new Error('Cannot sign another member\'s room event'), { status: 403, code: 'E_SIGN_ACTOR_MISMATCH' });
   }
@@ -11619,7 +11622,7 @@ function preVerifyRoomEventSig(rawParsed, expectedId, roomId) {
   if (!sig || typeof sig !== 'object' || sig.alg !== 'Ed25519' || typeof sig.digest !== 'string' || typeof sig.value !== 'string') {
     return { present: true, mathValid: false, reason: 'invalid_sig_envelope' };
   }
-  const claimedActorId = rawParsed.authorId || rawParsed.triggeredById || rawParsed.actorId || '';
+  const claimedActorId = roomEventActorId(rawParsed);
   if (claimedActorId !== signer.memberId) {
     return { present: true, mathValid: false, reason: 'actor_mismatch', signerMemberId: signer.memberId, signerKey: signer.key };
   }
@@ -11745,6 +11748,7 @@ function normalizeRoomEvent(ev, eventId, roomId) {
       triggeredByName: str(ev.triggeredByName, 80) || str(ev.triggeredById, 80) || 'member',
       inReplyToEventId: inReplyTo,
       ...(clientRequestId ? { clientRequestId } : {}),
+      ...(typeof ev.requestQuestionHash === 'string' && ROOM_REQ_HASH_RE.test(ev.requestQuestionHash) ? { requestQuestionHash: ev.requestQuestionHash } : {}),
       modelLabel: typeof ev.modelLabel === 'string' ? sanitizeRoomModelLabel(ev.modelLabel) : 'local-model',
       providerKind: (typeof ev.providerKind === 'string' && ROOM_PROVIDER_KINDS.has(ev.providerKind)) ? ev.providerKind : 'openai-compatible',
       text: multi(ev.text, ROOM_AI_MAX_BYTES * 2),
@@ -11819,14 +11823,17 @@ export function createRoomStore(dataDir, opts = {}) {
       return { ...ev, signatureStatus: 'invalid', signatureReason: sigMeta.reason || 'sig_mismatch' };
     }
     if (!rosterInfo || !rosterInfo.ok) {
-      return { ...ev, signatureStatus: 'invalid', signatureReason: (rosterInfo && rosterInfo.reason) || 'roster_invalid' };
+      return { ...ev, signatureStatus: 'unverified', signatureReason: (rosterInfo && rosterInfo.reason) || 'roster_invalid' };
     }
     const member = rosterInfo.members.get(sigMeta.signerMemberId);
     if (!member || member.pubKey !== sigMeta.signerKey) {
-      return { ...ev, signatureStatus: 'invalid', signatureReason: 'untrusted_signer' };
+      return { ...ev, signatureStatus: 'unverified', signatureReason: 'untrusted_signer' };
     }
+    // A verified event shows the founder-approved name, never the name typed into the file.
+    const nameKey = ev.kind === 'ai_reply' ? 'triggeredByName' : (ev.kind === 'status' ? 'actorName' : 'authorName');
     return {
       ...ev,
+      [nameKey]: member.name,
       signatureStatus: 'verified',
       signerMemberId: member.id,
       signerName: member.name,
@@ -11949,7 +11956,8 @@ export function createRoomStore(dataDir, opts = {}) {
         redactedByEventId[ev.targetEventId] = {
           actorId: ev.actorId,
           actorName: ev.actorName,
-          createdAt: ev.createdAt
+          createdAt: ev.createdAt,
+          byEventId: ev.eventId
         };
       } else if (ev.kind === 'status' && ev.action === 'redact_meta' && Array.isArray(ev.value)) {
         if (ev.value.includes('title')) titleRedacted = true;
@@ -11964,6 +11972,9 @@ export function createRoomStore(dataDir, opts = {}) {
     let pinnedFiles = [...meta.pinnedFiles];
     for (const ev of rawEvents) {
       if (ev.kind !== 'status') continue;
+      // A broken signature means the file was altered: show it, but never let it change the room. Redactions still hide text (fail closed).
+      const sm = sigMetaById.get(ev.eventId);
+      if (sm && sm.present && !sm.mathValid) continue;
       if (ev.action === 'rename') {
         if (redactedByEventId[ev.eventId]) continue;
         if (typeof ev.value === 'string' && ev.value) title = ev.value;
@@ -12014,7 +12025,7 @@ export function createRoomStore(dataDir, opts = {}) {
       }
     }
     fs.mkdirSync(baseSafe.roomsRoot, { recursive: true, mode: 0o700 });
-    const roomId = deriveRoomId(input.roomId || title, baseSafe.roomsRoot);
+    const roomId = deriveRoomId(baseSafe.roomsRoot);
     const safe = assertSafeRoomPaths(dataDir, roomId);
     fs.mkdirSync(safe.eventsDir, { recursive: true, mode: 0o700 });
     // Re-verify immediately after creation
@@ -12177,12 +12188,16 @@ export function createRoomStore(dataDir, opts = {}) {
         : null;
       const providerKind = ROOM_PROVIDER_KINDS.has(input.providerKind) ? input.providerKind : 'openai-compatible';
       const rawDig = (input.evidenceDigest && typeof input.evidenceDigest === 'object') ? input.evidenceDigest : {};
+      const requestQuestionHash = (typeof input.requestQuestionHash === 'string' && ROOM_REQ_HASH_RE.test(input.requestQuestionHash))
+        ? input.requestQuestionHash
+        : null;
       record = {
         ...env,
         triggeredById: actorId,
         triggeredByName: actorName,
         inReplyToEventId: inReplyTo,
         ...(clientRequestId ? { clientRequestId } : {}),
+        ...(requestQuestionHash ? { requestQuestionHash } : {}),
         modelLabel: sanitizeRoomModelLabel(input.modelLabel),
         providerKind,
         text,
@@ -12271,7 +12286,12 @@ export function createRoomStore(dataDir, opts = {}) {
     if (!readRes) return null;
     const event = readRes.events.find(e => e.eventId === aiRaw.eventId) || null;
     const questionEvent = qRaw ? (readRes.events.find(e => e.eventId === qRaw.eventId) || null) : null;
-    return event ? { event, questionEvent } : null;
+    return event ? {
+      event,
+      questionEvent,
+      requestQuestionHash: aiRaw.requestQuestionHash || '',
+      rawQuestionText: qRaw ? qRaw.text : null
+    } : null;
   }
 
   function readEvents(roomId, opts = {}) {
@@ -12285,6 +12305,11 @@ export function createRoomStore(dataDir, opts = {}) {
     const after = typeof opts.after === 'string' ? opts.after.trim() : '';
     const before = typeof opts.before === 'string' ? opts.before.trim() : '';
 
+    const redactorName = (red) => {
+      const sm = sigMetaById.get(red.byEventId);
+      const m = sm && sm.present && sm.mathValid && rosterInfo.ok ? rosterInfo.members.get(sm.signerMemberId) : null;
+      return (m && m.pubKey === sm.signerKey) ? m.name : red.actorName;
+    };
     const masked = rawEvents.map(ev => {
       const sigMeta = sigMetaById.get(ev.eventId) || { present: false };
       const red = room.redactedByEventId[ev.eventId];
@@ -12299,7 +12324,7 @@ export function createRoomStore(dataDir, opts = {}) {
         createdAt: ev.createdAt,
         createdAtMs: ev.createdAtMs,
         redacted: true,
-        redactedBy: red.actorName,
+        redactedBy: redactorName(red),
         redactedById: red.actorId,
         redactedAt: red.createdAt
       };

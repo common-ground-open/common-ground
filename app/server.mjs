@@ -3105,9 +3105,20 @@ export function createCommonGroundServer(options = {}) {
           if (question.length > 4000) return sendJson(res, 400, { error: 'question exceeds 4,000 character limit' });
           if (Buffer.byteLength(question, 'utf8') > 8192) return sendJson(res, 413, { error: 'question exceeds 8192 byte limit' });
 
+          // Look the model up first: nothing may await between the in-flight check below and the in-flight set.
+          const cfg = store.getLocalConfig();
+          const sel = await resolveAllowedModel(actor, cfg, b && b.selectedModel);
+
           const inFlightKey = clientRequestId ? `${roomId}\0${actor.id}\0${clientRequestId}` : '';
+          const questionHash = clientRequestId
+            ? ('sha256:' + crypto.createHash('sha256').update(question, 'utf8').digest('hex'))
+            : '';
           if (inFlightKey && roomAskInFlight.has(inFlightKey)) {
-            const sharedRes = await roomAskInFlight.get(inFlightKey);
+            const inFlight = roomAskInFlight.get(inFlightKey);
+            if (inFlight.questionHash !== questionHash) {
+              return sendJson(res, 409, { error: 'clientRequestId was already used for a different question' });
+            }
+            const sharedRes = await inFlight.promise;
             const stillActor = resolveApiActor(req);
             if (!stillActor || stillActor.id !== actor.id) {
               return sendJson(res, 403, { error: 'Access was revoked while AI was answering' });
@@ -3126,6 +3137,12 @@ export function createCommonGroundServer(options = {}) {
           if (clientRequestId) {
             const existingPair = roomStore.findByClientRequestId(roomId, actor.id, clientRequestId);
             if (existingPair && existingPair.event) {
+              const matchesQuestion = existingPair.requestQuestionHash
+                ? existingPair.requestQuestionHash === questionHash
+                : (existingPair.rawQuestionText != null ? existingPair.rawQuestionText === question : true);
+              if (!matchesQuestion) {
+                return sendJson(res, 409, { error: 'clientRequestId was already used for a different question' });
+              }
               let existingEvent = existingPair.event;
               if (!existingEvent.redacted && existingEvent.sourceHashes && Object.keys(existingEvent.sourceHashes).length > 0) {
                 const { snap } = await resolveWorkspaceForRoom({
@@ -3148,8 +3165,6 @@ export function createCommonGroundServer(options = {}) {
             return sendJson(res, 429, { error: `Rate limit reached (${roomAskRpm} Ask AI calls/minute). Please wait a moment.` });
           }
 
-          const cfg = store.getLocalConfig();
-          const sel = await resolveAllowedModel(actor, cfg, b && b.selectedModel);
           if (!sel.provider || sel.provider === 'offline') {
             return sendJson(res, 200, {
               ok: true,
@@ -3177,7 +3192,10 @@ export function createCommonGroundServer(options = {}) {
               const rawBody = ev.kind === 'share_card'
                 ? `[Shared ${ev.sourceKind || 'item'}: ${sanitizeUntrustedFence(ev.title || '')}]\n${sanitizeUntrustedFence(ev.summary || '')}`
                 : sanitizeUntrustedFence(ev.text || '');
-              const line = `[Event: ${ev.eventId} | Author: ${author} | Kind: ${ev.kind} | ${ev.createdAt}]\n${rawBody}`;
+              const sigNote = ev.signatureStatus === 'invalid'
+                ? ' | WARNING: signature check failed, author not confirmed'
+                : (ev.signatureStatus === 'unverified' ? ' | Note: signer not verified in trusted roster' : '');
+              const line = `[Event: ${ev.eventId} | Author: ${author} | Kind: ${ev.kind} | ${ev.createdAt}${sigNote}]\n${rawBody}`;
               if (chosen.length > 0 && roomChars + line.length + 2 > ROOM_MAX_CHARS) {
                 roomHistoryTruncated = true;
                 break;
@@ -3281,6 +3299,7 @@ export function createCommonGroundServer(options = {}) {
               kind: 'ai_reply',
               inReplyToEventId: inReplyTo,
               ...(clientRequestId ? { clientRequestId } : {}),
+              ...(questionHash ? { requestQuestionHash: questionHash } : {}),
               modelLabel: safeModelDisplayLabel(sel.provider, sel.model),
               providerKind: providerKindFor(sel.provider),
               text: safeReplyText,
@@ -3303,7 +3322,7 @@ export function createCommonGroundServer(options = {}) {
           let askPromise;
           if (inFlightKey) {
             askPromise = runAsk();
-            roomAskInFlight.set(inFlightKey, askPromise);
+            roomAskInFlight.set(inFlightKey, { promise: askPromise, questionHash });
             try {
               const out = await askPromise;
               if (!out.ok) return sendJson(res, out.status || 500, { error: out.error });
@@ -3314,7 +3333,8 @@ export function createCommonGroundServer(options = {}) {
                 ...(out.questionEvent ? { questionEvent: out.questionEvent } : {})
               });
             } finally {
-              if (roomAskInFlight.get(inFlightKey) === askPromise) roomAskInFlight.delete(inFlightKey);
+              const cur = roomAskInFlight.get(inFlightKey);
+              if (cur && cur.promise === askPromise) roomAskInFlight.delete(inFlightKey);
             }
           }
           const out = await runAsk();

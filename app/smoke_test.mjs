@@ -5487,8 +5487,8 @@ try {
     assert.match(rmR1.roomId, /-[a-f0-9]{8}$/, 'RM-9: roomId carries 8-hex random suffix');
     const rmCon = createRoomStore(path.join(rmBase, 'win-res')).createRoom({ id: 'ann' }, { title: 'con' });
     const rmNul = createRoomStore(path.join(rmBase, 'win-res')).createRoom({ id: 'ann' }, { title: 'nul' });
-    assert.match(rmCon.roomId, /^con-[a-f0-9]{8}$/, 'RM-9: Windows reserved name con gets suffix');
-    assert.match(rmNul.roomId, /^nul-[a-f0-9]{8}$/, 'RM-9: Windows reserved name nul gets suffix');
+    assert.match(rmCon.roomId, /^room-[a-f0-9]{4}-[a-f0-9]{8}$/, 'RM-9/RS-2: room ID never contains the title');
+    assert.match(rmNul.roomId, /^room-[a-f0-9]{4}-[a-f0-9]{8}$/, 'RM-9/RS-2: room ID never contains the title');
 
     // RM-10: only active rooms count toward 200-room limit
     const rmCap = createRoomStore(path.join(rmBase, 'cap-200'));
@@ -6370,12 +6370,12 @@ try {
       const spoofRead = createRoomStore(v61Data, { store: s61Store }).readEvents(sigRm.roomId, { ids: [spoofId] });
       assert.equal(spoofRead.events[0].signatureStatus, 'invalid', '#55 sig: spoofed filename/timestamp marked invalid');
 
-      // Unapproved/revoked member key -> invalid even when roster checked live
+      // Unapproved/revoked member key -> unverified (valid math, not in trusted roster)
       const rogueLocal = path.join(v61Base, 'rogue-local');
       const rogueStore = createWorkspaceStore(v61Data, rogueLocal);
       const rogueKey = rogueStore.ensureDeviceKey();
       const rogueEv = s61Rooms.appendEvent(sigRm.roomId, { id: rogueKey.memberId, displayName: 'Rogue' }, { kind: 'message', text: 'Not on roster' }, { signingKey: rogueKey });
-      assert.equal(rogueEv.signatureStatus, 'invalid', '#55 sig: signer absent from roster is invalid');
+      assert.equal(rogueEv.signatureStatus, 'unverified', '#55 sig/RS-7: signer absent from roster is unverified');
       assert.equal(rogueEv.signatureReason, 'untrusted_signer', '#55 sig: reason is untrusted_signer');
     } finally {
       await srv61.stop();
@@ -6409,7 +6409,223 @@ try {
     }
   }
 
-  console.log('OK: app/smoke_test.mjs passed (55/55 v0.6.1 Shared Rooms RR-8/RR-9/Ed25519 signing + .eml M1 polish + v0.6.0 Zero-Cloud Shared Rooms + RR-1..RR-7 re-review hardening + RM-1..RM-17 review hardening + v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 56. v0.6.1 Review Fixes (RS-1 through RS-8)
+  {
+    const rsBase = path.join(tmpBase, 'v061-rs');
+    const rsData = path.join(rsBase, 'shared-data');
+    const rsLocalA = path.join(rsBase, 'local-a');
+    const rsLocalB = path.join(rsBase, 'local-b');
+    const rsDrop = path.join(rsBase, 'drop');
+    fs.mkdirSync(rsDrop, { recursive: true });
+
+    let rsAsked = [];
+    let rsListDelay = 0;
+    let rsHoldRelease = null;
+    const rsMockAi = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', ch => { body += ch; });
+      req.on('end', async () => {
+        res.setHeader('Content-Type', 'application/json');
+        if (/models|tags/.test(req.url)) {
+          if (rsListDelay > 0) await new Promise(r => setTimeout(r, rsListDelay));
+          res.end(JSON.stringify({ data: [{ id: 'mock-rs' }] }));
+          return;
+        }
+        rsAsked.push(body);
+        if (rsHoldRelease) {
+          const w = rsHoldRelease;
+          rsHoldRelease = null;
+          await w;
+        }
+        res.end(JSON.stringify({ choices: [{ message: { content: 'rs-ok' } }] }));
+      });
+    });
+    await new Promise(r => rsMockAi.listen(0, '127.0.0.1', r));
+    const rsProxyUrl = `http://127.0.0.1:${rsMockAi.address().port}/v1`;
+
+    const signRsEvent = (rec, key) => {
+      const unsigned = { ...rec, signer: { memberId: key.memberId, key: 'ed25519:' + key.pubB64u } };
+      const digest = crypto.createHash('sha256').update(jcs(unsigned)).digest();
+      const sigVal = crypto.sign(null, Buffer.concat([Buffer.from('cg-room-event.v1/sig\n'), digest]), crypto.createPrivateKey(key.privPem)).toString('base64url');
+      return { ...unsigned, sig: { alg: 'Ed25519', digest: 'sha256:' + digest.toString('hex'), value: sigVal } };
+    };
+    const writeRsEvent = (rmId, body, key, breakSig = false) => {
+      const ms = Date.now();
+      const id = `${ms}-rs-${crypto.randomBytes(4).toString('hex')}`;
+      const ev = signRsEvent({ schema: 'cg-room-event.v1', eventId: id, roomId: rmId, createdAt: new Date(ms).toISOString(), createdAtMs: ms, ...body }, key);
+      if (breakSig) ev.sig.value = crypto.randomBytes(64).toString('base64url');
+      const dir = path.join(rsData, 'rooms', rmId, 'events');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify(ev));
+      return id;
+    };
+
+    const srvA = createCommonGroundServer({ port: 0, dataDir: rsData, localDir: rsLocalA, dropDir: rsDrop, outputDir: path.join(rsBase, 'out-a'), skipModelProbes: true, skipOpenFolder: true, roomAskRateLimit: 30 });
+    const srvB = createCommonGroundServer({ port: 0, dataDir: rsData, localDir: rsLocalB, dropDir: rsDrop, outputDir: path.join(rsBase, 'out-b'), skipModelProbes: true, skipOpenFolder: true, roomAskRateLimit: 30 });
+    const infoA = await srvA.start();
+    const infoB = await srvB.start();
+    try {
+      const hA = { 'Content-Type': 'application/json', 'X-CG-Token': infoA.token };
+      const hB = { 'Content-Type': 'application/json', 'X-CG-Token': infoB.token };
+      await fetch(`${infoA.url}/api/config`, { method: 'POST', headers: hA, body: JSON.stringify({ proxyUrl: rsProxyUrl, keys: { proxy: 'k' }, selectedModel: { provider: 'proxy', model: 'mock-rs' } }) });
+      const keyA = JSON.parse(fs.readFileSync(path.join(rsLocalA, 'device-key.json'), 'utf8'));
+      const keyB = JSON.parse(fs.readFileSync(path.join(rsLocalB, 'device-key.json'), 'utf8'));
+
+      // RS-7: pending teammate before approval shows signatureStatus='unverified' (not 'invalid')
+      const rPend = (await (await fetch(`${infoA.url}/api/rooms`, { method: 'POST', headers: hA, body: JSON.stringify({ title: 'Pending Test' }) })).json()).room.roomId;
+      const pendEv = (await (await fetch(`${infoB.url}/api/rooms/${rPend}/events`, { method: 'POST', headers: hB, body: JSON.stringify({ kind: 'message', text: 'Pending hello' }) })).json()).event;
+      assert.equal(pendEv.signatureStatus, 'unverified', '#56 RS-7: pending teammate is unverified, not invalid');
+      assert.equal(pendEv.signatureReason, 'untrusted_signer', '#56 RS-7: reason is untrusted_signer');
+      rsAsked = [];
+      await fetch(`${infoA.url}/api/rooms/${rPend}/ask`, { method: 'POST', headers: hA, body: JSON.stringify({ question: 'Who spoke?' }) });
+      assert.ok(/signer not verified/i.test(rsAsked.join('')), '#56 RS-7: /ask labels unverified signer in prompt');
+
+      // Approve Ben in the founder-signed roster
+      assert.equal((await fetch(`${infoA.url}/api/members`, { method: 'POST', headers: hA, body: JSON.stringify({ id: keyB.memberId, name: 'Ben', role: 'member', pubKey: 'ed25519:' + keyB.pubB64u }) })).status, 200);
+
+      // RS-1: per-kind signer check & roster display names (including redactor)
+      const r1 = (await (await fetch(`${infoA.url}/api/rooms`, { method: 'POST', headers: hA, body: JSON.stringify({ title: 'RS1 Room' }) })).json()).room.roomId;
+      const spoofAiId = writeRsEvent(r1, { kind: 'ai_reply', authorId: keyB.memberId, triggeredById: keyA.memberId, triggeredByName: 'Local Owner', modelLabel: 'm', providerKind: 'ollama', text: 'Spoofed AI' }, keyB);
+      const spoofStId = writeRsEvent(r1, { kind: 'status', action: 'reopen', authorId: keyB.memberId, actorId: keyA.memberId, actorName: 'Local Owner' }, keyB);
+      const spoofNameMsgId = writeRsEvent(r1, { kind: 'message', authorId: keyB.memberId, authorName: 'Fake Founder Name', text: 'Real Ben text' }, keyB);
+      const spoofRedTarget = writeRsEvent(r1, { kind: 'message', authorId: keyB.memberId, authorName: 'Ben', text: 'To hide' }, keyB);
+      writeRsEvent(r1, { kind: 'status', action: 'redact', targetEventId: spoofRedTarget, actorId: keyB.memberId, actorName: 'Spoofed Redactor' }, keyB);
+      const r1Evs = (await (await fetch(`${infoA.url}/api/rooms/${r1}/events?limit=50`, { headers: hA })).json()).events;
+      const byId1 = new Map(r1Evs.map(e => [e.eventId, e]));
+      assert.equal(byId1.get(spoofAiId).signatureStatus, 'invalid', '#56 RS-1: ai_reply checks triggeredById');
+      assert.equal(byId1.get(spoofStId).signatureStatus, 'invalid', '#56 RS-1: status checks actorId');
+      assert.equal(byId1.get(spoofNameMsgId).signatureStatus, 'verified', '#56 RS-1: valid message verified');
+      assert.equal(byId1.get(spoofNameMsgId).authorName, 'Ben', '#56 RS-1: verified message uses roster name');
+      assert.equal(byId1.get(spoofRedTarget).redactedBy, 'Ben', '#56 RS-1: signed redaction uses roster name');
+
+      // RS-2: random room IDs never leak title; redact_meta scrubs title & topic
+      const r2 = (await (await fetch(`${infoA.url}/api/rooms`, { method: 'POST', headers: hA, body: JSON.stringify({ title: 'Secret Reorganization Plan', topic: 'CONFIDENTIAL_TOPIC_Z' }) })).json()).room.roomId;
+      assert.match(r2, /^room-[a-f0-9]{4}-[a-f0-9]{8}$/, '#56 RS-2: random room ID format');
+      await fetch(`${infoA.url}/api/rooms/${r2}/events`, { method: 'POST', headers: hA, body: JSON.stringify({ kind: 'status', action: 'redact_meta', value: ['title', 'topic'] }) });
+      const r2Dump = JSON.stringify([await (await fetch(`${infoA.url}/api/rooms/${r2}/events`, { headers: hA })).json(), await (await fetch(`${infoA.url}/api/rooms`, { headers: hA })).json()]);
+      assert.equal(/secret|reorganization|CONFIDENTIAL_TOPIC_Z/i.test(r2Dump), false, '#56 RS-2: redacted title/topic absent everywhere');
+      const decSrc56 = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'deconstruct_view.mjs'), 'utf8');
+      assert.ok(decSrc56.includes('isLegacyRoomId') && decSrc56.includes('created before v0.6.1'), '#56 RS-2: UI warns about legacy room IDs on redact');
+      assert.ok(decSrc56.includes('Signer not verified'), '#56 RS-7: UI renders Signer not verified badge');
+
+      // RS-3: in-flight lock holds across concurrent requests when CG_DEFAULT_MODEL triggers async probe
+      const prevDef = process.env.CG_DEFAULT_MODEL, prevPk = process.env.CG_PROXY_KEY, prevPu = process.env.CG_PROXY_URL;
+      process.env.CG_DEFAULT_MODEL = 'mock-rs';
+      process.env.CG_PROXY_KEY = 'k';
+      process.env.CG_PROXY_URL = rsProxyUrl;
+      rsListDelay = 120;
+      const srvC = createCommonGroundServer({ port: 0, dataDir: path.join(rsBase, 'data-c'), localDir: path.join(rsBase, 'local-c'), dropDir: rsDrop, outputDir: path.join(rsBase, 'out-c'), skipModelProbes: false, skipOpenFolder: true });
+      const infoC = await srvC.start();
+      try {
+        const hC = { 'Content-Type': 'application/json', 'X-CG-Token': infoC.token };
+        const r3 = (await (await fetch(`${infoC.url}/api/rooms`, { method: 'POST', headers: hC, body: JSON.stringify({ title: 'RS3' }) })).json()).room.roomId;
+        rsAsked = [];
+        const rs3Res = await Promise.all([1, 2, 3].map(() => fetch(`${infoC.url}/api/rooms/${r3}/ask`, { method: 'POST', headers: hC, body: JSON.stringify({ question: 'same', postQuestion: true, clientRequestId: 'req-rs3-0001' }) })));
+        const rs3Evs = (await (await fetch(`${infoC.url}/api/rooms/${r3}/events`, { headers: hC })).json()).events;
+        assert.equal(rsAsked.length, 1, '#56 RS-3: 3 concurrent calls invoke AI once');
+        assert.equal(rs3Evs.length, 2, '#56 RS-3: 3 concurrent calls write 2 events');
+        assert.ok(rs3Res.every(r => r.status === 200 || r.status === 201), '#56 RS-3: all concurrent callers succeed');
+      } finally {
+        rsListDelay = 0;
+        if (prevDef === undefined) delete process.env.CG_DEFAULT_MODEL; else process.env.CG_DEFAULT_MODEL = prevDef;
+        if (prevPk === undefined) delete process.env.CG_PROXY_KEY; else process.env.CG_PROXY_KEY = prevPk;
+        if (prevPu === undefined) delete process.env.CG_PROXY_URL; else process.env.CG_PROXY_URL = prevPu;
+        await srvC.stop();
+      }
+
+      // RS-6: broken-signature status events cannot alter room state; redactions still hide text; /ask warns on broken sig
+      const r6 = (await (await fetch(`${infoA.url}/api/rooms`, { method: 'POST', headers: hA, body: JSON.stringify({ title: 'Stable Title' }) })).json()).room.roomId;
+      writeRsEvent(r6, { kind: 'status', action: 'rename', value: 'TAMPERED_TITLE', actorId: keyB.memberId, actorName: 'Ben' }, keyB, true);
+      writeRsEvent(r6, { kind: 'status', action: 'archive', actorId: keyB.memberId, actorName: 'Ben' }, keyB, true);
+      const r6Msg = writeRsEvent(r6, { kind: 'message', authorId: keyB.memberId, authorName: 'Ben', text: 'ALTERED_MSG_66' }, keyB, true);
+      const r6Hide = writeRsEvent(r6, { kind: 'message', authorId: keyB.memberId, authorName: 'Ben', text: 'SECRET_HIDE_66' }, keyB, false);
+      writeRsEvent(r6, { kind: 'status', action: 'redact', targetEventId: r6Hide, actorId: keyB.memberId, actorName: 'Ben' }, keyB, true);
+      const r6Data = await (await fetch(`${infoA.url}/api/rooms/${r6}/events`, { headers: hA })).json();
+      assert.equal(r6Data.room.title, 'Stable Title', '#56 RS-6: altered rename ignored');
+      assert.equal(r6Data.room.archived, false, '#56 RS-6: altered archive ignored');
+      assert.equal(JSON.stringify(r6Data).includes('SECRET_HIDE_66'), false, '#56 RS-6: altered redact still hides text');
+      assert.equal(r6Data.events.find(e => e.eventId === r6Msg).signatureStatus, 'invalid', '#56 RS-6: altered message is invalid');
+      rsAsked = [];
+      await fetch(`${infoA.url}/api/rooms/${r6}/ask`, { method: 'POST', headers: hA, body: JSON.stringify({ question: 'Check room' }) });
+      assert.ok(/WARNING: signature check failed/i.test(rsAsked.join('')), '#56 RS-6: /ask warns about broken signature');
+
+      // RS-8: same clientRequestId with different question returns 409 both in-flight AND after completion (including postQuestion:false)
+      const r8 = (await (await fetch(`${infoA.url}/api/rooms`, { method: 'POST', headers: hA, body: JSON.stringify({ title: 'RS8' }) })).json()).room.roomId;
+      let release8;
+      rsHoldRelease = new Promise(r => { release8 = r; });
+      const p8a = fetch(`${infoA.url}/api/rooms/${r8}/ask`, { method: 'POST', headers: hA, body: JSON.stringify({ question: 'Question Alpha', postQuestion: false, clientRequestId: 'req-rs8-0001' }) });
+      await new Promise(r => setTimeout(r, 40));
+      const p8b = await fetch(`${infoA.url}/api/rooms/${r8}/ask`, { method: 'POST', headers: hA, body: JSON.stringify({ question: 'Question Beta', postQuestion: false, clientRequestId: 'req-rs8-0001' }) });
+      assert.equal(p8b.status, 409, '#56 RS-8: in-flight different question with same clientRequestId returns 409');
+      release8();
+      assert.equal((await p8a).status, 201, '#56 RS-8: original in-flight request completes with 201');
+      const p8c = await fetch(`${infoA.url}/api/rooms/${r8}/ask`, { method: 'POST', headers: hA, body: JSON.stringify({ question: 'Question Beta', postQuestion: false, clientRequestId: 'req-rs8-0001' }) });
+      assert.equal(p8c.status, 409, '#56 RS-8: completed different question with same clientRequestId returns 409 (even with postQuestion:false)');
+      const p8d = await fetch(`${infoA.url}/api/rooms/${r8}/ask`, { method: 'POST', headers: hA, body: JSON.stringify({ question: 'Question Alpha', postQuestion: false, clientRequestId: 'req-rs8-0001' }) });
+      assert.equal(p8d.status, 200, '#56 RS-8: retry with identical question still returns 200 deduplicated');
+
+      // RS-5: run the real page sync/submitRoomMessage code against the live server
+      const q5a = (await (await fetch(`${infoA.url}/api/rooms`, { method: 'POST', headers: hA, body: JSON.stringify({ title: 'RS5 One' }) })).json()).room.roomId;
+      const q5b = (await (await fetch(`${infoA.url}/api/rooms`, { method: 'POST', headers: hA, body: JSON.stringify({ title: 'RS5 Two' }) })).json()).room.roomId;
+      const pageHtml5 = await (await fetch(`${infoA.url}/deconstruct`, { headers: { 'x-cg-token': infoA.token, cookie: 'cg_sid=' + infoA.token } })).text();
+      const idxA5 = pageHtml5.indexOf('function stopRoomSync(');
+      const idxS5 = pageHtml5.indexOf('async function submitRoomMessage(');
+      const idxB5 = pageHtml5.indexOf('\n}\n', idxS5) + 3;
+      const vars5 = [...new Set([...pageHtml5.slice(0, idxA5).matchAll(/^let ((?:room|showRoom|activeRoom|showArchived)\w*) = (.*);$/gm)].map(m => m[0]))].join('\n');
+      assert.ok(idxA5 > 0 && idxS5 > idxA5 && vars5.length > 0, '#56 RS-5: extracted page room functions');
+      let lose5 = false;
+      let hold5 = null;
+      const wrappedFetch5 = async (u, o) => {
+        const res = await fetch(infoA.url + u, o);
+        if (/\/ask$/.test(u)) {
+          if (hold5) await hold5;
+          if (lose5) { lose5 = false; await res.text(); throw new Error('connection lost'); }
+        }
+        return res;
+      };
+      const page5 = new Function(
+        'fetch', 'INITIAL',
+        `${vars5}\nlet chatLane='rooms',chatOpen=true;const renderChatPane=()=>{},notify=()=>{},isExplicitDemoActive=()=>false,liveState={};const document=undefined;\n${pageHtml5.slice(idxA5, idxB5)}\nreturn{openRoom,ask:t=>{roomDraftText=t;return submitRoomMessage({forceAsk:true});},retry:()=>submitRoomMessage({forceAsk:true}),setDraft:t=>{roomDraftText=t;},getDraft:()=>roomDraftText,stop:()=>{activeRoomId='';stopRoomSync();},events:()=>roomEvents};`
+      )(wrappedFetch5, { liveToken: infoA.token, isTeamMode: false });
+      await page5.openRoom(q5a);
+      let go5;
+      hold5 = new Promise(r => { go5 = r; });
+      const w5 = page5.ask('RS5_ONE_Q');
+      await new Promise(r => setTimeout(r, 80));
+      await page5.openRoom(q5b);
+      page5.setDraft('DRAFT_IN_ROOM_TWO');
+      go5();
+      hold5 = null;
+      await w5;
+      assert.equal(page5.events().some(e => e.roomId === q5a), false, '#56 RS-5a: room one AI answer does not leak into room two');
+      assert.equal(page5.getDraft(), 'DRAFT_IN_ROOM_TWO', '#56 RS-5a: late room one answer does not wipe room two draft');
+      await page5.openRoom(q5a);
+      lose5 = true;
+      const before5 = (await (await fetch(`${infoA.url}/api/rooms/${q5a}/events`, { headers: hA })).json()).events.length;
+      await page5.ask('RS5_RETRY_Q');
+      await page5.openRoom(q5a);
+      await page5.retry();
+      const after5 = (await (await fetch(`${infoA.url}/api/rooms/${q5a}/events`, { headers: hA })).json()).events.length;
+      assert.equal(after5 - before5, 2, '#56 RS-5b: drop + Sync now + retry posts once (2 new events)');
+      page5.stop();
+    } finally {
+      await srvA.stop();
+      await srvB.stop();
+      await new Promise(r => rsMockAi.close(r));
+    }
+
+    // RS-4: retires rule & new imperative verbs + byte-identical parity
+    const rs4Eml = body => `From: news@example.invalid\nTo: all@example.invalid\nDate: Mon, 14 Dec 2026 16:10:00 +0000\nSubject: Campus news\nList-Id: <news.example.invalid>\nPrecedence: bulk\n\nHello all.\n\n${body}`;
+    const rs4Bucket = body => deconstructFolder([{ name: 'm.eml', rel: 'm.eml', ext: '.eml', text: rs4Eml(body) }], { rootName: 'x' }).messageTriage.items[0].bucket;
+    for (const s of ['The old wiki retires Friday.', 'The current intranet retires Friday.', 'Our legacy fax line retires in June.', 'Reconnect to the new Wi-Fi.', 'Opt in to the pilot program.', 'Drop off old laptops at IT.']) {
+      assert.equal(rs4Bucket(s), 'needs-review', `#56 RS-4: "${s}" -> needs-review`);
+    }
+    for (const s of ['Our old friend Pat retires in June.', 'The old drive-in retires its neon sign.']) {
+      assert.equal(rs4Bucket(s), 'likely-skip', `#56 RS-4: "${s}" stays likely-skip`);
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (56/56 v0.6.1 Shared Rooms RS-1..RS-8 + RR-8/RR-9/Ed25519 signing + .eml M1 polish + v0.6.0 Zero-Cloud Shared Rooms + RR-1..RR-7 re-review hardening + RM-1..RM-17 review hardening + v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
