@@ -419,8 +419,8 @@ const MSG_AMBIGUOUS_PERSON_COL_RE = /^(?:email|e_?mail|mail|contact_?email|depar
 const MSG_STRICT_PRODUCT_COL_RE = /^(?:software|app|application|product|vendor|vendor_name|product_name|service_name|system_name|package|package_name|tool|version|app_version|software_version|license_type|license_key|license_count|licenses|seats?|seat_count|asset_tag|hostname|host_name|ip_address|operating_system|serial_number|annual_cost|monthly_cost|unit_cost|unit_price|annual_spend|monthly_spend|sku|cve|patch_level|eol_date|support_tier)$/i;
 const MSG_CTA_NEGATION_RE = /(?:^\s*(?:(?:although|though|because|since|while|as|if|that|there\s+is|there\s+are)\s+)?(?:no|neither|none|nothing)\b(?!\s+(?:later|exceptions?)\b)|\b(?:not|never|no\s+longer|neither|nor)\s+(?:[a-z]+ly\s+)?$)/i;
 const MSG_CTA_NEGATABLE_RE = /^(?:(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|needed|due|overdue|enforced)|(?:mandatory|compulsory)\b)/i;
-const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|turn\s+on|turn\s+off|log\s?in|sign\s?in)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change|remove|uninstall|enable)|(?:are|is)\s+(?:asked|requested|instructed|advised|required)\s+to\b|were\s+(?:asked|requested|instructed|advised|required)\s+to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|attend|claim|act|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|uninstall(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act|enable[d]?|turn(?:ed)?\s+on|turn(?:ed)?\s+off)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:log\s?in|sign\s?in|click\s+here|visit|go\s+to|open)\s+to\s+(?:keep|maintain|confirm|verify|complete|update|renew|reset|protect|secure|activate|retain|avoid|prevent)\b|(?:stop|cease|discontinue|avoid)\s+using\b|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down\s+(?:for|from|until|during|on|starting|between|tonight|tomorrow|today|this|next)|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|legacy|old|current|classic|v\d)\b[^.!?\n]{0,30}\bretires?\b|(?:retiring|sunsetting|decommissioning|discontinuing|deprecating|phasing\s+out)\s+(?:the|our|all|legacy|old|v\d|version)|is\s+(?:unsupported|deprecated|obsolete|retired|decommissioned|discontinued)|has\s+(?:reached|entered)\s+(?:end[- ]of[- ](?:life|support|service)|eol|eos)|(?:support|service|access|hosting|maintenance|coverage|compatibility)\s+(?:for\s+[^.!?\n]{1,50}\s+)?(?:ends?|stops?|ceases?|terminates?|will\s+(?:end|stop|cease|terminate))\b|no longer\s+(?:supported|available|active|valid|accessible|working|accepted|maintained)|(?:switching off|turning off|shutting down|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)\s+(?:address|url|domain|server|host|portal|system|platform|service|provider|tool|client|version|drive|share|folder|site|login|sign-?in|sso|mfa|network|gateway|cluster|database|queue|vpn|endpoint|app|account|process|workflow|form|environment|tenant)\b|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full(?!\s+of\b)|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|nominations?|voting|proposals?|bids?|orders?|requests?|surveys?|forms?|portal|access|migration|window)\s+(?:closes?|ends?|locks?|expires?)(?=\s*(?:$|[.,!?;:\n]|on\b|at\b|by\b|today\b|tomorrow\b|tonight\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b|\d))|(?:submission|registration|enrollment|maintenance|application|voting|change|open|renewal|order|feedback)\s+window\s+(?:closes?|ends?)|(?:closes?|closed|closing|shut(?:s|ting)?\s+down|out\s+of\s+service)\b[^.!?\n]{0,36}\bfor\s+(?:repairs?|maintenance|upgrades?|renovations?|construction|service|inspection|testing|patching|work)\b|(?:password|passphrase|credential|token|certificate|cert|key|license|licence|subscription|membership|account|access|badge|permit|session|contract|trial|domain)s?\b[^.!?\n]{0,24}\b(?:has\s+expired|have\s+expired|is\s+expired|expired|expires?|lapsed?|lapses?|expiring|run\s+out|ran\s+out|been\s+(?:revoked|disabled|locked|suspended|deactivated|compromised))|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|exploitation\s+(?:is\s+)?(?:under\s?way|active|ongoing|confirmed)|security advisory|malware|ransomware|spyware|trojan|backdoor|data\s+breach|security\s+breach|unauthorized\s+access|phishing\s+(?:campaign|attack|alert|attempt)|credential\s+theft)|(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|overdue|due|enforced)\b|(?:mandatory|compulsory)\s+(?:update|upgrade|patch|migration|training|review|change|reset|action|compliance|enrollment|registration|attestation|submission|policy)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ](?:life|support|service)|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
-const MSG_CTA_IMP_START_RE = /(?:^|[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)(?:(?:update|upgrade|patch|rotate|reset|change|migrate|install|uninstall|remove|reinstall|enable|disable|turn\s+on|turn\s+off|switch\s+on|switch\s+off|submit|complete|verify|confirm|back\s?up|renew|register|enroll|re-?enroll|review|return|sign|approve|activate|deactivate|revoke|replace|delete|clear|run|download|apply|configure|set\s+up)\s+(?:your|all|any|the|this|these|version\s+\d|v\d|multi-?factor|two-?factor|2fa|mfa|sso|now|immediately)\b|patch\s+now\b)/i;
+const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|turn\s+on|turn\s+off|log\s?in|sign\s?in|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change|remove|uninstall|enable|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|(?:are|is)\s+(?:asked|requested|instructed|advised|required)\s+to\b|were\s+(?:asked|requested|instructed|advised|required)\s+to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|attend|claim|act|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|uninstall(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act|enable[d]?|turn(?:ed)?\s+on|turn(?:ed)?\s+off|fill(?:ed)?\s+(?:in|out)|upload(?:ed)?|export(?:ed)?|reboot(?:ed)?|restart(?:ed)?|reconnect(?:ed)?|re-?authenticate[d]?|opt(?:ed)?\s+in|pick(?:ed)?\s+up|drop(?:ped)?\s+off|report(?:ed)?|notified|notify)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:log\s?in|sign\s?in|click\s+here|visit|go\s+to|open)\s+to\s+(?:keep|maintain|confirm|verify|complete|update|renew|reset|protect|secure|activate|retain|avoid|prevent)\b|(?:stop|cease|discontinue|avoid)\s+using\b|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down\s+(?:for|from|until|during|on|starting|between|tonight|tomorrow|today|this|next)|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|(?:(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive(?!-in\b)|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|v\d)\b|(?:legacy|old|current|classic)\s+(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive(?!-in\b)|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|login|sign-?in|page|interface|console|dashboard|mailbox|network|cert|certificate|token|key|badge|hardware|device|model|router|switch|printer|laptop|workstation)\b)[^.!?\n]{0,30}\bretires?\b|(?:retiring|sunsetting|decommissioning|discontinuing|deprecating|phasing\s+out)\s+(?:the|our|all|legacy|old|v\d|version)|is\s+(?:unsupported|deprecated|obsolete|retired|decommissioned|discontinued)|has\s+(?:reached|entered)\s+(?:end[- ]of[- ](?:life|support|service)|eol|eos)|(?:support|service|access|hosting|maintenance|coverage|compatibility)\s+(?:for\s+[^.!?\n]{1,50}\s+)?(?:ends?|stops?|ceases?|terminates?|will\s+(?:end|stop|cease|terminate))\b|no longer\s+(?:supported|available|active|valid|accessible|working|accepted|maintained)|(?:switching off|turning off|shutting down|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)\s+(?:address|url|domain|server|host|portal|system|platform|service|provider|tool|client|version|drive|share|folder|site|login|sign-?in|sso|mfa|network|gateway|cluster|database|queue|vpn|endpoint|app|account|process|workflow|form|environment|tenant)\b|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full(?!\s+of\b)|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|nominations?|voting|proposals?|bids?|orders?|requests?|surveys?|forms?|timesheets?|payroll|expenses?|reimbursements?|claims?|benefits?|sign-?ups?|portal|access|migration|window)\s+(?:closes?|ends?|locks?|expires?)(?=\s*(?:$|[.,!?;:\n]|on\b|at\b|by\b|today\b|tomorrow\b|tonight\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b|\d))|(?:submission|registration|enrollment|maintenance|application|voting|change|open|renewal|order|feedback)\s+window\s+(?:closes?|ends?)|(?:closes?|closed|closing|shut(?:s|ting)?\s+down|out\s+of\s+service)\b[^.!?\n]{0,36}\bfor\s+(?:repairs?|maintenance|upgrades?|renovations?|construction|service|inspection|testing|patching|work)\b|(?:password|passphrase|credential|token|certificate|cert|key|license|licence|subscription|membership|account|access|badge|permit|session|contract|trial|domain)s?\b[^.!?\n]{0,24}\b(?:has\s+expired|have\s+expired|is\s+expired|expired|expires?|lapsed?|lapses?|expiring|run\s+out|ran\s+out|been\s+(?:revoked|disabled|locked|suspended|deactivated|compromised))|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|exploitation\s+(?:is\s+)?(?:under\s?way|active|ongoing|confirmed)|security advisory|malware|ransomware|spyware|trojan|backdoor|data\s+breach|security\s+breach|unauthorized\s+access|phishing\s+(?:campaign|attack|alert|attempt)|credential\s+theft)|(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|overdue|due|enforced)\b|(?:mandatory|compulsory)\s+(?:update|upgrade|patch|migration|training|review|change|reset|action|compliance|enrollment|registration|attestation|submission|policy)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ](?:life|support|service)|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
+const MSG_CTA_IMP_START_RE = /(?:^|[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)(?:(?:update|upgrade|patch|rotate|reset|change|migrate|install|uninstall|remove|reinstall|enable|disable|turn\s+on|turn\s+off|switch\s+on|switch\s+off|submit|complete|verify|confirm|back\s?up|renew|register|enroll|re-?enroll|review|return|sign|approve|activate|deactivate|revoke|replace|delete|clear|run|download|apply|configure|set\s+up|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)\s+(?:your|all|any|the|this|these|version\s+\d|v\d|multi-?factor|two-?factor|2fa|mfa|sso|now|immediately)\b|patch\s+now\b)/i;
 const MSG_DEADLINE_RE = /\b(?:(?:by|before|until|due|deadline|cut-?off|no later than|expires?\s+(?:on|by|before)|ends\s+on)\s+(?:the\s+)?(?:\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s+(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?|(?:next\s+|this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*)?|eod|cob|noon|midnight|end of (?:day|week|month|quarter|year)|tomorrow|today|tonight|\d{1,2}(?:st|nd|rd|th)\b)|expires?\s+(?:tomorrow|today|tonight|this week|next week)|within\s+\d+\s+(?:hour|hr|day|week|minute)s?|(?:last|final)\s+day\s+to|(?:registration|enrollment|submission|applications?)\s+(?:closes|ends)\s+(?:on\s+|at\s+)?(?:noon\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}))\b/i;
 
 function emlFindCtaRaw(text) {
@@ -11310,10 +11310,11 @@ export function runPlaybook(playbook, model, opts = {}) {
   };
 }
 
-/* ===================== v0.6.0 Zero-Cloud Shared Rooms (Append-Only, Conflict-Free) ===================== */
+/* ===================== v0.6.1 Zero-Cloud Shared Rooms (Append-Only, Signed Local/SMB) ===================== */
 
 export const ROOM_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
 export const ROOM_EVENT_ID_RE = /^\d{10,16}-[a-z0-9][a-z0-9_-]{0,47}-[a-f0-9]{8}$/;
+export const ROOM_REQUEST_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
 const ROOM_EVENT_FILE_RE = /^(\d{10,16}-[a-z0-9][a-z0-9_-]{0,47}-[a-f0-9]{8})\.json$/;
 const ROOM_MAX_ROOMS = 200;
 const ROOM_MAX_VALID_MS = 8640000000000000;
@@ -11326,8 +11327,10 @@ const ROOM_MAX_CITATIONS = 24;
 const ROOM_NAS_JUNK = new Set(['@eadir', '#recycle', '.snapshot', '$recycle.bin', 'system volume information']);
 const ROOM_SHARE_KINDS = new Set(['chat', 'triage', 'finding', 'draft_check']);
 const ROOM_PROVIDER_KINDS = new Set(['ollama', 'openai-compatible', 'offline']);
-const ROOM_STATUS_ACTIONS = new Set(['rename', 'archive', 'reopen', 'pin_files', 'redact']);
+const ROOM_STATUS_ACTIONS = new Set(['rename', 'archive', 'reopen', 'pin_files', 'redact', 'redact_meta']);
+const ROOM_META_FIELDS = new Set(['title', 'topic']);
 const ROOM_MULTILINE_STRIP_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+const ROOM_PUBKEY_RE = /^ed25519:[A-Za-z0-9_-]{42,44}$/;
 
 export function sanitizeRoomMultilineText(raw) {
   return String(raw ?? '')
@@ -11560,7 +11563,89 @@ export function isRedactableRoomEvent(ev) {
   if (!ev || typeof ev !== 'object') return false;
   if (ev.kind === 'message' || ev.kind === 'share_card' || ev.kind === 'ai_reply') return true;
   if (ev.kind === 'status' && (ev.action === 'rename' || ev.action === 'pin_files')) return true;
+  if (ev.kind === 'status' && (ev.action === 'archive' || ev.action === 'reopen' || ev.action === 'redact' || ev.action === 'redact_meta')) {
+    return Boolean(ev.note);
+  }
   return false;
+}
+
+function sanitizeRoomMetaFields(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const v = item.trim().toLowerCase();
+    if (!ROOM_META_FIELDS.has(v) || seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+  }
+  return out;
+}
+
+function signRoomEventRecord(record, localKey) {
+  if (!localKey || !localKey.privPem || !localKey.pubB64u || !localKey.memberId) {
+    throw Object.assign(new Error('Device signing key unavailable'), { status: 500, code: 'E_SIGN_KEY' });
+  }
+  const claimedActorId = record.authorId || record.triggeredById || record.actorId || '';
+  if (claimedActorId !== localKey.memberId) {
+    throw Object.assign(new Error('Cannot sign another member\'s room event'), { status: 403, code: 'E_SIGN_ACTOR_MISMATCH' });
+  }
+  const unsigned = {
+    ...record,
+    signer: { memberId: localKey.memberId, key: 'ed25519:' + localKey.pubB64u }
+  };
+  const digest = sha256(Buffer.from(jcs(unsigned), 'utf8'));
+  const sigInput = Buffer.concat([Buffer.from('cg-room-event.v1/sig\n', 'utf8'), digest]);
+  const sigBytes = crypto.sign(null, sigInput, crypto.createPrivateKey(localKey.privPem));
+  return {
+    ...unsigned,
+    sig: {
+      alg: 'Ed25519',
+      digest: 'sha256:' + digest.toString('hex'),
+      value: b64u(sigBytes)
+    }
+  };
+}
+
+function preVerifyRoomEventSig(rawParsed, expectedId, roomId) {
+  if (!rawParsed || typeof rawParsed !== 'object') return { present: false };
+  if (rawParsed.sig === undefined && rawParsed.signer === undefined) return { present: false };
+  const signer = rawParsed.signer;
+  const sig = rawParsed.sig;
+  if (!signer || typeof signer !== 'object' || typeof signer.memberId !== 'string' || !signer.memberId.trim() || typeof signer.key !== 'string' || !ROOM_PUBKEY_RE.test(signer.key)) {
+    return { present: true, mathValid: false, reason: 'invalid_signer' };
+  }
+  if (!sig || typeof sig !== 'object' || sig.alg !== 'Ed25519' || typeof sig.digest !== 'string' || typeof sig.value !== 'string') {
+    return { present: true, mathValid: false, reason: 'invalid_sig_envelope' };
+  }
+  const claimedActorId = rawParsed.authorId || rawParsed.triggeredById || rawParsed.actorId || '';
+  if (claimedActorId !== signer.memberId) {
+    return { present: true, mathValid: false, reason: 'actor_mismatch', signerMemberId: signer.memberId, signerKey: signer.key };
+  }
+  const expectedMs = Number(String(expectedId || '').split('-')[0]);
+  if (rawParsed.eventId !== expectedId || rawParsed.roomId !== roomId || Number(rawParsed.createdAtMs) !== expectedMs) {
+    return { present: true, mathValid: false, reason: 'envelope_mismatch', signerMemberId: signer.memberId, signerKey: signer.key };
+  }
+  try {
+    const unsigned = { ...rawParsed };
+    delete unsigned.sig;
+    const digest = sha256(Buffer.from(jcs(unsigned), 'utf8'));
+    const expectedDigest = 'sha256:' + digest.toString('hex');
+    if (sig.digest !== expectedDigest) {
+      return { present: true, mathValid: false, reason: 'digest_mismatch', signerMemberId: signer.memberId, signerKey: signer.key };
+    }
+    const rawPub = Buffer.from(signer.key.slice('ed25519:'.length), 'base64url');
+    const pubKey = crypto.createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, rawPub]), format: 'der', type: 'spki' });
+    const sigInput = Buffer.concat([Buffer.from('cg-room-event.v1/sig\n', 'utf8'), digest]);
+    const sigBytes = Buffer.from(sig.value, 'base64url');
+    if (sigBytes.length !== 64 || !crypto.verify(null, sigInput, pubKey, sigBytes)) {
+      return { present: true, mathValid: false, reason: 'sig_mismatch', signerMemberId: signer.memberId, signerKey: signer.key };
+    }
+    return { present: true, mathValid: true, reason: '', signerMemberId: signer.memberId, signerKey: signer.key };
+  } catch {
+    return { present: true, mathValid: false, reason: 'sig_error', signerMemberId: signer.memberId, signerKey: signer.key };
+  }
 }
 
 function normalizeRoomMeta(meta, roomId) {
@@ -11611,12 +11696,16 @@ function normalizeRoomEvent(ev, eventId, roomId) {
     const replyTo = (typeof ev.replyToEventId === 'string' && ROOM_EVENT_ID_RE.test(ev.replyToEventId))
       ? ev.replyToEventId
       : null;
+    const clientRequestId = (typeof ev.clientRequestId === 'string' && ROOM_REQUEST_ID_RE.test(ev.clientRequestId))
+      ? ev.clientRequestId
+      : null;
     return {
       ...base,
       authorId: str(ev.authorId, 80),
       authorName: str(ev.authorName, 80) || str(ev.authorId, 80) || 'member',
       text: multi(ev.text, ROOM_MSG_MAX_BYTES * 2),
       ...(replyTo ? { replyToEventId: replyTo } : {}),
+      ...(clientRequestId ? { clientRequestId } : {}),
       refs: sanitizeRoomCitations(ev.refs)
     };
   }
@@ -11636,6 +11725,9 @@ function normalizeRoomEvent(ev, eventId, roomId) {
     const inReplyTo = (typeof ev.inReplyToEventId === 'string' && ROOM_EVENT_ID_RE.test(ev.inReplyToEventId))
       ? ev.inReplyToEventId
       : null;
+    const clientRequestId = (typeof ev.clientRequestId === 'string' && ROOM_REQUEST_ID_RE.test(ev.clientRequestId))
+      ? ev.clientRequestId
+      : null;
     const rawDig = (ev.evidenceDigest && typeof ev.evidenceDigest === 'object' && !Array.isArray(ev.evidenceDigest))
       ? ev.evidenceDigest
       : null;
@@ -11652,6 +11744,7 @@ function normalizeRoomEvent(ev, eventId, roomId) {
       triggeredById: str(ev.triggeredById, 80),
       triggeredByName: str(ev.triggeredByName, 80) || str(ev.triggeredById, 80) || 'member',
       inReplyToEventId: inReplyTo,
+      ...(clientRequestId ? { clientRequestId } : {}),
       modelLabel: typeof ev.modelLabel === 'string' ? sanitizeRoomModelLabel(ev.modelLabel) : 'local-model',
       providerKind: (typeof ev.providerKind === 'string' && ROOM_PROVIDER_KINDS.has(ev.providerKind)) ? ev.providerKind : 'openai-compatible',
       text: multi(ev.text, ROOM_AI_MAX_BYTES * 2),
@@ -11674,6 +11767,10 @@ function normalizeRoomEvent(ev, eventId, roomId) {
       out.value = str(ev.value, 120);
     } else if (ev.action === 'pin_files') {
       out.value = sanitizeRoomPinnedFiles(ev.value);
+    } else if (ev.action === 'redact_meta') {
+      const fields = sanitizeRoomMetaFields(ev.value);
+      if (!fields.length) return null;
+      out.value = fields;
     }
     const note = str(ev.note, 300);
     if (note) out.note = note;
@@ -11683,6 +11780,7 @@ function normalizeRoomEvent(ev, eventId, roomId) {
 }
 
 export function createRoomStore(dataDir, opts = {}) {
+  const trustStore = (opts && opts.store && typeof opts.store === 'object') ? opts.store : null;
   const maxCacheBytes = Math.max(1024, Math.floor(Number(opts.maxEventCacheBytes) || (128 * 1024 * 1024)));
   const maxCacheEntries = opts.maxEventCacheEntries != null
     ? Math.max(10, Math.floor(Number(opts.maxEventCacheEntries) || 0))
@@ -11690,6 +11788,51 @@ export function createRoomStore(dataDir, opts = {}) {
   const eventCache = new Map();
   let eventCacheBytes = 0;
   const roomCacheKeys = new Map();
+
+  function resolveTrustedRoomRoster() {
+    if (!trustStore) return { ok: false, reason: 'no_trust_store', members: new Map() };
+    const ws = typeof trustStore.getWorkspace === 'function' ? trustStore.getWorkspace() : null;
+    const pins = typeof trustStore.getTrustPins === 'function' ? trustStore.getTrustPins() : null;
+    if (!pins) return { ok: false, reason: 'no_trust_pins', members: new Map() };
+    if (pins.legacyPinNotice) return { ok: false, reason: 'legacy_pin_mismatch', members: new Map() };
+    const founderMismatch = Boolean(
+      (pins.founderMemberId && (!ws || ws.founderMemberId !== pins.founderMemberId))
+      || (pins.founderPubKey && ws && ws.founderPubKey && ws.founderPubKey !== pins.founderPubKey)
+      || (pins.workspaceId && (!ws || ws.id !== pins.workspaceId))
+    );
+    if (founderMismatch) return { ok: false, reason: 'founder_mismatch', members: new Map() };
+    if (!pins.founderPubKey) return { ok: false, reason: 'roster_invalid', members: new Map() };
+    const expectedWsId = pins.workspaceId || (ws && ws.id) || null;
+    const rosterRaw = typeof trustStore.getSignedRoster === 'function' ? trustStore.getSignedRoster() : null;
+    const rosterRes = verifySignedRoster(rosterRaw, pins.founderPubKey, expectedWsId);
+    if (!rosterRes) return { ok: false, reason: 'roster_invalid', members: new Map() };
+    if (rosterRes.version < 1) return { ok: false, reason: 'roster_unversioned', members: new Map() };
+    if ((pins.rosterVersion || 0) > 0 && rosterRes.version < pins.rosterVersion) {
+      return { ok: false, reason: 'roster_replay', members: new Map() };
+    }
+    return { ok: true, reason: '', members: rosterRes.members };
+  }
+
+  function annotateEventSignature(ev, sigMeta, rosterInfo) {
+    if (!sigMeta || !sigMeta.present) return { ...ev, signatureStatus: 'unsigned' };
+    if (!sigMeta.mathValid) {
+      return { ...ev, signatureStatus: 'invalid', signatureReason: sigMeta.reason || 'sig_mismatch' };
+    }
+    if (!rosterInfo || !rosterInfo.ok) {
+      return { ...ev, signatureStatus: 'invalid', signatureReason: (rosterInfo && rosterInfo.reason) || 'roster_invalid' };
+    }
+    const member = rosterInfo.members.get(sigMeta.signerMemberId);
+    if (!member || member.pubKey !== sigMeta.signerKey) {
+      return { ...ev, signatureStatus: 'invalid', signatureReason: 'untrusted_signer' };
+    }
+    return {
+      ...ev,
+      signatureStatus: 'verified',
+      signerMemberId: member.id,
+      signerName: member.name,
+      signerRole: member.role
+    };
+  }
 
   function cacheDelete(key) {
     const entry = eventCache.get(key);
@@ -11712,7 +11855,7 @@ export function createRoomStore(dataDir, opts = {}) {
     eventCache.set(key, entry);
   }
 
-  function cacheInsertIfRoom(roomId, key, val, bytes, scanProtectedKeys) {
+  function cacheInsertIfRoom(roomId, key, val, sigMeta, bytes, scanProtectedKeys) {
     if (bytes > maxCacheBytes) return false;
     if (eventCache.has(key)) cacheDelete(key);
     while ((eventCacheBytes + bytes > maxCacheBytes || eventCache.size + 1 > maxCacheEntries) && eventCache.size > 0) {
@@ -11721,7 +11864,7 @@ export function createRoomStore(dataDir, opts = {}) {
       cacheDelete(oldestKey);
     }
     if (eventCacheBytes + bytes > maxCacheBytes || eventCache.size + 1 > maxCacheEntries) return false;
-    eventCache.set(key, { value: val, bytes });
+    eventCache.set(key, { value: val, sigMeta, bytes });
     eventCacheBytes += bytes;
     let rset = roomCacheKeys.get(roomId);
     if (!rset) {
@@ -11741,6 +11884,7 @@ export function createRoomStore(dataDir, opts = {}) {
     if (!meta) return null;
 
     const rawEvents = [];
+    const sigMetaById = new Map();
     let unreadableCount = 0;
     const presentKeys = new Set();
     const scanProtectedKeys = new Set();
@@ -11761,6 +11905,7 @@ export function createRoomStore(dataDir, opts = {}) {
           cacheTouch(cacheKey, cached);
           scanProtectedKeys.add(cacheKey);
           rawEvents.push(cached.value);
+          sigMetaById.set(expectedId, cached.sigMeta || { present: false });
           continue;
         }
         const readRes = readSafeRoomJsonFileWithSize(path.join(safe.eventsDir, name), safe.eventsDir);
@@ -11774,12 +11919,14 @@ export function createRoomStore(dataDir, opts = {}) {
           unreadableCount++;
           continue;
         }
+        const sigMeta = preVerifyRoomEventSig(parsed, expectedId, roomId);
         if (!scanCacheFull) {
-          if (!cacheInsertIfRoom(roomId, cacheKey, norm, readRes.bytes, scanProtectedKeys)) {
+          if (!cacheInsertIfRoom(roomId, cacheKey, norm, sigMeta, readRes.bytes, scanProtectedKeys)) {
             scanCacheFull = true;
           }
         }
         rawEvents.push(norm);
+        sigMetaById.set(expectedId, sigMeta);
       }
     }
     const prevSet = roomCacheKeys.get(roomId);
@@ -11795,6 +11942,8 @@ export function createRoomStore(dataDir, opts = {}) {
     );
 
     const redactedByEventId = {};
+    let titleRedacted = false;
+    let topicRedacted = false;
     for (const ev of rawEvents) {
       if (ev.kind === 'status' && ev.action === 'redact' && typeof ev.targetEventId === 'string' && ROOM_EVENT_ID_RE.test(ev.targetEventId)) {
         redactedByEventId[ev.targetEventId] = {
@@ -11802,10 +11951,15 @@ export function createRoomStore(dataDir, opts = {}) {
           actorName: ev.actorName,
           createdAt: ev.createdAt
         };
+      } else if (ev.kind === 'status' && ev.action === 'redact_meta' && Array.isArray(ev.value)) {
+        if (ev.value.includes('title')) titleRedacted = true;
+        if (ev.value.includes('topic')) topicRedacted = true;
       }
     }
 
-    let title = meta.title;
+    const baseTitle = titleRedacted ? '(redacted)' : meta.title;
+    let title = baseTitle;
+    const topic = topicRedacted ? '' : meta.topic;
     let archived = false;
     let pinnedFiles = [...meta.pinnedFiles];
     for (const ev of rawEvents) {
@@ -11826,9 +11980,11 @@ export function createRoomStore(dataDir, opts = {}) {
     const room = {
       schema: 'cg-room.v1',
       roomId: meta.roomId,
-      baseTitle: meta.title,
+      baseTitle,
       title,
-      topic: meta.topic,
+      topic,
+      titleRedacted,
+      topicRedacted,
       pinnedFiles,
       archived,
       createdBy: meta.createdBy,
@@ -11842,7 +11998,7 @@ export function createRoomStore(dataDir, opts = {}) {
       lastEventAtMs: lastEv ? (Number(lastEv.createdAtMs) || 0) : meta.createdAtMs,
       redactedByEventId
     };
-    return { safe, room, rawEvents, unreadableCount };
+    return { safe, room, rawEvents, sigMetaById, unreadableCount };
   }
 
   function createRoom(actor, input = {}) {
@@ -11884,6 +12040,8 @@ export function createRoomStore(dataDir, opts = {}) {
     return {
       ...record,
       baseTitle: record.title,
+      titleRedacted: false,
+      topicRedacted: false,
       archived: false,
       eventCount: 0,
       unreadableCount: 0,
@@ -11929,14 +12087,14 @@ export function createRoomStore(dataDir, opts = {}) {
     return rooms;
   }
 
-  function appendEvent(roomId, actor, input = {}) {
+  function appendEvent(roomId, actor, input = {}, appendOpts = {}) {
     const loaded = readRoomMetaAndEvents(roomId);
     if (!loaded) throw Object.assign(new Error('Room not found'), { status: 404 });
     const kind = String(input.kind || '').trim();
     if (!['message', 'share_card', 'ai_reply', 'status'].includes(kind)) {
       throw Object.assign(new Error('Invalid room event kind'), { status: 400 });
     }
-    if (loaded.room.archived && !(kind === 'status' && ['reopen', 'redact'].includes(input.action))) {
+    if (loaded.room.archived && !(kind === 'status' && ['reopen', 'redact', 'redact_meta'].includes(input.action))) {
       throw Object.assign(new Error('Room is archived. Reopen it before posting.'), { status: 409 });
     }
     let createdAtMs = typeof input._createdAtMs === 'number' && Number.isFinite(input._createdAtMs)
@@ -11961,6 +12119,14 @@ export function createRoomStore(dataDir, opts = {}) {
       if (Buffer.byteLength(text, 'utf8') > ROOM_MSG_MAX_BYTES) {
         throw Object.assign(new Error(`Message text exceeds ${ROOM_MSG_MAX_BYTES} byte limit`), { status: 413 });
       }
+      let clientRequestId = null;
+      if (input.clientRequestId != null && input.clientRequestId !== '') {
+        const crid = String(input.clientRequestId).trim();
+        if (!ROOM_REQUEST_ID_RE.test(crid)) {
+          throw Object.assign(new Error('Invalid clientRequestId'), { status: 400 });
+        }
+        clientRequestId = crid;
+      }
       const replyTo = (typeof input.replyToEventId === 'string' && ROOM_EVENT_ID_RE.test(input.replyToEventId))
         ? input.replyToEventId
         : null;
@@ -11970,6 +12136,7 @@ export function createRoomStore(dataDir, opts = {}) {
         authorName: actorName,
         text,
         ...(replyTo ? { replyToEventId: replyTo } : {}),
+        ...(clientRequestId ? { clientRequestId } : {}),
         refs: sanitizeRoomCitations(input.refs)
       };
     } else if (kind === 'share_card') {
@@ -11997,6 +12164,14 @@ export function createRoomStore(dataDir, opts = {}) {
       if (Buffer.byteLength(text, 'utf8') > ROOM_AI_MAX_BYTES) {
         throw Object.assign(new Error(`AI reply exceeds ${ROOM_AI_MAX_BYTES} byte limit`), { status: 413 });
       }
+      let clientRequestId = null;
+      if (input.clientRequestId != null && input.clientRequestId !== '') {
+        const crid = String(input.clientRequestId).trim();
+        if (!ROOM_REQUEST_ID_RE.test(crid)) {
+          throw Object.assign(new Error('Invalid clientRequestId'), { status: 400 });
+        }
+        clientRequestId = crid;
+      }
       const inReplyTo = (typeof input.inReplyToEventId === 'string' && ROOM_EVENT_ID_RE.test(input.inReplyToEventId))
         ? input.inReplyToEventId
         : null;
@@ -12007,6 +12182,7 @@ export function createRoomStore(dataDir, opts = {}) {
         triggeredById: actorId,
         triggeredByName: actorName,
         inReplyToEventId: inReplyTo,
+        ...(clientRequestId ? { clientRequestId } : {}),
         modelLabel: sanitizeRoomModelLabel(input.modelLabel),
         providerKind,
         text,
@@ -12040,6 +12216,12 @@ export function createRoomStore(dataDir, opts = {}) {
         if (!value) throw Object.assign(new Error('New room title is required'), { status: 400 });
       } else if (action === 'pin_files') {
         value = sanitizeRoomPinnedFiles(input.value);
+      } else if (action === 'redact_meta') {
+        const fields = sanitizeRoomMetaFields(input.value);
+        if (!fields.length) {
+          throw Object.assign(new Error('redact_meta requires non-empty value containing "title" and/or "topic"'), { status: 400 });
+        }
+        value = fields;
       }
       record = {
         ...env,
@@ -12055,6 +12237,12 @@ export function createRoomStore(dataDir, opts = {}) {
       }
     }
 
+    let sigMeta = { present: false };
+    if (appendOpts && appendOpts.signingKey) {
+      record = signRoomEventRecord(record, appendOpts.signingKey);
+      sigMeta = preVerifyRoomEventSig(record, eventId, roomId);
+    }
+
     fs.mkdirSync(loaded.safe.eventsDir, { recursive: true, mode: 0o700 });
     assertSafeRoomPaths(dataDir, roomId);
     writeAtomicRoomJson(path.join(loaded.safe.eventsDir, `${eventId}.json`), record, {
@@ -12063,13 +12251,34 @@ export function createRoomStore(dataDir, opts = {}) {
       expectedDirReal: loaded.safe.eventsDir,
       roomDirReal: loaded.safe.roomDir
     });
-    return record;
+    const normOut = normalizeRoomEvent(record, eventId, roomId) || record;
+    return annotateEventSignature(normOut, sigMeta, resolveTrustedRoomRoster());
+  }
+
+  function findByClientRequestId(roomId, actorId, clientRequestId) {
+    if (!actorId || typeof clientRequestId !== 'string' || !ROOM_REQUEST_ID_RE.test(clientRequestId)) return null;
+    const loaded = readRoomMetaAndEvents(roomId);
+    if (!loaded) return null;
+    const aiRaw = loaded.rawEvents.find(ev =>
+      ev && ev.kind === 'ai_reply' && ev.triggeredById === actorId && ev.clientRequestId === clientRequestId
+    );
+    if (!aiRaw) return null;
+    const qRaw = loaded.rawEvents.find(ev =>
+      ev && ev.kind === 'message' && ev.authorId === actorId && ev.clientRequestId === clientRequestId
+    );
+    const ids = qRaw ? [qRaw.eventId, aiRaw.eventId] : [aiRaw.eventId];
+    const readRes = readEvents(roomId, { ids });
+    if (!readRes) return null;
+    const event = readRes.events.find(e => e.eventId === aiRaw.eventId) || null;
+    const questionEvent = qRaw ? (readRes.events.find(e => e.eventId === qRaw.eventId) || null) : null;
+    return event ? { event, questionEvent } : null;
   }
 
   function readEvents(roomId, opts = {}) {
     const loaded = readRoomMetaAndEvents(roomId);
     if (!loaded) return null;
-    const { room, rawEvents, unreadableCount } = loaded;
+    const { room, rawEvents, sigMetaById, unreadableCount } = loaded;
+    const rosterInfo = resolveTrustedRoomRoster();
     const lookbackMs = Math.max(0, Math.min(3600000, Number.isFinite(Number(opts.lookbackMs)) ? Number(opts.lookbackMs) : 60000));
     const limit = Math.max(1, Math.min(1000, Math.floor(Number(opts.limit) || 200)));
     const includeRedactedRaw = Boolean(opts.includeRedactedRaw);
@@ -12077,8 +12286,11 @@ export function createRoomStore(dataDir, opts = {}) {
     const before = typeof opts.before === 'string' ? opts.before.trim() : '';
 
     const masked = rawEvents.map(ev => {
+      const sigMeta = sigMetaById.get(ev.eventId) || { present: false };
       const red = room.redactedByEventId[ev.eventId];
-      if (!red || includeRedactedRaw || !isRedactableRoomEvent(ev)) return { ...ev };
+      if (!red || includeRedactedRaw || !isRedactableRoomEvent(ev)) {
+        return annotateEventSignature(ev, sigMeta, rosterInfo);
+      }
       const baseRed = {
         schema: ev.schema,
         eventId: ev.eventId,
@@ -12091,16 +12303,27 @@ export function createRoomStore(dataDir, opts = {}) {
         redactedById: red.actorId,
         redactedAt: red.createdAt
       };
+      let outEv;
       if (ev.kind === 'message') {
-        return { ...baseRed, authorId: ev.authorId, authorName: ev.authorName, text: '', refs: [] };
+        outEv = { ...baseRed, authorId: ev.authorId, authorName: ev.authorName, text: '', refs: [] };
+      } else if (ev.kind === 'share_card') {
+        outEv = { ...baseRed, authorId: ev.authorId, authorName: ev.authorName, sourceKind: ev.sourceKind, title: '', summary: '', citations: [], sourceHashes: {} };
+      } else if (ev.kind === 'ai_reply') {
+        outEv = { ...baseRed, triggeredById: ev.triggeredById, triggeredByName: ev.triggeredByName, modelLabel: ev.modelLabel, providerKind: ev.providerKind, text: '', evidenceDigest: null, sourceHashes: {} };
+      } else if (ev.action === 'archive' || ev.action === 'reopen' || ev.action === 'redact' || ev.action === 'redact_meta') {
+        outEv = {
+          ...baseRed,
+          actorId: ev.actorId,
+          actorName: ev.actorName,
+          action: ev.action,
+          ...(ev.targetEventId ? { targetEventId: ev.targetEventId } : {}),
+          ...(ev.action === 'redact_meta' && Array.isArray(ev.value) ? { value: ev.value } : {}),
+          note: ''
+        };
+      } else {
+        outEv = { ...baseRed, actorId: ev.actorId, actorName: ev.actorName, action: ev.action, value: ev.action === 'pin_files' ? [] : '', note: '' };
       }
-      if (ev.kind === 'share_card') {
-        return { ...baseRed, authorId: ev.authorId, authorName: ev.authorName, sourceKind: ev.sourceKind, title: '', summary: '', citations: [], sourceHashes: {} };
-      }
-      if (ev.kind === 'ai_reply') {
-        return { ...baseRed, triggeredById: ev.triggeredById, triggeredByName: ev.triggeredByName, modelLabel: ev.modelLabel, providerKind: ev.providerKind, text: '', evidenceDigest: null, sourceHashes: {} };
-      }
-      return { ...baseRed, actorId: ev.actorId, actorName: ev.actorName, action: ev.action, value: ev.action === 'pin_files' ? [] : '', note: '' };
+      return annotateEventSignature(outEv, sigMeta, rosterInfo);
     });
 
     const allEventIds = masked.map(e => e.eventId);
@@ -12159,7 +12382,7 @@ export function createRoomStore(dataDir, opts = {}) {
     };
   }
 
-  return { createRoom, getRoom, listRooms, appendEvent, readEvents, assertSafeRoomPaths };
+  return { createRoom, getRoom, listRooms, appendEvent, readEvents, findByClientRequestId, assertSafeRoomPaths };
 }
 
 export function annotateRoomEventsStaleness(events, model) {
