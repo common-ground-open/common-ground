@@ -16,6 +16,7 @@
  */
 
 import http from 'node:http';
+import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -35,6 +36,7 @@ import {
   listAllowedFiles,
   readAllowedFile,
   readGrantedFilesSafe,
+  loadFolderFiles,
   deconstructFolder,
   loadTeamDecisionOverlays,
   buildWorkspaceSnapshot,
@@ -66,6 +68,17 @@ function cleanUntrustedMcpField(raw, maxLen = 400) {
   return redactUntrustedFenceText(sanitizeTerminalText(raw, maxLen));
 }
 
+function cleanUntrustedMcpPath(raw, maxLen = 180) {
+  return redactUntrustedFenceText(
+    String(raw ?? '')
+      .replace(/(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x9b[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]|\x1b)/g, '')
+      .replace(/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '')
+      .replace(/\\/g, '/')
+      .trim()
+      .slice(0, maxLen)
+  );
+}
+
 function cleanUntrustedMcpMultiline(raw, maxLen = 8000) {
   return redactUntrustedFenceText(
     String(raw ?? '')
@@ -82,12 +95,13 @@ function sanitizeMcpRoomSummary(rm) {
     roomId: (typeof rm.roomId === 'string' && ROOM_ID_RE.test(rm.roomId)) ? rm.roomId : cleanUntrustedMcpField(rm.roomId, 64),
     title: cleanUntrustedMcpField(rm.title, 120),
     topic: cleanUntrustedMcpField(rm.topic, 400),
-    pinnedFiles: Array.isArray(rm.pinnedFiles) ? rm.pinnedFiles.map(f => cleanUntrustedMcpField(f, 180)) : [],
+    pinnedFiles: Array.isArray(rm.pinnedFiles) ? rm.pinnedFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
     archived: Boolean(rm.archived),
     createdBy: cleanUntrustedMcpField(rm.createdBy, 80),
     createdById: cleanUntrustedMcpField(rm.createdById, 80),
     createdAt: cleanUntrustedMcpField(rm.createdAt, 48),
     eventCount: Number(rm.eventCount) || 0,
+    unreadableCount: Number(rm.unreadableCount) || 0,
     lastEventId: rm.lastEventId ? cleanUntrustedMcpField(rm.lastEventId, 96) : null,
     lastEventAt: cleanUntrustedMcpField(rm.lastEventAt, 48)
   };
@@ -126,7 +140,7 @@ function sanitizeMcpRoomEvent(ev) {
     safeEvent.text = cleanUntrustedMcpMultiline(ev.text, 32768);
     if (ev.evidenceDigest && typeof ev.evidenceDigest === 'object') {
       safeEvent.evidenceDigest = {
-        files: Array.isArray(ev.evidenceDigest.files) ? ev.evidenceDigest.files.map(f => cleanUntrustedMcpField(f, 180)) : [],
+        files: Array.isArray(ev.evidenceDigest.files) ? ev.evidenceDigest.files.map(f => cleanUntrustedMcpPath(f, 180)) : [],
         totalChars: Number(ev.evidenceDigest.totalChars) || 0,
         truncated: Boolean(ev.evidenceDigest.truncated),
         truncatedFields: Array.isArray(ev.evidenceDigest.truncatedFields) ? ev.evidenceDigest.truncatedFields.map(f => cleanUntrustedMcpField(f, 60)) : [],
@@ -141,15 +155,16 @@ function sanitizeMcpRoomEvent(ev) {
     if (ev.targetEventId !== undefined) safeEvent.targetEventId = cleanUntrustedMcpField(ev.targetEventId, 96);
     if (ev.note !== undefined) safeEvent.note = cleanUntrustedMcpField(ev.note, 300);
     if (typeof ev.value === 'string') safeEvent.value = cleanUntrustedMcpField(ev.value, 140);
-    else if (Array.isArray(ev.value)) safeEvent.value = ev.value.map(v => cleanUntrustedMcpField(v, 180));
+    else if (Array.isArray(ev.value)) safeEvent.value = ev.value.map(v => cleanUntrustedMcpPath(v, 180));
   }
   if (ev.staleness && typeof ev.staleness === 'object') {
     safeEvent.staleness = {
       state: cleanUntrustedMcpField(ev.staleness.state, 32),
       stale: Boolean(ev.staleness.stale),
-      changedFiles: Array.isArray(ev.staleness.changedFiles) ? ev.staleness.changedFiles.map(f => cleanUntrustedMcpField(f, 180)) : [],
-      missingFiles: Array.isArray(ev.staleness.missingFiles) ? ev.staleness.missingFiles.map(f => cleanUntrustedMcpField(f, 180)) : [],
-      freshFiles: Array.isArray(ev.staleness.freshFiles) ? ev.staleness.freshFiles.map(f => cleanUntrustedMcpField(f, 180)) : []
+      changedFiles: Array.isArray(ev.staleness.changedFiles) ? ev.staleness.changedFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
+      missingFiles: Array.isArray(ev.staleness.missingFiles) ? ev.staleness.missingFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
+      freshFiles: Array.isArray(ev.staleness.freshFiles) ? ev.staleness.freshFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
+      ...(ev.staleness.label !== undefined ? { label: cleanUntrustedMcpField(ev.staleness.label, 80) } : {})
     };
     safeEvent.stale = Boolean(ev.staleness.stale);
     safeEvent.changedFiles = safeEvent.staleness.changedFiles;
@@ -476,8 +491,12 @@ const PROMPTS = [
   }
 ];
 
+const __mcpDir = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_MCP_DROP_DIR = process.env.CG_DROP_DIR ? path.resolve(process.env.CG_DROP_DIR) : path.resolve(__mcpDir, '..', 'drop-files-here');
+
 export function createCommonGroundMcpHandler(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
+  const dropDir = options.dropDir !== undefined ? options.dropDir : DEFAULT_MCP_DROP_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
   const snapshots = createSnapshotStore(localDir);
   const playbooks = createPlaybookStore(dataDir);
@@ -880,9 +899,17 @@ export function createCommonGroundMcpHandler(options = {}) {
       let annotated = data.events;
       if (annotated.some(e => e && !e.redacted && e.sourceHashes && Object.keys(e.sourceHashes).length > 0)) {
         try {
+          let dropFiles = [];
+          if (dropDir && fs.existsSync(dropDir)) {
+            try {
+              const dl = loadFolderFiles(dropDir);
+              dropFiles = (dl.files || []).filter(f => String(f.rel || '').toLowerCase() !== 'readme.txt');
+            } catch { dropFiles = []; }
+          }
           const conns = allowedConnectorsForMember(store, localKey.memberId);
-          const loaded = readGrantedFilesSafe(conns);
-          const model = deconstructFolder(loaded.files || [], { rootName: 'workspace' });
+          const loaded = conns.length ? readGrantedFilesSafe(conns) : { files: [] };
+          const combined = [...dropFiles, ...(loaded.files || [])];
+          const model = combined.length ? deconstructFolder(combined, { rootName: 'workspace' }) : null;
           annotated = annotateRoomEventsStaleness(annotated, model);
         } catch {
           annotated = annotateRoomEventsStaleness(annotated, null);
@@ -890,10 +917,12 @@ export function createCommonGroundMcpHandler(options = {}) {
       }
       const safeRoom = sanitizeMcpRoomSummary(data.room);
       const safeEvents = annotated.map(sanitizeMcpRoomEvent);
+      const unreadableCount = Number(data.unreadableCount) || 0;
       const lines = [
         `### Room: ${safeRoom.title} (\`${safeRoom.roomId}\`)${safeRoom.archived ? ' [archived]' : ''}`,
         safeRoom.topic ? `Topic: ${safeRoom.topic}` : null,
         `Pinned files: ${safeRoom.pinnedFiles.length ? safeRoom.pinnedFiles.join(', ') : '(none)'}`,
+        unreadableCount > 0 ? `Warning: ${unreadableCount} event file(s) could not be read (still syncing or damaged).` : null,
         `Events shown: ${safeEvents.length} of ${data.totalEvents}`,
         ''
       ].filter(x => x !== null);
@@ -905,7 +934,11 @@ export function createCommonGroundMcpHandler(options = {}) {
         } else if (ev.kind === 'share_card') {
           lines.push(`- [${ev.createdAt}] **${ev.authorName}** shared *${ev.sourceKind}* (${ev.title}): ${ev.summary}`);
         } else if (ev.kind === 'ai_reply') {
-          const stTag = ev.staleness && ev.staleness.stale ? ` [STALE: ${ev.staleness.changedFiles.join(', ')} changed]` : (ev.staleness && ev.staleness.state === 'missing' ? ' [source missing]' : '');
+          const stTag = ev.staleness && ev.staleness.stale
+            ? ` [STALE: ${ev.staleness.changedFiles.join(', ')} changed]`
+            : (ev.staleness && ev.staleness.state === 'missing'
+              ? " [can't check here]"
+              : (ev.staleness && ev.staleness.state === 'partial-missing' ? " [some sources can't be checked here]" : ''));
           lines.push(`- [${ev.createdAt}] **AI (${ev.modelLabel}, asked by ${ev.triggeredByName})**${stTag}: ${ev.text}`);
         } else if (ev.kind === 'status') {
           lines.push(`- [${ev.createdAt}] *${ev.actorName}* → ${ev.action}${ev.note ? ': ' + ev.note : ''}`);
@@ -913,7 +946,7 @@ export function createCommonGroundMcpHandler(options = {}) {
       }
       return {
         content: [{ type: 'text', text: fenceUntrustedMcpData('SHARED ROOM', lines.join('\n')) }],
-        structuredContent: { room: safeRoom, events: safeEvents, totalEvents: data.totalEvents, hasMore: data.hasMore }
+        structuredContent: { room: safeRoom, events: safeEvents, totalEvents: data.totalEvents, hasMore: data.hasMore, unreadableCount }
       };
     }
 

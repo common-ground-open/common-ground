@@ -11337,10 +11337,18 @@ function sanitizeRoomMultilineText(raw) {
 }
 
 function sanitizeRoomRelPath(raw) {
-  const s = sanitizeDecisionText(String(raw ?? '').replace(/\\/g, '/'), 180).replace(/^\/+/, '');
+  if (typeof raw !== 'string') return '';
+  const s = raw
+    .replace(ANSI_ESC_RE, '')
+    .replace(CTRL_OR_BIDI_RE, '')
+    .replace(/[\r\n\t\0]/g, '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .trim()
+    .slice(0, 180);
   if (!s || s.includes('\0')) return '';
   const segs = s.split('/');
-  if (segs.some(seg => !seg || seg === '.' || seg === '..')) return '';
+  if (segs.some(seg => !seg || !seg.trim() || seg === '.' || seg === '..')) return '';
   return segs.join('/');
 }
 
@@ -11466,7 +11474,7 @@ function readSafeRoomJsonFile(filePath, parentReal) {
   }
 }
 
-function writeAtomicRoomJson(destPath, obj) {
+function writeAtomicRoomJson(destPath, obj, verifyOpts = null) {
   if (fs.existsSync(destPath)) {
     const st = fs.lstatSync(destPath);
     if (st.isSymbolicLink()) {
@@ -11481,6 +11489,45 @@ function writeAtomicRoomJson(destPath, obj) {
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
     throw err;
   }
+  if (verifyOpts) {
+    let st = null;
+    try { st = fs.lstatSync(destPath); } catch { st = null; }
+    let realWritten = '';
+    try { realWritten = canonicalPath(destPath); } catch { realWritten = ''; }
+    let safeOk = false;
+    try {
+      assertSafeRoomPaths(verifyOpts.dataDir, verifyOpts.roomId);
+      safeOk = true;
+    } catch {
+      safeOk = false;
+    }
+    const ok = Boolean(
+      safeOk
+      && st
+      && !st.isSymbolicLink()
+      && st.isFile()
+      && realWritten
+      && isPathInsideDir(realWritten, verifyOpts.roomDirReal)
+      && isPathInsideDir(realWritten, verifyOpts.expectedDirReal)
+      && normFsPath(path.dirname(realWritten)) === normFsPath(verifyOpts.expectedDirReal)
+    );
+    if (!ok) {
+      let unlinked = false;
+      if (realWritten && path.basename(realWritten) === path.basename(destPath)) {
+        try {
+          const wst = fs.lstatSync(realWritten);
+          if (wst.isFile()) {
+            fs.unlinkSync(realWritten);
+            unlinked = true;
+          }
+        } catch {}
+      }
+      if (!unlinked && st && st.isFile() && !st.isSymbolicLink()) {
+        try { fs.unlinkSync(destPath); } catch {}
+      }
+      throw Object.assign(new Error('Refusing room write: written file resolved outside room directory.'), { status: 403, code: 'E_UNSAFE_ROOM_PATH' });
+    }
+  }
 }
 
 function actorRoomSlug(rawId) {
@@ -11490,89 +11537,278 @@ function actorRoomSlug(rawId) {
 }
 
 function deriveRoomId(rawIdOrTitle, roomsRoot) {
-  let base = safeSlug(String(rawIdOrTitle || '')).toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 56);
-  if (base.length < 2) base = `room-${base || crypto.randomBytes(2).toString('hex')}`;
-  if (!/^[a-z0-9]/.test(base)) base = `r-${base}`.slice(0, 56);
-  if (!ROOM_ID_RE.test(base)) base = `r-${crypto.randomBytes(4).toString('hex')}`;
-  let candidate = base;
-  for (let i = 0; i < 8; i++) {
-    if (!fs.existsSync(path.join(roomsRoot, candidate))) return candidate;
-    candidate = `${base.slice(0, 54)}-${crypto.randomBytes(2).toString('hex')}`;
+  let base = safeSlug(String(rawIdOrTitle || '')).toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 50);
+  if (!base) base = 'room';
+  if (!/^[a-z0-9]/.test(base)) base = `r-${base}`.slice(0, 50);
+  for (let i = 0; i < 16; i++) {
+    const candidate = `${base}-${crypto.randomBytes(4).toString('hex')}`;
+    if (ROOM_ID_RE.test(candidate) && !fs.existsSync(path.join(roomsRoot, candidate))) {
+      return candidate;
+    }
   }
-  return `${base.slice(0, 50)}-${crypto.randomBytes(4).toString('hex')}`;
+  return `room-${crypto.randomBytes(6).toString('hex')}`;
 }
 
-export function createRoomStore(dataDir) {
+export function isRedactableRoomEvent(ev) {
+  if (!ev || typeof ev !== 'object') return false;
+  if (ev.kind === 'message' || ev.kind === 'share_card' || ev.kind === 'ai_reply') return true;
+  if (ev.kind === 'status' && (ev.action === 'rename' || ev.action === 'pin_files')) return true;
+  return false;
+}
+
+function normalizeRoomMeta(meta, roomId) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  if (meta.schema !== 'cg-room.v1' || meta.roomId !== roomId) return null;
+  const str = (v, n) => (typeof v === 'string' ? sanitizeDecisionText(v, n) : '');
+  const createdById = str(meta.createdById, 80);
+  const createdBy = str(meta.createdBy, 80) || createdById || 'member';
+  const title = str(meta.title, 120) || roomId;
+  const topic = str(meta.topic, 400);
+  const pinnedFiles = sanitizeRoomPinnedFiles(meta.pinnedFiles);
+  let createdAtMs = 0;
+  if (typeof meta.createdAtMs === 'number' && Number.isFinite(meta.createdAtMs) && meta.createdAtMs >= 0 && meta.createdAtMs <= 8.64e15) {
+    createdAtMs = Math.floor(meta.createdAtMs);
+  } else if (typeof meta.createdAt === 'string') {
+    const parsedMs = Date.parse(meta.createdAt);
+    if (Number.isFinite(parsedMs)) createdAtMs = Math.max(0, Math.min(8.64e15, parsedMs));
+  }
+  const createdAt = createdAtMs > 0 ? new Date(createdAtMs).toISOString() : '';
+  return {
+    schema: 'cg-room.v1',
+    roomId,
+    title,
+    topic,
+    pinnedFiles,
+    createdBy,
+    createdById,
+    createdAt,
+    createdAtMs
+  };
+}
+
+function normalizeRoomEvent(ev, eventId, roomId) {
+  if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return null;
+  const ms = Number(eventId.split('-')[0]);
+  const safeMs = Number.isFinite(ms) && ms >= 0 && ms <= 8.64e15 ? Math.floor(ms) : 0;
+  const createdAt = new Date(safeMs).toISOString();
+  const str = (v, n) => (typeof v === 'string' ? sanitizeDecisionText(v, n) : '');
+  const multi = (v, maxBytes) => {
+    if (typeof v !== 'string') return '';
+    const cleaned = sanitizeRoomMultilineText(v);
+    if (!maxBytes || Buffer.byteLength(cleaned, 'utf8') <= maxBytes) return cleaned;
+    return cleaned.slice(0, maxBytes);
+  };
+  const base = { schema: 'cg-room-event.v1', eventId, roomId, kind: ev.kind, createdAt, createdAtMs: safeMs };
+
+  if (ev.kind === 'message') {
+    const replyTo = (typeof ev.replyToEventId === 'string' && ROOM_EVENT_ID_RE.test(ev.replyToEventId))
+      ? ev.replyToEventId
+      : null;
+    return {
+      ...base,
+      authorId: str(ev.authorId, 80),
+      authorName: str(ev.authorName, 80) || str(ev.authorId, 80) || 'member',
+      text: multi(ev.text, ROOM_MSG_MAX_BYTES * 2),
+      ...(replyTo ? { replyToEventId: replyTo } : {}),
+      refs: sanitizeRoomCitations(ev.refs)
+    };
+  }
+  if (ev.kind === 'share_card') {
+    return {
+      ...base,
+      authorId: str(ev.authorId, 80),
+      authorName: str(ev.authorName, 80) || str(ev.authorId, 80) || 'member',
+      sourceKind: (typeof ev.sourceKind === 'string' && ROOM_SHARE_KINDS.has(ev.sourceKind)) ? ev.sourceKind : 'chat',
+      title: str(ev.title, 140) || 'Shared item',
+      summary: multi(ev.summary, ROOM_SHARE_MAX_BYTES * 2),
+      citations: sanitizeRoomCitations(ev.citations),
+      sourceHashes: sanitizeRoomSourceHashes(ev.sourceHashes)
+    };
+  }
+  if (ev.kind === 'ai_reply') {
+    const inReplyTo = (typeof ev.inReplyToEventId === 'string' && ROOM_EVENT_ID_RE.test(ev.inReplyToEventId))
+      ? ev.inReplyToEventId
+      : null;
+    const rawDig = (ev.evidenceDigest && typeof ev.evidenceDigest === 'object' && !Array.isArray(ev.evidenceDigest))
+      ? ev.evidenceDigest
+      : null;
+    const evidenceDigest = rawDig ? {
+      files: sanitizeRoomPinnedFiles(rawDig.files),
+      totalChars: Math.max(0, Math.floor(Number(rawDig.totalChars) || 0)),
+      truncated: Boolean(rawDig.truncated),
+      truncatedFields: Array.isArray(rawDig.truncatedFields) ? rawDig.truncatedFields.map(x => str(x, 60)).filter(Boolean).slice(0, 12) : [],
+      roomHistoryTruncated: Boolean(rawDig.roomHistoryTruncated),
+      roomEventsIncluded: Math.max(0, Math.floor(Number(rawDig.roomEventsIncluded) || 0))
+    } : null;
+    return {
+      ...base,
+      triggeredById: str(ev.triggeredById, 80),
+      triggeredByName: str(ev.triggeredByName, 80) || str(ev.triggeredById, 80) || 'member',
+      inReplyToEventId: inReplyTo,
+      modelLabel: typeof ev.modelLabel === 'string' ? sanitizeRoomModelLabel(ev.modelLabel) : 'local-model',
+      providerKind: (typeof ev.providerKind === 'string' && ROOM_PROVIDER_KINDS.has(ev.providerKind)) ? ev.providerKind : 'openai-compatible',
+      text: multi(ev.text, ROOM_AI_MAX_BYTES * 2),
+      evidenceDigest,
+      sourceHashes: sanitizeRoomSourceHashes(ev.sourceHashes)
+    };
+  }
+  if (ev.kind === 'status') {
+    if (typeof ev.action !== 'string' || !ROOM_STATUS_ACTIONS.has(ev.action)) return null;
+    const out = {
+      ...base,
+      actorId: str(ev.actorId, 80),
+      actorName: str(ev.actorName, 80) || str(ev.actorId, 80) || 'member',
+      action: ev.action
+    };
+    if (ev.action === 'redact') {
+      if (typeof ev.targetEventId !== 'string' || !ROOM_EVENT_ID_RE.test(ev.targetEventId)) return null;
+      out.targetEventId = ev.targetEventId;
+    } else if (ev.action === 'rename') {
+      out.value = str(ev.value, 120);
+    } else if (ev.action === 'pin_files') {
+      out.value = sanitizeRoomPinnedFiles(ev.value);
+    }
+    const note = str(ev.note, 300);
+    if (note) out.note = note;
+    return out;
+  }
+  return null;
+}
+
+export function createRoomStore(dataDir, opts = {}) {
+  const maxCacheEntries = Math.max(10, Math.floor(Number(opts.maxEventCacheEntries) || 10000));
+  const eventCache = new Map();
+  const roomCacheKeys = new Map();
+
+  function cacheSet(roomId, key, val) {
+    if (eventCache.has(key)) eventCache.delete(key);
+    eventCache.set(key, val);
+    let rset = roomCacheKeys.get(roomId);
+    if (!rset) {
+      rset = new Set();
+      roomCacheKeys.set(roomId, rset);
+    }
+    rset.add(key);
+    while (eventCache.size > maxCacheEntries) {
+      const oldestKey = eventCache.keys().next().value;
+      eventCache.delete(oldestKey);
+      const sep = oldestKey.indexOf('\0');
+      if (sep > 0) {
+        const oldRoomId = oldestKey.slice(0, sep);
+        const oldSet = roomCacheKeys.get(oldRoomId);
+        if (oldSet) {
+          oldSet.delete(oldestKey);
+          if (oldSet.size === 0) roomCacheKeys.delete(oldRoomId);
+        }
+      }
+    }
+  }
+
   function readRoomMetaAndEvents(roomId) {
     const safe = assertSafeRoomPaths(dataDir, roomId);
     if (!fs.existsSync(safe.roomDir)) return null;
-    const meta = readSafeRoomJsonFile(path.join(safe.roomDir, 'room.json'), safe.roomDir);
-    if (!meta || meta.schema !== 'cg-room.v1' || meta.roomId !== roomId) return null;
+    const rawMeta = readSafeRoomJsonFile(path.join(safe.roomDir, 'room.json'), safe.roomDir);
+    const meta = normalizeRoomMeta(rawMeta, roomId);
+    if (!meta) return null;
 
     const rawEvents = [];
+    let unreadableCount = 0;
+    const presentKeys = new Set();
+    const presentValidKeys = new Set();
     if (fs.existsSync(safe.eventsDir)) {
       let names = [];
       try { names = fs.readdirSync(safe.eventsDir); } catch { names = []; }
       for (const name of names) {
         if (!name || name.startsWith('.') || name.endsWith('.tmp')) continue;
+        if (ROOM_NAS_JUNK.has(name.toLowerCase())) continue;
         const m = name.match(ROOM_EVENT_FILE_RE);
         if (!m) continue;
         const expectedId = m[1];
+        const cacheKey = `${roomId}\0${name}`;
+        presentKeys.add(cacheKey);
+        if (eventCache.has(cacheKey)) {
+          rawEvents.push(eventCache.get(cacheKey));
+          presentValidKeys.add(cacheKey);
+          continue;
+        }
         const parsed = readSafeRoomJsonFile(path.join(safe.eventsDir, name), safe.eventsDir);
-        if (!parsed || parsed.schema !== 'cg-room-event.v1') continue;
-        if (parsed.roomId !== roomId || parsed.eventId !== expectedId) continue;
-        if (!['message', 'share_card', 'ai_reply', 'status'].includes(parsed.kind)) continue;
-        rawEvents.push(parsed);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.schema !== 'cg-room-event.v1' || parsed.roomId !== roomId || parsed.eventId !== expectedId || !['message', 'share_card', 'ai_reply', 'status'].includes(parsed.kind)) {
+          unreadableCount++;
+          continue;
+        }
+        const norm = normalizeRoomEvent(parsed, expectedId, roomId);
+        if (!norm) {
+          unreadableCount++;
+          continue;
+        }
+        cacheSet(roomId, cacheKey, norm);
+        presentValidKeys.add(cacheKey);
+        rawEvents.push(norm);
       }
     }
+    const prevSet = roomCacheKeys.get(roomId);
+    if (prevSet) {
+      for (const oldKey of prevSet) {
+        if (!presentKeys.has(oldKey)) eventCache.delete(oldKey);
+      }
+    }
+    if (presentValidKeys.size) roomCacheKeys.set(roomId, presentValidKeys);
+    else roomCacheKeys.delete(roomId);
+
     rawEvents.sort((a, b) =>
       ((Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0))
       || String(a.eventId || '').localeCompare(String(b.eventId || ''))
     );
 
-    let title = sanitizeDecisionText(meta.title || roomId, 120) || roomId;
-    let archived = false;
-    let pinnedFiles = sanitizeRoomPinnedFiles(meta.pinnedFiles);
     const redactedByEventId = {};
     for (const ev of rawEvents) {
+      if (ev.kind === 'status' && ev.action === 'redact' && typeof ev.targetEventId === 'string' && ROOM_EVENT_ID_RE.test(ev.targetEventId)) {
+        redactedByEventId[ev.targetEventId] = {
+          actorId: ev.actorId,
+          actorName: ev.actorName,
+          createdAt: ev.createdAt
+        };
+      }
+    }
+
+    let title = meta.title;
+    let archived = false;
+    let pinnedFiles = [...meta.pinnedFiles];
+    for (const ev of rawEvents) {
       if (ev.kind !== 'status') continue;
-      if (ev.action === 'rename' && typeof ev.value === 'string') {
-        const nextTitle = sanitizeDecisionText(ev.value, 120);
-        if (nextTitle) title = nextTitle;
+      if (ev.action === 'rename') {
+        if (redactedByEventId[ev.eventId]) continue;
+        if (typeof ev.value === 'string' && ev.value) title = ev.value;
       } else if (ev.action === 'archive') {
         archived = true;
       } else if (ev.action === 'reopen') {
         archived = false;
-      } else if (ev.action === 'pin_files' && Array.isArray(ev.value)) {
-        pinnedFiles = sanitizeRoomPinnedFiles(ev.value);
-      } else if (ev.action === 'redact' && typeof ev.targetEventId === 'string' && ROOM_EVENT_ID_RE.test(ev.targetEventId)) {
-        redactedByEventId[ev.targetEventId] = {
-          actorId: String(ev.actorId || ''),
-          actorName: sanitizeDecisionText(ev.actorName || ev.actorId || 'member', 80),
-          createdAt: String(ev.createdAt || '')
-        };
+      } else if (ev.action === 'pin_files') {
+        if (redactedByEventId[ev.eventId]) continue;
+        if (Array.isArray(ev.value)) pinnedFiles = sanitizeRoomPinnedFiles(ev.value);
       }
     }
     const lastEv = rawEvents.length ? rawEvents[rawEvents.length - 1] : null;
     const room = {
       schema: 'cg-room.v1',
       roomId: meta.roomId,
-      baseTitle: sanitizeDecisionText(meta.title || roomId, 120) || roomId,
+      baseTitle: meta.title,
       title,
-      topic: sanitizeDecisionText(meta.topic || '', 400),
+      topic: meta.topic,
       pinnedFiles,
       archived,
-      createdBy: sanitizeDecisionText(meta.createdBy || meta.createdById || 'member', 80),
-      createdById: String(meta.createdById || ''),
-      createdAt: String(meta.createdAt || ''),
-      createdAtMs: Number(meta.createdAtMs) || 0,
+      createdBy: meta.createdBy,
+      createdById: meta.createdById,
+      createdAt: meta.createdAt,
+      createdAtMs: meta.createdAtMs,
       eventCount: rawEvents.length,
+      unreadableCount,
       lastEventId: lastEv ? lastEv.eventId : null,
-      lastEventAt: lastEv ? lastEv.createdAt : String(meta.createdAt || ''),
-      lastEventAtMs: lastEv ? (Number(lastEv.createdAtMs) || 0) : (Number(meta.createdAtMs) || 0),
+      lastEventAt: lastEv ? lastEv.createdAt : meta.createdAt,
+      lastEventAtMs: lastEv ? (Number(lastEv.createdAtMs) || 0) : meta.createdAtMs,
       redactedByEventId
     };
-    return { safe, room, rawEvents };
+    return { safe, room, rawEvents, unreadableCount };
   }
 
   function createRoom(actor, input = {}) {
@@ -11582,12 +11818,9 @@ export function createRoomStore(dataDir) {
     const pinnedFiles = sanitizeRoomPinnedFiles(input.pinnedFiles);
     const baseSafe = assertSafeRoomPaths(dataDir);
     if (fs.existsSync(baseSafe.roomsRoot)) {
-      let existing = [];
-      try {
-        existing = fs.readdirSync(baseSafe.roomsRoot).filter(n => !n.startsWith('.') && !ROOM_NAS_JUNK.has(n.toLowerCase()) && ROOM_ID_RE.test(n));
-      } catch { existing = []; }
-      if (existing.length >= ROOM_MAX_ROOMS) {
-        throw Object.assign(new Error(`Room limit reached (${ROOM_MAX_ROOMS}). Archive or clean up old rooms first.`), { status: 409 });
+      const activeRooms = listRooms({ includeArchived: false });
+      if (activeRooms.length >= ROOM_MAX_ROOMS) {
+        throw Object.assign(new Error(`Room limit reached (${ROOM_MAX_ROOMS} active rooms). Archive or clean up old rooms first.`), { status: 409 });
       }
     }
     fs.mkdirSync(baseSafe.roomsRoot, { recursive: true, mode: 0o700 });
@@ -11608,12 +11841,18 @@ export function createRoomStore(dataDir) {
       createdAt: new Date(createdAtMs).toISOString(),
       createdAtMs
     };
-    writeAtomicRoomJson(path.join(safe.roomDir, 'room.json'), record);
+    writeAtomicRoomJson(path.join(safe.roomDir, 'room.json'), record, {
+      dataDir,
+      roomId,
+      expectedDirReal: safe.roomDir,
+      roomDirReal: safe.roomDir
+    });
     return {
       ...record,
       baseTitle: record.title,
       archived: false,
       eventCount: 0,
+      unreadableCount: 0,
       lastEventId: null,
       lastEventAt: record.createdAt,
       lastEventAtMs: createdAtMs,
@@ -11663,7 +11902,7 @@ export function createRoomStore(dataDir) {
     if (!['message', 'share_card', 'ai_reply', 'status'].includes(kind)) {
       throw Object.assign(new Error('Invalid room event kind'), { status: 400 });
     }
-    if (loaded.room.archived && !(kind === 'status' && input.action === 'reopen')) {
+    if (loaded.room.archived && !(kind === 'status' && ['reopen', 'redact'].includes(input.action))) {
       throw Object.assign(new Error('Room is archived. Reopen it before posting.'), { status: 409 });
     }
     const createdAtMs = typeof input._createdAtMs === 'number' && Number.isFinite(input._createdAtMs)
@@ -11753,7 +11992,7 @@ export function createRoomStore(dataDir) {
         if (typeof input.targetEventId !== 'string' || !ROOM_EVENT_ID_RE.test(input.targetEventId)) {
           throw Object.assign(new Error('Valid targetEventId is required for redact'), { status: 400 });
         }
-        const exists = loaded.rawEvents.some(e => e.eventId === input.targetEventId && e.kind !== 'status');
+        const exists = loaded.rawEvents.some(e => e.eventId === input.targetEventId && isRedactableRoomEvent(e));
         if (!exists) throw Object.assign(new Error('Target event not found in room'), { status: 404 });
         targetEventId = input.targetEventId;
       } else if (action === 'rename') {
@@ -11778,14 +12017,19 @@ export function createRoomStore(dataDir) {
 
     fs.mkdirSync(loaded.safe.eventsDir, { recursive: true, mode: 0o700 });
     assertSafeRoomPaths(dataDir, roomId);
-    writeAtomicRoomJson(path.join(loaded.safe.eventsDir, `${eventId}.json`), record);
+    writeAtomicRoomJson(path.join(loaded.safe.eventsDir, `${eventId}.json`), record, {
+      dataDir,
+      roomId,
+      expectedDirReal: loaded.safe.eventsDir,
+      roomDirReal: loaded.safe.roomDir
+    });
     return record;
   }
 
   function readEvents(roomId, opts = {}) {
     const loaded = readRoomMetaAndEvents(roomId);
     if (!loaded) return null;
-    const { room, rawEvents } = loaded;
+    const { room, rawEvents, unreadableCount } = loaded;
     const lookbackMs = Math.max(0, Math.min(3600000, Number.isFinite(Number(opts.lookbackMs)) ? Number(opts.lookbackMs) : 60000));
     const limit = Math.max(1, Math.min(1000, Math.floor(Number(opts.limit) || 200)));
     const includeRedactedRaw = Boolean(opts.includeRedactedRaw);
@@ -11794,18 +12038,45 @@ export function createRoomStore(dataDir) {
 
     const masked = rawEvents.map(ev => {
       const red = room.redactedByEventId[ev.eventId];
-      if (!red || includeRedactedRaw || ev.kind === 'status') return ev;
-      return {
-        ...ev,
+      if (!red || includeRedactedRaw || !isRedactableRoomEvent(ev)) return { ...ev };
+      const baseRed = {
+        schema: ev.schema,
+        eventId: ev.eventId,
+        roomId: ev.roomId,
+        kind: ev.kind,
+        createdAt: ev.createdAt,
+        createdAtMs: ev.createdAtMs,
         redacted: true,
         redactedBy: red.actorName,
         redactedById: red.actorId,
-        redactedAt: red.createdAt,
-        ...(ev.kind === 'message' ? { text: '', refs: [] } : {}),
-        ...(ev.kind === 'share_card' ? { summary: '', citations: [] } : {}),
-        ...(ev.kind === 'ai_reply' ? { text: '' } : {})
+        redactedAt: red.createdAt
       };
+      if (ev.kind === 'message') {
+        return { ...baseRed, authorId: ev.authorId, authorName: ev.authorName, text: '', refs: [] };
+      }
+      if (ev.kind === 'share_card') {
+        return { ...baseRed, authorId: ev.authorId, authorName: ev.authorName, sourceKind: ev.sourceKind, title: '', summary: '', citations: [], sourceHashes: {} };
+      }
+      if (ev.kind === 'ai_reply') {
+        return { ...baseRed, triggeredById: ev.triggeredById, triggeredByName: ev.triggeredByName, modelLabel: ev.modelLabel, providerKind: ev.providerKind, text: '', evidenceDigest: null, sourceHashes: {} };
+      }
+      return { ...baseRed, actorId: ev.actorId, actorName: ev.actorName, action: ev.action, value: ev.action === 'pin_files' ? [] : '', note: '' };
     });
+
+    const allEventIds = masked.map(e => e.eventId);
+    if (Array.isArray(opts.ids)) {
+      const want = new Set(opts.ids);
+      const { redactedByEventId: _r, ...pub } = room;
+      return {
+        room: pub,
+        events: masked.filter(e => want.has(e.eventId)),
+        totalEvents: masked.length,
+        hasMore: false,
+        latestEventId: allEventIds.length ? allEventIds[allEventIds.length - 1] : null,
+        eventIds: allEventIds,
+        unreadableCount
+      };
+    }
 
     let filtered = masked;
     let hasMore = false;
@@ -11842,7 +12113,9 @@ export function createRoomStore(dataDir) {
       events: filtered,
       totalEvents: masked.length,
       hasMore,
-      latestEventId: masked.length ? masked[masked.length - 1].eventId : null
+      latestEventId: allEventIds.length ? allEventIds[allEventIds.length - 1] : null,
+      eventIds: allEventIds,
+      unreadableCount
     };
   }
 
@@ -11851,9 +12124,13 @@ export function createRoomStore(dataDir) {
 
 export function annotateRoomEventsStaleness(events, model) {
   const currentHashes = new Map();
+  const hashesPresent = new Set();
   if (model && Array.isArray(model.files)) {
     for (const fl of model.files) {
-      if (fl && fl.rel && fl.hash) currentHashes.set(fl.rel, fl.hash);
+      if (fl && fl.rel && fl.hash) {
+        currentHashes.set(fl.rel, fl.hash);
+        hashesPresent.add(fl.hash);
+      }
     }
   }
   return (Array.isArray(events) ? events : []).map(ev => {
@@ -11862,7 +12139,7 @@ export function annotateRoomEventsStaleness(events, model) {
     if (!entries.length) {
       return {
         ...ev,
-        staleness: { state: 'none', stale: false, changedFiles: [], missingFiles: [], freshFiles: [] },
+        staleness: { state: 'none', stale: false, changedFiles: [], missingFiles: [], freshFiles: [], label: '' },
         stale: false,
         changedFiles: [],
         missingFiles: []
@@ -11872,17 +12149,25 @@ export function annotateRoomEventsStaleness(events, model) {
     const missingFiles = [];
     const freshFiles = [];
     for (const [rel, expectedHash] of entries) {
-      if (!currentHashes.has(rel)) missingFiles.push(rel);
-      else if (currentHashes.get(rel) !== expectedHash) changedFiles.push(rel);
-      else freshFiles.push(rel);
+      if (currentHashes.has(rel)) {
+        if (currentHashes.get(rel) === expectedHash) freshFiles.push(rel);
+        else changedFiles.push(rel);
+      } else if (hashesPresent.has(expectedHash)) {
+        freshFiles.push(rel);
+      } else {
+        missingFiles.push(rel);
+      }
     }
     const stale = changedFiles.length > 0;
     const state = stale
       ? 'stale'
       : (missingFiles.length === entries.length ? 'missing' : (missingFiles.length > 0 ? 'partial-missing' : 'fresh'));
+    const label = stale
+      ? 'Source files changed'
+      : (state === 'fresh' ? 'Source files unchanged' : (state === 'partial-missing' ? "Can't check some files here" : "Can't check here"));
     return {
       ...ev,
-      staleness: { state, stale, changedFiles, missingFiles, freshFiles },
+      staleness: { state, stale, changedFiles, missingFiles, freshFiles, label },
       stale,
       changedFiles,
       missingFiles

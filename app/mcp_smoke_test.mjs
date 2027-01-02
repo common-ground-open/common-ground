@@ -792,7 +792,44 @@ try {
   const r22AfterEvents = fs.readdirSync(path.join(sharedDir, 'rooms', r22Room.roomId, 'events')).sort();
   assert.deepEqual(r22AfterEvents, r22BeforeEvents, '#22 MCP: cg_read_room performs zero writes');
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (22/22 stdio + Streamable HTTP MCP, v0.6.0 cg_list_rooms & cg_read_room, review hardening of 889e765 + f0c10e3 #4 + fe74915 #1/#4/#10 + 2b6e2c4 #4/#9/#10b + 0d078e8 B5/B3/Also-Fix #8/Smaller #3, v0.5.4 F-05/F-16/CLI --id, v0.5.3 M4 inline-limit disclosure + cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
+  // 23. v0.6.0 RM-8 & RM-11: cg_read_room includes dropDir for staleness, hash fallback, double-space paths, can't check here, unreadableCount
+  const r23Drop = path.join(tmpBase, 'r23-drop');
+  const r23Sh = path.join(tmpBase, 'r23-sh');
+  const r23La = path.join(tmpBase, 'r23-la');
+  fs.mkdirSync(r23Drop, { recursive: true });
+  const r23CsvBody = 'item,cost\nVPN,99.00\n';
+  fs.writeFileSync(path.join(r23Drop, 'Q4  Drop.csv'), r23CsvBody, 'utf8');
+  const r23Hash = 'sha256:' + crypto.createHash('sha256').update(r23CsvBody).digest('hex');
+  const r23S = mkWs(r23Sh, r23La);
+  const r23K = r23S.ensureDeviceKey();
+  r23S.ensureWorkspace(r23K);
+  const r23Rs = createRoomStore(r23Sh);
+  const r23Room = r23Rs.createRoom({ id: r23K.memberId, displayName: 'Alder' }, { title: 'Drop Staleness', pinnedFiles: ['Q4  Drop.csv'] });
+  r23Rs.appendEvent(r23Room.roomId, { id: r23K.memberId, displayName: 'Alder' }, {
+    kind: 'ai_reply', modelLabel: 'm', providerKind: 'openai-compatible',
+    text: 'Drop reply', sourceHashes: { 'Q4  Drop.csv': r23Hash }
+  });
+  r23Rs.appendEvent(r23Room.roomId, { id: r23K.memberId, displayName: 'Alder' }, {
+    kind: 'ai_reply', modelLabel: 'm', providerKind: 'openai-compatible',
+    text: 'Unknown file reply', sourceHashes: { 'missing-file.csv': '1111111111111111' }
+  });
+  fs.writeFileSync(path.join(r23Sh, 'rooms', r23Room.roomId, 'events', '1700000000999-bad-deadbeef.json'), '{"bad', 'utf8');
+  const r23H = mkH({ dataDir: r23Sh, localDir: r23La, dropDir: r23Drop });
+  const r23Res = await r23H.handleJsonRpc({ jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'cg_read_room', arguments: { roomId: r23Room.roomId, limit: 20 } } });
+  const r23Sc = r23Res.result.structuredContent;
+  const r23Txt = r23Res.result.content[0].text;
+  assert.deepEqual(r23Sc.room.pinnedFiles, ['Q4  Drop.csv'], '#23 MCP RM-11: double spaces preserved in pinnedFiles');
+  assert.equal(r23Sc.unreadableCount, 1, '#23 MCP RM-8: unreadableCount surfaced in structuredContent');
+  assert.ok(r23Txt.includes('1 event file(s) could not be read'), '#23 MCP RM-8: unreadable warning in text');
+  const r23DropEv = r23Sc.events.find(e => e.text === 'Drop reply');
+  assert.equal(r23DropEv.staleness.state, 'fresh', '#23 MCP RM-11: dropDir file matched as fresh');
+  assert.equal(r23DropEv.staleness.label, 'Source files unchanged', '#23 MCP RM-12: honest unchanged label');
+  const r23UnkEv = r23Sc.events.find(e => e.text === 'Unknown file reply');
+  assert.equal(r23UnkEv.staleness.state, 'missing');
+  assert.ok(r23Txt.includes("can't check here"), '#23 MCP RM-11: uses cant check here instead of source missing');
+  assert.equal(r23Txt.includes('[source missing]'), false, '#23 MCP RM-11: no source missing wording');
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (23/23 stdio + Streamable HTTP MCP, v0.6.0 cg_list_rooms & cg_read_room + RM-8/RM-11/RM-12 hardening, review hardening of 889e765 + f0c10e3 #4 + fe74915 #1/#4/#10 + 2b6e2c4 #4/#9/#10b + 0d078e8 B5/B3/Also-Fix #8/Smaller #3, v0.5.4 F-05/F-16/CLI --id, v0.5.3 M4 inline-limit disclosure + cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();

@@ -754,6 +754,9 @@ let roomTotalEvents = 0;
 let roomDraftText = '';
 let roomBusy = false;
 let roomAskBusy = false;
+let roomAskFailed = false;
+let roomUnloadedOlderIds = new Set();
+let roomUnreadableCount = 0;
 let roomSyncState = 'idle';
 let roomSyncMode = INITIAL.isTeamMode ? 'sse' : 'poll';
 let roomError = '';
@@ -1403,17 +1406,29 @@ function mergeRoomEventsIntoState(incoming, replaceAll) {
   }
   for (const [tid, rev] of redactMap.entries()) {
     const t = byId.get(tid);
-    if (t && t.kind !== 'status') {
-      byId.set(tid, {
-        ...t,
+    const isRedactable = t && (t.kind !== 'status' || t.action === 'rename' || t.action === 'pin_files');
+    if (isRedactable) {
+      const baseRed = {
+        schema: t.schema,
+        eventId: t.eventId,
+        roomId: t.roomId,
+        kind: t.kind,
+        createdAt: t.createdAt,
+        createdAtMs: t.createdAtMs,
         redacted: true,
         redactedBy: rev.actorName || rev.actorId || 'member',
         redactedById: rev.actorId || '',
-        redactedAt: rev.createdAt || '',
-        ...(t.kind === 'message' ? { text: '', refs: [] } : {}),
-        ...(t.kind === 'share_card' ? { summary: '', citations: [] } : {}),
-        ...(t.kind === 'ai_reply' ? { text: '' } : {})
-      });
+        redactedAt: rev.createdAt || ''
+      };
+      if (t.kind === 'message') {
+        byId.set(tid, { ...baseRed, authorId: t.authorId, authorName: t.authorName, text: '', refs: [] });
+      } else if (t.kind === 'share_card') {
+        byId.set(tid, { ...baseRed, authorId: t.authorId, authorName: t.authorName, sourceKind: t.sourceKind, title: '', summary: '', citations: [], sourceHashes: {} });
+      } else if (t.kind === 'ai_reply') {
+        byId.set(tid, { ...baseRed, triggeredById: t.triggeredById, triggeredByName: t.triggeredByName, modelLabel: t.modelLabel, providerKind: t.providerKind, text: '', evidenceDigest: null, sourceHashes: {} });
+      } else {
+        byId.set(tid, { ...baseRed, actorId: t.actorId, actorName: t.actorName, action: t.action, value: t.action === 'pin_files' ? [] : '', note: '' });
+      }
     }
   }
   roomEvents = [...byId.values()].sort((a, b) =>
@@ -1470,6 +1485,35 @@ async function loadRoomsList(opts) {
   }
 }
 
+async function syncMissingRoomEvents(roomId, initialServerIds) {
+  let serverIds = Array.isArray(initialServerIds) ? initialServerIds : [];
+  const attempted = new Set();
+  for (let round = 0; round < 100; round++) {
+    if (activeRoomId !== roomId) return;
+    const missing = serverIds.filter(id =>
+      typeof id === 'string' && id && !roomSeenIds.has(id) && !roomUnloadedOlderIds.has(id) && !attempted.has(id)
+    );
+    if (!missing.length) return;
+    const batch = missing.slice(0, 150);
+    for (const id of batch) attempted.add(id);
+    const qs = new URLSearchParams({ ids: batch.join(',') });
+    if (INITIAL.activeRolePack) qs.set('rolePack', INITIAL.activeRolePack);
+    if (isExplicitDemoActive()) qs.set('useDemo', '1');
+    const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?' + qs.toString(), {
+      headers: { 'x-cg-token': INITIAL.liveToken }
+    });
+    if (!r.ok) return;
+    const bj = await r.json();
+    if (activeRoomId !== roomId) return;
+    if (bj.room) activeRoomMeta = bj.room;
+    if (typeof bj.unreadableCount === 'number') roomUnreadableCount = bj.unreadableCount;
+    if (typeof bj.totalEvents === 'number') roomTotalEvents = bj.totalEvents;
+    mergeRoomEventsIntoState(bj.events || [], false);
+    if (Array.isArray(bj.eventIds)) serverIds = bj.eventIds;
+    else return;
+  }
+}
+
 function scheduleRoomPoll(roomId) {
   if (roomPollTimer) { clearTimeout(roomPollTimer); roomPollTimer = null; }
   if (!INITIAL.liveToken || !chatOpen || chatLane !== 'rooms' || activeRoomId !== roomId) return;
@@ -1491,7 +1535,12 @@ function scheduleRoomPoll(roomId) {
       if (activeRoomId !== roomId) return;
       const prevCount = roomEvents.length;
       if (j.room) activeRoomMeta = j.room;
+      roomUnreadableCount = Number(j.unreadableCount) || 0;
       mergeRoomEventsIntoState(j.events || [], false);
+      if (Array.isArray(j.eventIds)) {
+        await syncMissingRoomEvents(roomId, j.eventIds);
+      }
+      if (activeRoomId !== roomId) return;
       roomTotalEvents = Number(j.totalEvents) || roomEvents.length;
       roomSyncState = 'poll';
       roomError = '';
@@ -1555,6 +1604,19 @@ async function startRoomSse(roomId) {
               if (ev.action === 'archive') activeRoomMeta.archived = true;
               if (ev.action === 'reopen') activeRoomMeta.archived = false;
               if (ev.action === 'pin_files' && Array.isArray(ev.value)) activeRoomMeta.pinnedFiles = ev.value;
+              if (ev.action === 'redact' && ev.targetEventId) {
+                const target = roomEvents.find(x => x && x.eventId === ev.targetEventId);
+                if (target && target.kind === 'status' && (target.action === 'rename' || target.action === 'pin_files')) {
+                  fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?limit=1', {
+                    headers: { 'x-cg-token': INITIAL.liveToken }
+                  }).then(rr => rr.ok ? rr.json() : null).then(rj => {
+                    if (rj && rj.room && activeRoomId === roomId) {
+                      activeRoomMeta = rj.room;
+                      renderChatPane();
+                    }
+                  }).catch(() => {});
+                }
+              }
             }
             markRoomRead(roomId, ev.eventId);
             if (chatOpen && chatLane === 'rooms' && activeRoomId === roomId) renderChatPane();
@@ -1586,6 +1648,9 @@ async function openRoom(roomId) {
   activeRoomMeta = roomsList.find(r => r.roomId === roomId) || null;
   roomEvents = [];
   roomSeenIds = new Set();
+  roomUnloadedOlderIds = new Set();
+  roomUnreadableCount = 0;
+  roomAskFailed = false;
   roomError = '';
   roomSyncState = 'syncing';
   roomSseFailures = 0;
@@ -1608,6 +1673,13 @@ async function openRoom(roomId) {
     if (activeRoomId !== roomId) return;
     activeRoomMeta = j.room || activeRoomMeta;
     mergeRoomEventsIntoState(j.events || [], true);
+    roomUnloadedOlderIds = new Set();
+    if (j.hasMore && Array.isArray(j.eventIds)) {
+      for (const id of j.eventIds) {
+        if (!roomSeenIds.has(id)) roomUnloadedOlderIds.add(id);
+      }
+    }
+    roomUnreadableCount = Number(j.unreadableCount) || 0;
     roomHasMore = Boolean(j.hasMore);
     roomTotalEvents = Number(j.totalEvents) || roomEvents.length;
     if (j.syncMode === 'sse' || j.syncMode === 'poll') roomSyncMode = j.syncMode;
@@ -1638,14 +1710,14 @@ async function submitRoomMessage(opts) {
   roomError = '';
   if (isAsk) {
     roomAskBusy = true;
+    roomAskFailed = false;
     renderChatPane();
     try {
       const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
         body: JSON.stringify({
-          question,
-          questionText: trimmed,
+          question: trimmed,
           postQuestion: true,
           selectedModel: liveState.selected,
           rolePack: INITIAL.activeRolePack || '',
@@ -1656,15 +1728,18 @@ async function submitRoomMessage(opts) {
       if (!r.ok || !j.ok) throw new Error((j && j.error) || 'Could not ask AI in room');
       if (j.mode === 'offline' || !j.event) {
         roomError = j.message || 'No AI model connected — connect Ollama or a proxy to ask AI in rooms.';
+        roomAskFailed = false;
         notify(roomError);
       } else {
         roomDraftText = '';
+        roomAskFailed = false;
         mergeRoomEventsIntoState([j.questionEvent, j.event].filter(Boolean), false);
         markRoomRead(roomId, j.event.eventId);
         roomPinnedBottom = true;
       }
     } catch (err) {
       roomError = (err && err.message) || 'Could not reach room AI';
+      roomAskFailed = true;
       notify(roomError);
     } finally {
       roomAskBusy = false;
@@ -1814,9 +1889,10 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
             ${rm.topic ? '<div class="tiny muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(rm.topic) + '</div>' : ''}
             <div class="row" style="gap:.3rem;flex-wrap:wrap;margin-top:.12rem">
               <span class="tiny muted">${Number(rm.eventCount || 0)} event${rm.eventCount === 1 ? '' : 's'}</span>
-              ${(rm.pinnedFiles || []).slice(0, 2).map(pf => '<span class="pill p-muted mono">' + h(pf.split('/').pop()) + '</span>').join('')}
+              ${Number(rm.unreadableCount || 0) > 0 ? '<span class="pill p-amber">⚠ ' + Number(rm.unreadableCount) + ' unreadable</span>' : ''}
+              ${(Array.isArray(rm.pinnedFiles) ? rm.pinnedFiles : []).slice(0, 2).map(pf => '<span class="pill p-muted mono">' + h(String(pf || '').split('/').pop()) + '</span>').join('')}
               <div class="spacer"></div>
-              <span class="tiny mono muted">${h((rm.lastEventAt || rm.createdAt || '').slice(0, 10))}</span>
+              <span class="tiny mono muted">${h(String(rm.lastEventAt || rm.createdAt || '').slice(0, 10))}</span>
             </div>
           </button>
         `).join('')}
@@ -1827,7 +1903,7 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
   const rm = activeRoomMeta || { roomId: activeRoomId, title: activeRoomId, topic: '', pinnedFiles: [], archived: false };
   const willAskAi = /^@cg\b/i.test(roomDraftText.trim());
   const fileOpts = (D && Array.isArray(D.files) ? D.files : []).slice(0, 40);
-  const canRedactEvent = ev => Boolean(ev && !ev.redacted && ev.kind !== 'status' && (!isNonAdminMember() || (currentUser && (ev.authorId === currentUser.id || ev.triggeredById === currentUser.id))));
+  const canRedactEvent = ev => Boolean(ev && !ev.redacted && (ev.kind !== 'status' || ev.action === 'rename' || ev.action === 'pin_files') && (!isNonAdminMember() || (currentUser && (ev.authorId === currentUser.id || ev.triggeredById === currentUser.id || ev.actorId === currentUser.id))));
 
   return `
     <div class="chat-head">
@@ -1882,7 +1958,8 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
         </div>
       </form>
     ` : ''}
-    ${roomError ? '<div class="dc-warn" style="margin:.45rem .8rem 0">' + h(roomError) + '</div>' : ''}
+    ${roomUnreadableCount > 0 ? '<div class="dc-warn" style="margin:.45rem .8rem 0">⚠ ' + Number(roomUnreadableCount) + ' event file(s) could not be read (still syncing or damaged) — some messages or redactions may not be shown yet.</div>' : ''}
+    ${roomError ? '<div class="dc-warn" style="margin:.45rem .8rem 0">' + h(roomError) + (roomAskFailed ? ' <button type="button" class="calm-link" id="btnRetryRoomAsk">Retry AI</button>' : '') + '</div>' : ''}
     <div class="room-log" id="roomLog">
       ${roomHasMore ? '<button type="button" class="btn" id="btnLoadOlderRoomEvents" style="align-self:center">Load earlier events</button>' : ''}
       ${!roomEvents.length ? '<div class="tiny muted" style="text-align:center;margin:auto 0">No events yet. Post a note to your team or prefix with <span class="mono">@cg</span> / click <strong>Ask AI</strong>.</div>' : ''}
@@ -1897,16 +1974,17 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
             : ev.action === 'pin_files' ? ('updated pinned files (' + (Array.isArray(ev.value) ? ev.value.length : 0) + ')')
             : ev.action === 'redact' ? 'redacted a message'
             : ev.action;
-          return '<div class="room-ev status">' + h(ev.actorName || ev.actorId || 'member') + ' ' + h(desc) + ' · <span class="mono">' + h((ev.createdAt || '').slice(11, 19)) + 'Z</span></div>';
+          const canRedSt = (ev.action === 'rename' || ev.action === 'pin_files') && canRedactEvent(ev);
+          return '<div class="room-ev status">' + h(ev.actorName || ev.actorId || 'member') + ' ' + h(desc) + ' · <span class="mono">' + h(String(ev.createdAt || '').slice(11, 19)) + 'Z</span>' + (canRedSt ? ' · <button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : '') + '</div>';
         }
         const st = ev.staleness || null;
         const staleHtml = st && st.stale
-          ? '<span class="pill p-amber" title="Changed file(s): ' + h((st.changedFiles || []).join(', ')) + '">⚠ Stale · ' + h((st.changedFiles || [])[0] ? (st.changedFiles[0].split('/').pop() + ' changed') : 'source changed') + '</span>'
+          ? '<span class="pill p-amber" title="Changed file(s): ' + h((st.changedFiles || []).join(', ')) + '">⚠ Stale · ' + h((st.changedFiles || [])[0] ? (String(st.changedFiles[0]).split('/').pop() + ' changed') : 'source changed') + '</span>'
           : (st && st.state === 'missing'
-            ? '<span class="pill p-muted" title="Cited file(s) not present in your loaded folder">Not in your folder</span>'
+            ? '<span class="pill p-muted" title="Cited file(s) not present or unmatched in your loaded folder">Can\'t check here</span>'
             : (st && st.state === 'partial-missing'
-              ? '<span class="pill p-muted" title="Missing: ' + h((st.missingFiles || []).join(', ')) + '">Partial folder match</span>'
-              : (st && st.state === 'fresh' ? '<span class="pill p-sage">✓ Hash verified</span>' : '')));
+              ? '<span class="pill p-muted" title="Unchecked: ' + h((st.missingFiles || []).join(', ')) + '">Can\'t check some files here</span>'
+              : (st && st.state === 'fresh' ? '<span class="pill p-sage">✓ Source files unchanged</span>' : '')));
         if (ev.kind === 'share_card') {
           return `
             <div class="room-ev share_card">
@@ -1914,7 +1992,7 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
                 <strong>${h(ev.authorName || ev.authorId || 'member')}</strong>
                 <span class="pill p-sage">Shared ${h(ev.sourceKind || 'item')}</span>
                 ${staleHtml}
-                <span class="mono" title="${h(ev.createdAt || '')}">${h((ev.createdAt || '').slice(11, 16))}Z</span>
+                <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
                 <div class="spacer"></div>
                 ${canRedactEvent(ev) ? '<button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : ''}
               </div>
@@ -1934,7 +2012,7 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
                 <span>(${h(ev.providerKind || 'openai-compatible')})</span>
                 <span>· asked by <strong>${h(ev.triggeredByName || ev.triggeredById || 'member')}</strong></span>
                 ${staleHtml}
-                <span class="mono" title="${h(ev.createdAt || '')}">${h((ev.createdAt || '').slice(11, 16))}Z</span>
+                <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
                 <div class="spacer"></div>
                 ${canRedactEvent(ev) ? '<button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : ''}
               </div>
@@ -1948,7 +2026,7 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
           <div class="room-ev message">
             <div class="room-ev-meta">
               <strong>${h(ev.authorName || ev.authorId || 'member')}</strong>
-              <span class="mono" title="${h(ev.createdAt || '')}">${h((ev.createdAt || '').slice(11, 16))}Z</span>
+              <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
               <div class="spacer"></div>
               ${canRedactEvent(ev) ? '<button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : ''}
             </div>
@@ -13957,7 +14035,7 @@ document.addEventListener('click', e => {
     }).catch(err => notify(err.message));
     return;
   }
-  if (t.closest('#btnRoomAskAi')) { submitRoomMessage({ forceAsk: true }); return; }
+  if (t.closest('#btnRoomAskAi') || t.closest('#btnRetryRoomAsk')) { submitRoomMessage({ forceAsk: true }); return; }
   if (t.closest('#btnLoadOlderRoomEvents') && activeRoomId && roomEvents.length) {
     const before = roomEvents[0].eventId;
     const qs = new URLSearchParams({ before, limit: '200' });
@@ -13967,6 +14045,9 @@ document.addEventListener('click', e => {
       if (j && j.ok) {
         roomHasMore = Boolean(j.hasMore);
         mergeRoomEventsIntoState(j.events || [], false);
+        for (const loadedEv of (j.events || [])) {
+          if (loadedEv && loadedEv.eventId) roomUnloadedOlderIds.delete(loadedEv.eventId);
+        }
         renderChatPane();
       }
     }).catch(() => {});
@@ -13975,6 +14056,8 @@ document.addEventListener('click', e => {
   const redactBtn = t.closest('[data-redact-event]');
   if (redactBtn && activeRoomId && INITIAL.liveToken) {
     const targetEventId = redactBtn.dataset.redactEvent;
+    const targetBefore = roomEvents.find(x => x && x.eventId === targetEventId);
+    const roomIdForRefresh = activeRoomId;
     fetch('/api/rooms/' + encodeURIComponent(activeRoomId) + '/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
@@ -13982,6 +14065,16 @@ document.addEventListener('click', e => {
     }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
       if (!ok || !j.ok) throw new Error((j && j.error) || 'Could not redact event');
       mergeRoomEventsIntoState([j.event], false);
+      if (targetBefore && targetBefore.kind === 'status' && (targetBefore.action === 'rename' || targetBefore.action === 'pin_files')) {
+        fetch('/api/rooms/' + encodeURIComponent(roomIdForRefresh) + '/events?limit=1', {
+          headers: { 'x-cg-token': INITIAL.liveToken }
+        }).then(rr => rr.ok ? rr.json() : null).then(rj => {
+          if (rj && rj.room && activeRoomId === roomIdForRefresh) {
+            activeRoomMeta = rj.room;
+            renderChatPane();
+          }
+        }).catch(() => {});
+      }
       renderChatPane();
     }).catch(err => notify(err.message));
     return;
@@ -14051,7 +14144,7 @@ document.addEventListener('click', e => {
     }
     openShareToRoomModal({
       sourceKind: 'draft_check',
-      title: ('Draft Check Summary' + (draftCheckSubject ? (': ' + draftCheckSubject) : '')).slice(0, 140),
+      title: 'Draft Check Summary',
       summary: lines.join('\n').slice(0, 8000),
       citations: cites,
       sourceHashes: buildSourceHashesForFiles(rels)
@@ -15865,6 +15958,7 @@ document.addEventListener('input', e => {
   if (e.target && e.target.id === 'roomInput') {
     const prevCg = /^@cg\b/i.test(roomDraftText.trim());
     roomDraftText = e.target.value;
+    roomAskFailed = false;
     autoSizeChatInput(e.target);
     const nextCg = /^@cg\b/i.test(roomDraftText.trim());
     if (prevCg !== nextCg) {
@@ -15878,6 +15972,7 @@ document.addEventListener('input', e => {
   if (e.target && e.target.id === 'newRoomTitleIn') { newRoomTitleDraft = e.target.value; return; }
   if (e.target && e.target.id === 'newRoomTopicIn') { newRoomTopicDraft = e.target.value; return; }
   if (e.target && e.target.id === 'roomRenameIn') { roomRenameDraft = e.target.value; return; }
+  if (e.target && e.target.id === 'shareRoomTitleIn' && shareToRoomDraft) { shareToRoomDraft.title = e.target.value; return; }
   if (e.target && e.target.id === 'shareNewRoomTitleIn') { shareNewRoomTitle = e.target.value; return; }
   if (e.target && e.target.id === 'chatInput') {
     chatDraftText = e.target.value;
@@ -15991,6 +16086,10 @@ document.addEventListener('change', e => {
     return;
   }
   if (e.target && e.target.id === 'shareRoomTargetSel') {
+    const titleEl = document.getElementById('shareRoomTitleIn');
+    if (titleEl && shareToRoomDraft) shareToRoomDraft.title = titleEl.value;
+    const newEl = document.getElementById('shareNewRoomTitleIn');
+    if (newEl) shareNewRoomTitle = newEl.value;
     shareRoomTargetId = e.target.value;
     ensureShareRoomHost().innerHTML = renderShareToRoomModal();
     return;

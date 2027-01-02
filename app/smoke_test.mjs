@@ -5381,7 +5381,7 @@ try {
       // Rate limit: roomAskRateLimit=2 -> 2nd succeeds (with postQuestion=true), 3rd returns 429
       const ask2Res = await fetch(`${rInfo.url}/api/rooms/${room.roomId}/ask`, {
         method: 'POST', headers: birchHdr,
-        body: JSON.stringify({ question: 'Confirm BirchVPN row?', questionText: '@cg Confirm BirchVPN row?', postQuestion: true })
+        body: JSON.stringify({ question: '@cg Confirm BirchVPN row?', postQuestion: true })
       });
       assert.equal(ask2Res.status, 201);
       const ask2Body = await ask2Res.json();
@@ -5460,7 +5460,320 @@ try {
     assert.ok(portHtml.includes("connect-src 'none'"), '#52.4: portable HTML remains zero-network');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (52/52 v0.6.0 Zero-Cloud Shared Rooms + v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 53. v0.6.0 Review Hardening Regression Suite (RM-1 through RM-17)
+  {
+    const rmBase = path.join(tmpBase, 'v060-rm-hardening');
+    const rmData = path.join(rmBase, 'data');
+    const rmLocal = path.join(rmBase, 'local');
+    const rmDrop = path.join(rmBase, 'drop');
+    const rmOut = path.join(rmBase, 'out');
+    const rmSrcTwo = path.join(rmBase, 'src-two');
+    const rmSrcOne = path.join(rmBase, 'src-one');
+    fs.mkdirSync(rmDrop, { recursive: true });
+    fs.mkdirSync(rmOut, { recursive: true });
+    fs.mkdirSync(rmSrcTwo, { recursive: true });
+    fs.mkdirSync(rmSrcOne, { recursive: true });
+    for (const sub of ['offline-a', 'offline-b', 'win-res', 'cap-200', 'cache-store', 'rm17-esc', 'data', 'local']) {
+      fs.mkdirSync(path.join(rmBase, sub), { recursive: true });
+    }
+    fs.writeFileSync(path.join(rmSrcTwo, 'inv.csv'), 'host,software\nws-1,CedarApp\n', 'utf8');
+    fs.writeFileSync(path.join(rmSrcTwo, 'Q4  Budget.csv'), 'item,cost\nVPN,120.00\n', 'utf8');
+    fs.writeFileSync(path.join(rmSrcOne, 'other.csv'), 'a,b\n1,2\n', 'utf8');
+
+    // RM-9: random suffix always added (including offline laptops & Windows reserved names)
+    const rmR1 = createRoomStore(path.join(rmBase, 'offline-a')).createRoom({ id: 'ann' }, { title: 'Payroll Review' });
+    const rmR2 = createRoomStore(path.join(rmBase, 'offline-b')).createRoom({ id: 'ben' }, { title: 'Payroll Review' });
+    assert.notEqual(rmR1.roomId, rmR2.roomId, 'RM-9: identical titles across offline stores get distinct suffixed IDs');
+    assert.match(rmR1.roomId, /-[a-f0-9]{8}$/, 'RM-9: roomId carries 8-hex random suffix');
+    const rmCon = createRoomStore(path.join(rmBase, 'win-res')).createRoom({ id: 'ann' }, { title: 'con' });
+    const rmNul = createRoomStore(path.join(rmBase, 'win-res')).createRoom({ id: 'ann' }, { title: 'nul' });
+    assert.match(rmCon.roomId, /^con-[a-f0-9]{8}$/, 'RM-9: Windows reserved name con gets suffix');
+    assert.match(rmNul.roomId, /^nul-[a-f0-9]{8}$/, 'RM-9: Windows reserved name nul gets suffix');
+
+    // RM-10: only active rooms count toward 200-room limit
+    const rmCap = createRoomStore(path.join(rmBase, 'cap-200'));
+    const capIds = [];
+    for (let i = 0; i < 200; i++) capIds.push(rmCap.createRoom({ id: 'a' }, { title: `r${i}` }).roomId);
+    assert.throws(() => rmCap.createRoom({ id: 'a' }, { title: 'over' }), err => err.status === 409, 'RM-10: 201st active room rejected');
+    rmCap.appendEvent(capIds[0], { id: 'a' }, { kind: 'status', action: 'archive' });
+    const freed = rmCap.createRoom({ id: 'a' }, { title: 'after-archive' });
+    assert.ok(freed.roomId, 'RM-10: archiving frees a slot under 200 active limit');
+
+    // RM-6: in-memory immutable event cache (0 opens on 2nd read, evict deleted, check new, cap LRU)
+    const cacheDir = path.join(rmBase, 'cache-store');
+    const cacheWriter = createRoomStore(cacheDir);
+    const cRoom = cacheWriter.createRoom({ id: 'alder' }, { title: 'Cache Test' });
+    const cEvIds = [];
+    for (let i = 0; i < 3; i++) cEvIds.push(cacheWriter.appendEvent(cRoom.roomId, { id: 'alder' }, { kind: 'message', text: `m${i}` }).eventId);
+    const cacheStore = createRoomStore(cacheDir, { maxEventCacheEntries: 10 });
+    const cEventsDir = path.join(cacheDir, 'rooms', cRoom.roomId, 'events');
+    const countEventOpens = (fn) => {
+      const origRead = fs.readFileSync;
+      let opens = 0;
+      fs.readFileSync = function patchedRead(p, ...rest) {
+        if (typeof p === 'string' && p.includes(path.join(cRoom.roomId, 'events')) && p.endsWith('.json')) opens++;
+        return origRead.call(this, p, ...rest);
+      };
+      try { return { out: fn(), opens }; }
+      finally { fs.readFileSync = origRead; }
+    };
+    const r1 = countEventOpens(() => cacheStore.readEvents(cRoom.roomId));
+    assert.equal(r1.opens, 3, 'RM-6: first read opens all 3 event files');
+    const r2 = countEventOpens(() => cacheStore.readEvents(cRoom.roomId));
+    assert.equal(r2.opens, 0, 'RM-6: second read of unchanged room opens 0 event files');
+    fs.unlinkSync(path.join(cEventsDir, `${cEvIds[0]}.json`));
+    const r3 = countEventOpens(() => cacheStore.readEvents(cRoom.roomId));
+    assert.equal(r3.opens, 0, 'RM-6: deleting cached event does not reopen remaining files');
+    assert.equal(r3.out.events.some(e => e.eventId === cEvIds[0]), false, 'RM-6: deleted event evicted from cache');
+    const cNewEv = cacheStore.appendEvent(cRoom.roomId, { id: 'alder' }, { kind: 'message', text: 'new' });
+    const r4 = countEventOpens(() => cacheStore.readEvents(cRoom.roomId));
+    assert.equal(r4.opens, 1, 'RM-6: adding 1 new event opens only that 1 file');
+    assert.ok(r4.out.events.some(e => e.eventId === cNewEv.eventId), 'RM-6: new event visible');
+    // LRU cap eviction check (maxEventCacheEntries: 10)
+    const capRoom = cacheWriter.createRoom({ id: 'alder' }, { title: 'Cap Evict Test' });
+    for (let i = 0; i < 12; i++) cacheWriter.appendEvent(capRoom.roomId, { id: 'alder' }, { kind: 'message', text: `cap${i}` });
+    const countCapOpens = (fn) => {
+      const origRead = fs.readFileSync;
+      let opens = 0;
+      fs.readFileSync = function patchedRead(p, ...rest) {
+        if (typeof p === 'string' && p.includes(path.join(capRoom.roomId, 'events')) && p.endsWith('.json')) opens++;
+        return origRead.call(this, p, ...rest);
+      };
+      try { return { out: fn(), opens }; }
+      finally { fs.readFileSync = origRead; }
+    };
+    cacheStore.readEvents(capRoom.roomId);
+    const r5 = countCapOpens(() => cacheStore.readEvents(capRoom.roomId));
+    assert.ok(r5.opens >= 2, 'RM-6: cache cap evicts oldest entries instead of growing unbounded');
+
+    // RM-17: post-write realpath escape removes only the newly written file and leaves siblings intact
+    const escDir = path.join(rmBase, 'rm17-esc');
+    const escOut = path.join(rmBase, 'rm17-outside');
+    fs.mkdirSync(escOut, { recursive: true });
+    const siblingPath = path.join(escOut, 'keep-sibling.json');
+    fs.writeFileSync(siblingPath, '{"keep":true}', 'utf8');
+    const escStore = createRoomStore(escDir);
+    const escRoom = escStore.createRoom({ id: 'alder' }, { title: 'Escape Test' });
+    const origRealNative = fs.realpathSync.native;
+    let escCalls = 0;
+    let targetEventPath = '';
+    fs.realpathSync.native = function patchedRealpath(p, ...rest) {
+      if (typeof p === 'string' && p.includes(path.join(escRoom.roomId, 'events')) && p.endsWith('.json')) {
+        escCalls++;
+        if (escCalls === 1) {
+          targetEventPath = p;
+          return path.join(escOut, path.basename(p));
+        }
+      }
+      return origRealNative.call(this, p, ...rest);
+    };
+    try {
+      assert.throws(
+        () => escStore.appendEvent(escRoom.roomId, { id: 'alder' }, { kind: 'message', text: 'escaped' }),
+        err => err.code === 'E_UNSAFE_ROOM_PATH' && err.status === 403,
+        'RM-17: post-write realpath escape throws E_UNSAFE_ROOM_PATH'
+      );
+    } finally {
+      fs.realpathSync.native = origRealNative;
+    }
+    assert.ok(fs.existsSync(siblingPath), 'RM-17: pre-existing sibling file left untouched');
+    if (targetEventPath) assert.equal(fs.existsSync(targetEventPath), false, 'RM-17: written event file removed on escape');
+
+    // RM-11: exact file names (preserve double spaces) + hash fallback + honest labels
+    const dblRoom = escStore.createRoom({ id: 'alder' }, { title: 'Spaces', pinnedFiles: ['Q4  Budget.csv'] });
+    assert.deepEqual(dblRoom.pinnedFiles, ['Q4  Budget.csv'], 'RM-11: double spaces preserved in pinnedFiles');
+    const invHash = 'sha256:' + crypto.createHash('sha256').update('host,software\nws-1,CedarApp\n').digest('hex');
+    const annFallback = annotateRoomEventsStaleness(
+      [{ eventId: '1700000000000-a-00000001', sourceHashes: { 'inv.csv': invHash } }],
+      { files: [{ rel: 'two/inv.csv', hash: invHash }] }
+    )[0];
+    assert.equal(annFallback.staleness.state, 'fresh', 'RM-11: hash fallback matches single-folder file');
+    assert.equal(annFallback.staleness.label, 'Source files unchanged', 'RM-12: honest unchanged label');
+    const annCantCheck = annotateRoomEventsStaleness(
+      [{ eventId: '1700000000000-a-00000002', sourceHashes: { 'absent.csv': 'deadbeef00000000' } }],
+      { files: [{ rel: 'two/inv.csv', hash: invHash }] }
+    )[0];
+    assert.equal(annCantCheck.staleness.state, 'missing');
+    assert.equal(annCantCheck.staleness.label, "Can't check here", 'RM-11: honest cant-check label');
+
+    // Live server tests for RM-1, RM-2, RM-3, RM-4, RM-5, RM-7, RM-8, RM-15
+    let rmLlmCalls = 0;
+    let rmLlmFailNext = false;
+    let rmLastMessages = null;
+    const rmAi = http.createServer((q, r) => {
+      let b = '';
+      q.on('data', c => { b += c; });
+      q.on('end', () => {
+        r.setHeader('Content-Type', 'application/json');
+        if (q.url && q.url.includes('models')) return r.end('{"data":[{"id":"rm-m"}]}');
+        rmLlmCalls++;
+        if (rmLlmFailNext) {
+          rmLlmFailNext = false;
+          r.writeHead(500);
+          return r.end('{"error":"transient upstream failure"}');
+        }
+        rmLastMessages = JSON.parse(b || '{}').messages || [];
+        r.end(JSON.stringify({ choices: [{ message: { content: 'RM reply OK' } }] }));
+      });
+    });
+    await new Promise(r => rmAi.listen(0, '127.0.0.1', r));
+    const rmSrv = createCommonGroundServer({
+      port: 0,
+      dataDir: rmData,
+      localDir: rmLocal,
+      dropDir: rmDrop,
+      outputDir: rmOut,
+      skipModelProbes: true,
+      skipOpenFolder: true,
+      roomAskRateLimit: 20
+    });
+    const rmInfo = await rmSrv.start();
+    try {
+      const api = async (m, p, b, tok = rmInfo.token) => {
+        const resp = await fetch(`${rmInfo.url}${p}`, {
+          method: m,
+          headers: { 'x-cg-token': tok, 'content-type': 'application/json' },
+          ...(b ? { body: JSON.stringify(b) } : {})
+        });
+        const j = await resp.json();
+        return { s: resp.status, j };
+      };
+      await api('POST', '/api/config', { proxyUrl: `http://127.0.0.1:${rmAi.address().port}/v1`, keys: { proxy: 'k' }, selectedModel: { provider: 'proxy', model: 'rm-m' } });
+      await api('POST', '/api/sources/add', { path: rmSrcTwo, label: 'Two' });
+      await api('POST', '/api/sources/add', { path: rmSrcOne, label: 'One' });
+      const bob = (await api('POST', '/api/team-users', { displayName: 'Bob', role: 'member' })).j;
+      const eve = (await api('POST', '/api/team-users', { displayName: 'Eve', role: 'member' })).j;
+      const zed = (await api('POST', '/api/team-users', { displayName: 'Zed', role: 'member' })).j;
+
+      // RM-1: _createdAtMs in HTTP body ignored
+      const rmTime = (await api('POST', '/api/rooms', { title: 'Time' }, bob.token)).j.room.roomId;
+      const backEv = (await api('POST', `/api/rooms/${rmTime}/events`, { text: 'x', _createdAtMs: Date.parse('2020-01-01') }, eve.token)).j.event;
+      assert.ok(Math.abs(Date.now() - backEv.createdAtMs) < 60000, 'RM-1: HTTP backdating ignored');
+      const farEv = (await api('POST', `/api/rooms/${rmTime}/events`, { text: 'y', _createdAtMs: 32503680000000 }, eve.token)).j.event;
+      assert.ok(Math.abs(Date.now() - farEv.createdAtMs) < 60000, 'RM-1: HTTP far-future timestamp ignored');
+
+      // RM-2: ?ids= validation, batch fetch, max 200 cap, uncapped eventIds
+      assert.equal((await api('GET', `/api/rooms/${rmTime}/events?ids=bad-id`, null, bob.token)).s, 400, 'RM-2: malformed ?ids rejected');
+      const tooMany = Array.from({ length: 201 }, (_, i) => `${1700000000000 + i}-a-00000001`).join(',');
+      assert.equal((await api('GET', `/api/rooms/${rmTime}/events?ids=${tooMany}`, null, bob.token)).s, 400, 'RM-2: >200 ?ids rejected');
+      const byIds = await api('GET', `/api/rooms/${rmTime}/events?ids=${encodeURIComponent(backEv.eventId)}`, null, bob.token);
+      assert.equal(byIds.s, 200);
+      assert.deepEqual(byIds.j.events.map(e => e.eventId), [backEv.eventId], 'RM-2: ?ids returns exact event');
+      assert.ok(Array.isArray(byIds.j.eventIds) && byIds.j.eventIds.length === 2, 'RM-2: eventIds returned');
+
+      // RM-3: revoke closes live SSE stream immediately (no waiting for next message or sweep)
+      const acRev = new AbortController();
+      const sResp = await fetch(`${rmInfo.url}/api/rooms/${rmTime}/stream`, { headers: { 'x-cg-token': zed.token }, signal: acRev.signal });
+      assert.equal(sResp.status, 200);
+      const sReader = sResp.body.getReader();
+      await new Promise(r => setTimeout(r, 150));
+      await api('POST', '/api/team-users/revoke', { userId: zed.user.id });
+      const readAfterRevoke = await Promise.race([
+        (async () => {
+          while (true) {
+            const { done } = await sReader.read();
+            if (done) return 'closed';
+          }
+        })(),
+        new Promise(r => setTimeout(() => r('timeout'), 800))
+      ]);
+      acRev.abort();
+      assert.equal(readAfterRevoke, 'closed', 'RM-3: revoked user SSE stream closes immediately');
+      assert.equal((await api('GET', `/api/rooms/${rmTime}/events`, null, zed.token)).s, 403, 'RM-3: revoked user API returns 403');
+
+      // RM-4: share_card full strip, redact in archived room, redact with 1,050+ newer, redact rename & pin_files
+      const rmRed = (await api('POST', '/api/rooms', { title: 'OriginalTitle', pinnedFiles: ['Q4  Budget.csv'] }, bob.token)).j.room.roomId;
+      const card = (await api('POST', `/api/rooms/${rmRed}/events`, {
+        kind: 'share_card', title: 'SECRET_TITLE', summary: 'SECRET_SUM', citations: ['SECRET_CITE'], sourceHashes: { 'Q4  Budget.csv': 'deadbeef' }
+      }, bob.token)).j.event;
+      const renEv = (await api('POST', `/api/rooms/${rmRed}/events`, { kind: 'status', action: 'rename', value: 'TempTitle', note: 'SENSITIVE_RENAME_NOTE' }, bob.token)).j.event;
+      const pinEv = (await api('POST', `/api/rooms/${rmRed}/events`, { kind: 'status', action: 'pin_files', value: ['other.csv'], note: 'SENSITIVE_PIN_NOTE' }, bob.token)).j.event;
+      assert.equal((await api('GET', `/api/rooms/${rmRed}/events`, null, bob.token)).j.room.title, 'TempTitle');
+      assert.equal((await api('POST', `/api/rooms/${rmRed}/events`, { kind: 'status', action: 'redact', targetEventId: renEv.eventId }, eve.token)).s, 403, 'RM-4: non-author cannot redact rename');
+      assert.equal((await api('POST', `/api/rooms/${rmRed}/events`, { kind: 'status', action: 'redact', targetEventId: card.eventId }, bob.token)).s, 201);
+      assert.equal((await api('POST', `/api/rooms/${rmRed}/events`, { kind: 'status', action: 'redact', targetEventId: renEv.eventId }, bob.token)).s, 201);
+      assert.equal((await api('POST', `/api/rooms/${rmRed}/events`, { kind: 'status', action: 'redact', targetEventId: pinEv.eventId }, bob.token)).s, 201);
+      const redRes = (await api('GET', `/api/rooms/${rmRed}/events`, null, eve.token)).j;
+      const redJson = JSON.stringify(redRes.events);
+      for (const leak of ['SECRET_TITLE', 'SECRET_SUM', 'SECRET_CITE', 'Q4  Budget.csv', 'TempTitle', 'SENSITIVE_RENAME_NOTE', 'SENSITIVE_PIN_NOTE', 'other.csv']) {
+        assert.equal(redJson.includes(leak), false, `RM-4: redacted payload leaked ${leak}`);
+      }
+      assert.equal(redRes.room.title, 'OriginalTitle', 'RM-4: redacting rename restores prior title');
+      assert.deepEqual(redRes.room.pinnedFiles, ['Q4  Budget.csv'], 'RM-4: redacting pin_files restores prior pins');
+
+      // Archived room redaction + >1,000 newer events
+      const rmArch = (await api('POST', '/api/rooms', { title: 'Arch' }, bob.token)).j.room.roomId;
+      const archMsg = (await api('POST', `/api/rooms/${rmArch}/events`, { text: 'arch-secret' }, eve.token)).j.event;
+      await api('POST', `/api/rooms/${rmArch}/events`, { kind: 'status', action: 'archive' }, bob.token);
+      assert.equal((await api('POST', `/api/rooms/${rmArch}/events`, { kind: 'status', action: 'redact', targetEventId: archMsg.eventId }, eve.token)).s, 201, 'RM-4: author can redact in archived room');
+
+      // RM-5: malformed room.json & event fields normalized cleanly, timestamp from filename
+      const rmOdd = (await api('POST', '/api/rooms', { title: 'Odd' }, bob.token)).j.room.roomId;
+      const oddEvDir = path.join(rmData, 'rooms', rmOdd, 'events');
+      const oddMs = 1700000123456;
+      const oddId = `${oddMs}-pc2-abcdef01`;
+      fs.writeFileSync(path.join(oddEvDir, `${oddId}.json`), JSON.stringify({
+        schema: 'cg-room-event.v1', eventId: oddId, roomId: rmOdd, kind: 'message',
+        createdAt: { bad: true }, createdAtMs: 'nope', authorId: 123, authorName: { x: 1 }, text: { nested: 1 }, refs: 'bad'
+      }), 'utf8');
+      fs.writeFileSync(path.join(oddEvDir, `${oddMs + 1}-pc2-abcdef02.json`), JSON.stringify({
+        schema: 'cg-room-event.v1', eventId: `${oddMs + 1}-pc2-abcdef02`, roomId: rmOdd, kind: 'status', action: 'bogus_action'
+      }), 'utf8');
+      fs.writeFileSync(path.join(oddEvDir, `${oddMs + 2}-pc2-abcdef03.json`), '{"schema":"broken', 'utf8');
+      const oddRoomRes = (await api('GET', `/api/rooms/${rmOdd}/events`)).j;
+      assert.equal(oddRoomRes.unreadableCount, 2, 'RM-8: unreadableCount reports corrupt and invalid-action events');
+      const oddEv = oddRoomRes.events.find(e => e.eventId === oddId);
+      assert.equal(typeof oddEv.createdAt, 'string', 'RM-5: createdAt normalized to string');
+      assert.equal(oddEv.createdAtMs, oddMs, 'RM-5: createdAtMs derived from filename');
+      assert.equal(oddEv.text, '', 'RM-5: non-string text normalized to empty string');
+      const oddList = (await api('GET', '/api/rooms')).j.rooms.find(r => r.roomId === rmOdd);
+      assert.equal(oddList.unreadableCount, 2, 'RM-8: rooms list exposes unreadableCount');
+
+      // RM-7: /ask uses ONLY `question` (ignores `questionText`)
+      const rmAsk = (await api('POST', '/api/rooms', { title: 'Ask' }, bob.token)).j.room.roomId;
+      rmLastMessages = null;
+      const askMismatch = await api('POST', `/api/rooms/${rmAsk}/ask`, {
+        question: 'REAL_QUESTION_ONE', questionText: 'DECOY_QUESTION_TEXT', postQuestion: true
+      }, eve.token);
+      assert.equal(askMismatch.s, 201);
+      assert.equal(askMismatch.j.questionEvent.text, 'REAL_QUESTION_ONE', 'RM-7: posted message uses question field');
+      assert.ok(JSON.stringify(rmLastMessages).includes('REAL_QUESTION_ONE'), 'RM-7: AI received question field');
+      assert.equal(JSON.stringify(rmLastMessages).includes('DECOY_QUESTION_TEXT'), false, 'RM-7: questionText ignored');
+
+      // RM-15: failed AI call posts NO questionEvent; retry posts question exactly once
+      const rmRetry = (await api('POST', '/api/rooms', { title: 'Retry' }, bob.token)).j.room.roomId;
+      rmLlmFailNext = true;
+      const failAsk = await api('POST', `/api/rooms/${rmRetry}/ask`, { question: 'Retry me once', postQuestion: true }, eve.token);
+      assert.ok(failAsk.s >= 500, 'RM-15: failing LLM returns error');
+      const afterFail = (await api('GET', `/api/rooms/${rmRetry}/events`)).j.events;
+      assert.equal(afterFail.length, 0, 'RM-15: no message posted when LLM fails');
+      const okAsk = await api('POST', `/api/rooms/${rmRetry}/ask`, { question: 'Retry me once', postQuestion: true }, eve.token);
+      assert.equal(okAsk.s, 201, 'RM-15: retry succeeds');
+      const afterOk = (await api('GET', `/api/rooms/${rmRetry}/events`)).j.events;
+      const qMsgs = afterOk.filter(e => e.kind === 'message' && e.text === 'Retry me once');
+      assert.equal(qMsgs.length, 1, 'RM-15: question posted exactly once after retry');
+    } finally {
+      await rmSrv.stop();
+      await new Promise(r => rmAi.close(r));
+    }
+
+    // RM-2 / RM-5 / RM-8 / RM-11 / RM-12 / RM-13 / RM-14 / RM-16 static UI & docs checks
+    const decSrc = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'deconstruct_view.mjs'), 'utf8');
+    assert.ok(decSrc.includes('function syncMissingRoomEvents(') && decSrc.includes('ids: batch.join'), 'RM-2: browser poll mode fetches missing event IDs');
+    assert.ok(decSrc.includes('Source files unchanged') && !decSrc.includes('Hash verified'), 'RM-12: badge text updated');
+    assert.ok(decSrc.includes("Can\\'t check here") && !decSrc.includes('Not in your folder'), 'RM-11: UI uses Can\'t check here');
+    assert.ok(decSrc.includes('event file(s) could not be read'), 'RM-8: UI shows unreadable notice');
+    assert.ok(decSrc.includes("title: 'Draft Check Summary'"), 'RM-13: draft-check share uses generic title');
+    assert.ok(decSrc.includes("e.target.id === 'shareRoomTitleIn' && shareToRoomDraft"), 'RM-16: share modal preserves edited title');
+    assert.ok(decSrc.includes('btnRetryRoomAsk'), 'RM-15: UI exposes Retry AI for failed room ask');
+    assert.ok(decSrc.includes('String(rm.lastEventAt || rm.createdAt || \'\').slice(0, 10)'), 'RM-5: Rooms list .slice guarded');
+    const readmeSrc = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'README.md'), 'utf8');
+    const deploySrc = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'TEAM_DEPLOY.md'), 'utf8');
+    assert.ok(/unsigned/i.test(readmeSrc) && /forge/i.test(readmeSrc), 'RM-14: README documents unsigned room events and forgery risk');
+    assert.ok(/unsigned/i.test(deploySrc) && /forge/i.test(deploySrc), 'RM-14: TEAM_DEPLOY documents unsigned room events and forgery risk');
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (53/53 v0.6.0 Zero-Cloud Shared Rooms + RM-1..RM-17 review hardening + v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

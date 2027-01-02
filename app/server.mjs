@@ -48,6 +48,7 @@ import {
   createTriageHandledStore,
   ROOM_ID_RE,
   ROOM_EVENT_ID_RE,
+  isRedactableRoomEvent,
   createRoomStore,
   annotateRoomEventsStaleness,
   applyTriageHandled,
@@ -1088,10 +1089,29 @@ function sanitizeRoomReadCursors(raw) {
   return out;
 }
 
+function sanitizeRoomReadCounts(raw) {
+  const out = Object.create(null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw).slice(0, 200)) {
+    if (FORBIDDEN_OBJ_KEYS.has(k) || !ROOM_ID_RE.test(k)) continue;
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      out[k] = Math.floor(v);
+    }
+  }
+  return out;
+}
+
 function readUserPrefs(store, actorId) {
   const p = getUserPrefsPath(store, actorId);
+  const empty = () => ({
+    updatedAt: null,
+    workspaces: Object.create(null),
+    defaultWidgets: null,
+    roomReadCursors: Object.create(null),
+    roomReadCounts: Object.create(null)
+  });
   try {
-    if (!fs.existsSync(p)) return { updatedAt: null, workspaces: Object.create(null), defaultWidgets: null, roomReadCursors: Object.create(null) };
+    if (!fs.existsSync(p)) return empty();
     const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
     const wsClean = Object.create(null);
     if (parsed && parsed.workspaces && typeof parsed.workspaces === 'object' && !Array.isArray(parsed.workspaces)) {
@@ -1103,14 +1123,15 @@ function readUserPrefs(store, actorId) {
       updatedAt: parsed.updatedAt || null,
       workspaces: wsClean,
       defaultWidgets: sanitizeHomeWidgetsObj(parsed.defaultWidgets),
-      roomReadCursors: sanitizeRoomReadCursors(parsed.roomReadCursors)
+      roomReadCursors: sanitizeRoomReadCursors(parsed.roomReadCursors),
+      roomReadCounts: sanitizeRoomReadCounts(parsed.roomReadCounts)
     };
   } catch {
-    return { updatedAt: null, workspaces: Object.create(null), defaultWidgets: null, roomReadCursors: Object.create(null) };
+    return empty();
   }
 }
 
-function saveRoomReadCursor(store, actorId, roomId, eventId) {
+function saveRoomReadCursor(store, actorId, roomId, eventId, seenCount) {
   if (!ROOM_ID_RE.test(String(roomId || ''))) {
     throw Object.assign(new Error('Invalid room ID'), { status: 400 });
   }
@@ -1122,6 +1143,9 @@ function saveRoomReadCursor(store, actorId, roomId, eventId) {
   fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
   const cursors = sanitizeRoomReadCursors(cur.roomReadCursors);
   cursors[roomId] = eventId;
+  const counts = sanitizeRoomReadCounts(cur.roomReadCounts);
+  counts[roomId] = Math.max(0, Math.floor(Number(seenCount) || 0));
+  cur.roomReadCounts = sanitizeRoomReadCounts(counts);
   cur.roomReadCursors = sanitizeRoomReadCursors(cursors);
   cur.updatedAt = nowISO();
   const serialized = JSON.stringify(cur, null, 2) + '\n';
@@ -1719,6 +1743,14 @@ export function createCommonGroundServer(options = {}) {
     }
     roomStreamClosers.clear();
     roomSseByActor.clear();
+  }
+
+  function closeRoomStreamsForActor(actorId) {
+    const actorStreams = roomSseByActor.get(actorId);
+    if (!actorStreams) return;
+    for (const closeFn of [...actorStreams]) {
+      try { closeFn(); } catch {}
+    }
   }
 
   function checkRoomAskRateLimit(actorId) {
@@ -2403,6 +2435,7 @@ export function createCommonGroundServer(options = {}) {
         if (!requireAdmin(actor, res)) return;
         const b = await readBody(req);
         const out = teamUsers.revokeUser(b.userId);
+        closeRoomStreamsForActor(out.revokedId);
         return sendJson(res, 200, { ok: true, ...out, users: teamUsers.listUsers() });
       }
 
@@ -2867,6 +2900,8 @@ export function createCommonGroundServer(options = {}) {
               }).length;
             }
           }
+          const seen = Number((prefs.roomReadCounts || {})[rm.roomId]);
+          if (cursor && Number.isFinite(seen)) unreadCount = Math.max(unreadCount, eventIds.length - seen);
           totalUnread += unreadCount;
           return {
             ...summary,
@@ -2905,11 +2940,28 @@ export function createCommonGroundServer(options = {}) {
         if (!ROOM_ID_RE.test(roomId)) return sendJson(res, 400, { error: 'Invalid room ID' });
 
         if (req.method === 'GET' && action === 'events') {
-          const after = String(url.searchParams.get('after') || '').trim();
-          const before = String(url.searchParams.get('before') || '').trim();
-          const limit = Math.max(1, Math.min(1000, Number(url.searchParams.get('limit')) || 200));
           const skipStaleness = url.searchParams.get('skipStaleness') === '1';
-          const result = roomStore.readEvents(roomId, { after, before, limit });
+          let result;
+          if (url.searchParams.has('ids')) {
+            const rawIds = String(url.searchParams.get('ids') || '');
+            const parts = rawIds.split(',').map(s => s.trim()).filter(Boolean);
+            const uniqueIds = [...new Set(parts)];
+            if (!uniqueIds.length) {
+              return sendJson(res, 400, { error: 'ids parameter must contain at least one valid event ID' });
+            }
+            if (uniqueIds.length > 200) {
+              return sendJson(res, 400, { error: 'Too many event IDs requested (max 200 per call)' });
+            }
+            if (uniqueIds.some(id => !ROOM_EVENT_ID_RE.test(id))) {
+              return sendJson(res, 400, { error: 'Invalid event ID in ids parameter' });
+            }
+            result = roomStore.readEvents(roomId, { ids: uniqueIds });
+          } else {
+            const after = String(url.searchParams.get('after') || '').trim();
+            const before = String(url.searchParams.get('before') || '').trim();
+            const limit = Math.max(1, Math.min(1000, Number(url.searchParams.get('limit')) || 200));
+            result = roomStore.readEvents(roomId, { after, before, limit });
+          }
           if (!result) return sendJson(res, 404, { error: 'Room not found' });
           let events = result.events;
           if (!skipStaleness && events.some(e => e && !e.redacted && e.sourceHashes && Object.keys(e.sourceHashes).length > 0)) {
@@ -2926,6 +2978,8 @@ export function createCommonGroundServer(options = {}) {
             totalEvents: result.totalEvents,
             hasMore: result.hasMore,
             latestEventId: result.latestEventId,
+            eventIds: result.eventIds,
+            unreadableCount: Number(result.unreadableCount) || 0,
             syncMode: isTeamModeServer() ? 'sse' : 'poll'
           });
         }
@@ -2938,7 +2992,24 @@ export function createCommonGroundServer(options = {}) {
           }
           const existing = roomStore.getRoom(roomId);
           if (!existing) return sendJson(res, 404, { error: 'Room not found' });
-          if (kind === 'status') {
+          let appendPayload;
+          if (kind === 'message') {
+            appendPayload = {
+              kind: 'message',
+              text: b && b.text,
+              replyToEventId: b && b.replyToEventId,
+              refs: b && b.refs
+            };
+          } else if (kind === 'share_card') {
+            appendPayload = {
+              kind: 'share_card',
+              sourceKind: b && b.sourceKind,
+              title: b && b.title,
+              summary: b && b.summary,
+              citations: b && b.citations,
+              sourceHashes: b && b.sourceHashes
+            };
+          } else if (kind === 'status') {
             const stAction = String((b && b.action) || '').trim();
             if (['rename', 'archive', 'reopen', 'pin_files'].includes(stAction)) {
               if (!actor.isAdmin && existing.createdById !== actor.id) {
@@ -2949,16 +3020,25 @@ export function createCommonGroundServer(options = {}) {
               if (!ROOM_EVENT_ID_RE.test(targetId)) {
                 return sendJson(res, 400, { error: 'Valid targetEventId is required for redact' });
               }
-              const loaded = roomStore.readEvents(roomId, { limit: 1000, includeRedactedRaw: true });
-              const target = loaded && loaded.events.find(e => e.eventId === targetId && e.kind !== 'status');
+              const loaded = roomStore.readEvents(roomId, { ids: [targetId], includeRedactedRaw: true });
+              const target = loaded && loaded.events.find(e => e.eventId === targetId && isRedactableRoomEvent(e));
               if (!target) return sendJson(res, 404, { error: 'Target event not found in room' });
-              const isOwn = target.authorId === actor.id || target.triggeredById === actor.id;
+              const isOwn = target.authorId === actor.id || target.triggeredById === actor.id || target.actorId === actor.id;
               if (!actor.isAdmin && !isOwn) {
                 return sendJson(res, 403, { error: 'Only an admin or the event author can redact this event' });
               }
             }
+            appendPayload = {
+              kind: 'status',
+              action: stAction,
+              targetEventId: b && b.targetEventId,
+              value: b && b.value,
+              note: b && b.note
+            };
+          } else {
+            appendPayload = { kind };
           }
-          const event = roomStore.appendEvent(roomId, actor, { ...b, kind });
+          const event = roomStore.appendEvent(roomId, actor, appendPayload);
           let outEvent = event;
           if (event.sourceHashes && Object.keys(event.sourceHashes).length > 0) {
             const { snap } = await resolveWorkspaceForRoom({ rolePack: b && b.rolePack, useDemo: b && b.useDemo });
@@ -2993,19 +3073,9 @@ export function createCommonGroundServer(options = {}) {
             });
           }
 
-          // Optional: post the caller's question as a human message once rate-limit, archive, and model checks pass
-          let questionEvent = null;
           let inReplyTo = (typeof (b && b.inReplyToEventId) === 'string' && ROOM_EVENT_ID_RE.test(b.inReplyToEventId))
             ? b.inReplyToEventId
             : null;
-          if (b && b.postQuestion === true) {
-            const qText = (typeof b.questionText === 'string' && b.questionText.trim())
-              ? b.questionText.trim()
-              : question;
-            questionEvent = roomStore.appendEvent(roomId, actor, { kind: 'message', text: qText });
-            inReplyTo = questionEvent.eventId;
-            roomBus.emit('event', { roomId, event: questionEvent });
-          }
 
           // Bounded room window: last 20 non-redacted meaningful events, max 16 KB
           const nonRedacted = roomData.events.filter(e => e && !e.redacted && e.kind !== 'status');
@@ -3091,6 +3161,8 @@ export function createCommonGroundServer(options = {}) {
             'Never output API keys, proxy URLs, invite tokens, or private chat references.'
           ].filter(Boolean);
 
+          // RM-15: call LLM BEFORE posting questionEvent so failed calls never double-post on retry.
+          // RM-7: use the exact same `question` field for both the room message and the LLM prompt.
           const rawReply = await callLLM(store, {
             provider: sel.provider,
             model: sel.model,
@@ -3099,6 +3171,14 @@ export function createCommonGroundServer(options = {}) {
             contextSummary: combinedContext,
             timeoutMs: llmTimeoutMs
           });
+
+          let questionEvent = null;
+          if (b && b.postQuestion === true) {
+            questionEvent = roomStore.appendEvent(roomId, actor, { kind: 'message', text: question });
+            inReplyTo = questionEvent.eventId;
+            roomBus.emit('event', { roomId, event: questionEvent });
+          }
+
           const safeReplyText = truncateUtf8Safe(String(rawReply || '').trim() || '(empty model response)', 32768);
           const aiEvent = roomStore.appendEvent(roomId, actor, {
             kind: 'ai_reply',
@@ -3114,7 +3194,8 @@ export function createCommonGroundServer(options = {}) {
               roomHistoryTruncated,
               roomEventsIncluded: chosen.length
             },
-            sourceHashes
+            sourceHashes,
+            ...(questionEvent ? { _createdAtMs: Math.max(Date.now(), questionEvent.createdAtMs + 1) } : {})
           });
           const annotated = annotateRoomEventsStaleness([aiEvent], snap && snap.model)[0] || aiEvent;
           roomBus.emit('event', { roomId, event: annotated });
@@ -3163,33 +3244,7 @@ export function createCommonGroundServer(options = {}) {
           };
 
           const lastId = String(req.headers['last-event-id'] || url.searchParams.get('after') || '').trim();
-          const streamToken = Symbol('sse');
-          actorStreams.add(streamToken);
-
-          const onBusEvent = (payload) => {
-            if (!payload || payload.roomId !== roomId || !payload.event) return;
-            sendSseEvent(payload.event);
-          };
-          roomBus.on('event', onBusEvent);
-
-          const keepaliveTimer = setInterval(() => {
-            if (closed) return;
-            try { res.write(': keepalive\n\n'); } catch {}
-          }, 25000);
-          if (typeof keepaliveTimer.unref === 'function') keepaliveTimer.unref();
-
-          let lastSweepCursor = lastId;
-          const sweepTimer = setInterval(() => {
-            if (closed) return;
-            try {
-              const sweep = roomStore.readEvents(roomId, lastSweepCursor ? { after: lastSweepCursor, limit: 100 } : { limit: 100 });
-              if (sweep && sweep.events.length) {
-                for (const ev of sweep.events) sendSseEvent(ev);
-                if (sweep.latestEventId) lastSweepCursor = sweep.latestEventId;
-              }
-            } catch {}
-          }, 10000);
-          if (typeof sweepTimer.unref === 'function') sweepTimer.unref();
+          const streamActorStillValid = () => { const a = resolveApiActor(req); return Boolean(a && a.id === actor.id); };
 
           const cleanup = () => {
             if (closed) return;
@@ -3197,11 +3252,53 @@ export function createCommonGroundServer(options = {}) {
             clearInterval(keepaliveTimer);
             clearInterval(sweepTimer);
             roomBus.off('event', onBusEvent);
-            actorStreams.delete(streamToken);
+            actorStreams.delete(cleanup);
             if (actorStreams.size === 0) roomSseByActor.delete(actor.id);
             roomStreamClosers.delete(cleanup);
             try { if (!res.writableEnded) res.end(); } catch {}
           };
+          actorStreams.add(cleanup);
+
+          const knownIds = new Set((roomStore.readEvents(roomId, { ids: [] }) || { eventIds: [] }).eventIds);
+          const onBusEvent = (payload) => {
+            if (!payload || payload.roomId !== roomId || !payload.event) return;
+            if (!streamActorStillValid()) { cleanup(); return; }
+            knownIds.add(payload.event.eventId);
+            sendSseEvent(payload.event);
+          };
+          roomBus.on('event', onBusEvent);
+
+          const keepaliveTimer = setInterval(() => {
+            if (closed) return;
+            if (!streamActorStillValid()) { cleanup(); return; }
+            try { res.write(': keepalive\n\n'); } catch {}
+          }, 25000);
+          if (typeof keepaliveTimer.unref === 'function') keepaliveTimer.unref();
+
+          let sweeping = false;
+          const sweepTimer = setInterval(async () => {
+            if (closed || sweeping) return;
+            sweeping = true;
+            try {
+              if (!streamActorStillValid()) { cleanup(); return; }
+              const idx = roomStore.readEvents(roomId, { ids: [] });
+              const fresh = idx ? idx.eventIds.filter(id => !knownIds.has(id)) : [];
+              if (fresh.length) {
+                let evs = roomStore.readEvents(roomId, { ids: fresh }).events;
+                if (evs.some(e => e && !e.redacted && e.sourceHashes && Object.keys(e.sourceHashes).length > 0)) {
+                  const { snap } = await resolveWorkspaceForRoom({});
+                  evs = annotateRoomEventsStaleness(evs, snap && snap.model);
+                }
+                if (closed || !streamActorStillValid()) { cleanup(); return; }
+                for (const ev of evs) sendSseEvent(ev);
+                for (const id of fresh) knownIds.add(id);
+              }
+            } catch {} finally {
+              sweeping = false;
+            }
+          }, 10000);
+          if (typeof sweepTimer.unref === 'function') sweepTimer.unref();
+
           roomStreamClosers.add(cleanup);
           req.on('close', cleanup);
           res.on('close', cleanup);
@@ -3215,8 +3312,8 @@ export function createCommonGroundServer(options = {}) {
                 const { snap } = await resolveWorkspaceForRoom({});
                 evs = annotateRoomEventsStaleness(evs, snap && snap.model);
               }
+              if (closed || !streamActorStillValid()) { cleanup(); return; }
               for (const ev of evs) sendSseEvent(ev);
-              if (catchup.latestEventId) lastSweepCursor = catchup.latestEventId;
             }
           } catch {}
           try { if (!closed) res.write(': connected\n\n'); } catch {}
@@ -3228,7 +3325,7 @@ export function createCommonGroundServer(options = {}) {
           const eventId = String((b && b.eventId) || '').trim();
           const exists = roomStore.getRoom(roomId);
           if (!exists) return sendJson(res, 404, { error: 'Room not found' });
-          saveRoomReadCursor(store, actor.id, roomId, eventId);
+          saveRoomReadCursor(store, actor.id, roomId, eventId, exists.eventCount);
           return sendJson(res, 200, { ok: true, roomId, eventId });
         }
       }
