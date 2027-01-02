@@ -219,6 +219,7 @@ const ADDONS = [
 
 const S = {
   workspace: { id: '', name: 'Common Ground', ring: 1, epoch: 'e0' },
+  currentUser: null,
   dataDir: '',
   localMemberId: '',
   pubKey: '',
@@ -229,7 +230,7 @@ const S = {
   enabledAddons: [],
   threads: [],
   activeThreadId: null,
-  verification: { ok: true, total: 0, valid: 0, invalid: 0, receipts: [] },
+  verification: { ok: true, total: 0, valid: 0, invalid: 0, alerts: [], gaps: [], pendingMembers: [], receipts: [] },
   modelGroups: [],
   selectedModel: { provider: 'offline', model: 'offline' },
   keysMasked: {},
@@ -276,6 +277,7 @@ function curThread() { return S.threads.find(x => x.id === S.activeThreadId) || 
 async function refreshState() {
   const st = await api('/api/state');
   S.workspace = st.workspace || S.workspace;
+  S.currentUser = st.currentUser || null;
   S.dataDir = st.dataDir || '';
   S.localMemberId = st.localMemberId || '';
   S.pubKey = st.pubKey || '';
@@ -618,12 +620,60 @@ function renderCtx() {
     <div class="card">
       <div class="row" style="justify-content:space-between;margin-bottom:.45rem">
         <h3 style="margin:0">Signed Receipts (${v.total})</h3>
-        <span class="badge ${v.invalid ? 'bad' : 'ok'}">${v.invalid ? `${v.invalid} invalid` : `${v.valid} verified ✓`}</span>
+        <span class="badge ${(!v.ok || (v.alerts && v.alerts.length) || v.invalid) ? 'bad' : 'ok'}">${(v.alerts && v.alerts.length) ? `${v.alerts.length} alert(s)` : (v.invalid ? `${v.invalid} invalid` : `${v.valid} verified ✓`)}</span>
       </div>
+      ${(() => {
+        const isLocalOwner = Boolean(S.currentUser && S.currentUser.authMode === 'local-token');
+        const ownMemberId = S.localMemberId || (isLocalOwner && S.currentUser.id) || '';
+        const recoverableCodes = new Set(['E_RECEIPT_MISSING', 'E_RECEIPT_JUNK', 'E_CHAIN']);
+        const badReceiptCodes = new Set(['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE']);
+        const affectedIds = new Set();
+        const nameById = new Map((S.members || []).map(m => [m.id, m.name]));
+        for (const r of (v.receipts || [])) {
+          if (r && r.memberId && r.memberName && !nameById.has(r.memberId)) nameById.set(r.memberId, r.memberName);
+          if (r && !r.ok && badReceiptCodes.has(r.code) && r.memberId) affectedIds.add(r.memberId);
+        }
+        for (const a of (v.alerts || [])) {
+          if (a && recoverableCodes.has(a.code) && a.memberId) affectedIds.add(a.memberId);
+        }
+        const ownAffected = Boolean(isLocalOwner && ownMemberId && affectedIds.has(ownMemberId));
+        const otherAffectedIds = [...affectedIds].filter(id => !ownMemberId || id !== ownMemberId);
+        const hasRecoverable = affectedIds.size > 0;
+        if (!((v.alerts && v.alerts.length) || hasRecoverable)) return '';
+        const otherNames = otherAffectedIds.map(id => {
+          const nm = nameById.get(id);
+          return nm && nm !== id ? `${nm} (${id})` : id;
+        }).join(', ');
+        return `<div class="banner" style="background:rgba(217,98,98,.14);border:1px solid rgba(217,98,98,.45);border-radius:8px;padding:.5rem .65rem;margin-bottom:.55rem;font-size:.82rem">
+        ${(v.alerts && v.alerts.length) ? `<strong>Verification alert${v.alerts.length === 1 ? '' : 's'} (${v.alerts.length}):</strong>
+        ${v.alerts.map(a => `<div style="margin-top:.2rem"><span class="mono">${esc(a.code)}</span>${a.memberId ? ` (${esc(a.memberId)})` : ''}: ${esc(a.message || (a.expectedCount != null ? `expected ${a.expectedCount} receipt(s), found ${a.foundValidCount}` : 'integrity check failed'))}</div>`).join('')}` : ''}
+        ${(() => {
+          const mm = (v.alerts || []).find(a => a && (a.code === 'E_LEGACY_PIN_MISMATCH' || a.code === 'E_FOUNDER_MISMATCH'));
+          if (!mm) return '';
+          const phrase = mm.confirmationPhrase || ('RESET ' + (mm.newWorkspaceId || 'workspace'));
+          return `<div class="tiny" style="margin-top:.4rem">Old: <span class="mono">${esc(mm.oldWorkspaceId || '(none)')}</span> · ${esc(mm.oldFounderName || mm.oldFounderMemberId || 'unknown')} (${esc(mm.oldFounderMemberId || 'none')})<br>New: <span class="mono">${esc(mm.newWorkspaceId || '(none)')}</span> · ${esc(mm.newFounderName || mm.newFounderMemberId || 'unknown')} (${esc(mm.newFounderMemberId || 'none')})</div>
+          ${isLocalOwner ? `<div style="margin-top:.4rem"><input id="uiResetConfirm" class="in mono" placeholder="Type ${esc(phrase)}" style="margin-bottom:.3rem"><input id="uiResetReason" class="in" placeholder="Reason for workspace reset" style="margin-bottom:.3rem"><button class="btn sm" data-act="confirm-reset">Confirm Workspace Reset</button></div>` : ''}`;
+        })()}
+        ${ownAffected ? `<div style="margin-top:.45rem"><input id="uiRecoverReason" class="in" placeholder="Explain missing, junk, or altered receipt to quarantine & record gap recovery" style="margin-bottom:.3rem"><button class="btn sm" data-act="recover-gap">Recover Receipt Gap</button></div>` : ''}
+        ${otherAffectedIds.length ? `<div class="tiny muted" id="uiOtherMemberRecoverNote" style="margin-top:.4rem">Affected receipts belong to another member (${esc(otherNames)}); that member must run recovery on their device.</div>` : ''}
+      </div>`;
+      })()}
+      ${(v.pendingMembers && v.pendingMembers.length) ? `<div class="banner" style="background:rgba(216,162,74,.14);border:1px solid rgba(216,162,74,.45);border-radius:8px;padding:.5rem .65rem;margin-bottom:.55rem;font-size:.82rem">
+        <strong>Members waiting for re-approval (${v.pendingMembers.length}):</strong>
+        <div class="tiny" style="margin-top:.15rem">Check each member's key fingerprint with that person before approving.</div>
+        ${v.pendingMembers.map(m => `<div class="row" style="margin-top:.25rem;justify-content:space-between;gap:.4rem"><span>${esc(m.name || m.id)} (<span class="mono">${esc(m.id)}</span>) · fp <span class="mono">${esc(m.keyFingerprint || 'none')}</span> · role <span class="mono">${esc(m.role || 'member')}</span> · sources <span class="mono">${esc((Array.isArray(m.allowedSources) && m.allowedSources.length) ? m.allowedSources.join(', ') : 'none')}</span></span>${(S.currentUser && S.currentUser.authMode === 'local-token' && m.pubKey) ? `<button class="btn sm" data-act="reapprove-member" data-id="${esc(m.id)}" data-key="${esc(m.pubKey)}">Re-approve</button>` : ''}</div>`).join('')}
+      </div>` : ''}
+      ${(v.gaps && v.gaps.length) ? `<div class="banner" style="background:rgba(216,162,74,.14);border:1px solid rgba(216,162,74,.45);border-radius:8px;padding:.5rem .65rem;margin-bottom:.55rem;font-size:.82rem">
+        <strong>Recovered receipt gap${v.gaps.length === 1 ? '' : 's'} (${v.gaps.length}):</strong>
+        ${v.gaps.map(g => {
+          const qf = Array.isArray(g.quarantinedFiles) && g.quarantinedFiles.length ? ` [quarantined: ${esc(g.quarantinedFiles.map(q => q && q.file).filter(Boolean).join(', '))}]` : '';
+          return `<div style="margin-top:.2rem">seq ${esc(String(g.seq))} · ${esc(g.memberName || g.memberId)}${(Array.isArray(g.missingSeqs) && g.missingSeqs.length) ? ` [missing seq ${esc(g.missingSeqs.join(', '))}]` : ''}${qf}: ${esc(g.reason || 'gap acknowledged')}</div>`;
+        }).join('')}
+      </div>` : ''}
       ${v.receipts.length ? `<table class="ft"><colgroup><col style="width:26%"><col style="width:42%"><col style="width:12%"><col style="width:20%"></colgroup>
         <thead><tr><th>Member</th><th>Question</th><th>Call</th><th>Sig</th></tr></thead>
         <tbody>${v.receipts.slice().reverse().map(p => `<tr><td title="${esc(p.memberName)}">${esc(p.memberName)}</td><td title="${esc(p.question)}">${esc(p.question)}</td><td class="mono">${esc(p.chosen)}</td><td><span class="badge ${p.ok ? 'ok' : 'bad'}">${p.ok ? '✓' : esc(p.code)}</span></td></tr>`).join('')}</tbody>
-      </table>` : `<p class="tiny muted">No team receipts signed yet.</p>`}
+      </table>` : `<p class="tiny muted">${(v.alerts && v.alerts.length) ? 'No valid receipts found — review the alert above.' : 'No team receipts signed yet.'}</p>`}
     </div>`;
   } else if (S.ctxTab === 'redact') {
     body = `<div class="card">
@@ -875,7 +925,22 @@ document.addEventListener('click', async e => {
       const r = await api('/api/sign-decision', { method: 'POST', body: JSON.stringify({ question: S.dec.question, options: { a: S.dec.a, b: S.dec.b, c: S.dec.c }, chosen: S.dec.chosen, rationale: S.dec.rationale, withholdRationale: S.dec.withhold }) });
       S.verification = r.verification; renderCtx(); toast('RFC-0001 decision receipt signed.');
     }
-    else if (act === 'verify-all') { S.verification = await api('/api/receipts/verify'); renderCtx(); toast(`Verified ${S.verification.valid}/${S.verification.total} receipts.`); }
+    else if (act === 'verify-all') { S.verification = await api('/api/receipts/verify'); renderCtx(); const an = (S.verification.alerts || []).length; toast(an ? `Verification FAILED: ${an} alert(s), ${S.verification.invalid} invalid.` : `Verified ${S.verification.valid}/${S.verification.total} receipts.`); }
+    else if (act === 'confirm-reset') {
+      const confirmText = ($('#uiResetConfirm')?.value || '').trim();
+      const reason = ($('#uiResetReason')?.value || '').trim();
+      const r = await api('/api/workspace/confirm-reset', { method: 'POST', body: JSON.stringify({ confirmText, reason }) });
+      S.verification = r.verification; await refreshState(); renderCtx(); toast('Workspace trust pin reset confirmed.');
+    }
+    else if (act === 'recover-gap') {
+      const reason = ($('#uiRecoverReason')?.value || '').trim();
+      const r = await api('/api/receipts/recover-gap', { method: 'POST', body: JSON.stringify({ reason }) });
+      S.verification = r.verification; renderCtx(); toast('Receipt gap recovery recorded.');
+    }
+    else if (act === 'reapprove-member') {
+      await api('/api/members', { method: 'POST', body: JSON.stringify({ id: el.dataset.id, pubKey: el.dataset.key, reapprovePending: true }) });
+      S.verification = await api('/api/receipts/verify'); renderCtx(); toast('Member re-approved.');
+    }
     else if (act === 'burn-img') { if (!S.boxes.length) { toast('Drag a black box first.'); return; } S.burned = true; renderCtx(); toast('Burn-in redaction applied.'); }
     else if (act === 'undo-box') { S.boxes.pop(); S.burned = false; renderCtx(); }
     else if (act === 'dl-redacted') { const cv = $('#redCanvas'); if (!cv) return; const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = 'redacted.png'; a.click(); }

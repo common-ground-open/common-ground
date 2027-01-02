@@ -67,7 +67,7 @@ def main() -> int:
         raise SystemExit("FAILED: index.html contains external URLs")
     if "app/common-ground-portable.html" not in idx_text:
         raise SystemExit("FAILED: index.html must redirect to app/common-ground-portable.html")
-    for name in ("core.mjs", "view.mjs", "deconstruct_view.mjs", "server.mjs", "mcp.mjs", "demo.mjs", "smoke_test.mjs", "mcp_smoke_test.mjs"):
+    for name in ("core.mjs", "view.mjs", "deconstruct_view.mjs", "server.mjs", "workspace_worker.mjs", "mcp.mjs", "demo.mjs", "smoke_test.mjs", "mcp_smoke_test.mjs"):
         fp = app_dir / name
         if not fp.is_file():
             raise SystemExit(f"FAILED: missing app/{name}")
