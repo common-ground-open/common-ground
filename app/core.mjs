@@ -2205,6 +2205,31 @@ function buildMessageTriage(entries) {
   return out;
 }
 
+function msgIdsPresentInModel(model, ids) {
+  const found = new Set();
+  if (!model || !ids.length) return found;
+  const pats = ids.map(id => ({ id, re: new RegExp('(?:^|[^A-Za-z0-9])' + id + '(?![A-Za-z0-9])', 'i') }));
+  const scan = val => {
+    const s = String(val ?? '');
+    if (s.indexOf('-') < 0) return;
+    for (const p of pats) if (!found.has(p.id) && p.re.test(s)) found.add(p.id);
+  };
+  for (const e of msgModelToEntries(model).entries) {
+    for (const r of (e && e.rows) || []) {
+      const f = (r && r.fields) || {};
+      for (const k in f) scan(f[k]);
+      if (found.size === pats.length) return found;
+    }
+  }
+  for (const fl of (Array.isArray(model.files) ? model.files : [])) {
+    const mm = fl && fl.messageMeta;
+    if (!mm) continue;
+    scan(mm.subject);
+    for (const p of mm.paragraphs || []) scan(p && p.text);
+  }
+  return found;
+}
+
 function analyzeDraftMessage(draftText, model, opts = {}) {
   const raw = String(draftText == null ? '' : draftText);
   const inputTruncated = raw.length > DRAFT_CHECK_MAX_CHARS;
@@ -2308,6 +2333,10 @@ function analyzeDraftMessage(draftText, model, opts = {}) {
     };
     if (subject) checkIds(subject, 0);
     for (const p of bodyParas) checkIds(p.text, p.para);
+    if (unmatchedIds.length) {
+      const present = msgIdsPresentInModel(model, unmatchedIds.map(u => u.id));
+      for (let i = unmatchedIds.length - 1; i >= 0; i--) if (present.has(unmatchedIds[i].id)) unmatchedIds.splice(i, 1);
+    }
   }
 
   const warnings = [];
@@ -2322,6 +2351,9 @@ function analyzeDraftMessage(draftText, model, opts = {}) {
   }
   if (unmatchedIds.length > 0) {
     warnings.push({ code: 'unmatched_workspace_id', severity: 'warn', message: 'ID(s) not found in loaded workspace tables: ' + unmatchedIds.map(u => u.id).join(', ') + '. Verify spelling or confirm whether those systems live outside this folder.' });
+  }
+  if (workspaceLoaded && (idx.indexCapped || idx.hasTruncatedTable || scanState.scanCapped)) {
+    warnings.push({ code: 'workspace_check_partial', severity: 'info', message: 'Large folder: only part of the loaded data was cross-checked, so missing IDs are not flagged and some real IDs may not show as matched. Verify IDs by eye.' });
   }
   if (emlLooksNonEnglish(built.paragraphs)) {
     warnings.push({ code: 'non_english_draft', severity: 'info', message: 'Draft contains non-English text — keyword action and deadline checks are English-only.' });

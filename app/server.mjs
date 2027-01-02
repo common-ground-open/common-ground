@@ -1525,8 +1525,8 @@ async function discoverModels(store, skipProbes = false) {
 
 function sanitizeUntrustedFence(raw) {
   return String(raw || '')
-    .normalize('NFKC')
     .replace(/\p{Cf}|\u034f/gu, '')
+    .replace(/[^\x00-\x7f]/gu, ch => { const k = ch.normalize('NFKC'); return /^[A-Za-z[\]/_.-]$/.test(k) ? k : ch; })
     .replace(/[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g, ' ')
     .replace(/\[[\s]{0,64}(?:BEGIN|END)[\s/_.-]{1,64}UNTRUSTED(?:[^\[\]]{0,512}\])?/gi, '[redacted-fence]');
 }
