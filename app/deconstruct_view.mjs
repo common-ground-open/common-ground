@@ -836,6 +836,8 @@ let roomDraftText = '';
 let roomBusy = false;
 let roomAskBusy = false;
 let roomAskFailed = false;
+let roomAskRequestId = '';
+let roomAskRequestText = '';
 let roomUnloadedOlderIds = new Set();
 let roomUnreadableCount = 0;
 let roomSyncState = 'idle';
@@ -1487,7 +1489,8 @@ function mergeRoomEventsIntoState(incoming, replaceAll) {
   }
   for (const [tid, rev] of redactMap.entries()) {
     const t = byId.get(tid);
-    const isRedactable = t && (t.kind !== 'status' || t.action === 'rename' || t.action === 'pin_files');
+    const isNoteStatus = t && t.kind === 'status' && (t.action === 'archive' || t.action === 'reopen' || t.action === 'redact' || t.action === 'redact_meta');
+    const isRedactable = t && (t.kind !== 'status' || t.action === 'rename' || t.action === 'pin_files' || (isNoteStatus && Boolean(t.note)));
     if (isRedactable) {
       const baseRed = {
         schema: t.schema,
@@ -1499,7 +1502,11 @@ function mergeRoomEventsIntoState(incoming, replaceAll) {
         redacted: true,
         redactedBy: rev.actorName || rev.actorId || 'member',
         redactedById: rev.actorId || '',
-        redactedAt: rev.createdAt || ''
+        redactedAt: rev.createdAt || '',
+        ...(t.signatureStatus ? { signatureStatus: t.signatureStatus } : {}),
+        ...(t.signatureReason ? { signatureReason: t.signatureReason } : {}),
+        ...(t.signerName ? { signerName: t.signerName } : {}),
+        ...(t.signerRole ? { signerRole: t.signerRole } : {})
       };
       if (t.kind === 'message') {
         byId.set(tid, { ...baseRed, authorId: t.authorId, authorName: t.authorName, text: '', refs: [] });
@@ -1507,6 +1514,16 @@ function mergeRoomEventsIntoState(incoming, replaceAll) {
         byId.set(tid, { ...baseRed, authorId: t.authorId, authorName: t.authorName, sourceKind: t.sourceKind, title: '', summary: '', citations: [], sourceHashes: {} });
       } else if (t.kind === 'ai_reply') {
         byId.set(tid, { ...baseRed, triggeredById: t.triggeredById, triggeredByName: t.triggeredByName, modelLabel: t.modelLabel, providerKind: t.providerKind, text: '', evidenceDigest: null, sourceHashes: {} });
+      } else if (isNoteStatus) {
+        byId.set(tid, {
+          ...baseRed,
+          actorId: t.actorId,
+          actorName: t.actorName,
+          action: t.action,
+          ...(t.targetEventId ? { targetEventId: t.targetEventId } : {}),
+          ...(t.action === 'redact_meta' && Array.isArray(t.value) ? { value: t.value } : {}),
+          note: ''
+        });
       } else {
         byId.set(tid, { ...baseRed, actorId: t.actorId, actorName: t.actorName, action: t.action, value: t.action === 'pin_files' ? [] : '', note: '' });
       }
@@ -1734,6 +1751,8 @@ async function openRoom(roomId) {
   roomUnloadedOlderIds = new Set();
   roomUnreadableCount = 0;
   roomAskFailed = false;
+  roomAskRequestId = '';
+  roomAskRequestText = '';
   roomError = '';
   roomSyncState = 'syncing';
   roomSseFailures = 0;
@@ -1794,6 +1813,11 @@ async function submitRoomMessage(opts) {
   if (isAsk) {
     roomAskBusy = true;
     roomAskFailed = false;
+    if (!roomAskRequestId || roomAskRequestText !== trimmed) {
+      roomAskRequestId = 'req_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+      roomAskRequestText = trimmed;
+    }
+    const reqIdForCall = roomAskRequestId;
     renderChatPane();
     try {
       const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/ask', {
@@ -1802,6 +1826,7 @@ async function submitRoomMessage(opts) {
         body: JSON.stringify({
           question: trimmed,
           postQuestion: true,
+          clientRequestId: reqIdForCall,
           selectedModel: liveState.selected,
           rolePack: INITIAL.activeRolePack || '',
           useDemo: isExplicitDemoActive()
@@ -1812,10 +1837,14 @@ async function submitRoomMessage(opts) {
       if (j.mode === 'offline' || !j.event) {
         roomError = j.message || 'No AI model connected — connect Ollama or a proxy to ask AI in rooms.';
         roomAskFailed = false;
+        roomAskRequestId = '';
+        roomAskRequestText = '';
         notify(roomError);
       } else {
         roomDraftText = '';
         roomAskFailed = false;
+        roomAskRequestId = '';
+        roomAskRequestText = '';
         mergeRoomEventsIntoState([j.questionEvent, j.event].filter(Boolean), false);
         markRoomRead(roomId, j.event.eventId);
         roomPinnedBottom = true;
@@ -1986,7 +2015,20 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
   const rm = activeRoomMeta || { roomId: activeRoomId, title: activeRoomId, topic: '', pinnedFiles: [], archived: false };
   const willAskAi = /^@cg\b/i.test(roomDraftText.trim());
   const fileOpts = (D && Array.isArray(D.files) ? D.files : []).slice(0, 40);
-  const canRedactEvent = ev => Boolean(ev && !ev.redacted && (ev.kind !== 'status' || ev.action === 'rename' || ev.action === 'pin_files') && (!isNonAdminMember() || (currentUser && (ev.authorId === currentUser.id || ev.triggeredById === currentUser.id || ev.actorId === currentUser.id))));
+  const canRedactMeta = Boolean(canManageRoom && (!rm.titleRedacted || (rm.topic && !rm.topicRedacted)));
+  const isNoteStatusEvent = ev => Boolean(ev && ev.kind === 'status' && (ev.action === 'archive' || ev.action === 'reopen' || ev.action === 'redact' || ev.action === 'redact_meta'));
+  const canRedactEvent = ev => Boolean(ev && !ev.redacted && (ev.kind !== 'status' || ev.action === 'rename' || ev.action === 'pin_files' || (isNoteStatusEvent(ev) && Boolean(ev.note))) && (!isNonAdminMember() || (currentUser && (ev.authorId === currentUser.id || ev.triggeredById === currentUser.id || ev.actorId === currentUser.id))));
+  const sigBadgeHtml = ev => {
+    if (!ev || !ev.signatureStatus) return '';
+    if (ev.signatureStatus === 'verified') {
+      const who = ev.signerName ? ('Signed by ' + ev.signerName + (ev.signerRole ? ' (' + ev.signerRole + ')' : '')) : 'Verified Ed25519 signature';
+      return '<span class="pill p-sage" title="' + h(who) + '">✓ Signed</span>';
+    }
+    if (ev.signatureStatus === 'invalid') {
+      return '<span class="pill p-amber" title="Invalid signature: ' + h(ev.signatureReason || 'verification failed') + '">⚠ Invalid sig</span>';
+    }
+    return '<span class="pill p-muted" title="Unsigned room event">Unsigned</span>';
+  };
 
   return `
     <div class="chat-head">
@@ -2000,6 +2042,7 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
             ${canManageRoom ? '<button type="button" class="menu-item" id="btnRoomRenameToggle" role="menuitem"><span>Rename room…</span></button>' : ''}
             ${canManageRoom ? '<button type="button" class="menu-item" id="btnRoomPinToggle" role="menuitem"><span>Edit pinned files…</span></button>' : ''}
             ${canManageRoom ? '<button type="button" class="menu-item" id="btnRoomArchiveToggle" role="menuitem"><span>' + (rm.archived ? 'Reopen room' : 'Archive room') + '</span></button>' : ''}
+            ${canRedactMeta ? '<button type="button" class="menu-item" id="btnRoomRedactMeta" role="menuitem"><span>Redact original title &amp; topic</span></button>' : ''}
             <button type="button" class="menu-item" id="btnRoomForceRefresh" role="menuitem"><span>Sync now</span></button>
           </div>
         ` : ''}
@@ -2047,8 +2090,9 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
       ${roomHasMore ? '<button type="button" class="btn" id="btnLoadOlderRoomEvents" style="align-self:center">Load earlier events</button>' : ''}
       ${!roomEvents.length ? '<div class="tiny muted" style="text-align:center;margin:auto 0">No events yet. Post a note to your team or prefix with <span class="mono">@cg</span> / click <strong>Ask AI</strong>.</div>' : ''}
       ${roomEvents.map(ev => {
+        const sigHtml = sigBadgeHtml(ev);
         if (ev.redacted) {
-          return '<div class="room-ev redacted">Message redacted by ' + h(ev.redactedBy || 'member') + '</div>';
+          return '<div class="room-ev redacted">Message redacted by ' + h(ev.redactedBy || 'member') + (sigHtml ? ' · ' + sigHtml : '') + '</div>';
         }
         if (ev.kind === 'status') {
           const desc = ev.action === 'rename' ? ('renamed room to "' + (ev.value || '') + '"')
@@ -2056,9 +2100,12 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
             : ev.action === 'reopen' ? 'reopened this room'
             : ev.action === 'pin_files' ? ('updated pinned files (' + (Array.isArray(ev.value) ? ev.value.length : 0) + ')')
             : ev.action === 'redact' ? 'redacted a message'
+            : ev.action === 'redact_meta' ? 'redacted original room metadata'
             : ev.action;
-          const canRedSt = (ev.action === 'rename' || ev.action === 'pin_files') && canRedactEvent(ev);
-          return '<div class="room-ev status">' + h(ev.actorName || ev.actorId || 'member') + ' ' + h(desc) + ' · <span class="mono">' + h(String(ev.createdAt || '').slice(11, 19)) + 'Z</span>' + (canRedSt ? ' · <button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : '') + '</div>';
+          const isNoteSt = isNoteStatusEvent(ev);
+          const canRedSt = canRedactEvent(ev);
+          const noteHtml = ev.note ? (' — "' + h(ev.note) + '"') : '';
+          return '<div class="room-ev status">' + h(ev.actorName || ev.actorId || 'member') + ' ' + h(desc) + noteHtml + ' · <span class="mono">' + h(String(ev.createdAt || '').slice(11, 19)) + 'Z</span>' + (sigHtml ? ' ' + sigHtml : '') + (canRedSt ? ' · <button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">' + (isNoteSt ? 'Redact note' : 'Redact') + '</button>' : '') + '</div>';
         }
         const st = ev.staleness || null;
         const staleHtml = st && st.stale
@@ -2074,6 +2121,7 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
               <div class="room-ev-meta">
                 <strong>${h(ev.authorName || ev.authorId || 'member')}</strong>
                 <span class="pill p-sage">Shared ${h(ev.sourceKind || 'item')}</span>
+                ${sigHtml}
                 ${staleHtml}
                 <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
                 <div class="spacer"></div>
@@ -2094,6 +2142,7 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
                 <span class="mono">${h(ev.modelLabel || 'model')}</span>
                 <span>(${h(ev.providerKind || 'openai-compatible')})</span>
                 <span>· asked by <strong>${h(ev.triggeredByName || ev.triggeredById || 'member')}</strong></span>
+                ${sigHtml}
                 ${staleHtml}
                 <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
                 <div class="spacer"></div>
@@ -2109,6 +2158,7 @@ function renderRoomsPaneInner(isLive, laneToggleHtml) {
           <div class="room-ev message">
             <div class="room-ev-meta">
               <strong>${h(ev.authorName || ev.authorId || 'member')}</strong>
+              ${sigHtml}
               <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
               <div class="spacer"></div>
               ${canRedactEvent(ev) ? '<button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : ''}
@@ -4358,8 +4408,8 @@ const MSG_AMBIGUOUS_PERSON_COL_RE = /^(?:email|e_?mail|mail|contact_?email|depar
 const MSG_STRICT_PRODUCT_COL_RE = /^(?:software|app|application|product|vendor|vendor_name|product_name|service_name|system_name|package|package_name|tool|version|app_version|software_version|license_type|license_key|license_count|licenses|seats?|seat_count|asset_tag|hostname|host_name|ip_address|operating_system|serial_number|annual_cost|monthly_cost|unit_cost|unit_price|annual_spend|monthly_spend|sku|cve|patch_level|eol_date|support_tier)$/i;
 const MSG_CTA_NEGATION_RE = /(?:^\s*(?:(?:although|though|because|since|while|as|if|that|there\s+is|there\s+are)\s+)?(?:no|neither|none|nothing)\b(?!\s+(?:later|exceptions?)\b)|\b(?:not|never|no\s+longer|neither|nor)\s+(?:[a-z]+ly\s+)?$)/i;
 const MSG_CTA_NEGATABLE_RE = /^(?:(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|needed|due|overdue|enforced)|(?:mandatory|compulsory)\b)/i;
-const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|turn\s+on|turn\s+off|log\s?in|sign\s?in)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change|remove|uninstall|enable)|(?:are|is)\s+(?:asked|requested|instructed|advised|required)\s+to\b|were\s+(?:asked|requested|instructed|advised|required)\s+to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|attend|claim|act|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|uninstall(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act|enable[d]?|turn(?:ed)?\s+on|turn(?:ed)?\s+off)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:log\s?in|sign\s?in|click\s+here|visit|go\s+to|open)\s+to\s+(?:keep|maintain|confirm|verify|complete|update|renew|reset|protect|secure|activate|retain|avoid|prevent)\b|(?:stop|cease|discontinue|avoid)\s+using\b|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down\s+(?:for|from|until|during|on|starting|between|tonight|tomorrow|today|this|next)|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|legacy|old|current|classic|v\d)\b[^.!?\n]{0,30}\bretires?\b|(?:retiring|sunsetting|decommissioning|discontinuing|deprecating|phasing\s+out)\s+(?:the|our|all|legacy|old|v\d|version)|is\s+(?:unsupported|deprecated|obsolete|retired|decommissioned|discontinued)|has\s+(?:reached|entered)\s+(?:end[- ]of[- ](?:life|support|service)|eol|eos)|(?:support|service|access|hosting|maintenance|coverage|compatibility)\s+(?:for\s+[^.!?\n]{1,50}\s+)?(?:ends?|stops?|ceases?|terminates?|will\s+(?:end|stop|cease|terminate))\b|no longer\s+(?:supported|available|active|valid|accessible|working|accepted|maintained)|(?:switching off|turning off|shutting down|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)\s+(?:address|url|domain|server|host|portal|system|platform|service|provider|tool|client|version|drive|share|folder|site|login|sign-?in|sso|mfa|network|gateway|cluster|database|queue|vpn|endpoint|app|account|process|workflow|form|environment|tenant)\b|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full(?!\s+of\b)|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|nominations?|voting|proposals?|bids?|orders?|requests?|surveys?|forms?|portal|access|migration|window)\s+(?:closes?|ends?|locks?|expires?)(?=\s*(?:$|[.,!?;:\n]|on\b|at\b|by\b|today\b|tomorrow\b|tonight\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b|\d))|(?:submission|registration|enrollment|maintenance|application|voting|change|open|renewal|order|feedback)\s+window\s+(?:closes?|ends?)|(?:closes?|closed|closing|shut(?:s|ting)?\s+down|out\s+of\s+service)\b[^.!?\n]{0,36}\bfor\s+(?:repairs?|maintenance|upgrades?|renovations?|construction|service|inspection|testing|patching|work)\b|(?:password|passphrase|credential|token|certificate|cert|key|license|licence|subscription|membership|account|access|badge|permit|session|contract|trial|domain)s?\b[^.!?\n]{0,24}\b(?:has\s+expired|have\s+expired|is\s+expired|expired|expires?|lapsed?|lapses?|expiring|run\s+out|ran\s+out|been\s+(?:revoked|disabled|locked|suspended|deactivated|compromised))|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|exploitation\s+(?:is\s+)?(?:under\s?way|active|ongoing|confirmed)|security advisory|malware|ransomware|spyware|trojan|backdoor|data\s+breach|security\s+breach|unauthorized\s+access|phishing\s+(?:campaign|attack|alert|attempt)|credential\s+theft)|(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|overdue|due|enforced)\b|(?:mandatory|compulsory)\s+(?:update|upgrade|patch|migration|training|review|change|reset|action|compliance|enrollment|registration|attestation|submission|policy)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ](?:life|support|service)|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
-const MSG_CTA_IMP_START_RE = /(?:^|[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)(?:(?:update|upgrade|patch|rotate|reset|change|migrate|install|uninstall|remove|reinstall|enable|disable|turn\s+on|turn\s+off|switch\s+on|switch\s+off|submit|complete|verify|confirm|back\s?up|renew|register|enroll|re-?enroll|review|return|sign|approve|activate|deactivate|revoke|replace|delete|clear|run|download|apply|configure|set\s+up)\s+(?:your|all|any|the|this|these|version\s+\d|v\d|multi-?factor|two-?factor|2fa|mfa|sso|now|immediately)\b|patch\s+now\b)/i;
+const MSG_CTA_RE = /\b(?:action (?:is )?required|(?:immediate|urgent|mandatory) action|(?:please|kindly)\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|ensure|make sure|remember to|take|let (?:me|us) know|return|read|attend|claim|act|rsvp|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|turn\s+on|turn\s+off|log\s?in|sign\s?in|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|asking\s+(?:[a-z]+\s+){0,3}?to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|read|attend|claim|act|re-?enroll|enroll|reset|change|remove|uninstall|enable|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|(?:are|is)\s+(?:asked|requested|instructed|advised|required)\s+to\b|were\s+(?:asked|requested|instructed|advised|required)\s+to\s+(?:update|upgrade|patch|migrate|submit|review|confirm|complete|verify|reply|respond|rotate|disable|check|approve|sign|install|configure|renew|send|acknowledge|return|attend|claim|act|re-?enroll|enroll|reset|change|back ?up|register|remove|uninstall|enable|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)|(?:must|should|need to|needs to|have to|has to|required to|are required to|will need to)\s+(?:be\s+)?(?:\w+\s+){0,2}?(?:update[d]?|upgrade[d]?|patch(?:ed)?|migrate[d]?|rotate[d]?|submit(?:ted)?|complete[d]?|respond|confirm(?:ed)?|review(?:ed)?|renew(?:ed)?|disable[d]?|install(?:ed)?|uninstall(?:ed)?|remove[d]?|replace[d]?|reset|change[d]?|re-?enroll(?:ed)?|enroll(?:ed)?|register(?:ed)?|sign(?:ed)?|move[d]?|stop|back ?up|reply|send|approve[d]?|verif(?:y|ied)|attend|return(?:ed)?|claim(?:ed)?|act|enable[d]?|turn(?:ed)?\s+on|turn(?:ed)?\s+off|fill(?:ed)?\s+(?:in|out)|upload(?:ed)?|export(?:ed)?|reboot(?:ed)?|restart(?:ed)?|reconnect(?:ed)?|re-?authenticate[d]?|opt(?:ed)?\s+in|pick(?:ed)?\s+up|drop(?:ped)?\s+off|report(?:ed)?|notified|notify)|(?:be sure to|make sure to|don['’]t forget to|do not forget to|remember to|click here to)\b|(?:log\s?in|sign\s?in|click\s+here|visit|go\s+to|open)\s+to\s+(?:keep|maintain|confirm|verify|complete|update|renew|reset|protect|secure|activate|retain|avoid|prevent)\b|(?:stop|cease|discontinue|avoid)\s+using\b|required\s+(?:by|before)|if you\s+(?:run|use|manage|own|administer|still|have|are|need)|will lose access|will\s+(?:be\s+)?(?:disabled|revoked|suspended|decommissioned|expire[ds]?|cut off|retired|removed|deleted|shut ?down|stop working|no longer|go away|unavailable|offline|down\s+(?:for|from|until|during|on|starting|between|tonight|tomorrow|today|this|next)|locked|inaccessible|migrated)|(?:going to|about to|scheduled to|set to)\s+(?:stop working|be\s+(?:disabled|revoked|suspended|decommissioned|expired|cut off|retired|removed|deleted|shut ?down|closed|locked|unavailable)|go away)|(?:(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive(?!-in\b)|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|v\d)\b|(?:legacy|old|current|classic)\s+(?:vpn|system|service|portal|tool|app|application|client|agent|server|platform|product|version|software|cluster|gateway|queue|share|drive(?!-in\b)|api|endpoint|site|host|db|database|module|feature|plan|tier|edition|login|sign-?in|page|interface|console|dashboard|mailbox|network|cert|certificate|token|key|badge|hardware|device|model|router|switch|printer|laptop|workstation)\b)[^.!?\n]{0,30}\bretires?\b|(?:retiring|sunsetting|decommissioning|discontinuing|deprecating|phasing\s+out)\s+(?:the|our|all|legacy|old|v\d|version)|is\s+(?:unsupported|deprecated|obsolete|retired|decommissioned|discontinued)|has\s+(?:reached|entered)\s+(?:end[- ]of[- ](?:life|support|service)|eol|eos)|(?:support|service|access|hosting|maintenance|coverage|compatibility)\s+(?:for\s+[^.!?\n]{1,50}\s+)?(?:ends?|stops?|ceases?|terminates?|will\s+(?:end|stop|cease|terminate))\b|no longer\s+(?:supported|available|active|valid|accessible|working|accepted|maintained)|(?:switching off|turning off|shutting down|taking offline)|(?:moves to|moving to|migrating to|migrates to|switching to|transitioning to)\s+(?:a new|the new)\s+(?:address|url|domain|server|host|portal|system|platform|service|provider|tool|client|version|drive|share|folder|site|login|sign-?in|sso|mfa|network|gateway|cluster|database|queue|vpn|endpoint|app|account|process|workflow|form|environment|tenant)\b|(?:mailbox|inbox|quota|storage|disk)\s+(?:is\s+)?(?:almost full|nearly full|full(?!\s+of\b)|exceeded|over (?:limit|quota))|(?:registration|enrollment|submission|applications?|nominations?|voting|proposals?|bids?|orders?|requests?|surveys?|forms?|timesheets?|payroll|expenses?|reimbursements?|claims?|benefits?|sign-?ups?|portal|access|migration|window)\s+(?:closes?|ends?|locks?|expires?)(?=\s*(?:$|[.,!?;:\n]|on\b|at\b|by\b|today\b|tomorrow\b|tonight\b|monday\b|tuesday\b|wednesday\b|thursday\b|friday\b|saturday\b|sunday\b|\d))|(?:submission|registration|enrollment|maintenance|application|voting|change|open|renewal|order|feedback)\s+window\s+(?:closes?|ends?)|(?:closes?|closed|closing|shut(?:s|ting)?\s+down|out\s+of\s+service)\b[^.!?\n]{0,36}\bfor\s+(?:repairs?|maintenance|upgrades?|renovations?|construction|service|inspection|testing|patching|work)\b|(?:password|passphrase|credential|token|certificate|cert|key|license|licence|subscription|membership|account|access|badge|permit|session|contract|trial|domain)s?\b[^.!?\n]{0,24}\b(?:has\s+expired|have\s+expired|is\s+expired|expired|expires?|lapsed?|lapses?|expiring|run\s+out|ran\s+out|been\s+(?:revoked|disabled|locked|suspended|deactivated|compromised))|(?:critical\s+(?:flaw|vulnerability|bug|patch|update)|zero[- ]day|actively exploited|being exploited|under active exploitation|exploitation\s+(?:is\s+)?(?:under\s?way|active|ongoing|confirmed)|security advisory|malware|ransomware|spyware|trojan|backdoor|data\s+breach|security\s+breach|unauthorized\s+access|phishing\s+(?:campaign|attack|alert|attempt)|credential\s+theft)|(?:is|are|becomes?|becoming|will\s+be(?:come)?|has\s+become)\s+(?:mandatory|required|compulsory|overdue|due|enforced)\b|(?:mandatory|compulsory)\s+(?:update|upgrade|patch|migration|training|review|change|reset|action|compliance|enrollment|registration|attestation|submission|policy)\b|goes away|stops working|shuts down|ends on\s+(?:\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}|\d{4}-\d{2}-\d{2})|end[- ]of[- ](?:life|support|service)|do not\s+(?:open|click|run|download|forward|share|use|ignore)|(?:last|final)\s+day\s+to|act on\s+(?:section|step|item|this|the)|rsvp\b|immediately\b|asap\b|see attached|attached (?:is|are|for|please)|deadline|no later than|cut-?off|expires?\s+(?:on|in|by|before|tomorrow|today|tonight|soon|next|this)|before\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|end of|eod|cob|noon|midnight)|by\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|eod|cob|end of|noon|midnight|\d{1,2}(?::\d{2})?\s*(?:am|pm)))\b/i;
+const MSG_CTA_IMP_START_RE = /(?:^|[.!?\n]\s*(?:[-*\u2022]\s+|\d+[.)]\s+)?)(?:(?:update|upgrade|patch|rotate|reset|change|migrate|install|uninstall|remove|reinstall|enable|disable|turn\s+on|turn\s+off|switch\s+on|switch\s+off|submit|complete|verify|confirm|back\s?up|renew|register|enroll|re-?enroll|review|return|sign|approve|activate|deactivate|revoke|replace|delete|clear|run|download|apply|configure|set\s+up|fill\s+(?:in|out)|upload|export|reboot|restart|reconnect|re-?authenticate|opt\s+in|pick\s+up|drop\s+off|report|notify)\s+(?:your|all|any|the|this|these|version\s+\d|v\d|multi-?factor|two-?factor|2fa|mfa|sso|now|immediately)\b|patch\s+now\b)/i;
 const MSG_DEADLINE_RE = /\b(?:(?:by|before|until|due|deadline|cut-?off|no later than|expires?\s+(?:on|by|before)|ends\s+on)\s+(?:the\s+)?(?:\d{4}-\d{2}-\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}(?::\d{2})?\s*(?:am|pm)(?:\s+(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))?|(?:next\s+|this\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*)?|eod|cob|noon|midnight|end of (?:day|week|month|quarter|year)|tomorrow|today|tonight|\d{1,2}(?:st|nd|rd|th)\b)|expires?\s+(?:tomorrow|today|tonight|this week|next week)|within\s+\d+\s+(?:hour|hr|day|week|minute)s?|(?:last|final)\s+day\s+to|(?:registration|enrollment|submission|applications?)\s+(?:closes|ends)\s+(?:on\s+|at\s+)?(?:noon\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\s+[a-z]{3,9}|[a-z]{3,9}\s+\d{1,2}))\b/i;
 
 function emlFindCtaRaw(text) {
@@ -14095,7 +14145,7 @@ document.addEventListener('click', e => {
   if (t.closest('#btnRefreshRooms')) { loadRoomsList(); return; }
   const openRoomBtn = t.closest('[data-open-room]');
   if (openRoomBtn && INITIAL.liveToken) { openRoom(openRoomBtn.dataset.openRoom); return; }
-  if (t.closest('#btnBackToRooms')) { stopRoomSync(); activeRoomId = ''; activeRoomMeta = null; roomEvents = []; roomError = ''; showRoomMenu = false; loadRoomsList(); renderChatPane(); return; }
+  if (t.closest('#btnBackToRooms')) { stopRoomSync(); activeRoomId = ''; activeRoomMeta = null; roomEvents = []; roomError = ''; roomAskRequestId = ''; roomAskRequestText = ''; showRoomMenu = false; loadRoomsList(); renderChatPane(); return; }
   if (t.closest('#btnRoomMenu')) { showRoomMenu = !showRoomMenu; renderChatPane(); return; }
   if (t.closest('#btnRoomForceRefresh') && activeRoomId) { showRoomMenu = false; openRoom(activeRoomId); return; }
   if (t.closest('#btnRoomRenameToggle') && activeRoomMeta) { showRoomMenu = false; showRoomRenameForm = true; showRoomPinForm = false; roomRenameDraft = activeRoomMeta.title || ''; renderChatPane(); return; }
@@ -14114,6 +14164,26 @@ document.addEventListener('click', e => {
       activeRoomMeta.archived = act === 'archive';
       mergeRoomEventsIntoState([j.event], false);
       notify(activeRoomMeta.archived ? 'Room archived.' : 'Room reopened.');
+      renderChatPane();
+    }).catch(err => notify(err.message));
+    return;
+  }
+  if (t.closest('#btnRoomRedactMeta') && activeRoomId && activeRoomMeta) {
+    showRoomMenu = false;
+    const roomIdForMeta = activeRoomId;
+    const okConfirm = typeof confirm === 'function'
+      ? confirm('Redact the original room title and topic from room summaries and AI context? (Append-only disk history stays until the room folder is deleted.)')
+      : true;
+    if (!okConfirm) return;
+    fetch('/api/rooms/' + encodeURIComponent(roomIdForMeta) + '/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ kind: 'status', action: 'redact_meta', value: ['title', 'topic'] })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j.ok) throw new Error((j && j.error) || 'Could not redact room metadata');
+      mergeRoomEventsIntoState([j.event], false);
+      reconcileRoom(roomIdForMeta).catch(() => {});
+      notify('Original room title and topic redacted.');
       renderChatPane();
     }).catch(err => notify(err.message));
     return;
@@ -16041,6 +16111,10 @@ document.addEventListener('input', e => {
     const prevCg = /^@cg\b/i.test(roomDraftText.trim());
     roomDraftText = e.target.value;
     roomAskFailed = false;
+    if (roomAskRequestText && roomDraftText.trim() !== roomAskRequestText) {
+      roomAskRequestId = '';
+      roomAskRequestText = '';
+    }
     autoSizeChatInput(e.target);
     const nextCg = /^@cg\b/i.test(roomDraftText.trim());
     if (prevCg !== nextCg) {

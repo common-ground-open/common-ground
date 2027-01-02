@@ -60,19 +60,20 @@ node app/server.mjs
 
 ---
 
-## Shared Team Surface vs. Machine-Local Storage (`v0.5.0–v0.6.0`)
+## Shared Team Surface vs. Machine-Local Storage (`v0.5.0–v0.6.1`)
 
 | Surface | Location | Who Writes | Notes |
 |---|---|---|---|
 | **Team Decisions** | `CG_DATA_DIR/overlays/<actorId>/<fp>.json` | Any authenticated member | Immutable per-actor files; source-hash verified (`stale` on file edit, `split` on conflicting votes) |
-| **Shared Rooms** | `CG_DATA_DIR/rooms/<room-id>/` | Any authenticated member (`rename` / `pin_files` / `archive`: admin or creator; `redact`: admin or author) | Immutable `room.json` + append-only `events/*.json`; SSE on Tiny VM, 4s polling with 60s lookback on SMB/OneDrive; explicit `@cg` / **Ask AI** only; source-hash staleness badges; multi-author untrusted fencing. **Unsigned:** anyone with write access to the shared folder can forge messages, AI replies, and redactions. |
+| **Shared Rooms** | `CG_DATA_DIR/rooms/<room-id>/` | Any authenticated member (`rename` / `pin_files` / `archive` / `redact_meta`: admin or creator; `redact`: admin or author) | Immutable `room.json` + append-only `events/*.json`; SSE on Tiny VM, 4s polling with 60s lookback on SMB/OneDrive; explicit `@cg` / **Ask AI** with `clientRequestId` idempotency; source-hash staleness badges; multi-author untrusted fencing. Local-owner / SMB events are Ed25519-signed and verified against the founder-signed roster; Tiny VM invite-token/SSO events stay `Unsigned`. |
 | **Team Playbooks** | `CG_DATA_DIR/playbooks/pb-*.json` | Admins (`POST /api/playbooks`) | Declarative plain-code checklists readable & runnable by all members; badged `Shared (unsigned)` in UI; prompts stage into Chat for human review |
 | **Baseline Snapshots** | `CG_LOCAL_DIR/snapshots/*.json` | Admins (`POST /api/snapshots/baseline` or `--set-baseline`) | Workspace-scoped, PII-redacted (zero raw rows/summaries, masked emails); automatically purged on `POST /api/sources/revoke` |
 | **Sessions, Prefs & Keys** | `CG_LOCAL_DIR/` (`0600`) | Server host only | Private Ed25519 key, LLM proxy keys, invite token hashes (`team-users.json`), per-user chat sessions, Home layouts, and `roomReadCursors` — **never** enter `CG_DATA_DIR` |
 
-**Known limits (Shared Rooms, v0.6.0)**
-- **Some text can't be redacted.** Redaction doesn't cover notes on archive, reopen or redact events, or a room's original title and topic. Don't put sensitive details there. To remove them, an admin must delete the room's folder under `CG_DATA_DIR/rooms/`, which deletes the whole room. Synced copies and backups may still hold it.
-- **Retrying Ask AI after a timeout can post twice.** If the connection times out while the AI is still answering, the question and reply may still be posted. Check the room before you click Retry.
+**Trust & storage notes (Shared Rooms, v0.6.1)**
+- **Signed local/SMB vs. unsigned Tiny VM events.** Events written by a local-owner session (`authMode === 'local-token'`, including SMB/OneDrive folder users) are signed with that device's Ed25519 key and verified against the founder-signed `members/roster.json` (`✓ Signed` / `⚠ Invalid sig`). Events written by Tiny VM invite-token or reverse-proxy SSO members are intentionally left `Unsigned` (never signed with the host device key). Unsigned events can still be forged by anyone with write access to `CG_DATA_DIR/rooms/`.
+- **Redaction hides text from APIs and AI, not append-only disk history.** Redaction covers messages, share cards, AI replies, renames, pin updates, status-event notes (`archive`, `reopen`, `redact`, `redact_meta`), and original room `title` and `topic` (via `redact_meta`). Original immutable files stay on disk until an admin deletes the room's folder under `CG_DATA_DIR/rooms/`. Synced copies and backups may still hold earlier files.
+- **Idempotent Ask AI retries.** `POST /api/rooms/:id/ask` accepts a `clientRequestId` (sent automatically by the web UI) to deduplicate both concurrent in-flight requests and post-completion retries so retries do not double-post when a connection drops.
 
 ### Upgrading a Shared Workspace
 When upgrading an existing shared folder from v0.5.4, **the founder must upgrade first** so the workspace publishes a versioned signed `members/roster.json`. Devices that upgrade before the founder see `E_ROSTER_UNVERSIONED` and refuse to trust the legacy unversioned roster until the founder upgrades. Previously enrolled teammates move to **pending re-approval** (preserving their previous non-founder role and `allowedSources`) until the founder checks each member's short key fingerprint with that person and re-approves them via the UI banner or `node app/mcp.mjs --enroll --id <member-id> --pubkey ed25519:...`.

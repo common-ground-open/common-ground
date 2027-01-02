@@ -829,7 +829,46 @@ try {
   assert.ok(r23Txt.includes("can't check here"), '#23 MCP RM-11: uses cant check here instead of source missing');
   assert.equal(r23Txt.includes('[source missing]'), false, '#23 MCP RM-11: no source missing wording');
 
-  console.log('OK: app/mcp_smoke_test.mjs passed (23/23 stdio + Streamable HTTP MCP, v0.6.0 cg_list_rooms & cg_read_room + RM-8/RM-11/RM-12 hardening, review hardening of 889e765 + f0c10e3 #4 + fe74915 #1/#4/#10 + 2b6e2c4 #4/#9/#10b + 0d078e8 B5/B3/Also-Fix #8/Smaller #3, v0.5.4 F-05/F-16/CLI --id, v0.5.3 M4 inline-limit disclosure + cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
+  // 24. v0.6.1 cg_list_rooms & cg_read_room metadata redaction, status-note redaction, and Ed25519 signature verification
+  const r24Sh = path.join(tmpBase, 'r24-sh');
+  const r24La = path.join(tmpBase, 'r24-la');
+  const r24S = mkWs(r24Sh, r24La);
+  const r24K = r24S.ensureDeviceKey();
+  r24S.ensureWorkspace(r24K);
+  const r24Rs = createRoomStore(r24Sh, { store: r24S });
+  const r24Room = r24Rs.createRoom({ id: r24K.memberId, displayName: 'Alder' }, { title: 'MCP_SECRET_TITLE_61', topic: 'MCP_SECRET_TOPIC_61' });
+  const r24Signed = r24Rs.appendEvent(r24Room.roomId, { id: r24K.memberId, displayName: 'Alder' }, { kind: 'message', text: 'Verified MCP note' }, { signingKey: r24K });
+  const r24Unsigned = r24Rs.appendEvent(r24Room.roomId, { id: 'inv-guest', displayName: 'Guest' }, { kind: 'message', text: 'Unsigned MCP note' });
+  const r24Tampered = r24Rs.appendEvent(r24Room.roomId, { id: r24K.memberId, displayName: 'Alder' }, { kind: 'message', text: 'Original before tamper' }, { signingKey: r24K });
+  const r24TampFile = path.join(r24Sh, 'rooms', r24Room.roomId, 'events', `${r24Tampered.eventId}.json`);
+  const r24TampObj = JSON.parse(fs.readFileSync(r24TampFile, 'utf8'));
+  r24TampObj.text = 'Tampered MCP note';
+  fs.writeFileSync(r24TampFile, JSON.stringify(r24TampObj, null, 2) + '\n', 'utf8');
+  const r24Arch = r24Rs.appendEvent(r24Room.roomId, { id: r24K.memberId, displayName: 'Alder' }, { kind: 'status', action: 'archive', note: 'MCP_SECRET_ARCH_NOTE_61' }, { signingKey: r24K });
+  r24Rs.appendEvent(r24Room.roomId, { id: r24K.memberId, displayName: 'Alder' }, { kind: 'status', action: 'redact', targetEventId: r24Arch.eventId }, { signingKey: r24K });
+  r24Rs.appendEvent(r24Room.roomId, { id: r24K.memberId, displayName: 'Alder' }, { kind: 'status', action: 'redact_meta', value: ['title', 'topic'] }, { signingKey: r24K });
+
+  const r24H = mkH({ dataDir: r24Sh, localDir: r24La });
+  const r24List = await r24H.handleJsonRpc({ jsonrpc: '2.0', id: 26, method: 'tools/call', params: { name: 'cg_list_rooms', arguments: { includeArchived: true } } });
+  const r24ListStr = JSON.stringify(r24List.result);
+  assert.equal(r24ListStr.includes('MCP_SECRET_TITLE_61'), false, '#24 MCP v0.6.1: redacted title absent from cg_list_rooms');
+  assert.equal(r24ListStr.includes('MCP_SECRET_TOPIC_61'), false, '#24 MCP v0.6.1: redacted topic absent from cg_list_rooms');
+  assert.equal(r24List.result.structuredContent.rooms[0].titleRedacted, true, '#24 MCP v0.6.1: titleRedacted exposed');
+  assert.equal(r24List.result.structuredContent.rooms[0].topicRedacted, true, '#24 MCP v0.6.1: topicRedacted exposed');
+
+  const r24Read = await r24H.handleJsonRpc({ jsonrpc: '2.0', id: 27, method: 'tools/call', params: { name: 'cg_read_room', arguments: { roomId: r24Room.roomId, limit: 20 } } });
+  const r24ReadTxt = r24Read.result.content[0].text;
+  const r24ReadSc = r24Read.result.structuredContent;
+  assert.equal(JSON.stringify(r24Read.result).includes('MCP_SECRET_ARCH_NOTE_61'), false, '#24 MCP v0.6.1: redacted archive note absent');
+  assert.equal(JSON.stringify(r24Read.result).includes('MCP_SECRET_TITLE_61'), false, '#24 MCP v0.6.1: redacted title absent from cg_read_room');
+  assert.equal(r24ReadSc.events.find(e => e.eventId === r24Signed.eventId).signatureStatus, 'verified', '#24 MCP v0.6.1: verified signature surfaced');
+  assert.equal(r24ReadSc.events.find(e => e.eventId === r24Unsigned.eventId).signatureStatus, 'unsigned', '#24 MCP v0.6.1: unsigned status surfaced');
+  assert.equal(r24ReadSc.events.find(e => e.eventId === r24Tampered.eventId).signatureStatus, 'invalid', '#24 MCP v0.6.1: invalid signature surfaced');
+  assert.ok(r24ReadTxt.includes('[signed]'), '#24 MCP v0.6.1: [signed] tag in markdown summary');
+  assert.ok(r24ReadTxt.includes('[unsigned]'), '#24 MCP v0.6.1: [unsigned] tag in markdown summary');
+  assert.ok(r24ReadTxt.includes('[INVALID SIGNATURE:'), '#24 MCP v0.6.1: [INVALID SIGNATURE: tag in markdown summary');
+
+  console.log('OK: app/mcp_smoke_test.mjs passed (24/24 stdio + Streamable HTTP MCP, v0.6.1 room redaction/signing + v0.6.0 cg_list_rooms & cg_read_room + RM-8/RM-11/RM-12 hardening, review hardening of 889e765 + f0c10e3 #4 + fe74915 #1/#4/#10 + 2b6e2c4 #4/#9/#10b + 0d078e8 B5/B3/Also-Fix #8/Smaller #3, v0.5.4 F-05/F-16/CLI --id, v0.5.3 M4 inline-limit disclosure + cg_triage_messages whole-message .eml triage, v0.5.1/v0.5.2 audit hardening pins, v0.5.2 cg_run_playbook, v0.5.1 cg_change_digest baseline diff, multi-format deconstructor, integer-cents CSV diff, human-only signing, XSS-safe views & CLI setup checks)');
 } finally {
   client.close();
   if (httpSrv) await httpSrv.stop();

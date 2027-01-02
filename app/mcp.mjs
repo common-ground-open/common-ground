@@ -95,6 +95,8 @@ function sanitizeMcpRoomSummary(rm) {
     roomId: (typeof rm.roomId === 'string' && ROOM_ID_RE.test(rm.roomId)) ? rm.roomId : cleanUntrustedMcpField(rm.roomId, 64),
     title: cleanUntrustedMcpField(rm.title, 120),
     topic: cleanUntrustedMcpField(rm.topic, 400),
+    titleRedacted: Boolean(rm.titleRedacted),
+    topicRedacted: Boolean(rm.topicRedacted),
     pinnedFiles: Array.isArray(rm.pinnedFiles) ? rm.pinnedFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
     archived: Boolean(rm.archived),
     createdBy: cleanUntrustedMcpField(rm.createdBy, 80),
@@ -113,8 +115,16 @@ function sanitizeMcpRoomEvent(ev) {
     roomId: (typeof ev.roomId === 'string' && ROOM_ID_RE.test(ev.roomId)) ? ev.roomId : cleanUntrustedMcpField(ev.roomId, 64),
     kind: cleanUntrustedMcpField(ev.kind, 32),
     createdAt: cleanUntrustedMcpField(ev.createdAt, 48),
-    redacted: Boolean(ev.redacted)
+    redacted: Boolean(ev.redacted),
+    signatureStatus: ['verified', 'unsigned', 'invalid'].includes(ev.signatureStatus) ? ev.signatureStatus : 'unsigned'
   };
+  if (safeEvent.signatureStatus === 'invalid' && ev.signatureReason !== undefined) {
+    safeEvent.signatureReason = cleanUntrustedMcpField(ev.signatureReason, 80);
+  }
+  if (safeEvent.signatureStatus === 'verified') {
+    if (ev.signerName !== undefined) safeEvent.signerName = cleanUntrustedMcpField(ev.signerName, 80);
+    if (ev.signerRole !== undefined) safeEvent.signerRole = cleanUntrustedMcpField(ev.signerRole, 40);
+  }
   if (ev.redacted) {
     safeEvent.redactedBy = cleanUntrustedMcpField(ev.redactedBy, 80);
     safeEvent.redactedAt = cleanUntrustedMcpField(ev.redactedAt, 48);
@@ -155,6 +165,7 @@ function sanitizeMcpRoomEvent(ev) {
     if (ev.targetEventId !== undefined) safeEvent.targetEventId = cleanUntrustedMcpField(ev.targetEventId, 96);
     if (ev.note !== undefined) safeEvent.note = cleanUntrustedMcpField(ev.note, 300);
     if (typeof ev.value === 'string') safeEvent.value = cleanUntrustedMcpField(ev.value, 140);
+    else if (ev.action === 'redact_meta' && Array.isArray(ev.value)) safeEvent.value = ev.value.map(v => cleanUntrustedMcpField(v, 32));
     else if (Array.isArray(ev.value)) safeEvent.value = ev.value.map(v => cleanUntrustedMcpPath(v, 180));
   }
   if (ev.staleness && typeof ev.staleness === 'object') {
@@ -240,7 +251,7 @@ function fenceUntrustedMcpData(label, raw) {
 }
 import { renderReconcileViewHtml, renderDeconstructionViewHtml } from './view.mjs';
 
-const SERVER_INFO = { name: 'common-ground-mcp', version: '0.6.0' };
+const SERVER_INFO = { name: 'common-ground-mcp', version: '0.6.1' };
 const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 
 const TOOLS = [
@@ -875,7 +886,7 @@ export function createCommonGroundMcpHandler(options = {}) {
     }
 
     if (name === 'cg_list_rooms') {
-      const roomStore = createRoomStore(store.dataDir);
+      const roomStore = createRoomStore(store.dataDir, { store });
       const rawRooms = roomStore.listRooms({ includeArchived: Boolean(args.includeArchived) });
       const safeRooms = rawRooms.map(sanitizeMcpRoomSummary);
       const lines = safeRooms.length
@@ -893,7 +904,7 @@ export function createCommonGroundMcpHandler(options = {}) {
         throw Object.assign(new Error('Invalid roomId (use 2-64 lowercase letters, digits, hyphens, or underscores)'), { code: -32602 });
       }
       const limit = Math.max(1, Math.min(200, Math.floor(Number(args.limit) || 50)));
-      const roomStore = createRoomStore(store.dataDir);
+      const roomStore = createRoomStore(store.dataDir, { store });
       const data = roomStore.readEvents(roomId, { limit });
       if (!data) throw Object.assign(new Error(`Room not found: ${roomId}`), { code: -32002 });
       let annotated = data.events;
@@ -927,21 +938,26 @@ export function createCommonGroundMcpHandler(options = {}) {
         ''
       ].filter(x => x !== null);
       for (const ev of safeEvents) {
+        const sigTag = ev.signatureStatus === 'verified'
+          ? ' [signed]'
+          : (ev.signatureStatus === 'invalid'
+            ? ` [INVALID SIGNATURE: ${ev.signatureReason || 'invalid'}]`
+            : ' [unsigned]');
         if (ev.redacted) {
-          lines.push(`- [${ev.createdAt}] (redacted by ${ev.redactedBy})`);
+          lines.push(`- [${ev.createdAt}]${sigTag} (redacted by ${ev.redactedBy})`);
         } else if (ev.kind === 'message') {
-          lines.push(`- [${ev.createdAt}] **${ev.authorName}**: ${ev.text}`);
+          lines.push(`- [${ev.createdAt}]${sigTag} **${ev.authorName}**: ${ev.text}`);
         } else if (ev.kind === 'share_card') {
-          lines.push(`- [${ev.createdAt}] **${ev.authorName}** shared *${ev.sourceKind}* (${ev.title}): ${ev.summary}`);
+          lines.push(`- [${ev.createdAt}]${sigTag} **${ev.authorName}** shared *${ev.sourceKind}* (${ev.title}): ${ev.summary}`);
         } else if (ev.kind === 'ai_reply') {
           const stTag = ev.staleness && ev.staleness.stale
             ? ` [STALE: ${ev.staleness.changedFiles.join(', ')} changed]`
             : (ev.staleness && ev.staleness.state === 'missing'
               ? " [can't check here]"
               : (ev.staleness && ev.staleness.state === 'partial-missing' ? " [some sources can't be checked here]" : ''));
-          lines.push(`- [${ev.createdAt}] **AI (${ev.modelLabel}, asked by ${ev.triggeredByName})**${stTag}: ${ev.text}`);
+          lines.push(`- [${ev.createdAt}]${sigTag} **AI (${ev.modelLabel}, asked by ${ev.triggeredByName})**${stTag}: ${ev.text}`);
         } else if (ev.kind === 'status') {
-          lines.push(`- [${ev.createdAt}] *${ev.actorName}* → ${ev.action}${ev.note ? ': ' + ev.note : ''}`);
+          lines.push(`- [${ev.createdAt}]${sigTag} *${ev.actorName}* → ${ev.action}${ev.note ? ': ' + ev.note : ''}`);
         }
       }
       return {
