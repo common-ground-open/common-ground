@@ -5037,7 +5037,120 @@ try {
     assert.ok(r2k.cli.warnings.some(w => w.code === 'workspace_check_partial' && w.severity === 'info' && /only part/i.test(w.message)), '#50.3 browser: 2x1000 emits workspace_check_partial info');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (50/50 v0.5.5 Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 51. v0.5.5 polish: markdown/localized quote headers, non-English quote attributions, product variant dedup, and fast direct draft scan on 100k rows
+  {
+    const dvSrc51 = fs.readFileSync(new URL('./deconstruct_view.mjs', import.meta.url), 'utf8');
+    const s0 = dvSrc51.indexOf('function dedupHeadersClient');
+    const s2 = dvSrc51.indexOf('function parsePptxBrowserEntries');
+    const h1 = dvSrc51.indexOf('function addCurrencyCentsClient');
+    const h2 = dvSrc51.indexOf('function fmtFindingCostClient');
+    const client51 = new Function(
+      'const fmtUsd = c => "$" + (Math.abs(c)/100).toFixed(2);\n' +
+      dvSrc51.slice(h1, h2) + '\n' +
+      dvSrc51.slice(s0, s2) +
+      '; return { deconstructClientFiles, analyzeDraftMessage, checkReplyCoverage };'
+    )();
+    const csv51 = (name, text) => ({ name, rel: name, ext: '.csv', text });
+
+    // #51.1 Markdown & localized header quote blocks (server + browser)
+    const q51 = 'When does the lab reopen?';
+    for (const [label, rep] of [
+      ['*From:* / *Sent:*', 'Thanks\n\n*From:* Kim\n*Sent:* Monday\n\n' + q51],
+      ['**From:** / **Date:**', 'Thanks\n\n**From:** Kim <kim@example.invalid>\n**Date:** Monday\n\n' + q51],
+      ['_From:_ / _To:_', 'Thanks\n\n_From:_ Kim\n_To:_ Team\n\n' + q51],
+      ['**From**: trailing colon', 'Thanks\n\n**From**: Kim\n**Subject**: Re: Lab\n\n' + q51],
+      ['localized **Von:** / **Gesendet:**', 'Danke\n\n**Von:** Kim\n**Gesendet:** Montag\n\n' + q51]
+    ]) {
+      assert.notEqual(checkReplyCoverage(q51, rep).points[0].status, 'matched-terms', `#51.1 server quote ignored: ${label}`);
+      assert.notEqual(client51.checkReplyCoverage(q51, rep).points[0].status, 'matched-terms', `#51.1 browser quote ignored: ${label}`);
+    }
+    assert.equal(checkReplyCoverage(q51, 'The lab reopens Tuesday at 9am.\n\n*From:* Kim\n*Sent:* Monday\n\n' + q51).points[0].status, 'matched-terms', '#51.1 guard: answer above *From:* block still matches');
+    assert.equal(checkReplyCoverage(q51, '*Note* the lab reopens Tuesday morning.').points[0].status, 'matched-terms', '#51.1 guard: emphasis without colon is not stripped');
+
+    // #51.2 Non-English reply quote attribution lines (server + browser)
+    for (const [label, rep] of [
+      ['German single-line', 'Danke\n\nAm Mo., 14. Dez. 2026 um 09:00 Uhr schrieb Kim <kim@example.invalid>:\n\n' + q51],
+      ['German 2-line wrapped', 'Danke\n\nAm Mo., 14. Dez. 2026 um 09:00 Uhr\nschrieb Kim <kim@example.invalid>:\n\n' + q51],
+      ['French', 'Merci\n\nLe lun. 14 d\u00e9c. 2026 \u00e0 09:00, Kim <kim@example.invalid> a \u00e9crit :\n\n' + q51],
+      ['Spanish', 'Gracias\n\nEl lun, 14 dic 2026 a las 9:00, Kim <kim@example.invalid> escribi\u00f3:\n\n' + q51],
+      ['Dutch', 'Bedankt\n\nOp ma 14 dec. 2026 om 09:00 schreef Kim <kim@example.invalid>:\n\n' + q51],
+      ['Italian', 'Grazie\n\nIl giorno lun 14 dic 2026 alle ore 09:00 Kim <kim@example.invalid> ha scritto:\n\n' + q51],
+      ['Portuguese', 'Obrigado\n\nEm seg., 14 de dez. de 2026 \u00e0s 09:00, Kim <kim@example.invalid> escreveu:\n\n' + q51],
+      ['Swedish', 'Tack\n\nDen m\u00e5n 14 dec. 2026 kl 09:00 skrev Kim <kim@example.invalid>:\n\n' + q51]
+    ]) {
+      assert.notEqual(checkReplyCoverage(q51, rep).points[0].status, 'matched-terms', `#51.2 server attr ignored: ${label}`);
+      assert.notEqual(client51.checkReplyCoverage(q51, rep).points[0].status, 'matched-terms', `#51.2 browser attr ignored: ${label}`);
+    }
+    assert.equal(checkReplyCoverage(q51, 'Am Mo., 14. Dez. 2026 schrieb Kim <kim@example.invalid>:\n> ' + q51 + '\nThe lab reopens Monday at noon.').points[0].status, 'matched-terms', '#51.2 guard: answer beneath quoted German attribution matches');
+    assert.equal(checkReplyCoverage('Send me the budget figure.', 'Am Montag schrieb ich das Budget und der budget figure ist bereit.').points[0].status, 'matched-terms', '#51.2 guard: ordinary prose starting Am without trailing colon stays');
+
+    // #51.3 Hyphen/space/case product variant dedup (server + browser)
+    const vpnFiles = [csv51('a.csv', 'host,software\nh1,VPN Gateway\nh2,vpn gateway\nh3,VPN-Gateway\nh4,VPN Gateway\n')];
+    const vpnSrv = analyzeDraftMessage('Applies to: staff. Please upgrade VPN Gateway by Friday.', deconstructFolder(vpnFiles, { rootName: 'x' })).workspaceCheck.matchedItems;
+    const vpnCli = client51.analyzeDraftMessage('Applies to: staff. Please upgrade VPN Gateway by Friday.', client51.deconstructClientFiles(vpnFiles, 'x')).workspaceCheck.matchedItems;
+    assert.equal(vpnSrv.length, 1, '#51.3 server: VPN Gateway variants collapse to 1 item');
+    assert.equal(vpnSrv[0].rowCount, 4, '#51.3 server: VPN Gateway rowCount is 4');
+    assert.equal(vpnCli.length, 1, '#51.3 browser: VPN Gateway variants collapse to 1 item');
+    assert.equal(vpnCli[0].rowCount, 4, '#51.3 browser: VPN Gateway rowCount is 4');
+
+    const cedarFiles = [csv51('c.csv', 'host,software\nh1,Cedar-Backup\nh2,Cedar Backup\nh3,cedar backup\nh4,BirchVPN\n')];
+    const cedarSrvModel = deconstructFolder(cedarFiles, { rootName: 'x' });
+    const cedarCliModel = client51.deconstructClientFiles(cedarFiles, 'x');
+    for (const qTerm of ['Cedar Backup', 'Cedar-Backup', 'CedarBackup']) {
+      const ms = analyzeDraftMessage(`Applies to: staff. Please review ${qTerm} by Friday.`, cedarSrvModel).workspaceCheck.matchedItems;
+      const mc = client51.analyzeDraftMessage(`Applies to: staff. Please review ${qTerm} by Friday.`, cedarCliModel).workspaceCheck.matchedItems;
+      assert.equal(ms.length, 1, `#51.3 server: ${qTerm} -> 1 match`);
+      assert.equal(ms[0].rowCount, 3, `#51.3 server: ${qTerm} rowCount=3`);
+      assert.equal(mc.length, 1, `#51.3 browser: ${qTerm} -> 1 match`);
+      assert.equal(mc[0].rowCount, 3, `#51.3 browser: ${qTerm} rowCount=3`);
+    }
+    const distinctSrv = analyzeDraftMessage('Applies to: staff. Please review Cedar Backup and BirchVPN by Friday.', cedarSrvModel).workspaceCheck.matchedItems;
+    assert.equal(distinctSrv.length, 2, '#51.3 guard: distinct products remain separate');
+
+    // #51.4 Direct draft scan speed on 100,000 rows (<250ms first, missing-ID, and hit checks) + browser >2000-row parity
+    let bigT = 'host,software,cost_center,ticket,vendor\n';
+    for (let i = 0; i < 100000; i++) bigT += `ws-${i},Product ${i} Suite,CC-${i % 900},INC-${100000 + i},Vendor ${i} Group\n`;
+    const bigLines = bigT.split('\n');
+    const bigParts = [];
+    for (let f = 0; f < 5; f++) bigParts.push(csv51(`f${f}.csv`, bigLines[0] + '\n' + bigLines.slice(1 + f * 19990, 1 + (f + 1) * 19990).join('\n')));
+    const bigModel = deconstructFolder(bigParts, { rootName: 'x' });
+    let t0 = performance.now();
+    const d1 = analyzeDraftMessage('Applies to: staff. Please review INC-4 by Friday.', bigModel);
+    const ms1 = performance.now() - t0;
+    t0 = performance.now();
+    const d2 = analyzeDraftMessage('Applies to: staff. Please review INC-999999 and CC-99999 by Friday.', bigModel);
+    const ms2 = performance.now() - t0;
+    t0 = performance.now();
+    const d3 = analyzeDraftMessage('Applies to: staff. Please review Product 50000 Suite on ws-50000 for CC-42 and INC-150000 by Friday.', bigModel);
+    const ms3 = performance.now() - t0;
+    assert.ok(ms1 < 250, `#51.4: first 100k draft check must be <250 ms (got ${Math.round(ms1)} ms)`);
+    assert.ok(ms2 < 250, `#51.4: missing-ID 100k draft check must be <250 ms (got ${Math.round(ms2)} ms)`);
+    assert.ok(ms3 < 250, `#51.4: hit 100k draft check must be <250 ms (got ${Math.round(ms3)} ms)`);
+    assert.equal(d1.workspaceCheck.indexCapped, false, '#51.4: direct 100k scan is not indexCapped');
+    assert.deepEqual(d2.workspaceCheck.unmatchedIds.map(u => u.id).sort(), ['CC-99999', 'INC-999999'], '#51.4: missing IDs flagged on un-truncated 100k folder');
+    const hitTerms = d3.workspaceCheck.matchedItems.map(x => x.term);
+    for (const expected of ['CC-42', 'INC-150000', 'ws-50000', 'Product 50000 Suite']) {
+      assert.ok(hitTerms.includes(expected), `#51.4: 100k hit matched ${expected}`);
+    }
+    // Truncated 24,500-row table still discloses workspace_check_partial
+    let t24 = 'host,ticket\n';
+    for (let i = 1; i <= 24500; i++) t24 += `node-${i},INC-${200000 + i}\n`;
+    const r24 = analyzeDraftMessage('Applies to: staff. Please review INC-999999 by Friday.', deconstructFolder([csv51('t24.csv', t24)], { rootName: 'x' }));
+    assert.equal(r24.workspaceCheck.indexCapped, true, '#51.4: 24.5k truncated table sets indexCapped=true');
+    assert.ok(r24.warnings.some(w => w.code === 'workspace_check_partial'), '#51.4: 24.5k truncated table emits workspace_check_partial');
+
+    // Browser direct-scan parity (>2000 rows, un-truncated across 2 files)
+    const two2500 = [0, 1].map(f => csv51(`p${f}.csv`, 'host,software,ticket\n' + Array.from({ length: 1200 }, (_, i) => `srv-${f}-${i},${i === 77 ? 'Cedar-Backup' : 'Tool ' + i},INC-${30000 + f * 2000 + i}\n`).join('')));
+    const bSrv = analyzeDraftMessage('Applies to: staff. Please review Cedar Backup and INC-30077 and INC-99999 by Friday.', deconstructFolder(two2500, { rootName: 'x' }));
+    const bCli = client51.analyzeDraftMessage('Applies to: staff. Please review Cedar Backup and INC-30077 and INC-99999 by Friday.', client51.deconstructClientFiles(two2500, 'x'));
+    assert.ok(bSrv.workspaceCheck.matchedItems.some(m => m.term === 'INC-30077'), '#51.4 server >2k matches INC-30077');
+    assert.ok(bCli.workspaceCheck.matchedItems.some(m => m.term === 'INC-30077'), '#51.4 browser >2k matches INC-30077');
+    assert.ok(bSrv.workspaceCheck.matchedItems.some(m => /cedar/i.test(m.term)), '#51.4 server >2k matches Cedar Backup');
+    assert.ok(bCli.workspaceCheck.matchedItems.some(m => /cedar/i.test(m.term)), '#51.4 browser >2k matches Cedar Backup');
+    assert.equal(bSrv.workspaceCheck.matchedItems.filter(m => m.term === 'INC-30077').length, bCli.workspaceCheck.matchedItems.filter(m => m.term === 'INC-30077').length, '#51.4 parity: single match');
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (51/51 v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });
