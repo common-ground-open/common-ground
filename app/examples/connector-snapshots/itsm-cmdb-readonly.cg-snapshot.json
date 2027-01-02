@@ -1,0 +1,65 @@
+{
+  "contractVersion": "cg-connector-snapshot.v1",
+  "readOnly": true,
+  "provider": "synthetic-cmdb-export",
+  "capturedAt": "2027-01-02T00:00:00Z",
+  "snapshotId": "snap-cmdb-20270102",
+  "provenance": {
+    "environment": "synthetic-demo",
+    "generator": "cg-example-v1"
+  },
+  "items": [
+    {
+      "rel": "inventory/cmdb-endpoints.csv",
+      "columns": [
+        "Asset ID",
+        "Owner",
+        "Status",
+        "Monthly Cost",
+        "IP"
+      ],
+      "rows": [
+        {
+          "Asset ID": "AST-1001",
+          "Owner": "alder@example.invalid",
+          "Status": "Active",
+          "Monthly Cost": "45.00",
+          "IP": "192.0.2.10"
+        },
+        {
+          "Asset ID": "AST-1002",
+          "Owner": "birch@example.invalid",
+          "Status": "Active",
+          "Monthly Cost": "45.00",
+          "IP": "192.0.2.11"
+        },
+        {
+          "Asset ID": "AST-1003",
+          "Owner": "cedar@example.invalid",
+          "Status": "Active",
+          "Monthly Cost": "60.00",
+          "IP": "198.51.100.12"
+        },
+        {
+          "Asset ID": "AST-1004",
+          "Owner": "elm@example.invalid",
+          "Status": "Active",
+          "Monthly Cost": "60.00",
+          "IP": "203.0.113.13"
+        }
+      ],
+      "sha256": "sha256:f5ea9f355b3194cb2b9002fcfb4f8ca03ff5a966111ab64108fd03096f1379ed",
+      "provenance": {
+        "table": "cmdb_endpoints"
+      }
+    },
+    {
+      "rel": "tickets/offboarding-feed.csv",
+      "text": "Asset ID,Owner,Status\nAST-1001,alder@example.invalid,Active\nAST-1002,birch@example.invalid,Active\nAST-1003,cedar@example.invalid,Offboarded\nAST-1004,elm@example.invalid,Offboarded\n",
+      "sha256": "sha256:3f72124850c98a47ec6f1d0fb8d8add90219e39c4fecbe1c697ef9be27e267ec",
+      "provenance": {
+        "table": "offboarding_feed"
+      }
+    }
+  ]
+}

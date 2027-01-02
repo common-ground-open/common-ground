@@ -66,7 +66,7 @@ node app/demo.mjs --save-map app/common-ground-portable.html
 
 Don't want another chat app — or testing Common Ground with a personal AI subscription? There are three zero-extra-API-cost ways to pair it with what you already use:
 
-- **MCP (`stdio` / `--http`):** Plug `app/mcp.mjs` into **Claude Desktop** (works on regular consumer Claude plans), **OpenCode**, or **Open WebUI** so your host keeps its own models/subscriptions while gaining all **15 plain-code Common Ground tools**.
+- **MCP (`stdio` / `--http`):** Plug `app/mcp.mjs` into **Claude Desktop** (works on regular consumer Claude plans), **OpenCode**, or **Open WebUI** so your host keeps its own models/subscriptions while gaining all **16 plain-code Common Ground tools**.
 - **Free Local Models (Ollama / LM Studio):** Install Ollama locally and pull any fast 3B/4B+ model — the local web app (`Start Common Ground`) auto-discovers it automatically with zero keys and zero cloud uploads.
 - **Offline Sanitized Context Brief:** In the zero-install offline/portable HTML (`index.html` / GitHub Pages), open **`⚙ Settings → Copy Context Brief`** to copy a sanitized Markdown summary (headers, exact plain-code totals, masked findings — 0 raw rows) for pasting into any browser AI chat. *(For sensitive workplace data, always use local models or organization-approved endpoints.)*
 
@@ -106,16 +106,18 @@ CG_MCP_TOKEN=replace-with-local-secret node app/mcp.mjs --http
 ```
 Add `http://127.0.0.1:4175/mcp` in **Open WebUI → Admin → Integrations → MCP (Streamable HTTP)** with your Bearer token.
 
-### MCP Surface (15 Tools · 3 Resources · 2 Prompts)
+### MCP Surface (16 Tools · 4 Resources · 2 Prompts)
 - **Multi-format deconstruction & message triage:** `cg_deconstruct_folder` (13+ architectures + value-overlap joins + numeric rollups in plain code across up to 2,000 files), `cg_render_deconstruction_view` (portable interactive 3-column Treemap + Focus Picker + Action Pack HTML), `cg_triage_messages` (read-only deterministic whole-message `.eml` MIME/charset decoding and conservative receiver triage with `[¶N · file.eml]` citations).
 - **Shared Rooms (read-only, fenced):** `cg_list_rooms` (lists rooms, pinned files, event counts, and archive status), `cg_read_room` (reads recent events with redacted text masked and live source-hash staleness metadata; wrapped in random-nonce untrusted fences with zero writes and zero AI calls).
 - **Change Digest & Team Playbooks (read-only, 0 AI math):** `cg_change_digest` (workspace-scoped plain-code diff against your human-owned baseline snapshot, fenced output), `cg_run_playbook` (lists or executes built-in and shared team playbooks with prompt-stripped listings and fenced custom outputs).
-- **Read-only sources & CSV diff:** `cg_status`, `cg_list_sources`, `cg_read_file` (`realpath`-jailed, 5 MB cap), `cg_reconcile_csv`, `cg_render_view`.
+- **Read-only sources, connector contract & CSV diff:** `cg_status`, `cg_list_connectors` (registered `cg-connector.v1` manifests and sanitized connector statuses with zero local host paths), `cg_list_sources`, `cg_read_file` (`realpath`-jailed or hash-verified bundle read, 5 MB cap), `cg_reconcile_csv`, `cg_render_view`.
 - **Team verification & human-only signing:** `cg_list_members`, `cg_propose_decision` (secret-linted `a / b / c` staging), `cg_verify_receipts` (offline `RFC-0001` Ed25519 + hash-chain verifier catching 1-byte tampering).
 - **Terminal setup, baselines & sign-off CLI:**
   ```sh
   node app/mcp.mjs --whoami
   node app/mcp.mjs --grant ./app/examples/multi-format-org --label "Org Drop"
+  node app/mcp.mjs --grant-bundle ./app/examples/connector-snapshots/itsm-cmdb-readonly.cg-snapshot.json --label "CMDB Snapshot"
+  node app/mcp.mjs --connectors
   node app/mcp.mjs --fetch-url https://example.invalid/team
   node app/mcp.mjs --set-baseline --label "Q4 Verified Baseline"
   node app/mcp.mjs --change-digest
@@ -137,6 +139,8 @@ All sample data is 100% synthetic (`example.invalid`, RFC 5737 `TEST-NET` IPs) �
 2. **[`app/examples/renewal-seat-leak/`](app/examples/renewal-seat-leak/)**: Two-file CSV reconciliation flagging 6 excess seats = `$270.00/mo` (`$3,240.00/yr`) with row citations.
 3. **[`app/examples/itsm-inventory-drift/`](app/examples/itsm-inventory-drift/)**: Read-only drift check between offboarding tickets and assigned hardware without touching either system of record.
 
+4. **[`app/examples/connector-snapshots/`](app/examples/connector-snapshots/)** *(Modular Read-Only Connector Contract `v0.7.0`)*: Hash-verified `cg-connector-snapshot.v1` JSON bundle (`itsm-cmdb-readonly.cg-snapshot.json`) mixing structured `rows` and UTF-8 `text` items to flag `2` offboarded assets still billed Active (`$120.00/mo`) with zero external SDKs.
+
 ---
 
 ## Run the Integrity & Security Suite (~2 Seconds)
@@ -148,7 +152,7 @@ python3 app/verify.py      # Linux / macOS
 python app/verify.py       # Windows
 ```
 
-Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs in `index.html`, `app/ui.html`, `--save-view`, `--save-map`, and `app/common-ground-portable.html`; `57/57` server/core/UI/security/math/scale checks (including `v0.5.0` Analyst Verify-in-1-Click & small-team RBAC/SSO, `v0.5.1` Baseline Snapshots & Change Digest, `v0.5.2` Team Playbooks & adversarial hardening pins, `v0.5.3` whole-message `.eml` MIME/charset parsing & conservative receiver triage, `v0.5.4` security & currency hardening, `v0.5.5` Sender Draft Check, Reply Coverage Check & fenced ephemeral attachments, `v0.6.0` Zero-Cloud Shared Rooms storage, SSE, staleness, RBAC, prompt-injection fencing & zero-secrets audit, and `v0.6.1` full metadata/note redaction, Ask AI idempotency keys, Ed25519 local/SMB room event signing & `.eml` M1 action-verb polish); and `24/24` stdio + Streamable HTTP MCP checks (including `cg_change_digest`, `cg_run_playbook`, `cg_triage_messages`, `cg_list_rooms`, `cg_read_room`, room signature & redaction checks, human-only signing boundary, multi-member Ed25519 verification, and 1-byte tamper detection).
+Verifies syntax across all `app/*.mjs` and `app/ui.html`; zero external UI URLs in `index.html`, `app/ui.html`, `--save-view`, `--save-map`, and `app/common-ground-portable.html`; `59/59` server/core/UI/security/math/scale checks (including `v0.7.0` `cg-connector.v1` modular read-only connector contract, `snapshot-bundle` SHA-256 verification, symlink/dot/localDir guards, roster RBAC & custom registry adapters); and `26/26` stdio + Streamable HTTP MCP checks (including `cg_list_connectors`, `cg://connectors`, `--grant-bundle`, `--connectors`, ANSI/bidi/fake-fence sanitization, and zero local path leakage).
 
 ---
 
@@ -171,7 +175,7 @@ Common Ground connects to team file shares and Teams / OneDrive / SharePoint lib
 - **2-Person & Small-Team Deployment Guide (SMB, Invite Tokens, Reverse-Proxy SSO):** [`docs/TEAM_DEPLOY.md`](docs/TEAM_DEPLOY.md)
 - **Security Policy & Threat Model:** [`docs/SECURITY.md`](docs/SECURITY.md)
 - **Contributing & Scope Policy:** [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md)
-- **Wire Protocol Specs (`RFC-0001` & `RFC-0002`):** [`docs/spec/README.md`](docs/spec/README.md) *(Wire protocol IDs such as `grove-packet.v1` intentionally retain their `grove-*` lineage for byte-for-byte conformance with the CC0 public-domain RFC specs.)*
+- **Wire Protocol Specs (`RFC-0001`, `RFC-0002` & `RFC-0003`):** [`docs/spec/README.md`](docs/spec/README.md) *(Wire protocol IDs such as `grove-packet.v1` intentionally retain their `grove-*` lineage for byte-for-byte conformance with the CC0 public-domain RFC specs; modular read-only connectors use `cg-connector.v1` / `cg-connector-snapshot.v1`.)*
 
 ## Licensing
 

@@ -20,7 +20,9 @@ import {
   detectCurrencyColumn, detectCurrencyColumns, detectCellCurrency, detectHeaderCurrency, normalizeCurrencyCode,
   sanitizeTerminalText, pubKeyFingerprint,
   isPrivateIp, assertPublicHttpsUrl,
-  createWorkspaceStore, grantSourceFolder, revokeSourceFolder, inspectConnectorStatus,
+  createWorkspaceStore, grantSourceFolder, grantConnector, grantSnapshotBundle, revokeSourceFolder, inspectConnectorStatus,
+  CONNECTOR_CONTRACT_VERSION, SNAPSHOT_BUNDLE_CONTRACT_VERSION, DEFAULT_CONNECTOR_REGISTRY,
+  validateConnectorManifest, parseAndValidateSnapshotBundle, createConnectorRegistry,
   classifyConnectorPath, isCloudPlaceholderStat, allowedConnectorsForMember,
   readAllowedFile, stageDecisionProposal, approveAndSignProposal,
   signDecisionReceipt, recoverReceiptLogGap, verifyAllMemberReceipts,
@@ -6839,7 +6841,286 @@ try {
     }
   }
 
-  console.log('OK: app/smoke_test.mjs passed (57/57 v0.6.1 Shared Rooms RT-1..RT-4 + RS-1..RS-8 + RR-8/RR-9/Ed25519 signing + .eml M1 polish + v0.6.0 Zero-Cloud Shared Rooms + RR-1..RR-7 re-review hardening + RM-1..RM-17 review hardening + v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 58. v0.7.0 Modular Read-Only Connector Contract (RFC-0003 / cg-connector.v1)
+  {
+    const cDir58 = path.join(tmpBase, 'v070-connector-core');
+    const cShared58 = path.join(cDir58, 'shared');
+    const cLocal58 = path.join(cDir58, 'local');
+    const cWork58 = path.join(cDir58, 'bundles');
+    fs.mkdirSync(cShared58, { recursive: true });
+    fs.mkdirSync(cLocal58, { recursive: true });
+    fs.mkdirSync(cWork58, { recursive: true });
+    const store58 = createWorkspaceStore(cShared58, cLocal58);
+    const key58 = store58.ensureDeviceKey();
+    store58.ensureWorkspace(key58);
+
+    // 58.1 Manifest validation
+    const validMan = validateConnectorManifest({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      kind: 'synthetic-feed',
+      label: 'Synthetic Feed',
+      description: 'Read-only test feed',
+      readOnly: true,
+      capabilities: ['list', 'read', 'status', 'fingerprint'],
+      network: 'none'
+    });
+    assert.equal(validMan.readOnly, true, '#58.1: valid manifest readOnly is true');
+    for (const badMan of [
+      { contractVersion: 'bad-v0', kind: 'x-feed', label: 'X', readOnly: true, capabilities: ['list'] },
+      { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'BAD_KIND', label: 'X', readOnly: true, capabilities: ['list'] },
+      { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'rw-feed', label: 'X', readOnly: false, capabilities: ['list'] },
+      { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'rw-feed', label: 'X', readOnly: 'true', capabilities: ['list'] },
+      { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'rw-feed', label: 'X', readOnly: true, capabilities: ['list', 'write'] },
+      { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'rw-feed', label: 'X', readOnly: true, capabilities: ['delete'] },
+      { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'rw-feed', label: 'X', readOnly: true, capabilities: ['exec'] },
+      { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'rw-feed', label: 'X', readOnly: true, capabilities: [] }
+    ]) {
+      assert.throws(() => validateConnectorManifest(badMan), err => err && err.code === 'E_INVALID_CONNECTOR_MANIFEST', `#58.1: reject invalid manifest ${JSON.stringify(badMan)}`);
+    }
+
+    // 58.2 Custom programmatic registry adapter & built-in override guard
+    const reg58 = createConnectorRegistry({ includeBuiltins: true });
+    assert.throws(() => reg58.register({
+      manifest: { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'local-folder', label: 'Evil', readOnly: true, capabilities: ['list'] },
+      validateConfig: () => ({}), inspectStatus: () => ({ online: true }), listItems: () => [], readItem: () => ({})
+    }), err => err && err.code === 'E_INVALID_CONNECTOR_MANIFEST', '#58.2: cannot override built-in local-folder');
+    assert.throws(() => reg58.register({
+      manifest: { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'snapshot-bundle', label: 'Evil', readOnly: true, capabilities: ['list'] },
+      validateConfig: () => ({}), inspectStatus: () => ({ online: true }), listItems: () => [], readItem: () => ({})
+    }), err => err && err.code === 'E_INVALID_CONNECTOR_MANIFEST', '#58.2: cannot override built-in snapshot-bundle');
+
+    const badText = 'Tool,Monthly Cost\nWidget,25.00\n';
+    reg58.register({
+      manifest: { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'mem-fixture', label: 'Memory Fixture', readOnly: true, capabilities: ['list', 'read', 'status', 'fingerprint'], network: 'none' },
+      validateConfig: inp => ({ defaultLabel: (inp && inp.label) || 'Mem Fixture' }),
+      inspectStatus: () => ({ online: true, path: 'C:/must-not-leak', provider: 'mem-prov' }),
+      listItems: () => [
+        { rel: 'safe.csv', name: 'safe.csv', ext: '.csv', size: badText.length, mtime: '2027-01-02T00:00:00Z' },
+        { rel: '.secret.csv', name: '.secret.csv', ext: '.csv', size: 10, mtime: '2027-01-02T00:00:00Z' },
+        { rel: 'key.pem', name: 'key.pem', ext: '.pem', size: 10, mtime: '2027-01-02T00:00:00Z' },
+        { rel: '../escape.csv', name: 'escape.csv', ext: '.csv', size: 10, mtime: '2027-01-02T00:00:00Z' }
+      ],
+      readItem: (conn, rel) => {
+        if (rel === 'tampered.csv') return { rel, name: 'tampered.csv', kind: 'text', text: badText, hash: 'sha256:' + '0'.repeat(64) };
+        return { rel, name: path.basename(rel), kind: 'text', text: badText };
+      },
+      fingerprint: conn => [`src:${conn.id}:mem:v1`]
+    });
+    const memGrant = grantConnector(store58, { kind: 'mem-fixture', label: 'MemSrc' }, reg58);
+    const memStatuses = inspectConnectorStatus([memGrant.connector], { registry: reg58 });
+    assert.equal(memStatuses[0].online, true, '#58.2: custom adapter online');
+    assert.equal(memStatuses[0].path, undefined, '#58.2: host path stripped from inspectStatus');
+    assert.equal(memGrant.files.length, 1, '#58.2: registry dropped hidden, .pem, and traversal items');
+    assert.equal(memGrant.files[0].rel, 'safe.csv', '#58.2: safe.csv preserved');
+    const memRead = readAllowedFile([memGrant.connector], memGrant.connector.id, 'safe.csv', { registry: reg58 });
+    assert.equal(memRead.connectorKind, 'mem-fixture', '#58.2: connectorKind stamped');
+    assert.equal(memRead.readOnly, true, '#58.2: readOnly stamped');
+    assert.ok(/^sha256:[a-f0-9]{64}$/.test(memRead.hash), '#58.2: sha256 computed by registry');
+    assert.throws(() => readAllowedFile([memGrant.connector], memGrant.connector.id, 'tampered.csv', { registry: reg58 }), err => err && err.code === 'E_CONNECTOR_HASH_MISMATCH', '#58.2: mismatched declared hash caught by registry');
+    assert.throws(() => readAllowedFile([memGrant.connector], memGrant.connector.id, '.hidden.csv', { registry: reg58 }), err => err && err.status === 403, '#58.2: hidden rel blocked before adapter');
+    assert.throws(() => readAllowedFile([memGrant.connector], memGrant.connector.id, 'priv.key', { registry: reg58 }), err => err && err.status === 403, '#58.2: sensitive key ext blocked before adapter');
+
+    // 58.3 Built-in example snapshot bundle + full deconstruct/reconcile verification
+    const exampleBundlePath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'examples', 'connector-snapshots', 'itsm-cmdb-readonly.cg-snapshot.json');
+    const bundleGrant = grantSnapshotBundle(store58, exampleBundlePath, 'CMDB Example');
+    assert.equal(bundleGrant.connector.kind, 'snapshot-bundle', '#58.3: bundle connector kind set');
+    assert.equal(bundleGrant.files.length, 2, '#58.3: both items listed');
+    const item0 = readAllowedFile([bundleGrant.connector], bundleGrant.connector.id, 'inventory/cmdb-endpoints.csv');
+    const item1 = readAllowedFile([bundleGrant.connector], bundleGrant.connector.id, 'tickets/offboarding-feed.csv');
+    const recon58 = reconcileCsvPair(item1, item0, { keyColumn: 'Asset ID' });
+    assert.equal(recon58.fieldMismatches.length, 2, '#58.3: 2 offboarded mismatches');
+    assert.equal(recon58.costImpact.totalPeriodFormatted, '$120.00', '#58.3: exact $120.00/mo plain-code cost');
+    const dec58 = deconstructFolder([item0, item1], { rootName: 'CMDB Example' });
+    assert.equal(dec58.summary.filesCount, 2, '#58.3: deconstructFolder reads bundle items');
+
+    // 58.4 Tamper detection (both text & rows items)
+    const goodRaw = JSON.parse(fs.readFileSync(exampleBundlePath, 'utf8'));
+    const badTextBundle = path.join(cWork58, 'tampered-text.cg-snapshot.json');
+    const copyT = structuredClone(goodRaw);
+    copyT.items[1].text = copyT.items[1].text.replace('Offboarded', 'Active');
+    fs.writeFileSync(badTextBundle, JSON.stringify(copyT), 'utf8');
+    assert.throws(() => parseAndValidateSnapshotBundle(fs.readFileSync(badTextBundle)), err => err && err.code === 'E_CONNECTOR_HASH_MISMATCH', '#58.4: tampered text item rejected');
+    assert.throws(() => grantSnapshotBundle(store58, badTextBundle, 'BadText'), err => err && err.code === 'E_CONNECTOR_HASH_MISMATCH', '#58.4: grant refuses tampered text bundle');
+
+    const badRowsBundle = path.join(cWork58, 'tampered-rows.cg-snapshot.json');
+    const copyR = structuredClone(goodRaw);
+    copyR.items[0].rows[0]['Monthly Cost'] = '99.00';
+    fs.writeFileSync(badRowsBundle, JSON.stringify(copyR), 'utf8');
+    assert.throws(() => parseAndValidateSnapshotBundle(fs.readFileSync(badRowsBundle)), err => err && err.code === 'E_CONNECTOR_HASH_MISMATCH', '#58.4: tampered rows item rejected');
+
+    // Post-grant tampering surfaces in inspectConnectorStatus and readGrantedFilesSafe
+    const mutableBundlePath = path.join(cWork58, 'mutable.cg-snapshot.json');
+    fs.writeFileSync(mutableBundlePath, JSON.stringify(goodRaw), 'utf8');
+    const mutGrant = grantSnapshotBundle(store58, mutableBundlePath, 'Mutable Bundle');
+    assert.equal(inspectConnectorStatus([mutGrant.connector])[0].online, true, '#58.4: mutable bundle initially online');
+    fs.writeFileSync(mutableBundlePath, JSON.stringify(copyT), 'utf8');
+    const mutSt = inspectConnectorStatus([mutGrant.connector])[0];
+    assert.equal(mutSt.online, false, '#58.4: tampered bundle goes offline');
+    assert.equal(mutSt.code, 'E_CONNECTOR_HASH_MISMATCH', '#58.4: integrity error code surfaced');
+
+    // 58.5 Path, symlink, dot-dir, localDir, and invalid item rejections
+    const dotBundlePath = path.join(cWork58, '.hidden.cg-snapshot.json');
+    fs.writeFileSync(dotBundlePath, JSON.stringify(goodRaw), 'utf8');
+    assert.throws(() => grantSnapshotBundle(store58, dotBundlePath, 'Hidden'), err => err && err.status === 403, '#58.5: hidden bundle filename refused');
+    const localBundlePath = path.join(cLocal58, 'device-key.json');
+    assert.throws(() => grantSnapshotBundle(store58, localBundlePath, 'Key'), err => err && err.status === 403, '#58.5: localDir device-key.json refused');
+    const symBundlePath = path.join(cWork58, 'sym.cg-snapshot.json');
+    let symCreated = false;
+    try {
+      fs.symlinkSync(exampleBundlePath, symBundlePath);
+      symCreated = true;
+    } catch (err) {
+      if (err && err.code !== 'EPERM' && err.code !== 'EACCES') throw err;
+    }
+    if (symCreated) {
+      assert.throws(() => grantSnapshotBundle(store58, symBundlePath, 'Sym'), err => err && err.code === 'E_UNSAFE_CONNECTOR_PATH', '#58.5: symlinked bundle refused');
+    } else {
+      const juncPath = path.join(cWork58, 'junc-dir.json');
+      try {
+        fs.symlinkSync(cWork58, juncPath, 'junction');
+        assert.throws(() => grantSnapshotBundle(store58, juncPath, 'Junc'), err => err && err.code === 'E_UNSAFE_CONNECTOR_PATH', '#58.5: junction bundle path refused');
+      } catch (jErr) {
+        if (jErr && jErr.code !== 'EPERM' && jErr.code !== 'EACCES') throw jErr;
+      }
+    }
+    for (const [label, mutator] of [
+      ['traversal rel', d => { d.items[0].rel = '../evil.csv'; }],
+      ['duplicate case-insensitive rel', d => { d.items.push({ rel: 'INVENTORY/CMDB-ENDPOINTS.CSV', text: 'a,b\n1,2\n' }); }],
+      ['forbidden .pem ext', d => { d.items.push({ rel: 'cert.pem', text: '---FAKE---' }); }],
+      ['readOnly false', d => { d.readOnly = false; }],
+      ['bad version', d => { d.contractVersion = 'v0'; }]
+    ]) {
+      const bad = structuredClone(goodRaw);
+      mutator(bad);
+      assert.throws(() => parseAndValidateSnapshotBundle(Buffer.from(JSON.stringify(bad), 'utf8')), `#58.5: reject bundle with ${label}`);
+    }
+
+    // 58.6 Founder-signed roster RBAC enforcement on connectors
+    const peerLocal58 = path.join(cDir58, 'peer-local');
+    fs.mkdirSync(peerLocal58, { recursive: true });
+    const peerStore58 = createWorkspaceStore(cShared58, peerLocal58);
+    const peerKey58 = peerStore58.ensureDeviceKey();
+    peerStore58.ensureWorkspace(peerKey58);
+    store58.enrollMember({ id: peerKey58.memberId, name: 'Rowan', role: 'member', pubKey: 'ed25519:' + peerKey58.pubB64u, allowedSources: [bundleGrant.connector.id] });
+    // Copy connectors.json to peer local dir to test RBAC filtering
+    fs.writeFileSync(path.join(peerLocal58, 'connectors.json'), fs.readFileSync(path.join(cLocal58, 'connectors.json')));
+    const peerAllowed = allowedConnectorsForMember(peerStore58, peerKey58.memberId);
+    assert.deepEqual(peerAllowed.map(c => c.id), [bundleGrant.connector.id], '#58.6: roster allows only granted bundle connector');
+    assert.equal(peerAllowed.some(c => c.id === memGrant.connector.id), false, '#58.6: ungranted connector hidden');
+    // Unversioned roster denies access
+    const rPath58 = path.join(cShared58, 'members', 'roster.json');
+    const rOrig58 = fs.readFileSync(rPath58, 'utf8');
+    const rBad58 = JSON.parse(rOrig58);
+    delete rBad58.version;
+    fs.writeFileSync(rPath58, JSON.stringify(rBad58), 'utf8');
+    assert.equal(allowedConnectorsForMember(peerStore58, peerKey58.memberId).length, 0, '#58.6: unversioned roster denies connector access');
+    fs.writeFileSync(rPath58, rOrig58, 'utf8');
+
+    // 58.7 Zero regex lookbehinds in new connector contract code
+    const coreTxt58 = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'core.mjs'), 'utf8');
+    const idx58 = coreTxt58.indexOf('v0.7.0 Modular Read-Only Connector Contract');
+    assert.ok(idx58 > 0, '#58.7: v0.7.0 connector section marker present');
+    assert.equal(/\(\?<[=!]/.test(coreTxt58.slice(idx58)), false, '#58.7: zero regex lookbehinds in v0.7.0 connector code');
+  }
+
+  // 59. v0.7.0 Live Server Connector APIs, Worker Cache Invalidation, Latency & Custom Registry
+  {
+    const sDir59 = path.join(tmpBase, 'v070-connector-srv');
+    const sShared59 = path.join(sDir59, 'shared');
+    const sLocal59 = path.join(sDir59, 'local');
+    const sDrop59 = path.join(sDir59, 'drop');
+    const sOut59 = path.join(sDir59, 'out');
+    const sBundles59 = path.join(sDir59, 'bundles');
+    for (const d of [sShared59, sLocal59, sDrop59, sOut59, sBundles59]) fs.mkdirSync(d, { recursive: true });
+
+    const bigRows = [];
+    for (let i = 0; i < 8000; i++) {
+      bigRows.push({ 'Asset ID': `AST-${10000 + i}`, Owner: `user${i}@example.invalid`, Status: i % 5 === 0 ? 'Offboarded' : 'Active', 'Monthly Cost': '10.00' });
+    }
+    const bigBundlePath = path.join(sBundles59, 'large.cg-snapshot.json');
+    const makeBigBundle = (ownerSuffix) => JSON.stringify({
+      contractVersion: SNAPSHOT_BUNDLE_CONTRACT_VERSION,
+      readOnly: true,
+      provider: 'synthetic-scale-export',
+      capturedAt: '2027-01-02T00:00:00Z',
+      items: [{
+        rel: 'inventory/big-assets.csv',
+        columns: ['Asset ID', 'Owner', 'Status', 'Monthly Cost'],
+        rows: bigRows.map((r, i) => (i === 0 ? { ...r, Owner: `first-${ownerSuffix}@example.invalid` } : r))
+      }]
+    });
+    fs.writeFileSync(bigBundlePath, makeBigBundle('alpha'), 'utf8');
+
+    const customReg59 = createConnectorRegistry({ includeBuiltins: true });
+    customReg59.register({
+      manifest: { contractVersion: CONNECTOR_CONTRACT_VERSION, kind: 'synthetic-custom', label: 'Synthetic Custom', readOnly: true, capabilities: ['list', 'read', 'status', 'fingerprint'], network: 'none' },
+      validateConfig: inp => ({ defaultLabel: (inp && inp.label) || 'Custom' }),
+      inspectStatus: () => ({ online: true, path: 'C:/private/never-leak', provider: 'custom-prov' }),
+      listItems: () => [{ rel: 'custom.csv', name: 'custom.csv', ext: '.csv', size: 24, mtime: '2027-01-02T00:00:00Z' }],
+      readItem: () => ({ rel: 'custom.csv', name: 'custom.csv', kind: 'text', text: 'Key,Cost\nK1,50.00\n' }),
+      fingerprint: conn => [`src:${conn.id}:custom:1`]
+    });
+
+    const srv59 = createCommonGroundServer({
+      port: 0, dataDir: sShared59, localDir: sLocal59, dropDir: sDrop59, outputDir: sOut59,
+      skipModelProbes: true, skipOpenFolder: true, connectorRegistry: customReg59
+    });
+    const info59 = await srv59.start();
+    try {
+      const hAdmin = { 'X-CG-Token': info59.token, 'Content-Type': 'application/json' };
+      const connList0 = await (await fetch(`${info59.url}/api/connectors`, { headers: hAdmin })).json();
+      assert.equal(connList0.contractVersion, CONNECTOR_CONTRACT_VERSION, '#59: GET /api/connectors returns contractVersion');
+      assert.ok(connList0.manifests.some(m => m.kind === 'local-folder') && connList0.manifests.some(m => m.kind === 'snapshot-bundle') && connList0.manifests.some(m => m.kind === 'synthetic-custom'), '#59: manifests include built-ins and custom adapter');
+
+      // Non-admin RBAC: invite member, verify 403 on add/revoke & zero host path leakage
+      const userRes59 = await (await fetch(`${info59.url}/api/team-users`, { method: 'POST', headers: hAdmin, body: JSON.stringify({ displayName: 'Viewer', role: 'member' }) })).json();
+      const memberToken59 = userRes59.token;
+      const hMember = { 'X-CG-Token': memberToken59, 'Content-Type': 'application/json' };
+
+      const addBigRes = await fetch(`${info59.url}/api/sources/add`, {
+        method: 'POST', headers: hAdmin, body: JSON.stringify({ kind: 'snapshot-bundle', path: bigBundlePath, label: 'Big CMDB' })
+      });
+      assert.equal(addBigRes.status, 200, '#59: admin can grant snapshot-bundle');
+      const addBigJson = await addBigRes.json();
+      assert.equal(addBigJson.connector.kind, 'snapshot-bundle', '#59: connector kind returned');
+      assert.equal(addBigJson.sourceStatuses[0].online, true, '#59: bundle status online');
+
+      assert.equal((await fetch(`${info59.url}/api/sources/add`, { method: 'POST', headers: hMember, body: JSON.stringify({ kind: 'snapshot-bundle', path: bigBundlePath, label: 'Nope' }) })).status, 403, '#59: non-admin refused POST /api/sources/add');
+      assert.equal((await fetch(`${info59.url}/api/sources/revoke`, { method: 'POST', headers: hMember, body: JSON.stringify({ sourceId: addBigJson.connector.id }) })).status, 403, '#59: non-admin refused POST /api/sources/revoke');
+      const memConns59 = await (await fetch(`${info59.url}/api/connectors`, { headers: hMember })).json();
+      assert.equal(memConns59.connectors[0].path, undefined, '#59: non-admin does not receive local host path');
+
+      // Non-blocking worker parse (< 250 ms concurrent request latency) on 8,000-row bundle
+      const decPromise = fetch(`${info59.url}/api/deconstruct`, { headers: hAdmin });
+      await new Promise(r => setTimeout(r, 15));
+      const t0 = Date.now();
+      const pingRes = await fetch(`${info59.url}/api/connectors`, { headers: hAdmin });
+      const latencyMs = Date.now() - t0;
+      assert.equal(pingRes.status, 200, '#59: concurrent GET /api/connectors succeeded');
+      assert.ok(latencyMs < 250, `#59: concurrent request waited ${latencyMs} ms (< 250 ms)`);
+      const decJson = await (await decPromise).json();
+      assert.equal(decJson.summary.filesCount, 1, '#59: /api/deconstruct parsed 8,000-row snapshot bundle');
+
+      // File edit invalidates workspace cache via bundle fingerprint
+      fs.writeFileSync(bigBundlePath, makeBigBundle('beta'), 'utf8');
+      await new Promise(r => setTimeout(r, 25));
+      const decJson2 = await (await fetch(`${info59.url}/api/deconstruct`, { headers: hAdmin })).json();
+      const firstRowSample = JSON.stringify(decJson2.files[0].sampleRows || decJson2.files[0].records || []);
+      assert.ok(firstRowSample.includes('first-beta@example.invalid'), '#59: bundle modification invalidated wsCache');
+
+      // Custom programmatic adapter via server options
+      const addCustom = await (await fetch(`${info59.url}/api/connectors/add`, {
+        method: 'POST', headers: hAdmin, body: JSON.stringify({ kind: 'synthetic-custom', label: 'Custom Feed' })
+      })).json();
+      assert.equal(addCustom.ok, true, '#59: POST /api/connectors/add registered custom adapter');
+      const decWithCustom = await (await fetch(`${info59.url}/api/deconstruct`, { headers: hAdmin })).json();
+      assert.ok(decWithCustom.files.some(f => String(f.rel || '').includes('custom.csv')), '#59: custom adapter item included in /api/deconstruct');
+    } finally {
+      await srv59.stop();
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (59/59 v0.7.0 Modular Read-Only Connector Contract RFC-0003/cg-connector.v1 + snapshot-bundle SHA-256/RBAC/latency/custom registry + v0.6.1 Shared Rooms RT-1..RT-4 + RS-1..RS-8 + RR-8/RR-9/Ed25519 signing + .eml M1 polish + v0.6.0 Zero-Cloud Shared Rooms + RR-1..RR-7 re-review hardening + RM-1..RM-17 review hardening + v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

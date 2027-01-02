@@ -34,7 +34,7 @@ try {
   const prioritySkipped = [];
   const otherSkipped = [];
   for (const s of allSkipped) {
-    if (s && (s.reason === 'source-offline' || String(s.ext || '').toLowerCase() === '.eml' || /\.eml$/i.test(String(s.name || '')))) prioritySkipped.push(s);
+    if (s && (s.reason === 'source-offline' || s.reason === 'connector-hash-mismatch' || String(s.ext || '').toLowerCase() === '.eml' || /\.eml$/i.test(String(s.name || '')))) prioritySkipped.push(s);
     else otherSkipped.push(s);
   }
   const skippedFiles = [...prioritySkipped, ...otherSkipped].slice(0, Math.max(200, prioritySkipped.length));

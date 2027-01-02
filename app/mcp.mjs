@@ -30,7 +30,11 @@ import {
   approveAndSignProposal,
   recoverReceiptLogGap,
   verifyAllMemberReceipts,
+  CONNECTOR_CONTRACT_VERSION,
+  DEFAULT_CONNECTOR_REGISTRY,
   grantSourceFolder,
+  grantSnapshotBundle,
+  inspectConnectorStatus,
   snapshotPublicUrl,
   allowedConnectorsForMember,
   listAllowedFiles,
@@ -243,6 +247,39 @@ function sanitizeMcpReceiptReport(report) {
   };
 }
 
+function sanitizeMcpConnectorStatus(s) {
+  const src = s && typeof s === 'object' ? s : {};
+  const out = {
+    id: cleanUntrustedMcpField(src.id, 64),
+    label: cleanUntrustedMcpField(src.label, 64),
+    kind: cleanUntrustedMcpField(src.kind || 'local-folder', 32),
+    contractVersion: CONNECTOR_CONTRACT_VERSION,
+    readOnly: true,
+    mountType: cleanUntrustedMcpField(src.mountType || src.kind || 'local-folder', 32),
+    online: Boolean(src.online),
+    hint: cleanUntrustedMcpField(src.hint || '', 240)
+  };
+  if (src.code) out.code = cleanUntrustedMcpField(src.code, 48);
+  if (src.provider) out.provider = cleanUntrustedMcpField(src.provider, 64);
+  if (src.capturedAt) out.capturedAt = cleanUntrustedMcpField(src.capturedAt, 40);
+  if (typeof src.itemCount === 'number' && Number.isFinite(src.itemCount)) out.itemCount = Math.max(0, Math.floor(src.itemCount));
+  return out;
+}
+
+function sanitizeMcpProvenance(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 8) break;
+    if (!/^[a-zA-Z0-9_-]{1,32}$/.test(k) || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (typeof v === 'string') { out[k] = cleanUntrustedMcpField(v, 160); count++; }
+    else if (typeof v === 'number' && Number.isFinite(v)) { out[k] = v; count++; }
+    else if (typeof v === 'boolean') { out[k] = v; count++; }
+  }
+  return count ? out : null;
+}
+
 function fenceUntrustedMcpData(label, raw) {
   const nonce = crypto.randomBytes(4).toString('hex');
   const safeLabel = String(label || 'DATA').replace(/[^A-Za-z0-9 _:-]/g, '').trim().slice(0, 64) || 'DATA';
@@ -251,7 +288,7 @@ function fenceUntrustedMcpData(label, raw) {
 }
 import { renderReconcileViewHtml, renderDeconstructionViewHtml } from './view.mjs';
 
-const SERVER_INFO = { name: 'common-ground-mcp', version: '0.6.1' };
+const SERVER_INFO = { name: 'common-ground-mcp', version: '0.7.0' };
 const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 
 const TOOLS = [
@@ -467,6 +504,11 @@ const TOOLS = [
     }
   },
   {
+    name: 'cg_list_connectors',
+    description: 'List registered read-only connector manifests (cg-connector.v1) and granted connectors for this member with online and integrity status. Never exposes local host paths. Strictly read-only.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
     name: 'cg_read_room',
     description: 'Read-only inspection of a Shared Room\'s recent events and live source-hash staleness metadata. Redacted events omit hidden text; all share-supplied fields are sanitized and wrapped in a random-nonce fence. Zero writes, zero AI calls.',
     inputSchema: {
@@ -484,7 +526,8 @@ const TOOLS = [
 const RESOURCES = [
   { uri: 'cg://status', name: 'Workspace Status', description: 'Live Common Ground metadata, member count, pending proposals, and receipt verification summary.', mimeType: 'application/json' },
   { uri: 'cg://members', name: 'Enrolled Members', description: 'Public profiles and Ed25519 public keys of enrolled workspace members.', mimeType: 'application/json' },
-  { uri: 'cg://receipts/verification', name: 'Receipt Verification Report', description: 'Plain-code RFC-0001 Ed25519 verification report across all enrolled members.', mimeType: 'application/json' }
+  { uri: 'cg://receipts/verification', name: 'Receipt Verification Report', description: 'Plain-code RFC-0001 Ed25519 verification report across all enrolled members.', mimeType: 'application/json' },
+  { uri: 'cg://connectors', name: 'Read-Only Connectors', description: 'Registered cg-connector.v1 manifests and sanitized status of granted connectors (no local paths).', mimeType: 'application/json' }
 ];
 
 const PROMPTS = [
@@ -509,6 +552,7 @@ export function createCommonGroundMcpHandler(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
   const dropDir = options.dropDir !== undefined ? options.dropDir : DEFAULT_MCP_DROP_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
+  const connectorRegistry = options.connectorRegistry || DEFAULT_CONNECTOR_REGISTRY;
   const snapshots = createSnapshotStore(localDir);
   const playbooks = createPlaybookStore(dataDir);
   const triageHandled = createTriageHandledStore(localDir);
@@ -562,15 +606,15 @@ export function createCommonGroundMcpHandler(options = {}) {
     }
     if (args.leftSourceId && args.leftRel && args.rightSourceId && args.rightRel) {
       return {
-        leftFile: readAllowedFile(mine, String(args.leftSourceId), String(args.leftRel)),
-        rightFile: readAllowedFile(mine, String(args.rightSourceId), String(args.rightRel))
+        leftFile: readAllowedFile(mine, String(args.leftSourceId), String(args.leftRel), { registry: connectorRegistry }),
+        rightFile: readAllowedFile(mine, String(args.rightSourceId), String(args.rightRel), { registry: connectorRegistry })
       };
     }
-    const csvFiles = listAllowedFiles(mine).filter(f => f.ext === '.csv').slice(0, 12);
+    const csvFiles = listAllowedFiles(mine, '', { registry: connectorRegistry }).filter(f => f.ext === '.csv').slice(0, 12);
     if (csvFiles.length < 2) return { csvFiles };
     return {
-      leftFile: readAllowedFile(mine, csvFiles[0].sourceId, csvFiles[0].rel),
-      rightFile: readAllowedFile(mine, csvFiles[1].sourceId, csvFiles[1].rel)
+      leftFile: readAllowedFile(mine, csvFiles[0].sourceId, csvFiles[0].rel, { registry: connectorRegistry }),
+      rightFile: readAllowedFile(mine, csvFiles[1].sourceId, csvFiles[1].rel, { registry: connectorRegistry })
     };
   }
 
@@ -582,23 +626,65 @@ export function createCommonGroundMcpHandler(options = {}) {
       return { content: [{ type: 'text', text: JSON.stringify(st, null, 2) }], structuredContent: st };
     }
 
-    if (name === 'cg_list_sources') {
-      const files = listAllowedFiles(mine, String(args.query || ''));
-      const out = {
-        connectors: mine.map(c => ({ id: c.id, label: c.label })),
-        files: files.map(f => ({ sourceId: f.sourceId, sourceLabel: f.sourceLabel, rel: f.rel, name: f.name, ext: f.ext, size: f.size, mtime: f.mtime }))
+    if (name === 'cg_list_connectors') {
+      const manifests = connectorRegistry.listManifests();
+      const statuses = inspectConnectorStatus(mine, { registry: connectorRegistry }).map(sanitizeMcpConnectorStatus);
+      const out = { contractVersion: CONNECTOR_CONTRACT_VERSION, manifests, connectors: statuses };
+      return {
+        content: [{ type: 'text', text: fenceUntrustedMcpData('CONNECTORS', JSON.stringify(out, null, 2)) }],
+        structuredContent: out
       };
-      return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], structuredContent: out };
+    }
+
+    if (name === 'cg_list_sources') {
+      const files = listAllowedFiles(mine, String(args.query || ''), { registry: connectorRegistry });
+      const statusMap = new Map(inspectConnectorStatus(mine, { registry: connectorRegistry }).map(s => [s.id, sanitizeMcpConnectorStatus(s)]));
+      const out = {
+        connectors: mine.map(c => {
+          const st = statusMap.get(c.id);
+          return {
+            id: cleanUntrustedMcpField(c.id, 64),
+            label: cleanUntrustedMcpField(c.label, 64),
+            kind: cleanUntrustedMcpField(c.kind || 'local-folder', 32),
+            contractVersion: CONNECTOR_CONTRACT_VERSION,
+            readOnly: true,
+            online: st ? st.online : false,
+            ...(st && st.provider ? { provider: st.provider } : {}),
+            ...(st && st.capturedAt ? { capturedAt: st.capturedAt } : {})
+          };
+        }),
+        files: files.map(f => ({
+          sourceId: cleanUntrustedMcpField(f.sourceId, 64),
+          sourceLabel: cleanUntrustedMcpField(f.sourceLabel, 64),
+          connectorKind: cleanUntrustedMcpField(f.connectorKind || 'local-folder', 32),
+          rel: cleanUntrustedMcpPath(f.rel, 180),
+          name: cleanUntrustedMcpField(f.name, 120),
+          ext: f.ext,
+          size: f.size,
+          mtime: f.mtime
+        }))
+      };
+      return { content: [{ type: 'text', text: fenceUntrustedMcpData('SOURCES', JSON.stringify(out, null, 2)) }], structuredContent: out };
     }
 
     if (name === 'cg_read_file') {
-      const f = readAllowedFile(mine, String(args.sourceId || ''), String(args.rel || ''));
+      const f = readAllowedFile(mine, String(args.sourceId || ''), String(args.rel || ''), { registry: connectorRegistry });
       const summaryText = f.kind === 'image'
         ? fenceUntrustedMcpData('FILE METADATA', `Image file: ${f.rel} (${f.size} bytes, ${f.hash})`)
         : fenceUntrustedMcpData('FILE DATA', `File: ${f.rel} (${f.size} bytes, ${f.hash})\n\n${f.text || ''}`);
+      const safeProv = sanitizeMcpProvenance(f.provenance);
       return {
         content: [{ type: 'text', text: summaryText }],
-        structuredContent: { sourceId: f.sourceId, name: f.name, rel: f.rel, kind: f.kind, hash: f.hash, size: f.size }
+        structuredContent: {
+          sourceId: cleanUntrustedMcpField(f.sourceId, 64),
+          connectorKind: cleanUntrustedMcpField(f.connectorKind || 'local-folder', 32),
+          name: cleanUntrustedMcpField(f.name, 120),
+          rel: cleanUntrustedMcpPath(f.rel, 180),
+          kind: f.kind,
+          hash: f.hash,
+          size: f.size,
+          ...(safeProv ? { provenance: safeProv } : {})
+        }
       };
     }
 
@@ -606,7 +692,7 @@ export function createCommonGroundMcpHandler(options = {}) {
       const resolved = resolveReconcileInputs(mine, args);
       if (!resolved.leftFile) {
         if (resolved.csvFiles && resolved.csvFiles.length === 1) {
-          const loaded = [readAllowedFile(mine, resolved.csvFiles[0].sourceId, resolved.csvFiles[0].rel)];
+          const loaded = [readAllowedFile(mine, resolved.csvFiles[0].sourceId, resolved.csvFiles[0].rel, { registry: connectorRegistry })];
           const sum = summarizeCsvFiles(loaded);
           return { content: [{ type: 'text', text: JSON.stringify(sum, null, 2) }], structuredContent: sum };
         }
@@ -654,7 +740,7 @@ export function createCommonGroundMcpHandler(options = {}) {
         if (!scoped.length) {
           throw Object.assign(new Error('No granted source folders available. Grant a folder via `node app/mcp.mjs --grant <folder>` or pass inline `files`.'), { status: 400 });
         }
-        const readRes = readGrantedFilesSafe(scoped, { maxFiles: 2000 });
+        const readRes = readGrantedFilesSafe(scoped, { maxFiles: 2000, registry: connectorRegistry });
         loadedFiles = readRes.files;
         if (!rootName) rootName = scoped.length === 1 ? scoped[0].label : 'workspace-sources';
       }
@@ -678,7 +764,7 @@ export function createCommonGroundMcpHandler(options = {}) {
       if (!scoped.length) {
         throw Object.assign(new Error('No granted source folders available. Grant a folder via `node app/mcp.mjs --grant <folder>`.'), { status: 400 });
       }
-      const readRes = readGrantedFilesSafe(scoped, { maxFiles: 2000 });
+      const readRes = readGrantedFilesSafe(scoped, { maxFiles: 2000, registry: connectorRegistry });
       const loadedFiles = readRes.files;
       const displayRoot = sanitizeDecisionText(args.rootName || '', 80) || (scoped.length === 1 ? scoped[0].label : 'workspace-sources');
       const scopeKey = canonicalSnapshotKey(store, sourceId);
@@ -717,7 +803,7 @@ export function createCommonGroundMcpHandler(options = {}) {
       if (!scoped.length) {
         throw Object.assign(new Error('No granted source folders available. Grant a folder via `node app/mcp.mjs --grant <folder>`.'), { status: 400 });
       }
-      const readRes = readGrantedFilesSafe(scoped, { maxFiles: 2000 });
+      const readRes = readGrantedFilesSafe(scoped, { maxFiles: 2000, registry: connectorRegistry });
       const loadedFiles = readRes.files;
       const displayRoot = sanitizeDecisionText(args.rootName || '', 80) || (scoped.length === 1 ? scoped[0].label : 'workspace-sources');
       const scopeKey = canonicalSnapshotKey(store, sourceId);
@@ -784,7 +870,7 @@ export function createCommonGroundMcpHandler(options = {}) {
         if (!scoped.length) {
           throw Object.assign(new Error('No granted source folders available. Grant a folder via `node app/mcp.mjs --grant <folder>` or pass inline `files`.'), { status: 400 });
         }
-        const readRes = readGrantedFilesSafe(scoped, { maxFiles: 2000 });
+        const readRes = readGrantedFilesSafe(scoped, { maxFiles: 2000, registry: connectorRegistry });
         loadedFiles = readRes.files;
         skippedFiles = readRes.skipped || [];
         if (!displayRoot) displayRoot = scoped.length === 1 ? scoped[0].label : 'workspace-sources';
@@ -918,7 +1004,7 @@ export function createCommonGroundMcpHandler(options = {}) {
             } catch { dropFiles = []; }
           }
           const conns = allowedConnectorsForMember(store, localKey.memberId);
-          const loaded = conns.length ? readGrantedFilesSafe(conns) : { files: [] };
+          const loaded = conns.length ? readGrantedFilesSafe(conns, { registry: connectorRegistry }) : { files: [] };
           const combined = [...dropFiles, ...(loaded.files || [])];
           const model = combined.length ? deconstructFolder(combined, { rootName: 'workspace' }) : null;
           annotated = annotateRoomEventsStaleness(annotated, model);
@@ -980,6 +1066,15 @@ export function createCommonGroundMcpHandler(options = {}) {
     }
     if (uri === 'cg://receipts/verification') {
       return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(sanitizeMcpReceiptReport(verifyAllMemberReceipts(store)), null, 2) }] };
+    }
+    if (uri === 'cg://connectors') {
+      const mine = allowedConnectorsForMember(store, localKey.memberId);
+      const out = {
+        contractVersion: CONNECTOR_CONTRACT_VERSION,
+        manifests: connectorRegistry.listManifests(),
+        connectors: inspectConnectorStatus(mine, { registry: connectorRegistry }).map(sanitizeMcpConnectorStatus)
+      };
+      return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(out, null, 2) }] };
     }
     throw Object.assign(new Error(`Resource not found: ${uri}`), { code: -32002 });
   }
@@ -1190,6 +1285,8 @@ function parseCliArgs(argv) {
     changeDigest: false,
     setBaseline: false,
     grant: null,
+    grantBundle: null,
+    connectors: false,
     fetchUrl: null,
     label: '',
     enroll: null,
@@ -1215,6 +1312,8 @@ function parseCliArgs(argv) {
     else if (a === '--set-baseline') out.setBaseline = true;
     else if (a === '--port' && argv[i + 1]) out.port = Number(argv[++i]);
     else if (a === '--grant' && argv[i + 1]) out.grant = argv[++i];
+    else if (a === '--grant-bundle' && argv[i + 1]) out.grantBundle = argv[++i];
+    else if (a === '--connectors') out.connectors = true;
     else if (a === '--fetch-url' && argv[i + 1]) out.fetchUrl = argv[++i];
     else if (a === '--label' && argv[i + 1]) out.label = argv[++i];
     else if (a === '--enroll') {
@@ -1249,6 +1348,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       '  node app/mcp.mjs --http [--port 4175]                  Run Streamable HTTP MCP server (Open WebUI)',
       '  node app/mcp.mjs --whoami                              Print your memberId, Ed25519 public key, and storage paths',
       '  node app/mcp.mjs --grant <dir> [--label "Exports"]     Grant a read-only source folder',
+      '  node app/mcp.mjs --grant-bundle <file.json> [--label]  Grant a hash-verified cg-connector-snapshot.v1 bundle',
+      '  node app/mcp.mjs --connectors                          List registered connector manifests and granted sources',
       '  node app/mcp.mjs --fetch-url <https://...>             Save a read-only public webpage snapshot (SSRF-guarded)',
       '  node app/mcp.mjs --enroll <name> [--id member-xxxxxxxx] [--role member] [--pubkey ed25519:...] [--sources id1,id2]',
       '  node app/mcp.mjs --enroll --id <member-id> --pubkey ed25519:...   Re-approve a pending member (preserves role & sources)',
@@ -1397,14 +1498,45 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const { store } = initLocalWorkspace();
     try {
       const { connector, files } = grantSourceFolder(store, cli.grant, cli.label);
-      console.log(`Granted read-only source "${connector.label}" (id: ${connector.id})`);
-      console.log(`Path:  ${connector.path}`);
+      console.log(`Granted read-only source "${cleanOut(connector.label, 80)}" (id: ${cleanOut(connector.id, 64)})`);
+      console.log(`Path:  ${cleanOut(connector.path, 240)}`);
       console.log(`Files: ${files.length} readable file(s)`);
       process.exit(0);
     } catch (err) {
-      console.error(`Grant failed: ${err.message}`);
+      console.error(`Grant failed: ${cleanOut(err.message, 300)}`);
       process.exit(1);
     }
+  } else if (cli.grantBundle) {
+    const { store } = initLocalWorkspace();
+    try {
+      const { connector, files } = grantSnapshotBundle(store, cli.grantBundle, cli.label);
+      console.log(`Granted read-only snapshot bundle "${cleanOut(connector.label, 80)}" (id: ${cleanOut(connector.id, 64)})`);
+      console.log(`Provider: ${cleanOut(connector.provider || 'unknown', 64)}`);
+      console.log(`Items:    ${files.length} verified read-only item(s)`);
+      process.exit(0);
+    } catch (err) {
+      const codePrefix = err && err.code ? `[${cleanOut(err.code, 48)}] ` : '';
+      console.error(`Grant bundle failed: ${codePrefix}${cleanOut(err.message, 300)}`);
+      process.exit(1);
+    }
+  } else if (cli.connectors) {
+    const { store, localKey } = initLocalWorkspace();
+    const mine = allowedConnectorsForMember(store, localKey.memberId);
+    const manifests = DEFAULT_CONNECTOR_REGISTRY.listManifests();
+    const statuses = inspectConnectorStatus(mine, { registry: DEFAULT_CONNECTOR_REGISTRY });
+    console.log(`Contract: ${CONNECTOR_CONTRACT_VERSION}`);
+    console.log(`Registered manifests (${manifests.length}):`);
+    for (const m of manifests) {
+      console.log(`  - ${cleanOut(m.kind, 32)} (${cleanOut(m.label, 64)}) [readOnly: ${m.readOnly}, network: ${cleanOut(m.network, 24)}, caps: ${m.capabilities.join(',')}]`);
+    }
+    console.log(`Granted connectors (${statuses.length}):`);
+    for (const s of statuses) {
+      const stateTag = s.online ? 'ONLINE' : (s.code ? cleanOut(s.code, 48) : 'OFFLINE');
+      const provTag = s.provider ? ` · provider: ${cleanOut(s.provider, 64)}` : '';
+      console.log(`  - ${cleanOut(s.label, 64)} (id: ${cleanOut(s.id, 64)}, kind: ${cleanOut(s.kind, 32)}) [${stateTag}]${provTag}`);
+      if (s.hint) console.log(`    ${cleanOut(s.hint, 220)}`);
+    }
+    process.exit(0);
   } else if (cli.fetchUrl) {
     const { store } = initLocalWorkspace();
     snapshotPublicUrl(store, cli.fetchUrl).then(({ snapshot, connector }) => {

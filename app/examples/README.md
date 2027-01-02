@@ -27,6 +27,11 @@ All records in `app/examples/` are 100% synthetic (`example.invalid`, tree-named
   - `1` ticket missing from inventory (`AST-1005`) and `1` inventory asset with no matching ticket (`AST-1006`)
 - Existing ITSM and inventory systems stay 100% in charge of writes — Common Ground acts strictly as a read-only reconciliation lens and human-signed decision log.
 
+## Demo 3: `connector-snapshots/` (Modular Read-Only Connector Contract, `v0.7.0`)
+- **Files:** `itsm-cmdb-readonly.cg-snapshot.json` (`cg-connector-snapshot.v1`, `readOnly: true`, verified `sha256` hashes) pairing a `rows` payload (`inventory/cmdb-endpoints.csv`) with a UTF-8 `text` payload (`tickets/offboarding-feed.csv`).
+- **What plain code catches:** `2` offboarded assets still marked `Active` (`AST-1003`, `AST-1004` = `$120.00/mo`) — proving any downstream exporter can feed Common Ground through `RFC-0003` with zero third-party SDKs or dynamic plugins.
+- **Try it:** `node app/mcp.mjs --grant-bundle app/examples/connector-snapshots/itsm-cmdb-readonly.cg-snapshot.json --label "CMDB Snapshot"` then `node app/mcp.mjs --connectors`.
+
 ## Try Either Demo in 10 Seconds
 After pointing OpenCode, Claude Desktop, or Open WebUI at `app/mcp.mjs` (see root [`README.md`](../../README.md)):
 1. Grant `app/examples/renewal-seat-leak/` (or paste both CSVs inline) and ask your AI host:

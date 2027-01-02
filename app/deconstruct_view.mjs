@@ -10297,10 +10297,11 @@ function renderSourceStatusBanner() {
   if (!offline.length && !cloudStubs.length) return '';
   const blocks = [];
   for (const s of offline) {
+    const isIntegrity = s.code === 'E_CONNECTOR_HASH_MISMATCH';
     blocks.push(
       '<div class="panel" data-source-offline="' + h(s.id) + '" style="padding:.52rem .75rem;margin-bottom:.65rem;border-color:rgba(216,162,74,.45)">' +
         '<div class="row" style="gap:.45rem">' +
-          '<span class="pill p-amber">⚠ Source offline</span>' +
+          '<span class="pill p-amber">' + (isIntegrity ? '⚠ Integrity error' : '⚠ Source offline') + '</span>' +
           '<strong>' + h(s.label) + '</strong>' +
           '<span class="tiny muted">' + h(s.hint || 'Reconnect the network share or synced folder, then click Re-scan.') + '</span>' +
           '<div class="spacer"></div>' +
@@ -10324,32 +10325,50 @@ function renderSourceStatusBanner() {
 
 function renderFilesFolderConnectorPanel() {
   if (!INITIAL.liveToken) return '';
+  const isAdmin = !isNonAdminMember();
   const statuses = Array.isArray(D.sourceStatuses) ? D.sourceStatuses : (Array.isArray(INITIAL.sourceStatuses) ? INITIAL.sourceStatuses : []);
-  const mountLabel = t => t === 'smb-volume' ? 'SMB / Volume' : (t === 'cloud-sync' ? 'Synced Folder' : 'Local Folder');
+  const mountLabel = s => s && s.kind === 'snapshot-bundle'
+    ? 'Snapshot Bundle'
+    : (s && s.mountType === 'smb-volume' ? 'SMB / Volume' : (s && s.mountType === 'cloud-sync' ? 'Synced Folder' : (s && s.kind && s.kind !== 'local-folder' ? s.kind : 'Local Folder')));
   const existingRows = statuses.length
-    ? '<div style="display:flex;flex-direction:column;gap:.3rem;margin-bottom:.6rem">' + statuses.map(s =>
-        '<div class="row" style="padding:.28rem .45rem;border:1px solid var(--border);border-radius:8px;background:var(--surface)">' +
-          '<span class="pill ' + (s.online ? 'p-sage' : 'p-amber') + '">' + (s.online ? 'online' : 'offline') + '</span>' +
+    ? '<div style="display:flex;flex-direction:column;gap:.3rem;margin-bottom:.6rem">' + statuses.map(s => {
+        const isIntegrity = s && s.code === 'E_CONNECTOR_HASH_MISMATCH';
+        const pillCls = s.online ? 'p-sage' : 'p-amber';
+        const pillTxt = s.online ? 'online' : (isIntegrity ? 'integrity error' : 'offline');
+        const bundleMeta = (s.kind === 'snapshot-bundle' && (s.provider || s.capturedAt))
+          ? '<span class="tiny muted">' + h([s.provider, s.capturedAt].filter(Boolean).join(' · ')) + '</span>'
+          : '';
+        return '<div class="row" style="padding:.28rem .45rem;border:1px solid var(--border);border-radius:8px;background:var(--surface);flex-wrap:wrap">' +
+          '<span class="pill ' + pillCls + '">' + pillTxt + '</span>' +
           '<strong class="tiny">' + h(s.label) + '</strong>' +
-          '<span class="pill p-muted">' + h(mountLabel(s.mountType)) + '</span>' +
+          '<span class="pill p-muted">' + h(mountLabel(s)) + '</span>' +
+          '<span class="pill p-muted">read-only</span>' +
+          bundleMeta +
           (!s.online && s.hint ? '<span class="tiny muted">' + h(s.hint) + '</span>' : '') +
           '<div class="spacer"></div>' +
-          '<button class="calm-link" data-revoke-source="' + h(s.id) + '" title="Remove this read-only source pointer from this device">Remove</button>' +
-        '</div>'
-      ).join('') + '</div>'
+          (isAdmin ? '<button class="calm-link" data-revoke-source="' + h(s.id) + '" title="Remove this read-only source pointer from this device">Remove</button>' : '') +
+        '</div>';
+      }).join('') + '</div>'
     : '<div class="tiny muted" style="margin-bottom:.55rem">No external folders or mounted shares granted yet (currently reading <span class="mono">drop-files-here/</span>).</div>';
+  const addForm = isAdmin
+    ? '<div class="row" style="gap:.4rem;flex-wrap:wrap">' +
+        '<select class="ai-sel" id="grantConnectorKindSel" aria-label="Connector type" style="min-width:11rem">' +
+          '<option value="local-folder">Folder / Share</option>' +
+          '<option value="snapshot-bundle">Snapshot Bundle (.json)</option>' +
+        '</select>' +
+        '<input class="ai-in mono" id="grantFolderPathIn" style="flex:2;min-width:15rem" placeholder="/Volumes/TeamShare/pilot  or  ~/Library/CloudStorage/OneDrive-Org/Pilot">' +
+        '<input class="ai-in" id="grantFolderLabelIn" style="flex:1;min-width:9rem" placeholder="Label (optional)">' +
+        '<button class="btn primary" id="btnGrantFolderSubmit">Connect Read-Only</button>' +
+      '</div>' +
+      '<div class="tiny muted" style="margin-top:.4rem">SMB auth is handled by macOS Finder (<strong>Cmd+K</strong>) or Windows Explorer. For OneDrive/SharePoint synced folders, choose <strong>Always Keep on This Device</strong>. Snapshot bundles (<span class="mono">cg-connector-snapshot.v1</span>) are verified with SHA-256 on every read. Paths stay strictly machine-local.</div>'
+    : '<div class="tiny muted">Read-only sources are managed by your workspace admin.</div>';
   return '<div class="panel" id="filesFolderPanel" style="padding:.68rem .8rem;margin-bottom:.75rem">' +
     '<div class="row" style="margin-bottom:.42rem">' +
-      '<strong class="tiny">Read-Only Folders, Mounted SMB Shares &amp; OneDrive/SharePoint Sync Folders</strong>' +
-      '<span class="pill p-muted">device-local</span>' +
+      '<strong class="tiny">Read-Only Folders, Mounted SMB Shares, Cloud Sync &amp; Snapshot Bundles</strong>' +
+      '<span class="pill p-muted">cg-connector.v1</span>' +
     '</div>' +
     existingRows +
-    '<div class="row" style="gap:.4rem;flex-wrap:wrap">' +
-      '<input class="ai-in mono" id="grantFolderPathIn" style="flex:2;min-width:15rem" placeholder="/Volumes/TeamShare/pilot  or  ~/Library/CloudStorage/OneDrive-Org/Pilot">' +
-      '<input class="ai-in" id="grantFolderLabelIn" style="flex:1;min-width:9rem" placeholder="Label (optional)">' +
-      '<button class="btn primary" id="btnGrantFolderSubmit">Connect Read-Only</button>' +
-    '</div>' +
-    '<div class="tiny muted" style="margin-top:.4rem">SMB auth is handled by macOS Finder (<strong>Cmd+K</strong>) or Windows Explorer. For OneDrive/SharePoint synced folders, choose <strong>Always Keep on This Device</strong> on the pilot subfolder. Paths stay strictly machine-local.</div>' +
+    addForm +
   '</div>';
 }
 
@@ -10965,7 +10984,10 @@ function renderFocusPicker() {
         ? '<div class="row" style="margin-top:.4rem"><span class="pill p-amber">☁ ' + skipped.filter(x => x && x.reason === 'cloud-placeholder').length + ' cloud-only placeholder file(s) skipped — set folder to Always Keep on This Device</span></div>'
         : ''}
       ${skipped.length
-        ? '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped (' + skipped.length + '):</strong> ' + h(skipped.map(x => x.name + (x.reason ? (' (' + x.reason + ')') : '')).join(', ')) + '</div>'
+        ? '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped (' + skipped.length + '):</strong> ' + h(skipped.map(x => {
+            const rLabel = x.reason === 'connector-hash-mismatch' ? 'integrity mismatch (bundle refused)' : x.reason;
+            return x.name + (rLabel ? (' (' + rLabel + ')') : '');
+          }).join(', ')) + '</div>'
         : '<div class="tiny muted" style="margin-top:.42rem"><strong>Skipped:</strong> 0 files</div>'}
     </div>
   ` : '';
@@ -14727,17 +14749,19 @@ document.addEventListener('click', e => {
   if (t.closest('#btnToggleFilesFolder')) { showFilesFolderAdd = !showFilesFolderAdd; render(); if (showFilesFolderAdd) setTimeout(() => { const el = document.getElementById('grantFolderPathIn'); if (el) el.focus(); }, 50); return; }
   if (t.closest('#btnGrantFolderSubmit')) {
     if (!INITIAL.liveToken) return;
+    const kEl = document.getElementById('grantConnectorKindSel');
     const pEl = document.getElementById('grantFolderPathIn');
     const lEl = document.getElementById('grantFolderLabelIn');
+    const kind = kEl ? kEl.value : 'local-folder';
     const rawPath = pEl ? pEl.value.trim() : '';
     const rawLabel = lEl ? lEl.value.trim() : '';
-    if (!rawPath) { notify('Enter a local folder, mounted /Volumes/... share, or synced OneDrive folder path.'); return; }
+    if (!rawPath) { notify(kind === 'snapshot-bundle' ? 'Enter a path to a .cg-snapshot.json bundle file.' : 'Enter a local folder, mounted /Volumes/... share, or synced OneDrive folder path.'); return; }
     fetch('/api/sources/add', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
-      body: JSON.stringify({ path: rawPath, label: rawLabel })
+      body: JSON.stringify({ kind, path: rawPath, label: rawLabel })
     }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
-      if (!ok) throw new Error((j && j.error) || 'Could not connect folder');
+      if (!ok) throw new Error((j && j.error) || 'Could not connect source');
       notify('Connected read-only source "' + ((j.connector && j.connector.label) || rawPath) + '" — refreshing…');
       setTimeout(() => window.location.reload(), 400);
     }).catch(err => notify(err.message));
@@ -16244,6 +16268,15 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'grantConnectorKindSel') {
+    const pEl = document.getElementById('grantFolderPathIn');
+    if (pEl) {
+      pEl.placeholder = e.target.value === 'snapshot-bundle'
+        ? '/path/to/export.cg-snapshot.json'
+        : '/Volumes/TeamShare/pilot  or  ~/Library/CloudStorage/OneDrive-Org/Pilot';
+    }
+    return;
+  }
   if (e.target && e.target.id === 'chkShowArchivedRooms') {
     showArchivedRooms = Boolean(e.target.checked);
     loadRoomsList();
