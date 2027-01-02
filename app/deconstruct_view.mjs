@@ -495,6 +495,36 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
   padding:.48rem .62rem;font-size:.83rem;line-height:1.45;color:var(--text);resize:none;overflow-y:auto;scrollbar-gutter:stable;font-family:inherit}
 .chat-in:focus{border-color:var(--sage);outline:none}
 
+/* v0.6.0 Zero-Cloud Shared Rooms (Inside #chatPane) */
+.chat-lane-seg{display:inline-flex;border:1px solid var(--border-strong);border-radius:8px;overflow:hidden;background:var(--surface);flex:none}
+.chat-lane-seg button{border:0;background:transparent;color:var(--muted);padding:.22rem .52rem;font-size:.72rem;font-weight:650;display:inline-flex;align-items:center;gap:.28rem;cursor:pointer}
+.chat-lane-seg button:hover{color:var(--text)}
+.chat-lane-seg button.on{background:var(--sage-soft);color:var(--sage)}
+.room-unread-dot{display:inline-flex;align-items:center;justify-content:center;min-width:1.05rem;height:1.05rem;padding:0 .26rem;border-radius:999px;background:var(--amber);color:#141517;font-size:.63rem;font-weight:750;line-height:1}
+.room-dir-bar{flex:none;padding:.48rem .8rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:.38rem;flex-wrap:wrap;background:var(--surface)}
+.room-list{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.7rem .8rem;display:flex;flex-direction:column;gap:.5rem}
+.room-card{border:1px solid var(--border);background:var(--card);border-radius:10px;padding:.62rem .75rem;display:flex;flex-direction:column;gap:.24rem;cursor:pointer;text-align:left;width:100%;color:var(--text)}
+.room-card:hover{border-color:var(--sage);background:var(--raise)}
+.room-card.archived{opacity:.72}
+.room-head{flex:none;padding:.5rem .8rem;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:.32rem;background:var(--surface)}
+.room-sync-pill{display:inline-flex;align-items:center;gap:.24rem;font-size:.67rem;font-weight:650;padding:.1rem .42rem;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted)}
+.room-sync-pill.live{border-color:rgba(94,168,126,.45);color:var(--sage);background:var(--sage-soft)}
+.room-sync-pill.warn{border-color:rgba(216,162,74,.48);color:var(--amber);background:var(--amber-soft)}
+.room-log{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.8rem .9rem;display:flex;flex-direction:column;gap:.62rem}
+.room-ev{border:1px solid var(--border);background:var(--card);border-radius:11px;padding:.62rem .78rem;font-size:.83rem;line-height:1.5;word-wrap:break-word}
+.room-ev.share_card{border-left:3px solid var(--sage);background:var(--surface)}
+.room-ev.ai_reply{border-left:3px solid var(--amber);background:var(--card)}
+.room-ev.status{padding:.32rem .6rem;background:transparent;border:1px dashed var(--border);font-size:.73rem;color:var(--muted)}
+.room-ev.redacted{background:var(--surface);color:var(--muted);font-style:italic;opacity:.82}
+.room-ev-meta{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;font-size:.71rem;color:var(--muted);margin-bottom:.28rem}
+.room-ev-body{white-space:pre-wrap}
+.room-form-box{flex:none;padding:.65rem .8rem;border-bottom:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;gap:.4rem}
+.room-pin-grid{display:flex;flex-wrap:wrap;gap:.28rem;max-height:5.5rem;overflow-y:auto;scrollbar-gutter:stable}
+.room-pin-lbl{display:inline-flex;align-items:center;gap:.24rem;font-size:.71rem;padding:.14rem .4rem;border:1px solid var(--border);border-radius:6px;background:var(--card);cursor:pointer}
+.room-cg-pill{display:inline-flex;align-items:center;gap:.28rem;font-size:.7rem;font-weight:650;color:var(--amber);background:var(--amber-soft);border:1px solid rgba(216,162,74,.45);border-radius:6px;padding:.12rem .44rem;margin-bottom:.34rem}
+.share-modal-backdrop{position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center;padding:1rem}
+.share-modal{width:min(34rem,100%);max-height:85vh;overflow-y:auto;scrollbar-gutter:stable;background:var(--card);border:1px solid var(--border-strong);border-radius:14px;padding:1rem 1.1rem;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:.65rem}
+
 /* Tables, Full-Pane Drill-Down, Resolution Box */
 .panel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:.85rem .95rem}
 .tbl-wrap{overflow:auto;scrollbar-gutter:stable;border:1px solid var(--border);border-radius:11px;background:var(--card)}
@@ -791,6 +821,45 @@ let localReceiptDigest = null;
 let activeCtx = null;
 let roleLens = 'budget';
 let showAiPanel = false;
+let chatLane = 'private';
+let roomsList = [];
+let roomsTotalUnread = 0;
+let roomsLoaded = false;
+let roomsLoading = false;
+let activeRoomId = '';
+let activeRoomMeta = null;
+let roomEvents = [];
+let roomSeenIds = new Set();
+let roomHasMore = false;
+let roomTotalEvents = 0;
+let roomDraftText = '';
+let roomBusy = false;
+let roomAskBusy = false;
+let roomAskFailed = false;
+let roomUnloadedOlderIds = new Set();
+let roomUnreadableCount = 0;
+let roomSyncState = 'idle';
+let roomSyncMode = INITIAL.isTeamMode ? 'sse' : 'poll';
+let roomError = '';
+let showNewRoomForm = false;
+let showArchivedRooms = false;
+let showRoomMenu = false;
+let showRoomRenameForm = false;
+let showRoomPinForm = false;
+let newRoomTitleDraft = '';
+let newRoomTopicDraft = '';
+let newRoomPinDraft = [];
+let roomRenameDraft = '';
+let roomPinEditDraft = [];
+let roomStreamAbort = null;
+let roomPollTimer = null;
+let roomReconnectTimer = null;
+let roomSseFailures = 0;
+let roomPinnedBottom = true;
+let shareToRoomDraft = null;
+let shareRoomTargetId = '';
+let shareNewRoomTitle = '';
+let shareRoomBusy = false;
 let showLaunchLlmForm = false;
 let showSafetyReceipt = false;
 let showCustomizeHome = false;
@@ -1377,8 +1446,688 @@ async function hydrateSessionAndPrefsOnce() {
       savedOutputs = Array.isArray(oj.outputs) ? oj.outputs : [];
       changed = true;
     }
+    if (INITIAL.liveToken) {
+      loadRoomsList({ silent: true });
+    }
     if (changed) render();
   } catch {}
+}
+
+/* ==================== v0.6.0 Shared Rooms Sync & Actions (Live Server Only) ==================== */
+function ensureShareRoomHost() {
+  let host = document.getElementById('shareRoomModalHost');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'shareRoomModalHost';
+    document.body.appendChild(host);
+  }
+  return host;
+}
+
+function stopRoomSync() {
+  if (roomStreamAbort) { try { roomStreamAbort.abort(); } catch {} roomStreamAbort = null; }
+  if (roomPollTimer) { clearTimeout(roomPollTimer); roomPollTimer = null; }
+  if (roomReconnectTimer) { clearTimeout(roomReconnectTimer); roomReconnectTimer = null; }
+}
+
+function mergeRoomEventsIntoState(incoming, replaceAll) {
+  const byId = new Map();
+  if (!replaceAll) {
+    for (const ev of roomEvents) {
+      if (ev && ev.eventId) byId.set(ev.eventId, ev);
+    }
+  }
+  const redactMap = new Map();
+  for (const ev of (Array.isArray(incoming) ? incoming : [])) {
+    if (!ev || !ev.eventId) continue;
+    byId.set(ev.eventId, ev);
+    if (ev.kind === 'status' && ev.action === 'redact' && ev.targetEventId) {
+      redactMap.set(ev.targetEventId, ev);
+    }
+  }
+  for (const [tid, rev] of redactMap.entries()) {
+    const t = byId.get(tid);
+    const isRedactable = t && (t.kind !== 'status' || t.action === 'rename' || t.action === 'pin_files');
+    if (isRedactable) {
+      const baseRed = {
+        schema: t.schema,
+        eventId: t.eventId,
+        roomId: t.roomId,
+        kind: t.kind,
+        createdAt: t.createdAt,
+        createdAtMs: t.createdAtMs,
+        redacted: true,
+        redactedBy: rev.actorName || rev.actorId || 'member',
+        redactedById: rev.actorId || '',
+        redactedAt: rev.createdAt || ''
+      };
+      if (t.kind === 'message') {
+        byId.set(tid, { ...baseRed, authorId: t.authorId, authorName: t.authorName, text: '', refs: [] });
+      } else if (t.kind === 'share_card') {
+        byId.set(tid, { ...baseRed, authorId: t.authorId, authorName: t.authorName, sourceKind: t.sourceKind, title: '', summary: '', citations: [], sourceHashes: {} });
+      } else if (t.kind === 'ai_reply') {
+        byId.set(tid, { ...baseRed, triggeredById: t.triggeredById, triggeredByName: t.triggeredByName, modelLabel: t.modelLabel, providerKind: t.providerKind, text: '', evidenceDigest: null, sourceHashes: {} });
+      } else {
+        byId.set(tid, { ...baseRed, actorId: t.actorId, actorName: t.actorName, action: t.action, value: t.action === 'pin_files' ? [] : '', note: '' });
+      }
+    }
+  }
+  roomEvents = [...byId.values()].sort((a, b) =>
+    ((Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0))
+    || String(a.eventId || '').localeCompare(String(b.eventId || ''))
+  );
+  roomSeenIds = new Set(roomEvents.map(e => e.eventId));
+}
+
+function latestRoomEventId() {
+  return roomEvents.length ? roomEvents[roomEvents.length - 1].eventId : '';
+}
+
+function markRoomRead(roomId, eventId) {
+  if (!INITIAL.liveToken || !roomId || !eventId) return;
+  fetch('/api/rooms/' + encodeURIComponent(roomId) + '/read', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+    body: JSON.stringify({ eventId })
+  }).then(r => {
+    if (r.ok) {
+      const rm = roomsList.find(x => x.roomId === roomId);
+      if (rm && rm.unreadCount > 0) {
+        roomsTotalUnread = Math.max(0, roomsTotalUnread - rm.unreadCount);
+        rm.unreadCount = 0;
+        rm.hasUnread = false;
+        rm.lastReadEventId = eventId;
+        if (chatLane === 'rooms') renderChatPane();
+      }
+    }
+  }).catch(() => {});
+}
+
+async function loadRoomsList(opts) {
+  if (!INITIAL.liveToken) return;
+  const silent = Boolean(opts && opts.silent);
+  if (!silent) { roomsLoading = true; renderChatPane(); }
+  try {
+    const r = await fetch('/api/rooms' + (showArchivedRooms ? '?includeArchived=1' : ''), {
+      headers: { 'x-cg-token': INITIAL.liveToken }
+    });
+    if (!r.ok) throw new Error('Could not load rooms');
+    const j = await r.json();
+    roomsList = Array.isArray(j.rooms) ? j.rooms : [];
+    roomsTotalUnread = Number(j.totalUnread) || 0;
+    if (j.syncMode === 'sse' || j.syncMode === 'poll') roomSyncMode = j.syncMode;
+    roomsLoaded = true;
+    roomError = '';
+  } catch (err) {
+    if (!silent) roomError = (err && err.message) || 'Could not reach shared rooms folder';
+  } finally {
+    roomsLoading = false;
+    if (chatOpen) renderChatPane();
+  }
+}
+
+async function syncMissingRoomEvents(roomId, initialServerIds) {
+  let serverIds = Array.isArray(initialServerIds) ? initialServerIds : [];
+  const attempted = new Set();
+  for (let round = 0; round < 100; round++) {
+    if (activeRoomId !== roomId) return;
+    const missing = serverIds.filter(id =>
+      typeof id === 'string' && id && !roomSeenIds.has(id) && !roomUnloadedOlderIds.has(id) && !attempted.has(id)
+    );
+    if (!missing.length) return;
+    const batch = missing.slice(0, 150);
+    for (const id of batch) attempted.add(id);
+    const qs = new URLSearchParams({ ids: batch.join(',') });
+    if (INITIAL.activeRolePack) qs.set('rolePack', INITIAL.activeRolePack);
+    if (isExplicitDemoActive()) qs.set('useDemo', '1');
+    const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?' + qs.toString(), {
+      headers: { 'x-cg-token': INITIAL.liveToken }
+    });
+    if (!r.ok) return;
+    const bj = await r.json();
+    if (activeRoomId !== roomId) return;
+    if (bj.room) activeRoomMeta = bj.room;
+    if (typeof bj.unreadableCount === 'number') roomUnreadableCount = bj.unreadableCount;
+    if (typeof bj.totalEvents === 'number') roomTotalEvents = bj.totalEvents;
+    mergeRoomEventsIntoState(bj.events || [], false);
+    if (Array.isArray(bj.eventIds)) serverIds = bj.eventIds;
+    else return;
+  }
+}
+
+// Ask the server for the room's real state and every event ID, then fetch whatever this page is missing.
+async function reconcileRoom(roomId) {
+  const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?limit=1&skipStaleness=1', {
+    headers: { 'x-cg-token': INITIAL.liveToken }
+  });
+  if (!r.ok || activeRoomId !== roomId) return;
+  const j = await r.json();
+  if (activeRoomId !== roomId) return;
+  const before = roomEvents.length;
+  if (j.room) activeRoomMeta = j.room;
+  roomUnreadableCount = Number(j.unreadableCount) || 0;
+  if (typeof j.totalEvents === 'number') roomTotalEvents = j.totalEvents;
+  await syncMissingRoomEvents(roomId, j.eventIds);
+  if (activeRoomId !== roomId) return;
+  if (roomEvents.length !== before) markRoomRead(roomId, latestRoomEventId());
+  renderChatPane();
+}
+
+function scheduleRoomPoll(roomId) {
+  if (roomPollTimer) { clearTimeout(roomPollTimer); roomPollTimer = null; }
+  if (!INITIAL.liveToken || !chatOpen || chatLane !== 'rooms' || activeRoomId !== roomId) return;
+  const delay = (typeof document !== 'undefined' && document.visibilityState === 'hidden') ? 30000 : 4000;
+  roomPollTimer = setTimeout(async () => {
+    if (!INITIAL.liveToken || !chatOpen || chatLane !== 'rooms' || activeRoomId !== roomId) return;
+    roomSyncState = 'syncing';
+    const after = latestRoomEventId();
+    try {
+      const qs = new URLSearchParams();
+      if (after) qs.set('after', after);
+      if (INITIAL.activeRolePack) qs.set('rolePack', INITIAL.activeRolePack);
+      if (isExplicitDemoActive()) qs.set('useDemo', '1');
+      const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?' + qs.toString(), {
+        headers: { 'x-cg-token': INITIAL.liveToken }
+      });
+      if (!r.ok) throw new Error('Share offline');
+      const j = await r.json();
+      if (activeRoomId !== roomId) return;
+      const prevCount = roomEvents.length;
+      if (j.room) activeRoomMeta = j.room;
+      roomUnreadableCount = Number(j.unreadableCount) || 0;
+      mergeRoomEventsIntoState(j.events || [], false);
+      if (Array.isArray(j.eventIds)) {
+        await syncMissingRoomEvents(roomId, j.eventIds);
+      }
+      if (activeRoomId !== roomId) return;
+      roomTotalEvents = Number(j.totalEvents) || roomEvents.length;
+      roomSyncState = 'poll';
+      roomError = '';
+      if (roomEvents.length !== prevCount) {
+        const lid = latestRoomEventId();
+        if (lid) markRoomRead(roomId, lid);
+      }
+      renderChatPane();
+    } catch {
+      roomSyncState = 'offline';
+      renderChatPane();
+    }
+    scheduleRoomPoll(roomId);
+  }, delay);
+}
+
+async function startRoomSse(roomId) {
+  stopRoomSync();
+  if (!INITIAL.liveToken || !chatOpen || chatLane !== 'rooms' || activeRoomId !== roomId) return;
+  if (roomSyncMode !== 'sse' || roomSseFailures >= 2 || typeof ReadableStream === 'undefined') {
+    roomSyncState = 'poll';
+    scheduleRoomPoll(roomId);
+    return;
+  }
+  const ac = new AbortController();
+  roomStreamAbort = ac;
+  const after = latestRoomEventId();
+  const hdrs = { 'x-cg-token': INITIAL.liveToken };
+  if (after) hdrs['Last-Event-ID'] = after;
+  try {
+    const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/stream' + (after ? ('?after=' + encodeURIComponent(after)) : ''), {
+      headers: hdrs,
+      signal: ac.signal
+    });
+    if (!r.ok || !r.body) throw new Error('SSE unavailable');
+    roomSyncState = 'live';
+    roomSseFailures = 0;
+    reconcileRoom(roomId).catch(() => {});
+    if (chatOpen && chatLane === 'rooms' && activeRoomId === roomId) renderChatPane();
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done || ac.signal.aborted || activeRoomId !== roomId) break;
+      buf += decoder.decode(value, { stream: true });
+      let sepIdx;
+      while ((sepIdx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, sepIdx);
+        buf = buf.slice(sepIdx + 2);
+        const dataLines = [];
+        for (const ln of chunk.split('\n')) {
+          if (ln.startsWith('data:')) dataLines.push(ln.slice(5).trimStart());
+        }
+        if (!dataLines.length) continue;
+        try {
+          const ev = JSON.parse(dataLines.join('\n'));
+          if (ev && ev.eventId) {
+            mergeRoomEventsIntoState([ev], false);
+            // Late-synced status events may be older than the current state, so never apply them by hand.
+            if (ev.kind === 'status') reconcileRoom(roomId).catch(() => {});
+            markRoomRead(roomId, ev.eventId);
+            if (chatOpen && chatLane === 'rooms' && activeRoomId === roomId) renderChatPane();
+          }
+        } catch {}
+      }
+    }
+    if (!ac.signal.aborted && chatOpen && chatLane === 'rooms' && activeRoomId === roomId) {
+      roomReconnectTimer = setTimeout(() => startRoomSse(roomId), 2000);
+    }
+  } catch {
+    if (ac.signal.aborted) return;
+    roomSseFailures++;
+    if (roomSseFailures >= 2) {
+      roomSyncState = 'poll';
+      scheduleRoomPoll(roomId);
+    } else {
+      roomSyncState = 'offline';
+      roomReconnectTimer = setTimeout(() => startRoomSse(roomId), 3000);
+    }
+    if (chatOpen && chatLane === 'rooms' && activeRoomId === roomId) renderChatPane();
+  }
+}
+
+async function openRoom(roomId) {
+  if (!INITIAL.liveToken || !roomId) return;
+  stopRoomSync();
+  activeRoomId = roomId;
+  activeRoomMeta = roomsList.find(r => r.roomId === roomId) || null;
+  roomEvents = [];
+  roomSeenIds = new Set();
+  roomUnloadedOlderIds = new Set();
+  roomUnreadableCount = 0;
+  roomAskFailed = false;
+  roomError = '';
+  roomSyncState = 'syncing';
+  roomSseFailures = 0;
+  roomPinnedBottom = true;
+  showRoomMenu = false;
+  showRoomRenameForm = false;
+  showRoomPinForm = false;
+  chatLane = 'rooms';
+  chatOpen = true;
+  renderChatPane();
+  try {
+    const qs = new URLSearchParams({ limit: '200' });
+    if (INITIAL.activeRolePack) qs.set('rolePack', INITIAL.activeRolePack);
+    if (isExplicitDemoActive()) qs.set('useDemo', '1');
+    const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?' + qs.toString(), {
+      headers: { 'x-cg-token': INITIAL.liveToken }
+    });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error((j && j.error) || 'Could not load room');
+    if (activeRoomId !== roomId) return;
+    activeRoomMeta = j.room || activeRoomMeta;
+    mergeRoomEventsIntoState(j.events || [], true);
+    roomUnloadedOlderIds = new Set();
+    if (j.hasMore && Array.isArray(j.eventIds)) {
+      for (const id of j.eventIds) {
+        if (!roomSeenIds.has(id)) roomUnloadedOlderIds.add(id);
+      }
+    }
+    roomUnreadableCount = Number(j.unreadableCount) || 0;
+    roomHasMore = roomUnloadedOlderIds.size > 0;
+    roomTotalEvents = Number(j.totalEvents) || roomEvents.length;
+    if (j.syncMode === 'sse' || j.syncMode === 'poll') roomSyncMode = j.syncMode;
+    roomSyncState = roomSyncMode === 'sse' ? 'live' : 'poll';
+    const lid = latestRoomEventId();
+    if (lid) markRoomRead(roomId, lid);
+    renderChatPane();
+    startRoomSse(roomId);
+  } catch (err) {
+    roomSyncState = 'offline';
+    roomError = (err && err.message) || 'Could not open room';
+    renderChatPane();
+  }
+}
+
+async function submitRoomMessage(opts) {
+  if (!INITIAL.liveToken || !activeRoomId || roomBusy || roomAskBusy) return;
+  const raw = String(roomDraftText || '');
+  const trimmed = raw.trim();
+  if (!trimmed) return;
+  const isAsk = Boolean(opts && opts.forceAsk) || /^@cg\b/i.test(trimmed);
+  const question = trimmed.replace(/^@cg\b[\s:,]*/i, '').trim();
+  if (isAsk && !question) {
+    notify('Type a question after @cg.');
+    return;
+  }
+  const roomId = activeRoomId;
+  roomError = '';
+  if (isAsk) {
+    roomAskBusy = true;
+    roomAskFailed = false;
+    renderChatPane();
+    try {
+      const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+        body: JSON.stringify({
+          question: trimmed,
+          postQuestion: true,
+          selectedModel: liveState.selected,
+          rolePack: INITIAL.activeRolePack || '',
+          useDemo: isExplicitDemoActive()
+        })
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error((j && j.error) || 'Could not ask AI in room');
+      if (j.mode === 'offline' || !j.event) {
+        roomError = j.message || 'No AI model connected — connect Ollama or a proxy to ask AI in rooms.';
+        roomAskFailed = false;
+        notify(roomError);
+      } else {
+        roomDraftText = '';
+        roomAskFailed = false;
+        mergeRoomEventsIntoState([j.questionEvent, j.event].filter(Boolean), false);
+        markRoomRead(roomId, j.event.eventId);
+        roomPinnedBottom = true;
+      }
+    } catch (err) {
+      roomError = (err && err.message) || 'Could not reach room AI';
+      roomAskFailed = true;
+      notify(roomError);
+    } finally {
+      roomAskBusy = false;
+      renderChatPane();
+    }
+    return;
+  }
+
+  roomBusy = true;
+  renderChatPane();
+  try {
+    const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ kind: 'message', text: trimmed })
+    });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error((j && j.error) || 'Could not send message');
+    roomDraftText = '';
+    mergeRoomEventsIntoState([j.event], false);
+    markRoomRead(roomId, j.event.eventId);
+    roomPinnedBottom = true;
+  } catch (err) {
+    // Keep text in composer on failure
+    roomError = (err && err.message) || 'Share offline — your message was kept in the composer.';
+    roomSyncState = 'offline';
+    notify(roomError);
+  } finally {
+    roomBusy = false;
+    renderChatPane();
+  }
+}
+
+function buildSourceHashesForFiles(rels) {
+  const out = {};
+  const byRel = new Map((D && Array.isArray(D.files) ? D.files : []).map(f => [f.rel, f.hash]));
+  for (const rel of (rels || [])) {
+    if (Object.keys(out).length >= 24) break;
+    if (rel && byRel.has(rel) && byRel.get(rel)) out[rel] = byRel.get(rel);
+  }
+  return out;
+}
+
+function openShareToRoomModal(draft) {
+  if (!INITIAL.liveToken || !draft) return;
+  shareToRoomDraft = draft;
+  shareRoomTargetId = activeRoomId || (roomsList[0] ? roomsList[0].roomId : '');
+  shareNewRoomTitle = '';
+  if (!roomsLoaded) loadRoomsList({ silent: true });
+  ensureShareRoomHost().innerHTML = renderShareToRoomModal();
+}
+
+function renderShareToRoomModal() {
+  if (!INITIAL.liveToken || !shareToRoomDraft) return '';
+  const d = shareToRoomDraft;
+  const openRooms = roomsList.filter(r => !r.archived);
+  return `
+    <div class="share-modal-backdrop" id="shareRoomBackdrop">
+      <div class="share-modal" role="dialog" aria-modal="true" aria-label="Share to Room">
+        <div class="row" style="gap:.4rem">
+          <strong style="font-size:.94rem">Share to Room</strong>
+          <span class="pill p-sage">${h(d.sourceKind)}</span>
+          <div class="spacer"></div>
+          <button type="button" class="icon-btn" id="btnCloseShareRoomModal" title="Close">×</button>
+        </div>
+        <div class="tiny muted">Promotes only this curated summary &amp; citations — never your private chat history or raw pasted drafts.</div>
+        <div>
+          <label class="dc-lbl" for="shareRoomTitleIn">Title</label>
+          <input class="ai-in" id="shareRoomTitleIn" value="${h(d.title)}" maxlength="140">
+        </div>
+        <div>
+          <div class="dc-lbl">Summary preview</div>
+          <div class="panel tiny" style="max-height:8rem;overflow-y:auto;scrollbar-gutter:stable;white-space:pre-wrap">${h(d.summary)}</div>
+        </div>
+        ${openRooms.length ? `
+          <div>
+            <label class="dc-lbl" for="shareRoomTargetSel">Choose existing room</label>
+            <select class="ai-sel" id="shareRoomTargetSel" style="width:100%;max-width:100%;height:2rem">
+              ${openRooms.map(r => '<option value="' + h(r.roomId) + '"' + (shareRoomTargetId === r.roomId ? ' selected' : '') + '>' + h(r.title) + ' (' + r.eventCount + ' events)</option>').join('')}
+              <option value="__new__"${shareRoomTargetId === '__new__' ? ' selected' : ''}>+ Create a new room…</option>
+            </select>
+          </div>
+        ` : ''}
+        ${(!openRooms.length || shareRoomTargetId === '__new__') ? `
+          <div>
+            <label class="dc-lbl" for="shareNewRoomTitleIn">New room title</label>
+            <input class="ai-in" id="shareNewRoomTitleIn" value="${h(shareNewRoomTitle)}" placeholder="e.g. Friday Cutoff Review" maxlength="120">
+          </div>
+        ` : ''}
+        <div class="row" style="gap:.4rem;justify-content:flex-end;margin-top:.2rem">
+          <button type="button" class="btn" id="btnCancelShareRoom">Cancel</button>
+          <button type="button" class="btn primary" id="btnConfirmShareRoom" ${shareRoomBusy ? 'disabled' : ''}>${shareRoomBusy ? 'Sharing…' : 'Post to Room'}</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderRoomsPaneInner(isLive, laneToggleHtml) {
+  const canManageRoom = Boolean(activeRoomMeta && (!isNonAdminMember() || (currentUser && activeRoomMeta.createdById === currentUser.id)));
+  const syncLabel = roomSyncState === 'live' ? 'Live · VM' : (roomSyncState === 'syncing' ? 'Syncing…' : (roomSyncState === 'offline' ? 'Share offline' : 'Folder sync · 4s'));
+  const syncCls = roomSyncState === 'live' ? 'live' : (roomSyncState === 'offline' ? 'warn' : '');
+
+  if (!activeRoomId) {
+    const fileOpts = (D && Array.isArray(D.files) ? D.files : []).slice(0, 40);
+    return `
+      <div class="chat-head">
+        ${laneToggleHtml}
+        <div class="spacer"></div>
+        <button type="button" class="icon-btn ${showNewRoomForm ? 'on' : ''}" id="btnToggleNewRoom">${showNewRoomForm ? 'Cancel' : '+ New Room'}</button>
+        <button type="button" class="icon-btn" id="btnRefreshRooms" title="Refresh rooms">↻</button>
+        <button class="nav-ic" id="btnCloseChat" title="Hide chat">×</button>
+      </div>
+      <div class="room-dir-bar">
+        <span class="tiny muted">${roomsList.length} room${roomsList.length === 1 ? '' : 's'}</span>
+        <span class="room-sync-pill ${roomSyncMode === 'sse' ? 'live' : ''}">${roomSyncMode === 'sse' ? 'Live · VM' : 'Folder sync · 4s'}</span>
+        <div class="spacer"></div>
+        <label class="tiny muted row" style="gap:.22rem;cursor:pointer"><input type="checkbox" id="chkShowArchivedRooms" ${showArchivedRooms ? 'checked' : ''}> Archived</label>
+      </div>
+      ${roomsList.length >= 50 ? '<div class="dc-warn" style="margin:.45rem .8rem 0">Workspace has ' + roomsList.length + ' rooms — consider archiving finished threads to keep navigation calm.</div>' : ''}
+      ${showNewRoomForm ? `
+        <form class="room-form-box" id="newRoomForm">
+          <input class="ai-in" id="newRoomTitleIn" placeholder="Room title (e.g. BirchVPN Cutoff Review)" value="${h(newRoomTitleDraft)}" maxlength="120" required>
+          <input class="ai-in" id="newRoomTopicIn" placeholder="Short topic (optional)" value="${h(newRoomTopicDraft)}" maxlength="400">
+          ${fileOpts.length ? `
+            <div class="tiny muted">Pin workspace files (optional — prioritized for @cg Ask AI):</div>
+            <div class="room-pin-grid">
+              ${fileOpts.map(fl => '<label class="room-pin-lbl"><input type="checkbox" data-new-room-pin="' + h(fl.rel) + '"' + (newRoomPinDraft.includes(fl.rel) ? ' checked' : '') + '>' + h(fl.name) + '</label>').join('')}
+            </div>
+          ` : ''}
+          <div class="row" style="gap:.35rem;justify-content:flex-end">
+            <button type="submit" class="btn primary">Create Room</button>
+          </div>
+        </form>
+      ` : ''}
+      ${roomError ? '<div class="dc-warn" style="margin:.45rem .8rem 0">' + h(roomError) + '</div>' : ''}
+      <div class="room-list" id="roomList">
+        ${roomsLoading && !roomsList.length ? '<div class="tiny muted">Loading shared rooms…</div>' : ''}
+        ${!roomsLoading && !roomsList.length ? '<div class="panel tiny muted">No shared rooms yet. Start one above or use <strong>Share to Room</strong> from a Private Chat reply, Finding, or Draft Check.</div>' : ''}
+        ${roomsList.map(rm => `
+          <button type="button" class="room-card ${rm.archived ? 'archived' : ''}" data-open-room="${h(rm.roomId)}">
+            <div class="row" style="gap:.35rem">
+              <strong style="font-size:.85rem;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(rm.title)}</strong>
+              ${rm.hasUnread ? '<span class="room-unread-dot">' + Number(rm.unreadCount || 0) + '</span>' : ''}
+              ${rm.archived ? '<span class="pill p-muted">Archived</span>' : ''}
+            </div>
+            ${rm.topic ? '<div class="tiny muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(rm.topic) + '</div>' : ''}
+            <div class="row" style="gap:.3rem;flex-wrap:wrap;margin-top:.12rem">
+              <span class="tiny muted">${Number(rm.eventCount || 0)} event${rm.eventCount === 1 ? '' : 's'}</span>
+              ${Number(rm.unreadableCount || 0) > 0 ? '<span class="pill p-amber">⚠ ' + Number(rm.unreadableCount) + ' unreadable</span>' : ''}
+              ${(Array.isArray(rm.pinnedFiles) ? rm.pinnedFiles : []).slice(0, 2).map(pf => '<span class="pill p-muted mono">' + h(String(pf || '').split('/').pop()) + '</span>').join('')}
+              <div class="spacer"></div>
+              <span class="tiny mono muted">${h(String(rm.lastEventAt || rm.createdAt || '').slice(0, 10))}</span>
+            </div>
+          </button>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  const rm = activeRoomMeta || { roomId: activeRoomId, title: activeRoomId, topic: '', pinnedFiles: [], archived: false };
+  const willAskAi = /^@cg\b/i.test(roomDraftText.trim());
+  const fileOpts = (D && Array.isArray(D.files) ? D.files : []).slice(0, 40);
+  const canRedactEvent = ev => Boolean(ev && !ev.redacted && (ev.kind !== 'status' || ev.action === 'rename' || ev.action === 'pin_files') && (!isNonAdminMember() || (currentUser && (ev.authorId === currentUser.id || ev.triggeredById === currentUser.id || ev.actorId === currentUser.id))));
+
+  return `
+    <div class="chat-head">
+      ${laneToggleHtml}
+      <button type="button" class="icon-btn" id="btnBackToRooms" title="Back to rooms directory">← Rooms</button>
+      <div class="spacer"></div>
+      <div class="chat-menu-wrap">
+        <button type="button" class="icon-btn ${showRoomMenu ? 'on' : ''}" id="btnRoomMenu" title="Room options">⋯</button>
+        ${showRoomMenu ? `
+          <div class="chat-menu-pop" role="menu" aria-label="Room options">
+            ${canManageRoom ? '<button type="button" class="menu-item" id="btnRoomRenameToggle" role="menuitem"><span>Rename room…</span></button>' : ''}
+            ${canManageRoom ? '<button type="button" class="menu-item" id="btnRoomPinToggle" role="menuitem"><span>Edit pinned files…</span></button>' : ''}
+            ${canManageRoom ? '<button type="button" class="menu-item" id="btnRoomArchiveToggle" role="menuitem"><span>' + (rm.archived ? 'Reopen room' : 'Archive room') + '</span></button>' : ''}
+            <button type="button" class="menu-item" id="btnRoomForceRefresh" role="menuitem"><span>Sync now</span></button>
+          </div>
+        ` : ''}
+      </div>
+      <button class="nav-ic" id="btnCloseChat" title="Hide chat">×</button>
+    </div>
+    <div class="room-head">
+      <div class="row" style="gap:.38rem;flex-wrap:wrap">
+        <strong style="font-size:.88rem;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(rm.title)}</strong>
+        ${rm.archived ? '<span class="pill p-muted">Archived</span>' : ''}
+        <span class="room-sync-pill ${syncCls}">${h(syncLabel)}</span>
+      </div>
+      ${rm.topic ? '<div class="tiny muted">' + h(rm.topic) + '</div>' : ''}
+      ${Array.isArray(rm.pinnedFiles) && rm.pinnedFiles.length ? '<div class="row" style="gap:.26rem;flex-wrap:wrap">' + rm.pinnedFiles.map(pf => {
+        const fl = (D.files || []).find(x => x.rel === pf);
+        return fl
+          ? '<button type="button" class="pill p-sage mono" style="cursor:pointer" data-open-file="' + h(fl.id) + '" title="Open pinned file">📌 ' + h(pf.split('/').pop()) + '</button>'
+          : '<span class="pill p-muted mono" title="Not in your loaded folder">📌 ' + h(pf.split('/').pop()) + '</span>';
+      }).join('') + '</div>' : ''}
+    </div>
+    ${showRoomRenameForm ? `
+      <form class="room-form-box" id="roomRenameForm">
+        <div class="row" style="gap:.35rem">
+          <input class="ai-in" id="roomRenameIn" value="${h(roomRenameDraft)}" maxlength="120" required style="flex:1">
+          <button type="submit" class="btn primary">Save</button>
+          <button type="button" class="btn" id="btnCancelRoomRename">Cancel</button>
+        </div>
+      </form>
+    ` : ''}
+    ${showRoomPinForm ? `
+      <form class="room-form-box" id="roomPinForm">
+        <div class="tiny muted">Select pinned files for this room:</div>
+        <div class="room-pin-grid">
+          ${fileOpts.map(fl => '<label class="room-pin-lbl"><input type="checkbox" data-edit-room-pin="' + h(fl.rel) + '"' + (roomPinEditDraft.includes(fl.rel) ? ' checked' : '') + '>' + h(fl.name) + '</label>').join('')}
+        </div>
+        <div class="row" style="gap:.35rem;justify-content:flex-end">
+          <button type="button" class="btn" id="btnCancelRoomPin">Cancel</button>
+          <button type="submit" class="btn primary">Update Pins</button>
+        </div>
+      </form>
+    ` : ''}
+    ${roomUnreadableCount > 0 ? '<div class="dc-warn" style="margin:.45rem .8rem 0">⚠ ' + Number(roomUnreadableCount) + ' event file(s) could not be read (still syncing or damaged) — some messages or redactions may not be shown yet.</div>' : ''}
+    ${roomError ? '<div class="dc-warn" style="margin:.45rem .8rem 0">' + h(roomError) + (roomAskFailed ? ' <button type="button" class="calm-link" id="btnRetryRoomAsk">Retry AI</button>' : '') + '</div>' : ''}
+    <div class="room-log" id="roomLog">
+      ${roomHasMore ? '<button type="button" class="btn" id="btnLoadOlderRoomEvents" style="align-self:center">Load earlier events</button>' : ''}
+      ${!roomEvents.length ? '<div class="tiny muted" style="text-align:center;margin:auto 0">No events yet. Post a note to your team or prefix with <span class="mono">@cg</span> / click <strong>Ask AI</strong>.</div>' : ''}
+      ${roomEvents.map(ev => {
+        if (ev.redacted) {
+          return '<div class="room-ev redacted">Message redacted by ' + h(ev.redactedBy || 'member') + '</div>';
+        }
+        if (ev.kind === 'status') {
+          const desc = ev.action === 'rename' ? ('renamed room to "' + (ev.value || '') + '"')
+            : ev.action === 'archive' ? 'archived this room'
+            : ev.action === 'reopen' ? 'reopened this room'
+            : ev.action === 'pin_files' ? ('updated pinned files (' + (Array.isArray(ev.value) ? ev.value.length : 0) + ')')
+            : ev.action === 'redact' ? 'redacted a message'
+            : ev.action;
+          const canRedSt = (ev.action === 'rename' || ev.action === 'pin_files') && canRedactEvent(ev);
+          return '<div class="room-ev status">' + h(ev.actorName || ev.actorId || 'member') + ' ' + h(desc) + ' · <span class="mono">' + h(String(ev.createdAt || '').slice(11, 19)) + 'Z</span>' + (canRedSt ? ' · <button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : '') + '</div>';
+        }
+        const st = ev.staleness || null;
+        const staleHtml = st && st.stale
+          ? '<span class="pill p-amber" title="Changed file(s): ' + h((st.changedFiles || []).join(', ')) + '">⚠ Stale · ' + h((st.changedFiles || [])[0] ? (String(st.changedFiles[0]).split('/').pop() + ' changed') : 'source changed') + '</span>'
+          : (st && st.state === 'missing'
+            ? '<span class="pill p-muted" title="Cited file(s) not present or unmatched in your loaded folder">Can\'t check here</span>'
+            : (st && st.state === 'partial-missing'
+              ? '<span class="pill p-muted" title="Unchecked: ' + h((st.missingFiles || []).join(', ')) + '">Can\'t check some files here</span>'
+              : (st && st.state === 'fresh' ? '<span class="pill p-sage">✓ Source files unchanged</span>' : '')));
+        if (ev.kind === 'share_card') {
+          return `
+            <div class="room-ev share_card">
+              <div class="room-ev-meta">
+                <strong>${h(ev.authorName || ev.authorId || 'member')}</strong>
+                <span class="pill p-sage">Shared ${h(ev.sourceKind || 'item')}</span>
+                ${staleHtml}
+                <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
+                <div class="spacer"></div>
+                ${canRedactEvent(ev) ? '<button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : ''}
+              </div>
+              <div style="font-weight:650;margin-bottom:.2rem">${h(ev.title || 'Shared item')}</div>
+              <div class="md-body">${renderChatMarkdown(ev.summary || '')}</div>
+              ${Array.isArray(ev.citations) && ev.citations.length ? '<div class="tiny mono muted" style="margin-top:.3rem">' + ev.citations.map(c => h(c)).join(' · ') + '</div>' : ''}
+            </div>
+          `;
+        }
+        if (ev.kind === 'ai_reply') {
+          const dig = ev.evidenceDigest || {};
+          return `
+            <div class="room-ev ai_reply">
+              <div class="room-ev-meta">
+                <span class="pill p-amber">AI</span>
+                <span class="mono">${h(ev.modelLabel || 'model')}</span>
+                <span>(${h(ev.providerKind || 'openai-compatible')})</span>
+                <span>· asked by <strong>${h(ev.triggeredByName || ev.triggeredById || 'member')}</strong></span>
+                ${staleHtml}
+                <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
+                <div class="spacer"></div>
+                ${canRedactEvent(ev) ? '<button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : ''}
+              </div>
+              ${dig.roomHistoryTruncated ? '<div class="tiny muted" style="margin-bottom:.25rem">Note: older room events were omitted (20-event / 16 KB context budget).</div>' : ''}
+              <div class="md-body">${renderChatMarkdown(ev.text || '')}</div>
+              ${st && st.stale ? '<div class="row" style="margin-top:.38rem"><button type="button" class="msg-jump" data-recheck-room-ev="' + h(ev.eventId) + '">↻ Re-check with current files</button></div>' : ''}
+            </div>
+          `;
+        }
+        return `
+          <div class="room-ev message">
+            <div class="room-ev-meta">
+              <strong>${h(ev.authorName || ev.authorId || 'member')}</strong>
+              <span class="mono" title="${h(ev.createdAt || '')}">${h(String(ev.createdAt || '').slice(11, 16))}Z</span>
+              <div class="spacer"></div>
+              ${canRedactEvent(ev) ? '<button type="button" class="calm-link" data-redact-event="' + h(ev.eventId) + '">Redact</button>' : ''}
+            </div>
+            <div class="room-ev-body">${h(ev.text || '')}</div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+    <div class="chat-foot">
+      ${roomAskBusy ? '<div class="chat-busy-line" role="status"><span>⟳ Asking AI and saving reply to room…</span></div>' : ''}
+      ${willAskAi ? '<div class="room-cg-pill">Will ask AI + save reply to room</div>' : ''}
+      <form class="chat-form" id="roomForm">
+        <textarea class="chat-in" id="roomInput" rows="1" placeholder="${rm.archived ? 'Room is archived — reopen to post' : 'Note to team… (prefix with @cg to ask AI)'}" ${rm.archived || roomBusy || roomAskBusy ? 'disabled' : ''}>${h(roomDraftText)}</textarea>
+        <button class="btn" type="submit" id="btnRoomSend" ${rm.archived || roomBusy || roomAskBusy ? 'disabled' : ''}>${roomBusy ? '…' : 'Send'}</button>
+        <button class="btn primary" type="button" id="btnRoomAskAi" ${rm.archived || roomBusy || roomAskBusy ? 'disabled' : ''} title="Explicitly ask your AI model using this room + pinned files">${roomAskBusy ? '…' : 'Ask AI'}</button>
+      </form>
+    </div>
+  `;
 }
 
 async function fetchLiveModels() {
@@ -10982,6 +11731,7 @@ function renderDraftCheckCard(isLanding) {
       <div class="row" style="gap:.42rem;flex-wrap:wrap;margin-top:.55rem">
         <button type="button" class="btn primary" id="btnRunDraftCheck" ${draftCheckBusy ? 'disabled' : ''}>${draftCheckBusy ? 'Checking…' : 'Run Plain-Code Check'}</button>
         <button type="button" class="btn" id="btnClearDraftCheck">Clear</button>
+        ${INITIAL.liveToken && res && (da || rc) ? '<button type="button" class="btn" id="btnShareDraftCheckToRoom" title="Share only sanitized plain-code check summary (never raw pasted draft)">Share Summary to Room</button>' : ''}
         <div class="spacer"></div>
         <button type="button" class="btn" id="btnStageDraftTopCard" ${canStageDraft ? '' : 'disabled'} title="Stage an ephemeral prompt in Chat without sending">Stage Skimmer-Safe Top Card in Chat →</button>
         <button type="button" class="btn" id="btnStageReplyVerify" ${canStageReply ? '' : 'disabled'} title="Stage an ephemeral prompt in Chat to verify meaning-level coverage without sending">Verify Reply Coverage in Chat →</button>
@@ -11622,6 +12372,7 @@ function renderFindingDetail(id) {
       <div class="row" style="margin-top:.65rem">
         <button class="btn primary" id="btnMarkResolved" ${res.chosen ? '' : 'disabled'}>${res.status === 'resolved' ? ('Update Decision (' + h(res.chosen) + ')') : (res.chosen ? ('Confirm Decision (' + h(res.chosen) + ')') : 'Select a, b, or c to Confirm')}</button>
         ${res.status === 'resolved' ? '<button class="btn" id="btnReopenFinding" title="Clear local confirmation for this item">Reopen</button>' : ''}
+        ${INITIAL.liveToken ? '<button class="btn" id="btnShareFindingToRoom" data-share-finding="' + h(fn.id) + '" title="Share this finding summary &amp; citations to a Shared Room">Share to Room</button>' : ''}
         ${openNext ? '<button class="btn" data-open-finding="' + h(openNext.id) + '">Next Open →</button>' : ''}
         <div class="spacer"></div>
         <span class="tiny mono muted">${h(fn.citations.slice(0, 2).join(' '))}</span>
@@ -12921,6 +13672,37 @@ function renderChatPane() {
   applyChatSplit(chatSplitPct, false);
 
   const isLive = Boolean(INITIAL.liveToken);
+  const laneToggleHtml = isLive ? `
+    <div class="chat-lane-seg" role="group" aria-label="Chat lane">
+      <button type="button" class="${chatLane === 'private' ? 'on' : ''}" data-chat-lane="private">Private</button>
+      <button type="button" class="${chatLane === 'rooms' ? 'on' : ''}" data-chat-lane="rooms">Rooms${roomsTotalUnread > 0 ? '<span class="room-unread-dot">' + roomsTotalUnread + '</span>' : ''}</button>
+    </div>
+  ` : '';
+  if (isLive && chatLane === 'rooms') {
+    const prevRLog = document.getElementById('roomLog');
+    const prevRTop = prevRLog ? prevRLog.scrollTop : 0;
+    const wasRBottom = !prevRLog || (prevRLog.scrollHeight - prevRLog.clientHeight - prevRLog.scrollTop) <= 44;
+    if (prevRLog) roomPinnedBottom = wasRBottom;
+    const activeEl = document.activeElement;
+    const hadRoomFocus = Boolean(activeEl && activeEl.id === 'roomInput');
+    const rSelStart = hadRoomFocus ? activeEl.selectionStart : null;
+    const rSelEnd = hadRoomFocus ? activeEl.selectionEnd : null;
+    pane.innerHTML = renderRoomsPaneInner(isLive, laneToggleHtml);
+    const newRLog = document.getElementById('roomLog');
+    if (newRLog) {
+      newRLog.scrollTop = (roomPinnedBottom || wasRBottom) ? newRLog.scrollHeight : prevRTop;
+      newRLog.addEventListener('scroll', () => {
+        roomPinnedBottom = (newRLog.scrollHeight - newRLog.clientHeight - newRLog.scrollTop) <= 44;
+      }, { passive: true });
+    }
+    const ri = document.getElementById('roomInput');
+    if (ri && roomDraftText) autoSizeChatInput(ri);
+    if (ri && hadRoomFocus && !ri.disabled) {
+      ri.focus();
+      try { if (rSelStart != null && rSelEnd != null) ri.setSelectionRange(rSelStart, rSelEnd); } catch {}
+    }
+    return;
+  }
   const isDraftMode = chatMode === 'draft';
   const defaultStarters = isDraftMode
     ? ['Build a 1-page summary for my manager', 'Draft a cleaned CSV of the main items', 'Draft a follow-up email or action checklist']
@@ -12976,6 +13758,7 @@ node app/mcp.mjs --http</pre>
 
   pane.innerHTML = `
     <div class="chat-head">
+      ${laneToggleHtml}
       <div class="mode-seg" role="group" aria-label="Chat mode">
         <button class="${!isDraftMode ? 'on-explore' : ''}" data-chat-mode="explore" title="Strictly read-only exploration &amp; plain-English answers">🔒 Explore</button>
         <button class="${isDraftMode ? 'on-draft' : ''}" data-chat-mode="draft" title="Draft deliverables (CSVs, memos, emails) for 1-click saving to outputs/ — source files remain strictly read-only">🛠 Draft</button>
@@ -13049,6 +13832,7 @@ node app/mcp.mjs --http</pre>
           ${!m.pending && ((m.links && m.links.length) || (m.role === 'ai' && idx > 0)) ? '<div class="msg-links">' +
             (m.links || []).map(l => '<button class="msg-jump" data-jump-kind="' + h(l.kind) + '" data-jump-id="' + h(l.id) + '">' + (String(l.label || '').trim().endsWith('→') ? h(l.label) : (h(l.label) + ' →')) + '</button>').join('') +
             (m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-copy-msg-idx="' + idx + '" title="Copy this response to clipboard">Copy</button>' : '') +
+            (isLive && m.role === 'ai' && idx > 0 ? '<button class="msg-jump" data-share-chat-idx="' + idx + '" title="Promote this reply to a Shared Room">Share to Room</button>' : '') +
             (isLive && m.role === 'ai' && idx > 0 ? (() => {
               const csvMatches = [...String(m.text || '').matchAll(/```csv\s*\r?\n([\s\S]*?)```/gi)].filter(x => x[1] && x[1].trim());
               if (csvMatches.length > 1) {
@@ -13190,6 +13974,8 @@ function render() {
   renderNavRail();
   renderNavBar();
   renderChatPane();
+  const shareHost = ensureShareRoomHost();
+  shareHost.innerHTML = renderShareToRoomModal();
   const app = document.getElementById('app');
   if (stage === 'auth' || INITIAL.authRequired) { app.innerHTML = renderAuthGate(''); return; }
   const trustHtml = renderWorkspaceTrustBanner();
@@ -13285,6 +14071,227 @@ document.addEventListener('click', e => {
   const t = e.target;
   if (showDisplayPop && !t.closest('.r-pop') && !t.closest('#btnDisplay')) { showDisplayPop = false; lastCreatedInvite = null; renderNavRail(); }
   if (showChatMenu && !t.closest('.chat-menu-wrap')) { showChatMenu = false; renderChatPane(); }
+  if (showRoomMenu && !t.closest('.chat-menu-wrap')) { showRoomMenu = false; renderChatPane(); }
+
+  /* v0.6.0 Shared Rooms click handlers (live server only) */
+  const laneBtn = t.closest('[data-chat-lane]');
+  if (laneBtn && INITIAL.liveToken) {
+    const nextLane = laneBtn.dataset.chatLane === 'rooms' ? 'rooms' : 'private';
+    if (nextLane !== chatLane) {
+      chatLane = nextLane;
+      showChatMenu = false;
+      showRoomMenu = false;
+      if (chatLane === 'rooms') {
+        if (!roomsLoaded) loadRoomsList();
+        if (activeRoomId) startRoomSse(activeRoomId);
+      } else {
+        stopRoomSync();
+      }
+      renderChatPane();
+    }
+    return;
+  }
+  if (t.closest('#btnToggleNewRoom')) { showNewRoomForm = !showNewRoomForm; renderChatPane(); return; }
+  if (t.closest('#btnRefreshRooms')) { loadRoomsList(); return; }
+  const openRoomBtn = t.closest('[data-open-room]');
+  if (openRoomBtn && INITIAL.liveToken) { openRoom(openRoomBtn.dataset.openRoom); return; }
+  if (t.closest('#btnBackToRooms')) { stopRoomSync(); activeRoomId = ''; activeRoomMeta = null; roomEvents = []; roomError = ''; showRoomMenu = false; loadRoomsList(); renderChatPane(); return; }
+  if (t.closest('#btnRoomMenu')) { showRoomMenu = !showRoomMenu; renderChatPane(); return; }
+  if (t.closest('#btnRoomForceRefresh') && activeRoomId) { showRoomMenu = false; openRoom(activeRoomId); return; }
+  if (t.closest('#btnRoomRenameToggle') && activeRoomMeta) { showRoomMenu = false; showRoomRenameForm = true; showRoomPinForm = false; roomRenameDraft = activeRoomMeta.title || ''; renderChatPane(); return; }
+  if (t.closest('#btnCancelRoomRename')) { showRoomRenameForm = false; renderChatPane(); return; }
+  if (t.closest('#btnRoomPinToggle') && activeRoomMeta) { showRoomMenu = false; showRoomPinForm = true; showRoomRenameForm = false; roomPinEditDraft = [...(activeRoomMeta.pinnedFiles || [])]; renderChatPane(); return; }
+  if (t.closest('#btnCancelRoomPin')) { showRoomPinForm = false; renderChatPane(); return; }
+  if (t.closest('#btnRoomArchiveToggle') && activeRoomId && activeRoomMeta) {
+    showRoomMenu = false;
+    const act = activeRoomMeta.archived ? 'reopen' : 'archive';
+    fetch('/api/rooms/' + encodeURIComponent(activeRoomId) + '/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ kind: 'status', action: act })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j.ok) throw new Error((j && j.error) || 'Could not update room');
+      activeRoomMeta.archived = act === 'archive';
+      mergeRoomEventsIntoState([j.event], false);
+      notify(activeRoomMeta.archived ? 'Room archived.' : 'Room reopened.');
+      renderChatPane();
+    }).catch(err => notify(err.message));
+    return;
+  }
+  if (t.closest('#btnRoomAskAi') || t.closest('#btnRetryRoomAsk')) { submitRoomMessage({ forceAsk: true }); return; }
+  if (t.closest('#btnLoadOlderRoomEvents') && activeRoomId && roomEvents.length) {
+    const roomId = activeRoomId;
+    const batch = [...roomUnloadedOlderIds].slice(-150);
+    if (!batch.length) { roomHasMore = false; renderChatPane(); return; }
+    fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?' + new URLSearchParams({ ids: batch.join(',') }).toString(), {
+      headers: { 'x-cg-token': INITIAL.liveToken }
+    }).then(r => r.json()).then(j => {
+      if (j && j.ok && activeRoomId === roomId) {
+        for (const id of batch) roomUnloadedOlderIds.delete(id);
+        roomHasMore = roomUnloadedOlderIds.size > 0;
+        mergeRoomEventsIntoState(j.events || [], false);
+        renderChatPane();
+      }
+    }).catch(() => {});
+    return;
+  }
+  const redactBtn = t.closest('[data-redact-event]');
+  if (redactBtn && activeRoomId && INITIAL.liveToken) {
+    const targetEventId = redactBtn.dataset.redactEvent;
+    const targetBefore = roomEvents.find(x => x && x.eventId === targetEventId);
+    const roomIdForRefresh = activeRoomId;
+    fetch('/api/rooms/' + encodeURIComponent(activeRoomId) + '/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ kind: 'status', action: 'redact', targetEventId })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j.ok) throw new Error((j && j.error) || 'Could not redact event');
+      mergeRoomEventsIntoState([j.event], false);
+      if (targetBefore && targetBefore.kind === 'status' && (targetBefore.action === 'rename' || targetBefore.action === 'pin_files')) {
+        fetch('/api/rooms/' + encodeURIComponent(roomIdForRefresh) + '/events?limit=1', {
+          headers: { 'x-cg-token': INITIAL.liveToken }
+        }).then(rr => rr.ok ? rr.json() : null).then(rj => {
+          if (rj && rj.room && activeRoomId === roomIdForRefresh) {
+            activeRoomMeta = rj.room;
+            renderChatPane();
+          }
+        }).catch(() => {});
+      }
+      renderChatPane();
+    }).catch(err => notify(err.message));
+    return;
+  }
+  const recheckBtn = t.closest('[data-recheck-room-ev]');
+  if (recheckBtn && activeRoomId) {
+    const ev = roomEvents.find(x => x.eventId === recheckBtn.dataset.recheckRoomEv);
+    const chg = ev && ev.staleness && Array.isArray(ev.staleness.changedFiles) ? ev.staleness.changedFiles.map(f => f.split('/').pop()).join(', ') : 'changed files';
+    roomDraftText = '@cg Re-check the earlier answer using the updated ' + chg + '.';
+    renderChatPane();
+    const ri = document.getElementById('roomInput');
+    if (ri) ri.focus();
+    return;
+  }
+  const shareChatBtn = t.closest('[data-share-chat-idx]');
+  if (shareChatBtn && INITIAL.liveToken) {
+    const m = messages[Number(shareChatBtn.dataset.shareChatIdx)];
+    if (m && m.role === 'ai') {
+      const files = Array.isArray(m.retrievedFiles) ? m.retrievedFiles : [];
+      openShareToRoomModal({
+        sourceKind: 'chat',
+        title: (String(m.text || '').match(/^\s*#{1,3}\s+([^\n]+)/m) || ['', 'Shared AI Analysis'])[1].trim().slice(0, 140),
+        summary: String(m.text || '').slice(0, 8000),
+        citations: files.slice(0, 12),
+        sourceHashes: buildSourceHashesForFiles(files)
+      });
+    }
+    return;
+  }
+  const shareFindBtn = t.closest('[data-share-finding]');
+  if (shareFindBtn && INITIAL.liveToken) {
+    const fn = (D.findings || []).find(x => x.id === shareFindBtn.dataset.shareFinding);
+    if (fn) {
+      const rels = (fn.fileIds || []).map(fid => {
+        const fl = (D.files || []).find(f => f.id === fid);
+        return fl ? fl.rel : '';
+      }).filter(Boolean);
+      const costTxt = fmtFindingCostClient(fn, { suffix: '/mo' });
+      openShareToRoomModal({
+        sourceKind: 'finding',
+        title: (fn.label + ': ' + fn.entityKey).slice(0, 140),
+        summary: [fn.summary || '', costTxt ? ('Estimated impact: ' + costTxt) : ''].filter(Boolean).join('\n'),
+        citations: (fn.citations || []).slice(0, 12),
+        sourceHashes: buildSourceHashesForFiles(rels)
+      });
+    }
+    return;
+  }
+  if (t.closest('#btnShareDraftCheckToRoom') && INITIAL.liveToken && draftCheckResult) {
+    const da = draftCheckResult.draftAudit;
+    const rc = draftCheckResult.replyCoverage;
+    const lines = [];
+    const cites = [];
+    const rels = [];
+    if (da) {
+      const rl = da.readingLoad || {};
+      const st = da.structure || {};
+      lines.push('Draft Audit: ' + da.status + ' · ' + (rl.wordCount || 0) + ' words · ' + (st.firstActionPara ? ('first action ¶' + st.firstActionPara) : 'no action detected'));
+      for (const w of (da.warnings || []).slice(0, 6)) lines.push('- ' + w.message);
+      for (const m of ((da.workspaceCheck && da.workspaceCheck.matchedItems) || []).slice(0, 8)) {
+        cites.push(m.term + ' · ' + m.fileRel);
+        rels.push(m.fileRel);
+      }
+    }
+    if (rc) {
+      lines.push('Reply Coverage (keyword baseline): ' + (rc.matchedCount || 0) + ' matched · ' + (rc.partialCount || 0) + ' partial · ' + (rc.unaddressedCount || 0) + ' unaddressed');
+    }
+    openShareToRoomModal({
+      sourceKind: 'draft_check',
+      title: 'Draft Check Summary',
+      summary: lines.join('\n').slice(0, 8000),
+      citations: cites,
+      sourceHashes: buildSourceHashesForFiles(rels)
+    });
+    return;
+  }
+  if (t.closest('#btnCloseShareRoomModal') || t.closest('#btnCancelShareRoom') || t.id === 'shareRoomBackdrop') {
+    shareToRoomDraft = null;
+    const sh = document.getElementById('shareRoomModalHost');
+    if (sh) sh.innerHTML = '';
+    return;
+  }
+  if (t.closest('#btnConfirmShareRoom') && INITIAL.liveToken && shareToRoomDraft) {
+    const titleEl = document.getElementById('shareRoomTitleIn');
+    const selEl = document.getElementById('shareRoomTargetSel');
+    const newEl = document.getElementById('shareNewRoomTitleIn');
+    const cardTitle = titleEl ? titleEl.value.trim() : shareToRoomDraft.title;
+    let targetId = selEl ? selEl.value : '__new__';
+    const newRoomTitle = newEl ? newEl.value.trim() : shareNewRoomTitle;
+    if ((targetId === '__new__' || !targetId) && !newRoomTitle) {
+      notify('Enter a title for the new room.');
+      return;
+    }
+    shareRoomBusy = true;
+    ensureShareRoomHost().innerHTML = renderShareToRoomModal();
+    (async () => {
+      try {
+        if (targetId === '__new__' || !targetId) {
+          const cr = await fetch('/api/rooms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+            body: JSON.stringify({ title: newRoomTitle, pinnedFiles: Object.keys(shareToRoomDraft.sourceHashes || {}) })
+          });
+          const cj = await cr.json();
+          if (!cr.ok || !cj.ok) throw new Error((cj && cj.error) || 'Could not create room');
+          targetId = cj.room.roomId;
+        }
+        const pr = await fetch('/api/rooms/' + encodeURIComponent(targetId) + '/events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+          body: JSON.stringify({
+            kind: 'share_card',
+            sourceKind: shareToRoomDraft.sourceKind,
+            title: cardTitle || shareToRoomDraft.title,
+            summary: shareToRoomDraft.summary,
+            citations: shareToRoomDraft.citations || [],
+            sourceHashes: shareToRoomDraft.sourceHashes || {}
+          })
+        });
+        const pj = await pr.json();
+        if (!pr.ok || !pj.ok) throw new Error((pj && pj.error) || 'Could not share to room');
+        shareToRoomDraft = null;
+        await loadRoomsList({ silent: true });
+        notify('Shared summary to room.');
+        openRoom(targetId);
+      } catch (err) {
+        notify((err && err.message) || 'Could not share to room');
+      } finally {
+        shareRoomBusy = false;
+        const sh2 = document.getElementById('shareRoomModalHost');
+        if (sh2) sh2.innerHTML = renderShareToRoomModal();
+      }
+    })();
+    return;
+  }
   if (showBiExportMenu && !t.closest('.bi-export-wrap')) { showBiExportMenu = false; render(); }
 
   if (t.closest('#btnDlPortable')) { showDisplayPop = false; downloadOfflineCopy(); return; }
@@ -14003,7 +15010,7 @@ document.addEventListener('click', e => {
     if (showAiPanel) setTimeout(() => { const el = document.getElementById('proxyUrlIn'); if (el) el.focus(); }, 60);
     return;
   }
-  if (t.closest('#btnCloseChat')) { showChatMenu = false; chatOpen = false; render(); requestAnimationFrame(() => drawWires()); return; }
+  if (t.closest('#btnCloseChat')) { stopRoomSync(); showChatMenu = false; showRoomMenu = false; chatOpen = false; render(); requestAnimationFrame(() => drawWires()); return; }
   if (t.closest('#btnAiPanel')) { showChatMenu = false; showAiPanel = !showAiPanel; renderNavRail(); renderChatPane(); return; }
   const roleBtn = t.closest('[data-role-lens]');
   if (roleBtn) { enterFocus(roleBtn.dataset.roleLens); return; }
@@ -14933,6 +15940,66 @@ document.addEventListener('submit', e => {
     if (inp) submitAuthToken(inp.value);
     return;
   }
+  if (e.target && e.target.id === 'newRoomForm') {
+    e.preventDefault();
+    const titleEl = document.getElementById('newRoomTitleIn');
+    const topicEl = document.getElementById('newRoomTopicIn');
+    const title = titleEl ? titleEl.value.trim() : '';
+    const topic = topicEl ? topicEl.value.trim() : '';
+    if (!title) return;
+    fetch('/api/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ title, topic, pinnedFiles: newRoomPinDraft })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j.ok) throw new Error((j && j.error) || 'Could not create room');
+      showNewRoomForm = false;
+      newRoomTitleDraft = '';
+      newRoomTopicDraft = '';
+      newRoomPinDraft = [];
+      roomsList.unshift(j.room);
+      openRoom(j.room.roomId);
+    }).catch(err => notify(err.message));
+    return;
+  }
+  if (e.target && e.target.id === 'roomRenameForm' && activeRoomId) {
+    e.preventDefault();
+    const inp = document.getElementById('roomRenameIn');
+    const val = inp ? inp.value.trim() : '';
+    if (!val) return;
+    fetch('/api/rooms/' + encodeURIComponent(activeRoomId) + '/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ kind: 'status', action: 'rename', value: val })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j.ok) throw new Error((j && j.error) || 'Could not rename room');
+      showRoomRenameForm = false;
+      if (activeRoomMeta) activeRoomMeta.title = val;
+      mergeRoomEventsIntoState([j.event], false);
+      renderChatPane();
+    }).catch(err => notify(err.message));
+    return;
+  }
+  if (e.target && e.target.id === 'roomPinForm' && activeRoomId) {
+    e.preventDefault();
+    fetch('/api/rooms/' + encodeURIComponent(activeRoomId) + '/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cg-token': INITIAL.liveToken },
+      body: JSON.stringify({ kind: 'status', action: 'pin_files', value: roomPinEditDraft })
+    }).then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+      if (!ok || !j.ok) throw new Error((j && j.error) || 'Could not update pins');
+      showRoomPinForm = false;
+      if (activeRoomMeta) activeRoomMeta.pinnedFiles = [...roomPinEditDraft];
+      mergeRoomEventsIntoState([j.event], false);
+      renderChatPane();
+    }).catch(err => notify(err.message));
+    return;
+  }
+  if (e.target && e.target.id === 'roomForm') {
+    e.preventDefault();
+    submitRoomMessage({ forceAsk: false });
+    return;
+  }
   if (e.target && e.target.id === 'chatForm') {
     e.preventDefault();
     if (liveState.busy) return;
@@ -14970,6 +16037,25 @@ document.addEventListener('mouseleave', () => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target && e.target.id === 'roomInput') {
+    const prevCg = /^@cg\b/i.test(roomDraftText.trim());
+    roomDraftText = e.target.value;
+    roomAskFailed = false;
+    autoSizeChatInput(e.target);
+    const nextCg = /^@cg\b/i.test(roomDraftText.trim());
+    if (prevCg !== nextCg) {
+      const pos = e.target.selectionStart;
+      renderChatPane();
+      const ri = document.getElementById('roomInput');
+      if (ri) { ri.focus(); try { ri.setSelectionRange(pos, pos); } catch {} }
+    }
+    return;
+  }
+  if (e.target && e.target.id === 'newRoomTitleIn') { newRoomTitleDraft = e.target.value; return; }
+  if (e.target && e.target.id === 'newRoomTopicIn') { newRoomTopicDraft = e.target.value; return; }
+  if (e.target && e.target.id === 'roomRenameIn') { roomRenameDraft = e.target.value; return; }
+  if (e.target && e.target.id === 'shareRoomTitleIn' && shareToRoomDraft) { shareToRoomDraft.title = e.target.value; return; }
+  if (e.target && e.target.id === 'shareNewRoomTitleIn') { shareNewRoomTitle = e.target.value; return; }
   if (e.target && e.target.id === 'chatInput') {
     chatDraftText = e.target.value;
     autoSizeChatInput(e.target);
@@ -15040,6 +16126,11 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (stage !== 'ready') return;
+  if (e.target && e.target.id === 'roomInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (e.target.value.trim()) submitRoomMessage({ forceAsk: false });
+    return;
+  }
   if (e.target && e.target.id === 'chatInput' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     const form = document.getElementById('chatForm');
@@ -15049,6 +16140,8 @@ document.addEventListener('keydown', e => {
   if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
   if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); goUp(); return; }
   if (e.key === 'Escape') {
+    if (shareToRoomDraft) { shareToRoomDraft = null; const sh = document.getElementById('shareRoomModalHost'); if (sh) sh.innerHTML = ''; return; }
+    if (showRoomMenu) { showRoomMenu = false; renderChatPane(); return; }
     if (showChatMenu) { showChatMenu = false; renderChatPane(); return; }
     if (showBiExportMenu) { showBiExportMenu = false; render(); return; }
     if (showDisplayPop) { showDisplayPop = false; lastCreatedInvite = null; renderNavRail(); return; }
@@ -15057,6 +16150,32 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'chkShowArchivedRooms') {
+    showArchivedRooms = Boolean(e.target.checked);
+    loadRoomsList();
+    return;
+  }
+  if (e.target && e.target.dataset && e.target.dataset.newRoomPin) {
+    const rel = e.target.dataset.newRoomPin;
+    if (e.target.checked) { if (!newRoomPinDraft.includes(rel)) newRoomPinDraft.push(rel); }
+    else newRoomPinDraft = newRoomPinDraft.filter(x => x !== rel);
+    return;
+  }
+  if (e.target && e.target.dataset && e.target.dataset.editRoomPin) {
+    const rel = e.target.dataset.editRoomPin;
+    if (e.target.checked) { if (!roomPinEditDraft.includes(rel)) roomPinEditDraft.push(rel); }
+    else roomPinEditDraft = roomPinEditDraft.filter(x => x !== rel);
+    return;
+  }
+  if (e.target && e.target.id === 'shareRoomTargetSel') {
+    const titleEl = document.getElementById('shareRoomTitleIn');
+    if (titleEl && shareToRoomDraft) shareToRoomDraft.title = titleEl.value;
+    const newEl = document.getElementById('shareNewRoomTitleIn');
+    if (newEl) shareNewRoomTitle = newEl.value;
+    shareRoomTargetId = e.target.value;
+    ensureShareRoomHost().innerHTML = renderShareToRoomModal();
+    return;
+  }
   if (e.target && e.target.id === 'baselineSelect') {
     const sid = String(e.target.value || '').trim();
     if (!sid || !INITIAL.liveToken || INITIAL.activeRolePack) return;
@@ -15299,6 +16418,14 @@ window.addEventListener('resize', () => {
     else if (e.key === 'Home' || e.key === '0') { e.preventDefault(); applyChatSplit(50, true); }
   });
 })();
+
+document.addEventListener('visibilitychange', () => {
+  if (!INITIAL.liveToken || !chatOpen || chatLane !== 'rooms' || !activeRoomId) return;
+  if (document.visibilityState === 'visible' && roomSyncState === 'poll') {
+    scheduleRoomPoll(activeRoomId);
+  }
+});
+window.addEventListener('beforeunload', () => stopRoomSync());
 
 render();
 function consumeHashToken() {

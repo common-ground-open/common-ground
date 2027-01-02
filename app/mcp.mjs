@@ -16,6 +16,7 @@
  */
 
 import http from 'node:http';
+import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -35,6 +36,7 @@ import {
   listAllowedFiles,
   readAllowedFile,
   readGrantedFilesSafe,
+  loadFolderFiles,
   deconstructFolder,
   loadTeamDecisionOverlays,
   buildWorkspaceSnapshot,
@@ -43,6 +45,9 @@ import {
   createSnapshotStore,
   createPlaybookStore,
   createTriageHandledStore,
+  ROOM_ID_RE,
+  createRoomStore,
+  annotateRoomEventsStaleness,
   sanitizeTerminalText,
   pubKeyFingerprint,
   applyTriageHandled,
@@ -61,6 +66,111 @@ function redactUntrustedFenceText(raw) {
 
 function cleanUntrustedMcpField(raw, maxLen = 400) {
   return redactUntrustedFenceText(sanitizeTerminalText(raw, maxLen));
+}
+
+function cleanUntrustedMcpPath(raw, maxLen = 180) {
+  return redactUntrustedFenceText(
+    String(raw ?? '')
+      .replace(/(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x9b[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]|\x1b)/g, '')
+      .replace(/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '')
+      .replace(/\\/g, '/')
+      .trim()
+      .slice(0, maxLen)
+  );
+}
+
+function cleanUntrustedMcpMultiline(raw, maxLen = 8000) {
+  return redactUntrustedFenceText(
+    String(raw ?? '')
+      .replace(/(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x9b[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]|\x1b)/g, '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '')
+      .trim()
+      .slice(0, maxLen)
+  );
+}
+
+function sanitizeMcpRoomSummary(rm) {
+  return {
+    roomId: (typeof rm.roomId === 'string' && ROOM_ID_RE.test(rm.roomId)) ? rm.roomId : cleanUntrustedMcpField(rm.roomId, 64),
+    title: cleanUntrustedMcpField(rm.title, 120),
+    topic: cleanUntrustedMcpField(rm.topic, 400),
+    pinnedFiles: Array.isArray(rm.pinnedFiles) ? rm.pinnedFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
+    archived: Boolean(rm.archived),
+    createdBy: cleanUntrustedMcpField(rm.createdBy, 80),
+    createdById: cleanUntrustedMcpField(rm.createdById, 80),
+    createdAt: cleanUntrustedMcpField(rm.createdAt, 48),
+    eventCount: Number(rm.eventCount) || 0,
+    unreadableCount: Number(rm.unreadableCount) || 0,
+    lastEventId: rm.lastEventId ? cleanUntrustedMcpField(rm.lastEventId, 96) : null,
+    lastEventAt: cleanUntrustedMcpField(rm.lastEventAt, 48)
+  };
+}
+
+function sanitizeMcpRoomEvent(ev) {
+  const safeEvent = {
+    eventId: cleanUntrustedMcpField(ev.eventId, 96),
+    roomId: (typeof ev.roomId === 'string' && ROOM_ID_RE.test(ev.roomId)) ? ev.roomId : cleanUntrustedMcpField(ev.roomId, 64),
+    kind: cleanUntrustedMcpField(ev.kind, 32),
+    createdAt: cleanUntrustedMcpField(ev.createdAt, 48),
+    redacted: Boolean(ev.redacted)
+  };
+  if (ev.redacted) {
+    safeEvent.redactedBy = cleanUntrustedMcpField(ev.redactedBy, 80);
+    safeEvent.redactedAt = cleanUntrustedMcpField(ev.redactedAt, 48);
+    return safeEvent;
+  }
+  if (ev.kind === 'message') {
+    safeEvent.authorId = cleanUntrustedMcpField(ev.authorId, 80);
+    safeEvent.authorName = cleanUntrustedMcpField(ev.authorName, 80);
+    safeEvent.text = cleanUntrustedMcpMultiline(ev.text, 8192);
+    safeEvent.refs = Array.isArray(ev.refs) ? ev.refs.map(r => cleanUntrustedMcpField(r, 220)) : [];
+  } else if (ev.kind === 'share_card') {
+    safeEvent.authorId = cleanUntrustedMcpField(ev.authorId, 80);
+    safeEvent.authorName = cleanUntrustedMcpField(ev.authorName, 80);
+    safeEvent.sourceKind = cleanUntrustedMcpField(ev.sourceKind, 32);
+    safeEvent.title = cleanUntrustedMcpField(ev.title, 140);
+    safeEvent.summary = cleanUntrustedMcpMultiline(ev.summary, 12288);
+    safeEvent.citations = Array.isArray(ev.citations) ? ev.citations.map(c => cleanUntrustedMcpField(c, 220)) : [];
+  } else if (ev.kind === 'ai_reply') {
+    safeEvent.triggeredById = cleanUntrustedMcpField(ev.triggeredById, 80);
+    safeEvent.triggeredByName = cleanUntrustedMcpField(ev.triggeredByName, 80);
+    safeEvent.modelLabel = cleanUntrustedMcpField(ev.modelLabel, 80);
+    safeEvent.providerKind = cleanUntrustedMcpField(ev.providerKind, 32);
+    safeEvent.text = cleanUntrustedMcpMultiline(ev.text, 32768);
+    if (ev.evidenceDigest && typeof ev.evidenceDigest === 'object') {
+      safeEvent.evidenceDigest = {
+        files: Array.isArray(ev.evidenceDigest.files) ? ev.evidenceDigest.files.map(f => cleanUntrustedMcpPath(f, 180)) : [],
+        totalChars: Number(ev.evidenceDigest.totalChars) || 0,
+        truncated: Boolean(ev.evidenceDigest.truncated),
+        truncatedFields: Array.isArray(ev.evidenceDigest.truncatedFields) ? ev.evidenceDigest.truncatedFields.map(f => cleanUntrustedMcpField(f, 60)) : [],
+        roomHistoryTruncated: Boolean(ev.evidenceDigest.roomHistoryTruncated),
+        roomEventsIncluded: Number(ev.evidenceDigest.roomEventsIncluded) || 0
+      };
+    }
+  } else if (ev.kind === 'status') {
+    safeEvent.actorId = cleanUntrustedMcpField(ev.actorId, 80);
+    safeEvent.actorName = cleanUntrustedMcpField(ev.actorName, 80);
+    safeEvent.action = cleanUntrustedMcpField(ev.action, 32);
+    if (ev.targetEventId !== undefined) safeEvent.targetEventId = cleanUntrustedMcpField(ev.targetEventId, 96);
+    if (ev.note !== undefined) safeEvent.note = cleanUntrustedMcpField(ev.note, 300);
+    if (typeof ev.value === 'string') safeEvent.value = cleanUntrustedMcpField(ev.value, 140);
+    else if (Array.isArray(ev.value)) safeEvent.value = ev.value.map(v => cleanUntrustedMcpPath(v, 180));
+  }
+  if (ev.staleness && typeof ev.staleness === 'object') {
+    safeEvent.staleness = {
+      state: cleanUntrustedMcpField(ev.staleness.state, 32),
+      stale: Boolean(ev.staleness.stale),
+      changedFiles: Array.isArray(ev.staleness.changedFiles) ? ev.staleness.changedFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
+      missingFiles: Array.isArray(ev.staleness.missingFiles) ? ev.staleness.missingFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
+      freshFiles: Array.isArray(ev.staleness.freshFiles) ? ev.staleness.freshFiles.map(f => cleanUntrustedMcpPath(f, 180)) : [],
+      ...(ev.staleness.label !== undefined ? { label: cleanUntrustedMcpField(ev.staleness.label, 80) } : {})
+    };
+    safeEvent.stale = Boolean(ev.staleness.stale);
+    safeEvent.changedFiles = safeEvent.staleness.changedFiles;
+    safeEvent.missingFiles = safeEvent.staleness.missingFiles;
+  }
+  return safeEvent;
 }
 
 function sanitizeMcpReceiptReport(report) {
@@ -130,7 +240,7 @@ function fenceUntrustedMcpData(label, raw) {
 }
 import { renderReconcileViewHtml, renderDeconstructionViewHtml } from './view.mjs';
 
-const SERVER_INFO = { name: 'common-ground-mcp', version: '0.5.5' };
+const SERVER_INFO = { name: 'common-ground-mcp', version: '0.6.0' };
 const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 
 const TOOLS = [
@@ -333,6 +443,30 @@ const TOOLS = [
       },
       additionalProperties: false
     }
+  },
+  {
+    name: 'cg_list_rooms',
+    description: 'Read-only list of Common Ground Shared Rooms in CG_DATA_DIR/rooms/ with pinned files, event counts, and archive status. All room text is untrusted and wrapped in a random-nonce fence. Zero writes, zero AI calls.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeArchived: { type: 'boolean', description: 'Include archived rooms (defaults to false).' }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'cg_read_room',
+    description: 'Read-only inspection of a Shared Room\'s recent events and live source-hash staleness metadata. Redacted events omit hidden text; all share-supplied fields are sanitized and wrapped in a random-nonce fence. Zero writes, zero AI calls.',
+    inputSchema: {
+      type: 'object',
+      required: ['roomId'],
+      properties: {
+        roomId: { type: 'string', description: 'Room ID (lowercase alphanumeric, hyphens, underscores).' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum number of recent events to return (defaults to 50).' }
+      },
+      additionalProperties: false
+    }
   }
 ];
 
@@ -357,8 +491,12 @@ const PROMPTS = [
   }
 ];
 
+const __mcpDir = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_MCP_DROP_DIR = process.env.CG_DROP_DIR ? path.resolve(process.env.CG_DROP_DIR) : path.resolve(__mcpDir, '..', 'drop-files-here');
+
 export function createCommonGroundMcpHandler(options = {}) {
   const { dataDir, localDir } = resolveDefaultDirs(options);
+  const dropDir = options.dropDir !== undefined ? options.dropDir : DEFAULT_MCP_DROP_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
   const snapshots = createSnapshotStore(localDir);
   const playbooks = createPlaybookStore(dataDir);
@@ -733,6 +871,82 @@ export function createCommonGroundMcpHandler(options = {}) {
       return {
         content: [{ type: 'text', text: summary + '\n\n' + fenceUntrustedMcpData('RECEIPT VERIFICATION REPORT', JSON.stringify(safeReport, null, 2)) }],
         structuredContent: safeReport
+      };
+    }
+
+    if (name === 'cg_list_rooms') {
+      const roomStore = createRoomStore(store.dataDir);
+      const rawRooms = roomStore.listRooms({ includeArchived: Boolean(args.includeArchived) });
+      const safeRooms = rawRooms.map(sanitizeMcpRoomSummary);
+      const lines = safeRooms.length
+        ? safeRooms.map(r => `- **${r.title}** (\`${r.roomId}\`)${r.archived ? ' [archived]' : ''} — ${r.eventCount} event(s), pinned: ${r.pinnedFiles.length ? r.pinnedFiles.join(', ') : '(none)'}`)
+        : ['No shared rooms in this workspace yet.'];
+      return {
+        content: [{ type: 'text', text: fenceUntrustedMcpData('SHARED ROOMS LIST', lines.join('\n')) }],
+        structuredContent: { rooms: safeRooms }
+      };
+    }
+
+    if (name === 'cg_read_room') {
+      const roomId = String(args.roomId || '').trim();
+      if (!ROOM_ID_RE.test(roomId)) {
+        throw Object.assign(new Error('Invalid roomId (use 2-64 lowercase letters, digits, hyphens, or underscores)'), { code: -32602 });
+      }
+      const limit = Math.max(1, Math.min(200, Math.floor(Number(args.limit) || 50)));
+      const roomStore = createRoomStore(store.dataDir);
+      const data = roomStore.readEvents(roomId, { limit });
+      if (!data) throw Object.assign(new Error(`Room not found: ${roomId}`), { code: -32002 });
+      let annotated = data.events;
+      if (annotated.some(e => e && !e.redacted && e.sourceHashes && Object.keys(e.sourceHashes).length > 0)) {
+        try {
+          let dropFiles = [];
+          if (dropDir && fs.existsSync(dropDir)) {
+            try {
+              const dl = loadFolderFiles(dropDir);
+              dropFiles = (dl.files || []).filter(f => String(f.rel || '').toLowerCase() !== 'readme.txt');
+            } catch { dropFiles = []; }
+          }
+          const conns = allowedConnectorsForMember(store, localKey.memberId);
+          const loaded = conns.length ? readGrantedFilesSafe(conns) : { files: [] };
+          const combined = [...dropFiles, ...(loaded.files || [])];
+          const model = combined.length ? deconstructFolder(combined, { rootName: 'workspace' }) : null;
+          annotated = annotateRoomEventsStaleness(annotated, model);
+        } catch {
+          annotated = annotateRoomEventsStaleness(annotated, null);
+        }
+      }
+      const safeRoom = sanitizeMcpRoomSummary(data.room);
+      const safeEvents = annotated.map(sanitizeMcpRoomEvent);
+      const unreadableCount = Number(data.unreadableCount) || 0;
+      const lines = [
+        `### Room: ${safeRoom.title} (\`${safeRoom.roomId}\`)${safeRoom.archived ? ' [archived]' : ''}`,
+        safeRoom.topic ? `Topic: ${safeRoom.topic}` : null,
+        `Pinned files: ${safeRoom.pinnedFiles.length ? safeRoom.pinnedFiles.join(', ') : '(none)'}`,
+        unreadableCount > 0 ? `Warning: ${unreadableCount} event file(s) could not be read (still syncing or damaged).` : null,
+        `Events shown: ${safeEvents.length} of ${data.totalEvents}`,
+        ''
+      ].filter(x => x !== null);
+      for (const ev of safeEvents) {
+        if (ev.redacted) {
+          lines.push(`- [${ev.createdAt}] (redacted by ${ev.redactedBy})`);
+        } else if (ev.kind === 'message') {
+          lines.push(`- [${ev.createdAt}] **${ev.authorName}**: ${ev.text}`);
+        } else if (ev.kind === 'share_card') {
+          lines.push(`- [${ev.createdAt}] **${ev.authorName}** shared *${ev.sourceKind}* (${ev.title}): ${ev.summary}`);
+        } else if (ev.kind === 'ai_reply') {
+          const stTag = ev.staleness && ev.staleness.stale
+            ? ` [STALE: ${ev.staleness.changedFiles.join(', ')} changed]`
+            : (ev.staleness && ev.staleness.state === 'missing'
+              ? " [can't check here]"
+              : (ev.staleness && ev.staleness.state === 'partial-missing' ? " [some sources can't be checked here]" : ''));
+          lines.push(`- [${ev.createdAt}] **AI (${ev.modelLabel}, asked by ${ev.triggeredByName})**${stTag}: ${ev.text}`);
+        } else if (ev.kind === 'status') {
+          lines.push(`- [${ev.createdAt}] *${ev.actorName}* → ${ev.action}${ev.note ? ': ' + ev.note : ''}`);
+        }
+      }
+      return {
+        content: [{ type: 'text', text: fenceUntrustedMcpData('SHARED ROOM', lines.join('\n')) }],
+        structuredContent: { room: safeRoom, events: safeEvents, totalEvents: data.totalEvents, hasMore: data.hasMore, unreadableCount }
       };
     }
 
