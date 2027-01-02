@@ -11309,3 +11309,583 @@ export function runPlaybook(playbook, model, opts = {}) {
     markdown: mdLines.join('\n')
   };
 }
+
+/* ===================== v0.6.0 Zero-Cloud Shared Rooms (Append-Only, Conflict-Free) ===================== */
+
+export const ROOM_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
+export const ROOM_EVENT_ID_RE = /^\d{10,16}-[a-z0-9][a-z0-9_-]{0,47}-[a-f0-9]{8}$/;
+const ROOM_EVENT_FILE_RE = /^(\d{10,16}-[a-z0-9][a-z0-9_-]{0,47}-[a-f0-9]{8})\.json$/;
+const ROOM_MAX_ROOMS = 200;
+const ROOM_MSG_MAX_BYTES = 8192;
+const ROOM_SHARE_MAX_BYTES = 12288;
+const ROOM_AI_MAX_BYTES = 32768;
+const ROOM_STATUS_MAX_BYTES = 2048;
+const ROOM_MAX_PINNED_FILES = 24;
+const ROOM_MAX_CITATIONS = 24;
+const ROOM_NAS_JUNK = new Set(['@eadir', '#recycle', '.snapshot', '$recycle.bin', 'system volume information']);
+const ROOM_SHARE_KINDS = new Set(['chat', 'triage', 'finding', 'draft_check']);
+const ROOM_PROVIDER_KINDS = new Set(['ollama', 'openai-compatible', 'offline']);
+const ROOM_STATUS_ACTIONS = new Set(['rename', 'archive', 'reopen', 'pin_files', 'redact']);
+const ROOM_MULTILINE_STRIP_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+
+function sanitizeRoomMultilineText(raw) {
+  return String(raw ?? '')
+    .replace(ANSI_ESC_RE, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(ROOM_MULTILINE_STRIP_RE, '')
+    .trim();
+}
+
+function sanitizeRoomRelPath(raw) {
+  const s = sanitizeDecisionText(String(raw ?? '').replace(/\\/g, '/'), 180).replace(/^\/+/, '');
+  if (!s || s.includes('\0')) return '';
+  const segs = s.split('/');
+  if (segs.some(seg => !seg || seg === '.' || seg === '..')) return '';
+  return segs.join('/');
+}
+
+function sanitizeRoomPinnedFiles(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const clean = sanitizeRoomRelPath(item);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= ROOM_MAX_PINNED_FILES) break;
+  }
+  return out;
+}
+
+function sanitizeRoomCitations(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    const clean = sanitizeDecisionText(item, 220);
+    if (!clean) continue;
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= ROOM_MAX_CITATIONS) break;
+  }
+  return out;
+}
+
+function sanitizeRoomSourceHashes(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= ROOM_MAX_PINNED_FILES) break;
+    const ck = sanitizeRoomRelPath(k);
+    const cv = typeof v === 'string' ? v.trim().slice(0, 96) : '';
+    if (!ck || !cv || !/^[A-Za-z0-9:_-]+$/.test(cv)) continue;
+    out[ck] = cv;
+    count++;
+  }
+  return out;
+}
+
+function sanitizeRoomModelLabel(raw) {
+  const cleaned = sanitizeDecisionText(raw || '', 80)
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\b(?:sk|pk|bearer|token)[-_A-Za-z0-9]{10,}\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, 80) || 'local-model';
+}
+
+function assertSafeRoomPaths(dataDir, roomId = '') {
+  if (!dataDir) {
+    throw Object.assign(new Error('Workspace dataDir unavailable'), { status: 500, code: 'E_UNSAFE_ROOM_PATH' });
+  }
+  if (roomId && (typeof roomId !== 'string' || !ROOM_ID_RE.test(roomId))) {
+    throw Object.assign(new Error('Invalid room ID (use 2-64 lowercase letters, digits, hyphens, or underscores)'), { status: 400, code: 'E_INVALID_ROOM_ID' });
+  }
+  let realDataDir;
+  try {
+    realDataDir = canonicalPath(dataDir);
+    const dst = fs.statSync(realDataDir);
+    if (!dst.isDirectory()) throw new Error('dataDir is not a directory');
+  } catch (err) {
+    throw Object.assign(new Error(`Refusing room operation: dataDir is unsafe or unreadable (${err.message}).`), { status: 403, code: 'E_UNSAFE_ROOM_PATH' });
+  }
+  const checks = [['rooms/', path.join(realDataDir, 'rooms')]];
+  if (roomId) {
+    checks.push([`rooms/${roomId}/`, path.join(realDataDir, 'rooms', roomId)]);
+    checks.push([`rooms/${roomId}/events/`, path.join(realDataDir, 'rooms', roomId, 'events')]);
+  }
+  for (const [label, expectedReal] of checks) {
+    let st;
+    try { st = fs.lstatSync(expectedReal); }
+    catch (err) {
+      if (err && err.code === 'ENOENT') continue;
+      throw Object.assign(new Error(`Refusing room operation: cannot inspect ${label} (${err.message}).`), { status: 403, code: 'E_UNSAFE_ROOM_PATH' });
+    }
+    if (st.isSymbolicLink()) {
+      throw Object.assign(new Error(`Refusing room operation: ${label} is a symlink or junction.`), { status: 403, code: 'E_UNSAFE_ROOM_PATH' });
+    }
+    if (!st.isDirectory()) {
+      throw Object.assign(new Error(`Refusing room operation: ${label} exists as a non-directory file.`), { status: 409, code: 'E_UNSAFE_ROOM_PATH' });
+    }
+    let realP;
+    try { realP = canonicalPath(expectedReal); }
+    catch (err) {
+      throw Object.assign(new Error(`Refusing room operation: cannot resolve ${label} (${err.message}).`), { status: 403, code: 'E_UNSAFE_ROOM_PATH' });
+    }
+    if (normFsPath(realP) !== normFsPath(expectedReal) || !isPathInsideDir(realP, realDataDir)) {
+      throw Object.assign(new Error(`Refusing room operation: ${label} resolves outside dataDir.`), { status: 403, code: 'E_UNSAFE_ROOM_PATH' });
+    }
+  }
+  const roomsRoot = path.join(realDataDir, 'rooms');
+  const roomDir = roomId ? path.join(roomsRoot, roomId) : '';
+  const eventsDir = roomId ? path.join(roomDir, 'events') : '';
+  return { realDataDir, roomsRoot, roomDir, eventsDir };
+}
+
+function readSafeRoomJsonFile(filePath, parentReal) {
+  let st;
+  try {
+    st = fs.lstatSync(filePath);
+  } catch {
+    return null;
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return null;
+  if (isCloudPlaceholderStat(st, filePath)) return null;
+  if (st.size > 256 * 1024) return null;
+  try {
+    const realFile = canonicalPath(filePath);
+    if (!isPathInsideDir(realFile, parentReal)) return null;
+    return JSON.parse(fs.readFileSync(realFile, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeAtomicRoomJson(destPath, obj) {
+  if (fs.existsSync(destPath)) {
+    const st = fs.lstatSync(destPath);
+    if (st.isSymbolicLink()) {
+      throw Object.assign(new Error('Refusing to overwrite symlinked room file'), { status: 403, code: 'E_UNSAFE_ROOM_PATH' });
+    }
+  }
+  const tmp = `${destPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, destPath);
+  } catch (err) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    throw err;
+  }
+}
+
+function actorRoomSlug(rawId) {
+  const s = safeSlug(String(rawId || 'member')).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40);
+  if (!s) return 'member';
+  return /^[a-z0-9]/.test(s) ? s : `u-${s}`.slice(0, 40);
+}
+
+function deriveRoomId(rawIdOrTitle, roomsRoot) {
+  let base = safeSlug(String(rawIdOrTitle || '')).toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 56);
+  if (base.length < 2) base = `room-${base || crypto.randomBytes(2).toString('hex')}`;
+  if (!/^[a-z0-9]/.test(base)) base = `r-${base}`.slice(0, 56);
+  if (!ROOM_ID_RE.test(base)) base = `r-${crypto.randomBytes(4).toString('hex')}`;
+  let candidate = base;
+  for (let i = 0; i < 8; i++) {
+    if (!fs.existsSync(path.join(roomsRoot, candidate))) return candidate;
+    candidate = `${base.slice(0, 54)}-${crypto.randomBytes(2).toString('hex')}`;
+  }
+  return `${base.slice(0, 50)}-${crypto.randomBytes(4).toString('hex')}`;
+}
+
+export function createRoomStore(dataDir) {
+  function readRoomMetaAndEvents(roomId) {
+    const safe = assertSafeRoomPaths(dataDir, roomId);
+    if (!fs.existsSync(safe.roomDir)) return null;
+    const meta = readSafeRoomJsonFile(path.join(safe.roomDir, 'room.json'), safe.roomDir);
+    if (!meta || meta.schema !== 'cg-room.v1' || meta.roomId !== roomId) return null;
+
+    const rawEvents = [];
+    if (fs.existsSync(safe.eventsDir)) {
+      let names = [];
+      try { names = fs.readdirSync(safe.eventsDir); } catch { names = []; }
+      for (const name of names) {
+        if (!name || name.startsWith('.') || name.endsWith('.tmp')) continue;
+        const m = name.match(ROOM_EVENT_FILE_RE);
+        if (!m) continue;
+        const expectedId = m[1];
+        const parsed = readSafeRoomJsonFile(path.join(safe.eventsDir, name), safe.eventsDir);
+        if (!parsed || parsed.schema !== 'cg-room-event.v1') continue;
+        if (parsed.roomId !== roomId || parsed.eventId !== expectedId) continue;
+        if (!['message', 'share_card', 'ai_reply', 'status'].includes(parsed.kind)) continue;
+        rawEvents.push(parsed);
+      }
+    }
+    rawEvents.sort((a, b) =>
+      ((Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0))
+      || String(a.eventId || '').localeCompare(String(b.eventId || ''))
+    );
+
+    let title = sanitizeDecisionText(meta.title || roomId, 120) || roomId;
+    let archived = false;
+    let pinnedFiles = sanitizeRoomPinnedFiles(meta.pinnedFiles);
+    const redactedByEventId = {};
+    for (const ev of rawEvents) {
+      if (ev.kind !== 'status') continue;
+      if (ev.action === 'rename' && typeof ev.value === 'string') {
+        const nextTitle = sanitizeDecisionText(ev.value, 120);
+        if (nextTitle) title = nextTitle;
+      } else if (ev.action === 'archive') {
+        archived = true;
+      } else if (ev.action === 'reopen') {
+        archived = false;
+      } else if (ev.action === 'pin_files' && Array.isArray(ev.value)) {
+        pinnedFiles = sanitizeRoomPinnedFiles(ev.value);
+      } else if (ev.action === 'redact' && typeof ev.targetEventId === 'string' && ROOM_EVENT_ID_RE.test(ev.targetEventId)) {
+        redactedByEventId[ev.targetEventId] = {
+          actorId: String(ev.actorId || ''),
+          actorName: sanitizeDecisionText(ev.actorName || ev.actorId || 'member', 80),
+          createdAt: String(ev.createdAt || '')
+        };
+      }
+    }
+    const lastEv = rawEvents.length ? rawEvents[rawEvents.length - 1] : null;
+    const room = {
+      schema: 'cg-room.v1',
+      roomId: meta.roomId,
+      baseTitle: sanitizeDecisionText(meta.title || roomId, 120) || roomId,
+      title,
+      topic: sanitizeDecisionText(meta.topic || '', 400),
+      pinnedFiles,
+      archived,
+      createdBy: sanitizeDecisionText(meta.createdBy || meta.createdById || 'member', 80),
+      createdById: String(meta.createdById || ''),
+      createdAt: String(meta.createdAt || ''),
+      createdAtMs: Number(meta.createdAtMs) || 0,
+      eventCount: rawEvents.length,
+      lastEventId: lastEv ? lastEv.eventId : null,
+      lastEventAt: lastEv ? lastEv.createdAt : String(meta.createdAt || ''),
+      lastEventAtMs: lastEv ? (Number(lastEv.createdAtMs) || 0) : (Number(meta.createdAtMs) || 0),
+      redactedByEventId
+    };
+    return { safe, room, rawEvents };
+  }
+
+  function createRoom(actor, input = {}) {
+    const title = sanitizeDecisionText(input.title || '', 120);
+    if (!title) throw Object.assign(new Error('Room title is required'), { status: 400 });
+    const topic = sanitizeDecisionText(input.topic || '', 400);
+    const pinnedFiles = sanitizeRoomPinnedFiles(input.pinnedFiles);
+    const baseSafe = assertSafeRoomPaths(dataDir);
+    if (fs.existsSync(baseSafe.roomsRoot)) {
+      let existing = [];
+      try {
+        existing = fs.readdirSync(baseSafe.roomsRoot).filter(n => !n.startsWith('.') && !ROOM_NAS_JUNK.has(n.toLowerCase()) && ROOM_ID_RE.test(n));
+      } catch { existing = []; }
+      if (existing.length >= ROOM_MAX_ROOMS) {
+        throw Object.assign(new Error(`Room limit reached (${ROOM_MAX_ROOMS}). Archive or clean up old rooms first.`), { status: 409 });
+      }
+    }
+    fs.mkdirSync(baseSafe.roomsRoot, { recursive: true, mode: 0o700 });
+    const roomId = deriveRoomId(input.roomId || title, baseSafe.roomsRoot);
+    const safe = assertSafeRoomPaths(dataDir, roomId);
+    fs.mkdirSync(safe.eventsDir, { recursive: true, mode: 0o700 });
+    // Re-verify immediately after creation
+    assertSafeRoomPaths(dataDir, roomId);
+    const createdAtMs = Date.now();
+    const record = {
+      schema: 'cg-room.v1',
+      roomId,
+      title,
+      topic,
+      pinnedFiles,
+      createdBy: sanitizeDecisionText((actor && actor.displayName) || (actor && actor.id) || 'member', 80) || 'member',
+      createdById: String((actor && actor.id) || 'member').slice(0, 80),
+      createdAt: new Date(createdAtMs).toISOString(),
+      createdAtMs
+    };
+    writeAtomicRoomJson(path.join(safe.roomDir, 'room.json'), record);
+    return {
+      ...record,
+      baseTitle: record.title,
+      archived: false,
+      eventCount: 0,
+      lastEventId: null,
+      lastEventAt: record.createdAt,
+      lastEventAtMs: createdAtMs,
+      redactedByEventId: {}
+    };
+  }
+
+  function getRoom(roomId) {
+    const res = readRoomMetaAndEvents(roomId);
+    return res ? res.room : null;
+  }
+
+  function listRooms({ includeArchived = false } = {}) {
+    const baseSafe = assertSafeRoomPaths(dataDir);
+    if (!fs.existsSync(baseSafe.roomsRoot)) return [];
+    let entries = [];
+    try { entries = fs.readdirSync(baseSafe.roomsRoot, { withFileTypes: true }); }
+    catch { return []; }
+    const rooms = [];
+    for (const ent of entries) {
+      if (!ent || !ent.name || ent.name.startsWith('.')) continue;
+      if (ROOM_NAS_JUNK.has(ent.name.toLowerCase())) continue;
+      if (!ROOM_ID_RE.test(ent.name)) continue;
+      if (ent.isSymbolicLink() || !ent.isDirectory()) continue;
+      try {
+        const loaded = readRoomMetaAndEvents(ent.name);
+        if (!loaded) continue;
+        if (!includeArchived && loaded.room.archived) continue;
+        const { redactedByEventId: _omitRedacted, ...summary } = loaded.room;
+        rooms.push({
+          ...summary,
+          eventIds: loaded.rawEvents.map(e => e.eventId)
+        });
+      } catch { /* skip unsafe or unreadable room dir */ }
+    }
+    rooms.sort((a, b) =>
+      ((Number(b.lastEventAtMs) || 0) - (Number(a.lastEventAtMs) || 0))
+      || String(a.roomId || '').localeCompare(String(b.roomId || ''))
+    );
+    return rooms;
+  }
+
+  function appendEvent(roomId, actor, input = {}) {
+    const loaded = readRoomMetaAndEvents(roomId);
+    if (!loaded) throw Object.assign(new Error('Room not found'), { status: 404 });
+    const kind = String(input.kind || '').trim();
+    if (!['message', 'share_card', 'ai_reply', 'status'].includes(kind)) {
+      throw Object.assign(new Error('Invalid room event kind'), { status: 400 });
+    }
+    if (loaded.room.archived && !(kind === 'status' && input.action === 'reopen')) {
+      throw Object.assign(new Error('Room is archived. Reopen it before posting.'), { status: 409 });
+    }
+    const createdAtMs = typeof input._createdAtMs === 'number' && Number.isFinite(input._createdAtMs)
+      ? Math.max(1000000000000, Math.floor(input._createdAtMs))
+      : Date.now();
+    const createdAt = new Date(createdAtMs).toISOString();
+    const actorId = String((actor && actor.id) || 'member').slice(0, 80);
+    const actorName = sanitizeDecisionText((actor && actor.displayName) || actorId, 80) || actorId;
+    const eventId = `${createdAtMs}-${actorRoomSlug(actorId)}-${crypto.randomBytes(4).toString('hex')}`;
+    const env = { schema: 'cg-room-event.v1', eventId, roomId, kind, createdAt, createdAtMs };
+    let record;
+
+    if (kind === 'message') {
+      const text = sanitizeRoomMultilineText(input.text || '');
+      if (!text) throw Object.assign(new Error('Message text is required'), { status: 400 });
+      if (Buffer.byteLength(text, 'utf8') > ROOM_MSG_MAX_BYTES) {
+        throw Object.assign(new Error(`Message text exceeds ${ROOM_MSG_MAX_BYTES} byte limit`), { status: 413 });
+      }
+      const replyTo = (typeof input.replyToEventId === 'string' && ROOM_EVENT_ID_RE.test(input.replyToEventId))
+        ? input.replyToEventId
+        : null;
+      record = {
+        ...env,
+        authorId: actorId,
+        authorName: actorName,
+        text,
+        ...(replyTo ? { replyToEventId: replyTo } : {}),
+        refs: sanitizeRoomCitations(input.refs)
+      };
+    } else if (kind === 'share_card') {
+      const sourceKind = ROOM_SHARE_KINDS.has(input.sourceKind) ? input.sourceKind : 'chat';
+      const title = sanitizeDecisionText(input.title || '', 140) || 'Shared item';
+      const summary = sanitizeRoomMultilineText(input.summary || '');
+      if (!summary) throw Object.assign(new Error('Share card summary is required'), { status: 400 });
+      const payloadBytes = Buffer.byteLength(summary, 'utf8') + Buffer.byteLength(title, 'utf8');
+      if (payloadBytes > ROOM_SHARE_MAX_BYTES) {
+        throw Object.assign(new Error(`Share card exceeds ${ROOM_SHARE_MAX_BYTES} byte limit`), { status: 413 });
+      }
+      record = {
+        ...env,
+        authorId: actorId,
+        authorName: actorName,
+        sourceKind,
+        title,
+        summary,
+        citations: sanitizeRoomCitations(input.citations),
+        sourceHashes: sanitizeRoomSourceHashes(input.sourceHashes)
+      };
+    } else if (kind === 'ai_reply') {
+      const text = sanitizeRoomMultilineText(input.text || '');
+      if (!text) throw Object.assign(new Error('AI reply text is required'), { status: 400 });
+      if (Buffer.byteLength(text, 'utf8') > ROOM_AI_MAX_BYTES) {
+        throw Object.assign(new Error(`AI reply exceeds ${ROOM_AI_MAX_BYTES} byte limit`), { status: 413 });
+      }
+      const inReplyTo = (typeof input.inReplyToEventId === 'string' && ROOM_EVENT_ID_RE.test(input.inReplyToEventId))
+        ? input.inReplyToEventId
+        : null;
+      const providerKind = ROOM_PROVIDER_KINDS.has(input.providerKind) ? input.providerKind : 'openai-compatible';
+      const rawDig = (input.evidenceDigest && typeof input.evidenceDigest === 'object') ? input.evidenceDigest : {};
+      record = {
+        ...env,
+        triggeredById: actorId,
+        triggeredByName: actorName,
+        inReplyToEventId: inReplyTo,
+        modelLabel: sanitizeRoomModelLabel(input.modelLabel),
+        providerKind,
+        text,
+        evidenceDigest: {
+          files: sanitizeRoomPinnedFiles(rawDig.files),
+          totalChars: Math.max(0, Math.floor(Number(rawDig.totalChars) || 0)),
+          truncated: Boolean(rawDig.truncated),
+          truncatedFields: Array.isArray(rawDig.truncatedFields) ? rawDig.truncatedFields.map(x => sanitizeDecisionText(x, 60)).filter(Boolean).slice(0, 12) : [],
+          roomHistoryTruncated: Boolean(rawDig.roomHistoryTruncated),
+          roomEventsIncluded: Math.max(0, Math.floor(Number(rawDig.roomEventsIncluded) || 0))
+        },
+        sourceHashes: sanitizeRoomSourceHashes(input.sourceHashes)
+      };
+    } else {
+      const action = String(input.action || '').trim();
+      if (!ROOM_STATUS_ACTIONS.has(action)) {
+        throw Object.assign(new Error('Invalid room status action'), { status: 400 });
+      }
+      const note = sanitizeDecisionText(input.note || '', 300);
+      let targetEventId = null;
+      let value = null;
+      if (action === 'redact') {
+        if (typeof input.targetEventId !== 'string' || !ROOM_EVENT_ID_RE.test(input.targetEventId)) {
+          throw Object.assign(new Error('Valid targetEventId is required for redact'), { status: 400 });
+        }
+        const exists = loaded.rawEvents.some(e => e.eventId === input.targetEventId && e.kind !== 'status');
+        if (!exists) throw Object.assign(new Error('Target event not found in room'), { status: 404 });
+        targetEventId = input.targetEventId;
+      } else if (action === 'rename') {
+        value = sanitizeDecisionText(input.value || '', 120);
+        if (!value) throw Object.assign(new Error('New room title is required'), { status: 400 });
+      } else if (action === 'pin_files') {
+        value = sanitizeRoomPinnedFiles(input.value);
+      }
+      record = {
+        ...env,
+        actorId,
+        actorName,
+        action,
+        ...(targetEventId ? { targetEventId } : {}),
+        ...(value !== null ? { value } : {}),
+        ...(note ? { note } : {})
+      };
+      if (Buffer.byteLength(JSON.stringify(record), 'utf8') > ROOM_STATUS_MAX_BYTES) {
+        throw Object.assign(new Error(`Status event exceeds ${ROOM_STATUS_MAX_BYTES} byte limit`), { status: 413 });
+      }
+    }
+
+    fs.mkdirSync(loaded.safe.eventsDir, { recursive: true, mode: 0o700 });
+    assertSafeRoomPaths(dataDir, roomId);
+    writeAtomicRoomJson(path.join(loaded.safe.eventsDir, `${eventId}.json`), record);
+    return record;
+  }
+
+  function readEvents(roomId, opts = {}) {
+    const loaded = readRoomMetaAndEvents(roomId);
+    if (!loaded) return null;
+    const { room, rawEvents } = loaded;
+    const lookbackMs = Math.max(0, Math.min(3600000, Number.isFinite(Number(opts.lookbackMs)) ? Number(opts.lookbackMs) : 60000));
+    const limit = Math.max(1, Math.min(1000, Math.floor(Number(opts.limit) || 200)));
+    const includeRedactedRaw = Boolean(opts.includeRedactedRaw);
+    const after = typeof opts.after === 'string' ? opts.after.trim() : '';
+    const before = typeof opts.before === 'string' ? opts.before.trim() : '';
+
+    const masked = rawEvents.map(ev => {
+      const red = room.redactedByEventId[ev.eventId];
+      if (!red || includeRedactedRaw || ev.kind === 'status') return ev;
+      return {
+        ...ev,
+        redacted: true,
+        redactedBy: red.actorName,
+        redactedById: red.actorId,
+        redactedAt: red.createdAt,
+        ...(ev.kind === 'message' ? { text: '', refs: [] } : {}),
+        ...(ev.kind === 'share_card' ? { summary: '', citations: [] } : {}),
+        ...(ev.kind === 'ai_reply' ? { text: '' } : {})
+      };
+    });
+
+    let filtered = masked;
+    let hasMore = false;
+    if (after && ROOM_EVENT_ID_RE.test(after)) {
+      const exact = masked.find(e => e.eventId === after);
+      const afterMs = exact ? (Number(exact.createdAtMs) || 0) : (Number(after.split('-')[0]) || 0);
+      const cutoff = Math.max(0, afterMs - lookbackMs);
+      filtered = masked.filter(e => (Number(e.createdAtMs) || 0) >= cutoff);
+      if (filtered.length > limit) {
+        hasMore = true;
+        filtered = filtered.slice(filtered.length - limit);
+      }
+    } else if (before && ROOM_EVENT_ID_RE.test(before)) {
+      const idx = masked.findIndex(e => e.eventId === before);
+      if (idx >= 0) {
+        const sliceEnd = idx;
+        const sliceStart = Math.max(0, sliceEnd - limit);
+        hasMore = sliceStart > 0;
+        filtered = masked.slice(sliceStart, sliceEnd);
+      } else {
+        const beforeMs = Number(before.split('-')[0]) || 0;
+        const older = masked.filter(e => (Number(e.createdAtMs) || 0) < beforeMs);
+        hasMore = older.length > limit;
+        filtered = older.slice(-limit);
+      }
+    } else if (masked.length > limit) {
+      hasMore = true;
+      filtered = masked.slice(-limit);
+    }
+
+    const { redactedByEventId: _omitRed, ...publicRoom } = room;
+    return {
+      room: publicRoom,
+      events: filtered,
+      totalEvents: masked.length,
+      hasMore,
+      latestEventId: masked.length ? masked[masked.length - 1].eventId : null
+    };
+  }
+
+  return { createRoom, getRoom, listRooms, appendEvent, readEvents, assertSafeRoomPaths };
+}
+
+export function annotateRoomEventsStaleness(events, model) {
+  const currentHashes = new Map();
+  if (model && Array.isArray(model.files)) {
+    for (const fl of model.files) {
+      if (fl && fl.rel && fl.hash) currentHashes.set(fl.rel, fl.hash);
+    }
+  }
+  return (Array.isArray(events) ? events : []).map(ev => {
+    if (!ev || ev.redacted || !ev.sourceHashes || typeof ev.sourceHashes !== 'object') return ev;
+    const entries = Object.entries(ev.sourceHashes);
+    if (!entries.length) {
+      return {
+        ...ev,
+        staleness: { state: 'none', stale: false, changedFiles: [], missingFiles: [], freshFiles: [] },
+        stale: false,
+        changedFiles: [],
+        missingFiles: []
+      };
+    }
+    const changedFiles = [];
+    const missingFiles = [];
+    const freshFiles = [];
+    for (const [rel, expectedHash] of entries) {
+      if (!currentHashes.has(rel)) missingFiles.push(rel);
+      else if (currentHashes.get(rel) !== expectedHash) changedFiles.push(rel);
+      else freshFiles.push(rel);
+    }
+    const stale = changedFiles.length > 0;
+    const state = stale
+      ? 'stale'
+      : (missingFiles.length === entries.length ? 'missing' : (missingFiles.length > 0 ? 'partial-missing' : 'fresh'));
+    return {
+      ...ev,
+      staleness: { state, stale, changedFiles, missingFiles, freshFiles },
+      stale,
+      changedFiles,
+      missingFiles
+    };
+  });
+}

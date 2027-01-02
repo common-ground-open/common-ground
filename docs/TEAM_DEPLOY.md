@@ -60,14 +60,15 @@ node app/server.mjs
 
 ---
 
-## Shared Team Surface vs. Machine-Local Storage (`v0.5.0–v0.5.2`)
+## Shared Team Surface vs. Machine-Local Storage (`v0.5.0–v0.6.0`)
 
 | Surface | Location | Who Writes | Notes |
 |---|---|---|---|
 | **Team Decisions** | `CG_DATA_DIR/overlays/<actorId>/<fp>.json` | Any authenticated member | Immutable per-actor files; source-hash verified (`stale` on file edit, `split` on conflicting votes) |
+| **Shared Rooms** | `CG_DATA_DIR/rooms/<room-id>/` | Any authenticated member (`rename` / `pin_files` / `archive`: admin or creator; `redact`: admin or author) | Immutable `room.json` + append-only `events/*.json`; SSE on Tiny VM, 4s polling with 60s lookback on SMB/OneDrive; explicit `@cg` / **Ask AI** only; source-hash staleness badges; multi-author untrusted fencing |
 | **Team Playbooks** | `CG_DATA_DIR/playbooks/pb-*.json` | Admins (`POST /api/playbooks`) | Declarative plain-code checklists readable & runnable by all members; badged `Shared (unsigned)` in UI; prompts stage into Chat for human review |
 | **Baseline Snapshots** | `CG_LOCAL_DIR/snapshots/*.json` | Admins (`POST /api/snapshots/baseline` or `--set-baseline`) | Workspace-scoped, PII-redacted (zero raw rows/summaries, masked emails); automatically purged on `POST /api/sources/revoke` |
-| **Sessions, Prefs & Keys** | `CG_LOCAL_DIR/` (`0600`) | Server host only | Private Ed25519 key, LLM proxy keys, invite token hashes (`team-users.json`), per-user chat sessions & Home layouts — **never** enter `CG_DATA_DIR` |
+| **Sessions, Prefs & Keys** | `CG_LOCAL_DIR/` (`0600`) | Server host only | Private Ed25519 key, LLM proxy keys, invite token hashes (`team-users.json`), per-user chat sessions, Home layouts, and `roomReadCursors` — **never** enter `CG_DATA_DIR` |
 
 ### Upgrading a Shared Workspace
 When upgrading an existing shared folder from v0.5.4, **the founder must upgrade first** so the workspace publishes a versioned signed `members/roster.json`. Devices that upgrade before the founder see `E_ROSTER_UNVERSIONED` and refuse to trust the legacy unversioned roster until the founder upgrades. Previously enrolled teammates move to **pending re-approval** (preserving their previous non-founder role and `allowedSources`) until the founder checks each member's short key fingerprint with that person and re-approves them via the UI banner or `node app/mcp.mjs --enroll --id <member-id> --pubkey ed25519:...`.
