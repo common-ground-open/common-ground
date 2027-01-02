@@ -49,6 +49,7 @@ import {
   ROOM_ID_RE,
   ROOM_EVENT_ID_RE,
   isRedactableRoomEvent,
+  sanitizeRoomMultilineText,
   createRoomStore,
   annotateRoomEventsStaleness,
   applyTriageHandled,
@@ -1074,7 +1075,7 @@ function getUserPrefsPath(store, actorId) {
   return path.join(store.localDir, 'prefs', `${safeId}.json`);
 }
 
-function sanitizeRoomReadCursors(raw) {
+function sanitizeRoomReadCursors(raw, roomStatusById = null) {
   const out = Object.create(null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   const entries = [];
@@ -1084,18 +1085,37 @@ function sanitizeRoomReadCursors(raw) {
     if (typeof v !== 'string' || !ROOM_EVENT_ID_RE.test(v)) continue;
     entries.push([k, v]);
   }
-  entries.sort((a, b) => (Number(b[1].split('-')[0]) || 0) - (Number(a[1].split('-')[0]) || 0));
+  const tierOf = (roomId) => {
+    const info = roomStatusById.get(roomId);
+    if (!info) return 2; // deleted or missing
+    return info.archived ? 1 : 0; // archived before active
+  };
+  if (entries.length > 200 && roomStatusById) {
+    entries.sort((a, b) => {
+      const td = tierOf(a[0]) - tierOf(b[0]);
+      if (td !== 0) return td;
+      const msDiff = (Number(b[1].split('-')[0]) || 0) - (Number(a[1].split('-')[0]) || 0);
+      if (msDiff !== 0) return msDiff;
+      return b[0].localeCompare(a[0]);
+    });
+  } else {
+    entries.sort((a, b) => (Number(b[1].split('-')[0]) || 0) - (Number(a[1].split('-')[0]) || 0));
+  }
   for (const [k, v] of entries.slice(0, 200)) out[k] = v;
   return out;
 }
 
-function sanitizeRoomReadCounts(raw) {
+function sanitizeRoomReadCounts(raw, allowedKeys = null) {
   const out = Object.create(null);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [k, v] of Object.entries(raw).slice(0, 200)) {
+  let kept = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (kept >= 200) break;
     if (FORBIDDEN_OBJ_KEYS.has(k) || !ROOM_ID_RE.test(k)) continue;
+    if (allowedKeys && !Object.prototype.hasOwnProperty.call(allowedKeys, k)) continue;
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
       out[k] = Math.floor(v);
+      kept++;
     }
   }
   return out;
@@ -1131,7 +1151,16 @@ function readUserPrefs(store, actorId) {
   }
 }
 
-function saveRoomReadCursor(store, actorId, roomId, eventId, seenCount) {
+function buildRoomStatusMap(roomStore) {
+  if (!roomStore || typeof roomStore.listRooms !== 'function') return null;
+  const roomStatusById = new Map();
+  for (const rm of roomStore.listRooms({ includeArchived: true })) {
+    if (rm && rm.roomId) roomStatusById.set(rm.roomId, rm);
+  }
+  return roomStatusById;
+}
+
+function saveRoomReadCursor(store, actorId, roomId, eventId, seenCount, roomStore = null) {
   if (!ROOM_ID_RE.test(String(roomId || ''))) {
     throw Object.assign(new Error('Invalid room ID'), { status: 400 });
   }
@@ -1141,12 +1170,15 @@ function saveRoomReadCursor(store, actorId, roomId, eventId, seenCount) {
   const cur = readUserPrefs(store, actorId);
   const p = getUserPrefsPath(store, actorId);
   fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
-  const cursors = sanitizeRoomReadCursors(cur.roomReadCursors);
+  const cursors = Object.create(null);
+  for (const [k, v] of Object.entries(cur.roomReadCursors || {})) cursors[k] = v;
   cursors[roomId] = eventId;
-  const counts = sanitizeRoomReadCounts(cur.roomReadCounts);
+  const counts = Object.create(null);
+  for (const [k, v] of Object.entries(cur.roomReadCounts || {})) counts[k] = v;
   counts[roomId] = Math.max(0, Math.floor(Number(seenCount) || 0));
-  cur.roomReadCounts = sanitizeRoomReadCounts(counts);
-  cur.roomReadCursors = sanitizeRoomReadCursors(cursors);
+  const roomStatusById = Object.keys(cursors).length > 200 ? buildRoomStatusMap(roomStore) : null;
+  cur.roomReadCursors = sanitizeRoomReadCursors(cursors, roomStatusById);
+  cur.roomReadCounts = sanitizeRoomReadCounts(counts, cur.roomReadCursors);
   cur.updatedAt = nowISO();
   const serialized = JSON.stringify(cur, null, 2) + '\n';
   if (Buffer.byteLength(serialized, 'utf8') > 65536) {
@@ -1158,7 +1190,7 @@ function saveRoomReadCursor(store, actorId, roomId, eventId, seenCount) {
   return cur.roomReadCursors;
 }
 
-function saveUserPrefs(store, actorId, patch = {}) {
+function saveUserPrefs(store, actorId, patch = {}, roomStore = null) {
   const cur = readUserPrefs(store, actorId);
   const p = getUserPrefsPath(store, actorId);
   fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
@@ -1185,7 +1217,10 @@ function saveUserPrefs(store, actorId, patch = {}) {
   const cleanDef = sanitizeHomeWidgetsObj(patch.defaultWidgets);
   if (cleanDef) cur.defaultWidgets = cleanDef;
   if (patch.roomReadCursors && typeof patch.roomReadCursors === 'object') {
-    cur.roomReadCursors = sanitizeRoomReadCursors({ ...cur.roomReadCursors, ...patch.roomReadCursors });
+    const merged = { ...cur.roomReadCursors, ...patch.roomReadCursors };
+    const roomStatusById = Object.keys(merged).length > 200 ? buildRoomStatusMap(roomStore) : null;
+    cur.roomReadCursors = sanitizeRoomReadCursors(merged, roomStatusById);
+    cur.roomReadCounts = sanitizeRoomReadCounts(cur.roomReadCounts, cur.roomReadCursors);
   }
   cur.updatedAt = nowISO();
   const serialized = JSON.stringify(cur, null, 2) + '\n';
@@ -3058,9 +3093,11 @@ export function createCommonGroundServer(options = {}) {
           if (roomData.room.archived) {
             return sendJson(res, 409, { error: 'Room is archived. Reopen it before asking AI.' });
           }
-          const question = String((b && b.question) || (b && b.text) || '').trim();
+          // Clean and size-check first, so the AI gets exactly the text the room will show and no paid call is wasted.
+          const question = sanitizeRoomMultilineText(String((b && b.question) || (b && b.text) || '')).trim();
           if (!question) return sendJson(res, 400, { error: 'question is required' });
           if (question.length > 4000) return sendJson(res, 400, { error: 'question exceeds 4,000 character limit' });
+          if (Buffer.byteLength(question, 'utf8') > 8192) return sendJson(res, 413, { error: 'question exceeds 8192 byte limit' });
 
           const cfg = store.getLocalConfig();
           const sel = await resolveAllowedModel(actor, cfg, b && b.selectedModel);
@@ -3171,6 +3208,9 @@ export function createCommonGroundServer(options = {}) {
             contextSummary: combinedContext,
             timeoutMs: llmTimeoutMs
           });
+
+          const stillActor = resolveApiActor(req);
+          if (!stillActor || stillActor.id !== actor.id) return sendJson(res, 403, { error: 'Access was revoked while AI was answering' });
 
           let questionEvent = null;
           if (b && b.postQuestion === true) {
@@ -3325,7 +3365,7 @@ export function createCommonGroundServer(options = {}) {
           const eventId = String((b && b.eventId) || '').trim();
           const exists = roomStore.getRoom(roomId);
           if (!exists) return sendJson(res, 404, { error: 'Room not found' });
-          saveRoomReadCursor(store, actor.id, roomId, eventId, exists.eventCount);
+          saveRoomReadCursor(store, actor.id, roomId, eventId, exists.eventCount, roomStore);
           return sendJson(res, 200, { ok: true, roomId, eventId });
         }
       }
@@ -3336,7 +3376,7 @@ export function createCommonGroundServer(options = {}) {
 
       if (req.method === 'POST' && url.pathname === '/api/user-prefs') {
         const b = await readBody(req, 512 * 1024);
-        const prefs = saveUserPrefs(store, actor.id, b || {});
+        const prefs = saveUserPrefs(store, actor.id, b || {}, roomStore);
         return sendJson(res, 200, { ok: true, prefs });
       }
 

@@ -1595,6 +1595,24 @@ async function syncMissingRoomEvents(roomId, initialServerIds) {
   }
 }
 
+// Ask the server for the room's real state and every event ID, then fetch whatever this page is missing.
+async function reconcileRoom(roomId) {
+  const r = await fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?limit=1&skipStaleness=1', {
+    headers: { 'x-cg-token': INITIAL.liveToken }
+  });
+  if (!r.ok || activeRoomId !== roomId) return;
+  const j = await r.json();
+  if (activeRoomId !== roomId) return;
+  const before = roomEvents.length;
+  if (j.room) activeRoomMeta = j.room;
+  roomUnreadableCount = Number(j.unreadableCount) || 0;
+  if (typeof j.totalEvents === 'number') roomTotalEvents = j.totalEvents;
+  await syncMissingRoomEvents(roomId, j.eventIds);
+  if (activeRoomId !== roomId) return;
+  if (roomEvents.length !== before) markRoomRead(roomId, latestRoomEventId());
+  renderChatPane();
+}
+
 function scheduleRoomPoll(roomId) {
   if (roomPollTimer) { clearTimeout(roomPollTimer); roomPollTimer = null; }
   if (!INITIAL.liveToken || !chatOpen || chatLane !== 'rooms' || activeRoomId !== roomId) return;
@@ -1659,6 +1677,7 @@ async function startRoomSse(roomId) {
     if (!r.ok || !r.body) throw new Error('SSE unavailable');
     roomSyncState = 'live';
     roomSseFailures = 0;
+    reconcileRoom(roomId).catch(() => {});
     if (chatOpen && chatLane === 'rooms' && activeRoomId === roomId) renderChatPane();
     const reader = r.body.getReader();
     const decoder = new TextDecoder();
@@ -1680,25 +1699,8 @@ async function startRoomSse(roomId) {
           const ev = JSON.parse(dataLines.join('\n'));
           if (ev && ev.eventId) {
             mergeRoomEventsIntoState([ev], false);
-            if (ev.kind === 'status' && activeRoomMeta) {
-              if (ev.action === 'rename' && ev.value) activeRoomMeta.title = ev.value;
-              if (ev.action === 'archive') activeRoomMeta.archived = true;
-              if (ev.action === 'reopen') activeRoomMeta.archived = false;
-              if (ev.action === 'pin_files' && Array.isArray(ev.value)) activeRoomMeta.pinnedFiles = ev.value;
-              if (ev.action === 'redact' && ev.targetEventId) {
-                const target = roomEvents.find(x => x && x.eventId === ev.targetEventId);
-                if (target && target.kind === 'status' && (target.action === 'rename' || target.action === 'pin_files')) {
-                  fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?limit=1', {
-                    headers: { 'x-cg-token': INITIAL.liveToken }
-                  }).then(rr => rr.ok ? rr.json() : null).then(rj => {
-                    if (rj && rj.room && activeRoomId === roomId) {
-                      activeRoomMeta = rj.room;
-                      renderChatPane();
-                    }
-                  }).catch(() => {});
-                }
-              }
-            }
+            // Late-synced status events may be older than the current state, so never apply them by hand.
+            if (ev.kind === 'status') reconcileRoom(roomId).catch(() => {});
             markRoomRead(roomId, ev.eventId);
             if (chatOpen && chatLane === 'rooms' && activeRoomId === roomId) renderChatPane();
           }
@@ -1761,7 +1763,7 @@ async function openRoom(roomId) {
       }
     }
     roomUnreadableCount = Number(j.unreadableCount) || 0;
-    roomHasMore = Boolean(j.hasMore);
+    roomHasMore = roomUnloadedOlderIds.size > 0;
     roomTotalEvents = Number(j.totalEvents) || roomEvents.length;
     if (j.syncMode === 'sse' || j.syncMode === 'poll') roomSyncMode = j.syncMode;
     roomSyncState = roomSyncMode === 'sse' ? 'live' : 'poll';
@@ -14118,17 +14120,16 @@ document.addEventListener('click', e => {
   }
   if (t.closest('#btnRoomAskAi') || t.closest('#btnRetryRoomAsk')) { submitRoomMessage({ forceAsk: true }); return; }
   if (t.closest('#btnLoadOlderRoomEvents') && activeRoomId && roomEvents.length) {
-    const before = roomEvents[0].eventId;
-    const qs = new URLSearchParams({ before, limit: '200' });
-    fetch('/api/rooms/' + encodeURIComponent(activeRoomId) + '/events?' + qs.toString(), {
+    const roomId = activeRoomId;
+    const batch = [...roomUnloadedOlderIds].slice(-150);
+    if (!batch.length) { roomHasMore = false; renderChatPane(); return; }
+    fetch('/api/rooms/' + encodeURIComponent(roomId) + '/events?' + new URLSearchParams({ ids: batch.join(',') }).toString(), {
       headers: { 'x-cg-token': INITIAL.liveToken }
     }).then(r => r.json()).then(j => {
-      if (j && j.ok) {
-        roomHasMore = Boolean(j.hasMore);
+      if (j && j.ok && activeRoomId === roomId) {
+        for (const id of batch) roomUnloadedOlderIds.delete(id);
+        roomHasMore = roomUnloadedOlderIds.size > 0;
         mergeRoomEventsIntoState(j.events || [], false);
-        for (const loadedEv of (j.events || [])) {
-          if (loadedEv && loadedEv.eventId) roomUnloadedOlderIds.delete(loadedEv.eventId);
-        }
         renderChatPane();
       }
     }).catch(() => {});

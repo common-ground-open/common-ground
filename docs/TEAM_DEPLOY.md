@@ -70,6 +70,10 @@ node app/server.mjs
 | **Baseline Snapshots** | `CG_LOCAL_DIR/snapshots/*.json` | Admins (`POST /api/snapshots/baseline` or `--set-baseline`) | Workspace-scoped, PII-redacted (zero raw rows/summaries, masked emails); automatically purged on `POST /api/sources/revoke` |
 | **Sessions, Prefs & Keys** | `CG_LOCAL_DIR/` (`0600`) | Server host only | Private Ed25519 key, LLM proxy keys, invite token hashes (`team-users.json`), per-user chat sessions, Home layouts, and `roomReadCursors` — **never** enter `CG_DATA_DIR` |
 
+**Known limits (Shared Rooms, v0.6.0)**
+- **Some text can't be redacted.** Redaction doesn't cover notes on archive, reopen or redact events, or a room's original title and topic. Don't put sensitive details there. To remove them, an admin must delete the room's folder under `CG_DATA_DIR/rooms/`, which deletes the whole room. Synced copies and backups may still hold it.
+- **Retrying Ask AI after a timeout can post twice.** If the connection times out while the AI is still answering, the question and reply may still be posted. Check the room before you click Retry.
+
 ### Upgrading a Shared Workspace
 When upgrading an existing shared folder from v0.5.4, **the founder must upgrade first** so the workspace publishes a versioned signed `members/roster.json`. Devices that upgrade before the founder see `E_ROSTER_UNVERSIONED` and refuse to trust the legacy unversioned roster until the founder upgrades. Previously enrolled teammates move to **pending re-approval** (preserving their previous non-founder role and `allowedSources`) until the founder checks each member's short key fingerprint with that person and re-approves them via the UI banner or `node app/mcp.mjs --enroll --id <member-id> --pubkey ed25519:...`.
 

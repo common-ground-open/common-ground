@@ -5773,7 +5773,337 @@ try {
     assert.ok(/unsigned/i.test(deploySrc) && /forge/i.test(deploySrc), 'RM-14: TEAM_DEPLOY documents unsigned room events and forgery risk');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (53/53 v0.6.0 Zero-Cloud Shared Rooms + RM-1..RM-17 review hardening + v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 54. v0.6.0 re-review fixes RR-1..RR-7 (running real page sync code) & RR-8/RR-9 docs
+  {
+    const rrBase = path.join(tmpBase, 'v060-rr');
+    fs.mkdirSync(rrBase, { recursive: true });
+    const waitUntil = async (fn, timeoutMs = 12000, stepMs = 150) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (fn()) return true;
+        await new Promise(r => setTimeout(r, stepMs));
+      }
+      return Boolean(fn());
+    };
+    const dropRawRoomEvent = (dataDir, roomId, ms, extra = {}) => {
+      const id = `${ms}-pc2-${crypto.randomBytes(4).toString('hex')}`;
+      const dir = path.join(dataDir, 'rooms', roomId, 'events');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify({
+        schema: 'cg-room-event.v1',
+        eventId: id,
+        roomId,
+        kind: 'message',
+        authorId: 'pc2',
+        authorName: 'PC Two',
+        actorId: 'pc2',
+        actorName: 'PC Two',
+        text: 'synced',
+        ...extra
+      }), 'utf8');
+      return id;
+    };
+    const openRrPage = async (srvInfo, tok, isTeamMode) => {
+      const html = await (await fetch(`${srvInfo.url}/deconstruct`, {
+        headers: { 'x-cg-token': tok, cookie: `cg_sid=${tok}` }
+      })).text();
+      const a = html.indexOf('function stopRoomSync(');
+      const b = html.indexOf('async function submitRoomMessage(');
+      const c = html.indexOf("if (t.closest('#btnLoadOlderRoomEvents')");
+      const e = html.indexOf('const redactBtn', c);
+      assert.ok(a > 0 && b > a && c > 0 && e > c, 'RR test harness: /deconstruct room-sync anchors present');
+      let onStream = null;
+      const pageFetch = (u, o) => {
+        if (/\/stream/.test(u) && onStream) {
+          const g = onStream;
+          onStream = null;
+          return Promise.resolve(g());
+        }
+        return fetch(srvInfo.url + u, o);
+      };
+      const api = new Function('fetch', 'INITIAL', `
+        let roomsList=[],roomsLoaded=false,roomsLoading=false,roomsTotalUnread=0,activeRoomId='',activeRoomMeta=null,roomEvents=[],roomSeenIds=new Set(),roomHasMore=false,roomTotalEvents=0,roomDraftText='',roomBusy=false,roomAskBusy=false,roomAskFailed=false,roomUnloadedOlderIds=new Set(),roomUnreadableCount=0,roomSyncState='',roomSyncMode='sse',roomError='',roomSseFailures=0,roomPinnedBottom=true,roomStreamAbort=null,roomPollTimer=null,roomReconnectTimer=null,showRoomMenu=false,showRoomRenameForm=false,showRoomPinForm=false,showArchivedRooms=false,chatLane='rooms',chatOpen=true;
+        const renderChatPane=()=>{},notify=()=>{},isExplicitDemoActive=()=>false,liveState={};
+        const document=undefined;
+        ${html.slice(a, b)}
+        const older=()=>{const t={closest:s=>s==='#btnLoadOlderRoomEvents'};
+        ${html.slice(c, e)}
+        };
+        return { openRoom, older, stop:()=>{ activeRoomId=''; stopRoomSync(); }, get:()=>({ ids:new Set(roomEvents.map(x=>x.eventId)), room:activeRoomMeta, hasMore:roomHasMore, unloaded:roomUnloadedOlderIds.size, state:roomSyncState, total:roomTotalEvents }) };
+      `)(pageFetch, { liveToken: tok, isTeamMode });
+      api.dropFirst = g => { onStream = () => { g(); return new Response(': dropped\n\n'); }; };
+      return api;
+    };
+
+    let rrAsked = [];
+    let rrAiDelay = 0;
+    const rrAi = http.createServer((q, r) => {
+      let body = '';
+      q.on('data', ch => { body += ch; });
+      q.on('end', async () => {
+        r.setHeader('Content-Type', 'application/json');
+        if (q.url && q.url.includes('models')) return r.end('{"data":[{"id":"rr-m"}]}');
+        rrAsked.push(body);
+        if (rrAiDelay) await new Promise(res => setTimeout(res, rrAiDelay));
+        r.end(JSON.stringify({ choices: [{ message: { content: 'rr-ok' } }] }));
+      });
+    });
+    await new Promise(r => rrAi.listen(0, '127.0.0.1', r));
+
+    // Team-mode server for RR-1, RR-2, RR-4, RR-5
+    const rrTeamData = path.join(rrBase, 'team-data');
+    const rrTeamSrv = createCommonGroundServer({
+      port: 0,
+      dataDir: rrTeamData,
+      localDir: path.join(rrBase, 'team-local'),
+      dropDir: path.join(rrBase, 'team-drop'),
+      outputDir: path.join(rrBase, 'team-out'),
+      skipModelProbes: true,
+      skipOpenFolder: true
+    });
+    const rrTeam = await rrTeamSrv.start();
+    try {
+      const api = async (m, p, b, tok = rrTeam.token) => {
+        const resp = await fetch(`${rrTeam.url}${p}`, {
+          method: m,
+          headers: { 'x-cg-token': tok, connection: 'close', 'content-type': 'application/json' },
+          ...(b ? { body: JSON.stringify(b) } : {})
+        });
+        return { s: resp.status, j: await resp.json() };
+      };
+      await api('POST', '/api/config', {
+        proxyUrl: `http://127.0.0.1:${rrAi.address().port}/v1`,
+        keys: { proxy: 'k' },
+        selectedModel: { provider: 'proxy', model: 'rr-m' }
+      });
+      const bob = (await api('POST', '/api/team-users', { displayName: 'Bob', role: 'member' })).j;
+
+      // RR-1: reconnect reconciles older backdated message + 210-message burst
+      const rGap = (await api('POST', '/api/rooms', { title: 'Gap' })).j.room.roomId;
+      await api('POST', `/api/rooms/${rGap}/events`, { text: 'seed' });
+      const pGap = await openRrPage(rrTeam, bob.token, true);
+      let lateId = '';
+      const burstIds = [];
+      pGap.dropFirst(() => {
+        lateId = dropRawRoomEvent(rrTeamData, rGap, Date.now() - 300000, { text: 'late-older' });
+        const baseMs = Date.now();
+        for (let i = 0; i < 210; i++) burstIds.push(dropRawRoomEvent(rrTeamData, rGap, baseMs + i, { text: `b${i}` }));
+      });
+      await pGap.openRoom(rGap);
+      const caughtUp = await waitUntil(() => {
+        const st = pGap.get();
+        return st.ids.has(lateId) && burstIds.every(id => st.ids.has(id));
+      }, 15000);
+      const gapState = pGap.get();
+      pGap.stop();
+      assert.equal(caughtUp, true, `RR-1: reconnect caught up older + 210 burst (got ${burstIds.filter(id => gapState.ids.has(id)).length}/210, late=${gapState.ids.has(lateId)})`);
+
+      // RR-2: older rename/archive synced late never overwrites current room meta
+      const rHead = (await api('POST', '/api/rooms', { title: 'Initial' })).j.room.roomId;
+      await api('POST', `/api/rooms/${rHead}/events`, { kind: 'status', action: 'rename', value: 'Current Title' });
+      const pHead = await openRrPage(rrTeam, bob.token, true);
+      await pHead.openRoom(rHead);
+      await new Promise(r => setTimeout(r, 400));
+      const oldRenId = dropRawRoomEvent(rrTeamData, rHead, Date.now() - 300000, { kind: 'status', action: 'rename', value: 'Stale Title' });
+      const oldArcId = dropRawRoomEvent(rrTeamData, rHead, Date.now() - 200000, { kind: 'status', action: 'archive' });
+      await api('POST', `/api/rooms/${rHead}/events`, { kind: 'status', action: 'reopen' });
+      const headOk = await waitUntil(() => {
+        const st = pHead.get();
+        return st.ids.has(oldRenId) && st.ids.has(oldArcId);
+      }, 15000);
+      await new Promise(r => setTimeout(r, 500));
+      const headMeta = pHead.get().room;
+      pHead.stop();
+      assert.equal(headOk, true, 'RR-2: stale status events received by page');
+      assert.equal(headMeta.title, 'Current Title', 'RR-2: stale rename did not overwrite current title');
+      assert.equal(Boolean(headMeta.archived), false, 'RR-2: stale archive did not overwrite current archived=false');
+
+      // RR-4: /ask cleans before AI, rejects >8192 bytes before AI, re-checks access after AI
+      const rAsk = (await api('POST', '/api/rooms', { title: 'AskRR4' })).j.room.roomId;
+      rrAsked = [];
+      const aClean = await api('POST', `/api/rooms/${rAsk}/ask`, {
+        question: 'Approved?\u001b]0;HIDDEN_CMD\u0007',
+        postQuestion: true
+      }, bob.token);
+      assert.equal(aClean.s, 201);
+      assert.equal(/HIDDEN_CMD/.test(aClean.j.questionEvent.text), false, 'RR-4a: ANSI OSC stripped from room message');
+      assert.equal(/HIDDEN_CMD/.test(rrAsked.join('\n')), false, 'RR-4a: ANSI OSC stripped before AI call');
+
+      rrAsked = [];
+      const aLong = await api('POST', `/api/rooms/${rAsk}/ask`, {
+        question: '\u4e88'.repeat(3500),
+        postQuestion: true
+      }, bob.token);
+      assert.equal(aLong.s, 413, 'RR-4b: >8192 UTF-8 byte question refused with 413');
+      assert.equal(rrAsked.length, 0, 'RR-4b: oversized question never reached AI');
+
+      const zed = (await api('POST', '/api/team-users', { displayName: 'ZedRR4', role: 'member' })).j;
+      rrAiDelay = 450;
+      const zedPromise = api('POST', `/api/rooms/${rAsk}/ask`, { question: 'ZED_SHOULD_NOT_POST', postQuestion: true }, zed.token);
+      await new Promise(r => setTimeout(r, 120));
+      await api('POST', '/api/team-users/revoke', { userId: zed.user.id });
+      const zedRes = await zedPromise;
+      rrAiDelay = 0;
+      assert.equal(zedRes.s, 403, 'RR-4c: revoked user gets 403 after slow AI call');
+      const rAskEvs = (await api('GET', `/api/rooms/${rAsk}/events`)).j.events;
+      assert.equal(JSON.stringify(rAskEvs).includes('ZED_SHOULD_NOT_POST'), false, 'RR-4c: nothing posted for revoked user');
+
+      // RR-5: new status event sorts after fast-clock event while clamping to valid Date range
+      const rClock = (await api('POST', '/api/rooms', { title: 'ClockSkew' })).j.room.roomId;
+      const fastMs = Date.now() + 600000;
+      dropRawRoomEvent(rrTeamData, rClock, fastMs, { kind: 'status', action: 'archive' });
+      const reopenEv = (await api('POST', `/api/rooms/${rClock}/events`, { kind: 'status', action: 'reopen' })).j.event;
+      assert.ok(reopenEv.createdAtMs > fastMs, 'RR-5: reopen timestamp exceeds fast-clock archive');
+      const rClockRoom = (await api('GET', `/api/rooms/${rClock}/events`)).j.room;
+      assert.equal(rClockRoom.archived, false, 'RR-5: room is reopened despite 10-minute fast clock');
+
+      const rMax = (await api('POST', '/api/rooms', { title: 'MaxTs' })).j.room.roomId;
+      dropRawRoomEvent(rrTeamData, rMax, 8640000000000000, { text: 'ceiling' });
+      const maxStatusEv = (await api('POST', `/api/rooms/${rMax}/events`, { kind: 'status', action: 'rename', value: 'StillValid' })).j.event;
+      assert.equal(maxStatusEv.createdAtMs, 8640000000000000, 'RR-5: status timestamp clamped to max valid JS Date');
+      assert.ok(typeof maxStatusEv.createdAt === 'string' && maxStatusEv.createdAt.length > 0, 'RR-5: clamped timestamp produces valid ISO date');
+    } finally {
+      await rrTeamSrv.stop();
+    }
+
+    // Solo-mode server for RR-3 (poll + Load earlier) and RR-6 (read-mark pruning priority)
+    const rrSoloData = path.join(rrBase, 'solo-data');
+    const rrSoloLocal = path.join(rrBase, 'solo-local');
+    const rrSoloSrv = createCommonGroundServer({
+      port: 0,
+      dataDir: rrSoloData,
+      localDir: rrSoloLocal,
+      dropDir: path.join(rrBase, 'solo-drop'),
+      outputDir: path.join(rrBase, 'solo-out'),
+      skipModelProbes: true,
+      skipOpenFolder: true
+    });
+    const rrSolo = await rrSoloSrv.start();
+    try {
+      const api = async (m, p, b) => {
+        const resp = await fetch(`${rrSolo.url}${p}`, {
+          method: m,
+          headers: { 'x-cg-token': rrSolo.token, connection: 'close', 'content-type': 'application/json' },
+          ...(b ? { body: JSON.stringify(b) } : {})
+        });
+        return { s: resp.status, j: await resp.json() };
+      };
+
+      // RR-3: Load earlier fetches from roomUnloadedOlderIds even after an even-older event syncs in
+      const rLong = (await api('POST', '/api/rooms', { title: 'LongPoll' })).j.room.roomId;
+      const baseOld = Date.now() - 9e6;
+      const longIds = [];
+      for (let i = 0; i < 350; i++) longIds.push(dropRawRoomEvent(rrSoloData, rLong, baseOld + i * 1000, { text: `m${i}` }));
+      const pLong = await openRrPage(rrSolo, rrSolo.token, false);
+      await pLong.openRoom(rLong);
+      const veryOldId = dropRawRoomEvent(rrSoloData, rLong, baseOld - 60000, { text: 'very-old' });
+      const sawVeryOld = await waitUntil(() => pLong.get().ids.has(veryOldId), 7000);
+      assert.equal(sawVeryOld, true, 'RR-3: poll picked up very old synced event');
+      for (let i = 0; i < 6 && pLong.get().hasMore; i++) {
+        pLong.older();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const longState = pLong.get();
+      pLong.stop();
+      assert.equal(longIds.filter(id => longState.ids.has(id)).length, 350, 'RR-3: all 350 original events loaded via Load earlier');
+      assert.equal(longState.hasMore, false, 'RR-3: Load earlier button hides once roomUnloadedOlderIds is empty');
+
+      // RR-6: >200 read marks drop deleted & archived rooms before active rooms, keep <=64 KB cap
+      for (let i = 0; i < 205; i++) {
+        const rid = `rr6-${String(i).padStart(4, '0')}`;
+        const rDir = path.join(rrSoloData, 'rooms', rid);
+        fs.mkdirSync(rDir, { recursive: true });
+        fs.writeFileSync(path.join(rDir, 'room.json'), JSON.stringify({
+          schema: 'cg-room.v1', roomId: rid, title: rid, createdById: 'owner', createdAtMs: 1790000000000
+        }), 'utf8');
+        const eid = dropRawRoomEvent(rrSoloData, rid, 1790000000000 + i, { text: 'ok' });
+        await api('POST', `/api/rooms/${rid}/read`, { eventId: eid });
+        if (i >= 195 && i < 203) {
+          dropRawRoomEvent(rrSoloData, rid, 1790000005000 + i, { kind: 'status', action: 'archive' });
+        } else if (i >= 203) {
+          fs.rmSync(rDir, { recursive: true, force: true });
+        }
+      }
+      const rr6List = (await api('GET', '/api/rooms')).j.rooms;
+      const rr6Active = rr6List.filter(rm => rm.roomId.startsWith('rr6-'));
+      assert.equal(rr6Active.length, 195, 'RR-6: 195 active rr6 rooms listed');
+      assert.equal(rr6Active.filter(rm => rm.unreadCount > 0).length, 0, 'RR-6: all 195 active rooms stay read when archived/deleted rooms pushed count >200');
+      const prefsRes = (await api('GET', '/api/user-prefs')).j.prefs;
+      const curKeys = Object.keys(prefsRes.roomReadCursors || {}).sort();
+      const cntKeys = Object.keys(prefsRes.roomReadCounts || {}).sort();
+      assert.ok(curKeys.length <= 200, 'RR-6: roomReadCursors capped at 200');
+      assert.deepEqual(cntKeys, curKeys, 'RR-6: roomReadCounts tracks the exact kept cursors');
+      const prefsDir = path.join(rrSoloLocal, 'prefs');
+      const prefsFiles = fs.readdirSync(prefsDir).filter(f => f.endsWith('.json'));
+      assert.equal(prefsFiles.length, 1, 'RR-6: single owner prefs file written');
+      assert.ok(fs.statSync(path.join(prefsDir, prefsFiles[0])).size <= 65536, 'RR-6: user-prefs file stays within 64 KB cap');
+    } finally {
+      await rrSoloSrv.stop();
+      await new Promise(r => rrAi.close(r));
+    }
+
+    // RR-7: default cache has no 10,000-entry cliff, and byte-capped scan never evicts itself
+    const rr7Dir = path.join(rrBase, 'rr7-cache');
+    fs.mkdirSync(rr7Dir, { recursive: true });
+    const rr7Store = createRoomStore(rr7Dir);
+    const rr7Big = rr7Store.createRoom({ id: 'a' }, { title: 'Big10k' }).roomId;
+    const rr7BigEv = path.join(rr7Dir, 'rooms', rr7Big, 'events');
+    fs.mkdirSync(rr7BigEv, { recursive: true });
+    for (let i = 0; i < 10001; i++) {
+      const id = `${1790000000000 + i}-x-${i.toString(16).padStart(8, '0')}`;
+      fs.writeFileSync(path.join(rr7BigEv, id + '.json'), JSON.stringify({
+        schema: 'cg-room-event.v1', eventId: id, roomId: rr7Big, kind: 'message', text: 'h'
+      }), 'utf8');
+    }
+    rr7Store.readEvents(rr7Big);
+    let rr7Opens = 0;
+    const origRf = fs.readFileSync;
+    fs.readFileSync = function patchedRr7(p, ...rest) {
+      if (typeof p === 'string' && p.includes(path.join(rr7Big, 'events')) && p.endsWith('.json')) rr7Opens++;
+      return origRf.call(this, p, ...rest);
+    };
+    try { rr7Store.readEvents(rr7Big); }
+    finally { fs.readFileSync = origRf; }
+    assert.equal(rr7Opens, 0, 'RR-7: default 128 MB event cache holds 10,001 small events with 0 re-reads');
+
+    const rr7TightDir = path.join(rrBase, 'rr7-tight');
+    fs.mkdirSync(rr7TightDir, { recursive: true });
+    const rr7Tight = createRoomStore(rr7TightDir, { maxEventCacheBytes: 4096 });
+    const rr7A = rr7Tight.createRoom({ id: 'a' }, { title: 'TightA' }).roomId;
+    const rr7B = rr7Tight.createRoom({ id: 'a' }, { title: 'TightB' }).roomId;
+    for (let i = 0; i < 30; i++) {
+      dropRawRoomEvent(rr7TightDir, rr7A, 1790000000000 + i, { text: 'p'.repeat(300) });
+    }
+    dropRawRoomEvent(rr7TightDir, rr7B, 1790000001000, { text: 'q'.repeat(300) });
+    rr7Tight.readEvents(rr7A);
+    let tightOpensA = 0;
+    const origRf2 = fs.readFileSync;
+    fs.readFileSync = function patchedTight(p, ...rest) {
+      if (typeof p === 'string' && p.includes(path.join(rr7A, 'events')) && p.endsWith('.json')) tightOpensA++;
+      return origRf2.call(this, p, ...rest);
+    };
+    try { rr7Tight.readEvents(rr7A); }
+    finally { fs.readFileSync = origRf2; }
+    assert.ok(tightOpensA > 0 && tightOpensA < 30, `RR-7: tight byte-budget scan retained early entries without self-eviction (re-read ${tightOpensA}/30)`);
+    rr7Tight.readEvents(rr7B);
+    let tightOpensAfterB = 0;
+    const origRf3 = fs.readFileSync;
+    fs.readFileSync = function patchedTightB(p, ...rest) {
+      if (typeof p === 'string' && p.includes(path.join(rr7A, 'events')) && p.endsWith('.json')) tightOpensAfterB++;
+      return origRf3.call(this, p, ...rest);
+    };
+    try { rr7Tight.readEvents(rr7A); }
+    finally { fs.readFileSync = origRf3; }
+    assert.ok(tightOpensAfterB > tightOpensA, `RR-7: scanning Room B evicted Room A LRU entries cleanly (${tightOpensAfterB} > ${tightOpensA})`);
+
+    // RR-8 & RR-9 documented in docs/TEAM_DEPLOY.md
+    const deployDoc = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'TEAM_DEPLOY.md'), 'utf8');
+    assert.ok(deployDoc.includes('**Known limits (Shared Rooms, v0.6.0)**'), 'RR-8/RR-9: Known limits heading present');
+    assert.ok(deployDoc.includes("Some text can't be redacted."), 'RR-8: unredactable text limit documented');
+    assert.ok(deployDoc.includes('Retrying Ask AI after a timeout can post twice.'), 'RR-9: retry timeout duplicate limit documented');
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (54/54 v0.6.0 Zero-Cloud Shared Rooms + RR-1..RR-7 re-review hardening + RM-1..RM-17 review hardening + v0.5.5 polish + Sender Draft Check + Reply Coverage Check + Fenced Ephemeral Chat Attachments, review hardening of a13e572 #1-#3 + 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

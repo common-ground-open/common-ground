@@ -11316,6 +11316,7 @@ export const ROOM_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
 export const ROOM_EVENT_ID_RE = /^\d{10,16}-[a-z0-9][a-z0-9_-]{0,47}-[a-f0-9]{8}$/;
 const ROOM_EVENT_FILE_RE = /^(\d{10,16}-[a-z0-9][a-z0-9_-]{0,47}-[a-f0-9]{8})\.json$/;
 const ROOM_MAX_ROOMS = 200;
+const ROOM_MAX_VALID_MS = 8640000000000000;
 const ROOM_MSG_MAX_BYTES = 8192;
 const ROOM_SHARE_MAX_BYTES = 12288;
 const ROOM_AI_MAX_BYTES = 32768;
@@ -11328,7 +11329,7 @@ const ROOM_PROVIDER_KINDS = new Set(['ollama', 'openai-compatible', 'offline']);
 const ROOM_STATUS_ACTIONS = new Set(['rename', 'archive', 'reopen', 'pin_files', 'redact']);
 const ROOM_MULTILINE_STRIP_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 
-function sanitizeRoomMultilineText(raw) {
+export function sanitizeRoomMultilineText(raw) {
   return String(raw ?? '')
     .replace(ANSI_ESC_RE, '')
     .replace(/\r\n?/g, '\n')
@@ -11455,7 +11456,7 @@ function assertSafeRoomPaths(dataDir, roomId = '') {
   return { realDataDir, roomsRoot, roomDir, eventsDir };
 }
 
-function readSafeRoomJsonFile(filePath, parentReal) {
+function readSafeRoomJsonFileWithSize(filePath, parentReal) {
   let st;
   try {
     st = fs.lstatSync(filePath);
@@ -11468,10 +11469,16 @@ function readSafeRoomJsonFile(filePath, parentReal) {
   try {
     const realFile = canonicalPath(filePath);
     if (!isPathInsideDir(realFile, parentReal)) return null;
-    return JSON.parse(fs.readFileSync(realFile, 'utf8'));
+    const data = JSON.parse(fs.readFileSync(realFile, 'utf8'));
+    return { data, bytes: Math.max(256, (Number(st.size) || 0) + 256) };
   } catch {
     return null;
   }
+}
+
+function readSafeRoomJsonFile(filePath, parentReal) {
+  const res = readSafeRoomJsonFileWithSize(filePath, parentReal);
+  return res ? res.data : null;
 }
 
 function writeAtomicRoomJson(destPath, obj, verifyOpts = null) {
@@ -11676,32 +11683,54 @@ function normalizeRoomEvent(ev, eventId, roomId) {
 }
 
 export function createRoomStore(dataDir, opts = {}) {
-  const maxCacheEntries = Math.max(10, Math.floor(Number(opts.maxEventCacheEntries) || 10000));
+  const maxCacheBytes = Math.max(1024, Math.floor(Number(opts.maxEventCacheBytes) || (128 * 1024 * 1024)));
+  const maxCacheEntries = opts.maxEventCacheEntries != null
+    ? Math.max(10, Math.floor(Number(opts.maxEventCacheEntries) || 0))
+    : Infinity;
   const eventCache = new Map();
+  let eventCacheBytes = 0;
   const roomCacheKeys = new Map();
 
-  function cacheSet(roomId, key, val) {
-    if (eventCache.has(key)) eventCache.delete(key);
-    eventCache.set(key, val);
+  function cacheDelete(key) {
+    const entry = eventCache.get(key);
+    if (!entry) return;
+    eventCache.delete(key);
+    eventCacheBytes = Math.max(0, eventCacheBytes - entry.bytes);
+    const sep = key.indexOf('\0');
+    if (sep > 0) {
+      const oldRoomId = key.slice(0, sep);
+      const oldSet = roomCacheKeys.get(oldRoomId);
+      if (oldSet) {
+        oldSet.delete(key);
+        if (oldSet.size === 0) roomCacheKeys.delete(oldRoomId);
+      }
+    }
+  }
+
+  function cacheTouch(key, entry) {
+    eventCache.delete(key);
+    eventCache.set(key, entry);
+  }
+
+  function cacheInsertIfRoom(roomId, key, val, bytes, scanProtectedKeys) {
+    if (bytes > maxCacheBytes) return false;
+    if (eventCache.has(key)) cacheDelete(key);
+    while ((eventCacheBytes + bytes > maxCacheBytes || eventCache.size + 1 > maxCacheEntries) && eventCache.size > 0) {
+      const oldestKey = eventCache.keys().next().value;
+      if (scanProtectedKeys.has(oldestKey)) return false;
+      cacheDelete(oldestKey);
+    }
+    if (eventCacheBytes + bytes > maxCacheBytes || eventCache.size + 1 > maxCacheEntries) return false;
+    eventCache.set(key, { value: val, bytes });
+    eventCacheBytes += bytes;
     let rset = roomCacheKeys.get(roomId);
     if (!rset) {
       rset = new Set();
       roomCacheKeys.set(roomId, rset);
     }
     rset.add(key);
-    while (eventCache.size > maxCacheEntries) {
-      const oldestKey = eventCache.keys().next().value;
-      eventCache.delete(oldestKey);
-      const sep = oldestKey.indexOf('\0');
-      if (sep > 0) {
-        const oldRoomId = oldestKey.slice(0, sep);
-        const oldSet = roomCacheKeys.get(oldRoomId);
-        if (oldSet) {
-          oldSet.delete(oldestKey);
-          if (oldSet.size === 0) roomCacheKeys.delete(oldRoomId);
-        }
-      }
-    }
+    scanProtectedKeys.add(key);
+    return true;
   }
 
   function readRoomMetaAndEvents(roomId) {
@@ -11714,7 +11743,8 @@ export function createRoomStore(dataDir, opts = {}) {
     const rawEvents = [];
     let unreadableCount = 0;
     const presentKeys = new Set();
-    const presentValidKeys = new Set();
+    const scanProtectedKeys = new Set();
+    let scanCacheFull = false;
     if (fs.existsSync(safe.eventsDir)) {
       let names = [];
       try { names = fs.readdirSync(safe.eventsDir); } catch { names = []; }
@@ -11727,11 +11757,14 @@ export function createRoomStore(dataDir, opts = {}) {
         const cacheKey = `${roomId}\0${name}`;
         presentKeys.add(cacheKey);
         if (eventCache.has(cacheKey)) {
-          rawEvents.push(eventCache.get(cacheKey));
-          presentValidKeys.add(cacheKey);
+          const cached = eventCache.get(cacheKey);
+          cacheTouch(cacheKey, cached);
+          scanProtectedKeys.add(cacheKey);
+          rawEvents.push(cached.value);
           continue;
         }
-        const parsed = readSafeRoomJsonFile(path.join(safe.eventsDir, name), safe.eventsDir);
+        const readRes = readSafeRoomJsonFileWithSize(path.join(safe.eventsDir, name), safe.eventsDir);
+        const parsed = readRes ? readRes.data : null;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.schema !== 'cg-room-event.v1' || parsed.roomId !== roomId || parsed.eventId !== expectedId || !['message', 'share_card', 'ai_reply', 'status'].includes(parsed.kind)) {
           unreadableCount++;
           continue;
@@ -11741,19 +11774,20 @@ export function createRoomStore(dataDir, opts = {}) {
           unreadableCount++;
           continue;
         }
-        cacheSet(roomId, cacheKey, norm);
-        presentValidKeys.add(cacheKey);
+        if (!scanCacheFull) {
+          if (!cacheInsertIfRoom(roomId, cacheKey, norm, readRes.bytes, scanProtectedKeys)) {
+            scanCacheFull = true;
+          }
+        }
         rawEvents.push(norm);
       }
     }
     const prevSet = roomCacheKeys.get(roomId);
     if (prevSet) {
-      for (const oldKey of prevSet) {
-        if (!presentKeys.has(oldKey)) eventCache.delete(oldKey);
+      for (const oldKey of [...prevSet]) {
+        if (!presentKeys.has(oldKey)) cacheDelete(oldKey);
       }
     }
-    if (presentValidKeys.size) roomCacheKeys.set(roomId, presentValidKeys);
-    else roomCacheKeys.delete(roomId);
 
     rawEvents.sort((a, b) =>
       ((Number(a.createdAtMs) || 0) - (Number(b.createdAtMs) || 0))
@@ -11905,9 +11939,15 @@ export function createRoomStore(dataDir, opts = {}) {
     if (loaded.room.archived && !(kind === 'status' && ['reopen', 'redact'].includes(input.action))) {
       throw Object.assign(new Error('Room is archived. Reopen it before posting.'), { status: 409 });
     }
-    const createdAtMs = typeof input._createdAtMs === 'number' && Number.isFinite(input._createdAtMs)
-      ? Math.max(1000000000000, Math.floor(input._createdAtMs))
+    let createdAtMs = typeof input._createdAtMs === 'number' && Number.isFinite(input._createdAtMs)
+      ? Math.max(1000000000000, Math.min(ROOM_MAX_VALID_MS, Math.floor(input._createdAtMs)))
       : Date.now();
+    if (kind === 'status' && loaded.rawEvents.length) {
+      const latestMs = Math.max(0, Number(loaded.rawEvents[loaded.rawEvents.length - 1].createdAtMs) || 0);
+      if (latestMs > 0 && createdAtMs <= latestMs) {
+        createdAtMs = Math.min(ROOM_MAX_VALID_MS, latestMs + 1);
+      }
+    }
     const createdAt = new Date(createdAtMs).toISOString();
     const actorId = String((actor && actor.id) || 'member').slice(0, 80);
     const actorName = sanitizeDecisionText((actor && actor.displayName) || actorId, 80) || actorId;
