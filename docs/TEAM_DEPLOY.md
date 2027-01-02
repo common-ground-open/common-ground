@@ -83,9 +83,12 @@ node app/server.mjs
 ### Upgrading a Shared Workspace
 When upgrading an existing shared folder from v0.5.4, **the founder must upgrade first** so the workspace publishes a versioned signed `members/roster.json`. Devices that upgrade before the founder see `E_ROSTER_UNVERSIONED` and refuse to trust the legacy unversioned roster until the founder upgrades. Previously enrolled teammates move to **pending re-approval** (preserving their previous non-founder role and `allowedSources`) until the founder checks each member's short key fingerprint with that person and re-approves them via the UI banner or `node app/mcp.mjs --enroll --id <member-id> --pubkey ed25519:...`.
 
-### Scheduled / CLI Change Checks (Optional)
-Admins can checkpoint or print plain-code diffs directly from the host terminal using the exact same workspace-scoped snapshot store as the web UI and MCP server:
+### Scheduled / CLI Change Checks & Read-Only Snapshot Bundles (Optional)
+Admins can checkpoint diffs or attach hash-verified `cg-connector-snapshot.v1` bundles exported by internal read-only connectors (zero plugin code in `CG_DATA_DIR`, zero third-party SDKs required in Common Ground):
 ```sh
 node app/mcp.mjs --set-baseline --label "Weekly Review"
 node app/mcp.mjs --change-digest
+node app/mcp.mjs --grant-bundle /path/to/export.cg-snapshot.json --label "CMDB Snapshot"
+node app/mcp.mjs --connectors
 ```
+See [`docs/spec/RFC-0003-connector-contract.md`](spec/RFC-0003-connector-contract.md) for the `cg-connector.v1` manifest and `cg-connector-snapshot.v1` bundle schema.

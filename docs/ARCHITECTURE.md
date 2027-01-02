@@ -50,5 +50,10 @@ Because `device-key.json`, `compute.json`, and `disclosures.json` never enter `C
 2. **Small Team (File Server / SMB):** Point each member's `CG_DATA_DIR` at the same shared folder. Per-member `receipts/` folders and per-thread JSON files avoid SQLite-over-SMB lock corruption; OS/AD ACLs protect raw export folders.
 3. **Department / Enterprise (Internal VM):** Run `node app/mcp.mjs --http` (for Open WebUI) or `node app/server.mjs` behind an internal HTTPS + SSO reverse proxy pointing at the exact same `CG_DATA_DIR`, enforcing per-member read-only source access with zero data migration.
 
-## 4. Wire Protocol Lineage
+## 4. Modular Read-Only Connector Contract (`RFC-0003` / `cg-connector.v1`)
+- `app/core.mjs` exposes `createConnectorRegistry()`, `DEFAULT_CONNECTOR_REGISTRY`, `validateConnectorManifest()`, `parseAndValidateSnapshotBundle()`, `grantConnector()`, and `grantSnapshotBundle()`.
+- Built-in adapters are **`local-folder`** (folders, mounted SMB/NAS shares, synced cloud-drive folders) and **`snapshot-bundle`** (`cg-connector-snapshot.v1` hash-verified `.json` bundles containing `text` or `rows` items with fail-closed `E_CONNECTOR_HASH_MISMATCH` checks).
+- Connector definitions live strictly in machine-local `CG_LOCAL_DIR/connectors.json` (`0600`). Common Ground **never** dynamically loads or executes plugin code from shared `CG_DATA_DIR`, drop folders, or bundle files; downstream hosts register custom read-only adapters programmatically in trusted host code.
+
+## 5. Wire Protocol Lineage
 - Signed receipt envelopes (`grove-packet.v1`) and intake schemas (`grove-intake.v1`) intentionally retain their `grove-*` wire identifiers for byte-for-byte conformance with the CC0 public-domain specifications in `docs/spec/`.

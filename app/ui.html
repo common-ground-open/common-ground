@@ -530,7 +530,7 @@ function renderCtx() {
         <button class="btn sm" data-act="add-source">Add source</button>
       </div>
       ${S.connectors.length ? `<div class="row" style="margin-top:.55rem;justify-content:space-between">
-        <span class="tiny muted">${S.connectors.length} source(s) granted</span>
+        <span class="tiny muted">${S.connectors.length} source(s) granted${S.connectors.some(c => c && c.kind && c.kind !== 'local-folder') ? ' · ' + S.connectors.filter(c => c && c.kind && c.kind !== 'local-folder').map(c => esc(c.label) + ' [' + esc(c.kind) + ']').join(', ') : ''}</span>
         <div class="row">
           <button class="btn sm" data-act="run-reconcile">Run plain-code CSV check</button>
           <div class="seg" role="group" aria-label="View presentation">

@@ -32,6 +32,10 @@ import {
   recoverReceiptLogGap,
   approveAndSignProposal,
   verifyAllMemberReceipts,
+  CONNECTOR_CONTRACT_VERSION,
+  DEFAULT_CONNECTOR_REGISTRY,
+  grantConnector,
+  grantSnapshotBundle,
   grantSourceFolder,
   revokeSourceFolder,
   inspectConnectorStatus,
@@ -352,10 +356,16 @@ function statFolderMeta(dir, prefixLabel, outLines, maxFiles = 2000, maxDepth = 
   walk(rootReal, 0);
 }
 
-function computeWorkspaceFingerprint(dropDir, connectors, includeDrop = true) {
+function computeWorkspaceFingerprint(dropDir, connectors, includeDrop = true, registry = DEFAULT_CONNECTOR_REGISTRY) {
   const lines = [];
   if (includeDrop && dropDir) statFolderMeta(dropDir, 'drop', lines);
-  for (const c of connectors || []) statFolderMeta(c.path, `src:${c.id}`, lines);
+  for (const c of connectors || []) {
+    if (registry && typeof registry.fingerprintConnector === 'function') {
+      for (const ln of registry.fingerprintConnector(c)) lines.push(ln);
+    } else if (c && c.path) {
+      statFolderMeta(c.path, `src:${c.id}`, lines);
+    }
+  }
   lines.sort();
   return sha256(Buffer.from(lines.join('\n'), 'utf8')).toString('hex').slice(0, 24);
 }
@@ -397,10 +407,16 @@ async function statFolderMetaAsync(rootDir, prefixLabel, outLines, maxFiles = 20
   await walk(rootReal, 0);
 }
 
-async function computeWorkspaceFingerprintAsync(dropDir, connectors, includeDrop = true) {
+async function computeWorkspaceFingerprintAsync(dropDir, connectors, includeDrop = true, registry = DEFAULT_CONNECTOR_REGISTRY) {
   const lines = [];
   if (includeDrop && dropDir) await statFolderMetaAsync(dropDir, 'drop', lines);
-  for (const c of connectors || []) await statFolderMetaAsync(c.path, `src:${c.id}`, lines);
+  for (const c of connectors || []) {
+    if (registry && typeof registry.fingerprintConnectorAsync === 'function') {
+      for (const ln of await registry.fingerprintConnectorAsync(c)) lines.push(ln);
+    } else if (c && c.path) {
+      await statFolderMetaAsync(c.path, `src:${c.id}`, lines);
+    }
+  }
   lines.sort();
   return sha256(Buffer.from(lines.join('\n'), 'utf8')).toString('hex').slice(0, 24);
 }
@@ -1759,6 +1775,7 @@ export function createCommonGroundServer(options = {}) {
   const dropDir = options.dropDir !== undefined ? options.dropDir : DEFAULT_DROP_DIR;
   const outputDir = options.outputDir !== undefined ? options.outputDir : DEFAULT_OUTPUT_DIR;
   const store = createWorkspaceStore(dataDir, localDir);
+  const connectorRegistry = options.connectorRegistry || DEFAULT_CONNECTOR_REGISTRY;
   const teamUsers = createTeamUserStore(localDir);
   const snapshots = createSnapshotStore(localDir);
   const playbooks = createPlaybookStore(dataDir);
@@ -1964,18 +1981,23 @@ export function createCommonGroundServer(options = {}) {
     return { ...entry, cacheHit: false };
   }
   function buildWorkspaceCacheEntry(fp, scoped, includeDrop) {
-    const sourceStatuses = inspectConnectorStatus(scoped);
+    const sourceStatuses = inspectConnectorStatus(scoped, { registry: connectorRegistry });
     const offlineSkipped = sourceStatuses
       .filter(s => !s.online)
-      .map(s => ({ name: s.label, ext: '', reason: 'source-offline', hint: s.hint }));
+      .map(s => ({
+        name: s.label,
+        ext: s.kind === 'snapshot-bundle' ? '.json' : '',
+        reason: s.code === 'E_CONNECTOR_HASH_MISMATCH' ? 'connector-hash-mismatch' : 'source-offline',
+        hint: s.hint
+      }));
     const dropRes = includeDrop ? loadDropDirFiles(dropDir) : { files: [], skipped: [] };
-    const grantedRes = readGrantedFilesSafe(scoped);
+    const grantedRes = readGrantedFilesSafe(scoped, { registry: connectorRegistry });
     const combined = [...dropRes.files, ...grantedRes.files];
     const allSkipped = [...offlineSkipped, ...dropRes.skipped, ...grantedRes.skipped];
     const prioritySkipped = [];
     const otherSkipped = [];
     for (const s of allSkipped) {
-      if (s && (s.reason === 'source-offline' || String(s.ext || '').toLowerCase() === '.eml' || /\.eml$/i.test(String(s.name || '')))) prioritySkipped.push(s);
+      if (s && (s.reason === 'source-offline' || s.reason === 'connector-hash-mismatch' || String(s.ext || '').toLowerCase() === '.eml' || /\.eml$/i.test(String(s.name || '')))) prioritySkipped.push(s);
       else otherSkipped.push(s);
     }
     const skippedFiles = [...prioritySkipped, ...otherSkipped].slice(0, Math.max(200, prioritySkipped.length));
@@ -2021,21 +2043,34 @@ export function createCommonGroundServer(options = {}) {
   async function getCachedWorkspaceAsync(mine, sourceId = '') {
     const scoped = sourceId ? mine.filter(c => c.id === sourceId) : mine;
     const includeDrop = !sourceId;
-    const fp = await computeWorkspaceFingerprintAsync(dropDir, scoped, includeDrop);
+    const fp = await computeWorkspaceFingerprintAsync(dropDir, scoped, includeDrop, connectorRegistry);
     const cacheKey = `${sourceId || '*'}::${fp}`;
     const hit = wsCache.get(cacheKey);
     if (hit) return { ...hit, cacheHit: true };
+    const allBuiltin = scoped.every(c => connectorRegistry.isBuiltinKind((c && c.kind) || 'local-folder'));
     let pending = wsInFlight.get(cacheKey);
     const isCreator = !pending;
     if (!pending) {
-      pending = buildWorkspaceCacheEntryInWorker(fp, scoped, includeDrop)
-        .then(entry => {
-          wsCache.set(cacheKey, entry);
-          return entry;
-        })
-        .finally(() => {
-          wsInFlight.delete(cacheKey);
-        });
+      if (allBuiltin) {
+        pending = buildWorkspaceCacheEntryInWorker(fp, scoped, includeDrop)
+          .then(entry => {
+            wsCache.set(cacheKey, entry);
+            return entry;
+          })
+          .finally(() => {
+            wsInFlight.delete(cacheKey);
+          });
+      } else {
+        pending = Promise.resolve()
+          .then(() => {
+            const entry = buildWorkspaceCacheEntry(fp, scoped, includeDrop);
+            wsCache.set(cacheKey, entry);
+            return entry;
+          })
+          .finally(() => {
+            wsInFlight.delete(cacheKey);
+          });
+      }
       wsInFlight.set(cacheKey, pending);
     }
     const entry = await pending;
@@ -2060,8 +2095,16 @@ export function createCommonGroundServer(options = {}) {
 
   function publicConnector(c, isAdmin) {
     if (!c) return null;
-    if (!isAdmin) return { id: c.id, label: c.label };
-    return { id: c.id, label: c.label, path: c.path, addedAt: c.addedAt || null };
+    const base = {
+      id: c.id,
+      label: c.label,
+      kind: c.kind || 'local-folder',
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      readOnly: true
+    };
+    if (c.provider) base.provider = sanitizeDecisionText(c.provider, 64);
+    if (!isAdmin) return base;
+    return { ...base, ...(c.path ? { path: c.path } : {}), addedAt: c.addedAt || null };
   }
 
   function allowedHosts() {
@@ -2398,7 +2441,8 @@ export function createCommonGroundServer(options = {}) {
           members: actor.isAdmin ? members : [],
           teamUsers: actor.isAdmin ? teamUsers.listUsers() : [],
           connectors: myConnectors.map(c => publicConnector(c, actor.isAdmin)),
-          sourceStatuses: inspectConnectorStatus(myConnectors),
+          connectorManifests: connectorRegistry.listManifests(),
+          sourceStatuses: inspectConnectorStatus(myConnectors, { registry: connectorRegistry }),
           proposals: actor.isAdmin ? store.listProposals() : [],
           threads: actor.isAdmin ? store.listThreads() : [],
           verification: verifyAllMemberReceipts(store)
@@ -2476,15 +2520,32 @@ export function createCommonGroundServer(options = {}) {
         return sendJson(res, 200, { ok: true, ...out, users: teamUsers.listUsers() });
       }
 
-      if (req.method === 'POST' && url.pathname === '/api/sources/add') {
+      if (req.method === 'GET' && url.pathname === '/api/connectors') {
+        const mine = allowedConnectorsForMember(store, localKey.memberId);
+        return sendJson(res, 200, {
+          ok: true,
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          manifests: connectorRegistry.listManifests(),
+          connectors: mine.map(c => publicConnector(c, actor.isAdmin)),
+          sourceStatuses: inspectConnectorStatus(mine, { registry: connectorRegistry })
+        });
+      }
+
+      if (req.method === 'POST' && (url.pathname === '/api/sources/add' || url.pathname === '/api/connectors/add')) {
         if (!requireAdmin(actor, res)) return;
         const b = await readBody(req);
-        const { connector: conn } = grantSourceFolder(store, b.path, b.label);
+        const { connector: conn } = grantConnector(store, {
+          kind: typeof b.kind === 'string' && b.kind.trim() ? b.kind.trim() : 'local-folder',
+          path: b.path,
+          label: b.label,
+          config: b.config
+        }, connectorRegistry);
         wsCache.clear();
         const cfg = store.getLocalConfig();
         if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, { ok: true, connector: publicConnector(conn, true), connectors: mine.map(c => publicConnector(c, true)), sourceStatuses: inspectConnectorStatus(mine), files: listAllowedFiles(mine) });
+        const files = listAllowedFiles(mine, '', { registry: connectorRegistry }).map(({ root, ...rest }) => rest);
+        return sendJson(res, 200, { ok: true, connector: publicConnector(conn, true), connectors: mine.map(c => publicConnector(c, true)), sourceStatuses: inspectConnectorStatus(mine, { registry: connectorRegistry }), files });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/sources/revoke') {
@@ -2495,7 +2556,7 @@ export function createCommonGroundServer(options = {}) {
         snapshots.clearScope(canonicalSnapshotKey(store, ''));
         wsCache.clear();
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, { ok: true, removedId: out.removedId, connectors: mine.map(c => publicConnector(c, true)), sourceStatuses: inspectConnectorStatus(mine) });
+        return sendJson(res, 200, { ok: true, removedId: out.removedId, connectors: mine.map(c => publicConnector(c, true)), sourceStatuses: inspectConnectorStatus(mine, { registry: connectorRegistry }) });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/sources/fetch-url') {
@@ -2506,7 +2567,7 @@ export function createCommonGroundServer(options = {}) {
         const cfg = store.getLocalConfig();
         if (!cfg.enabledAddons.includes('files')) { cfg.enabledAddons.push('files'); store.saveLocalConfig(cfg); }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        return sendJson(res, 200, { ok: true, snapshot: out.snapshot, connector: publicConnector(out.connector, true), connectors: mine.map(c => publicConnector(c, true)), files: listAllowedFiles(mine) });
+        return sendJson(res, 200, { ok: true, snapshot: out.snapshot, connector: publicConnector(out.connector, true), connectors: mine.map(c => publicConnector(c, true)), files: listAllowedFiles(mine, '', { registry: connectorRegistry }).map(({ root, ...rest }) => rest) });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/outputs') {
@@ -2543,7 +2604,7 @@ export function createCommonGroundServer(options = {}) {
       if (req.method === 'GET' && url.pathname === '/api/files') {
         if (!requireAdmin(actor, res)) return;
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const files = listAllowedFiles(mine, url.searchParams.get('q') || '').map(({ root, ...rest }) => rest);
+        const files = listAllowedFiles(mine, url.searchParams.get('q') || '', { registry: connectorRegistry }).map(({ root, ...rest }) => rest);
         return sendJson(res, 200, { connectors: mine.map(c => publicConnector(c, true)), files });
       }
 
@@ -2551,15 +2612,15 @@ export function createCommonGroundServer(options = {}) {
         if (!requireAdmin(actor, res)) return;
         const b = await readBody(req);
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const { rawBuf, ...cleanFile } = readAllowedFile(mine, String(b.sourceId || ''), String(b.rel || ''));
+        const { rawBuf, ...cleanFile } = readAllowedFile(mine, String(b.sourceId || ''), String(b.rel || ''), { registry: connectorRegistry });
         return sendJson(res, 200, cleanFile);
       }
 
       if (req.method === 'POST' && url.pathname === '/api/reconcile') {
         if (!requireAdmin(actor, res)) return;
         const mine = allowedConnectorsForMember(store, localKey.memberId);
-        const csvFiles = listAllowedFiles(mine).filter(f => f.ext === '.csv').slice(0, 12);
-        const loaded = csvFiles.map(f => readAllowedFile(mine, f.sourceId, f.rel));
+        const csvFiles = listAllowedFiles(mine, '', { registry: connectorRegistry }).filter(f => f.ext === '.csv').slice(0, 12);
+        const loaded = csvFiles.map(f => readAllowedFile(mine, f.sourceId, f.rel, { registry: connectorRegistry }));
         const summary = summarizeCsvFiles(loaded);
         const pair = loaded.length >= 2 ? reconcileCsvPair(loaded[0], loaded[1]) : null;
         return sendJson(res, 200, { ...summary, pair });
@@ -3837,10 +3898,10 @@ export function createCommonGroundServer(options = {}) {
         }
         const mine = allowedConnectorsForMember(store, localKey.memberId);
         if (cfg.enabledAddons.includes('files') && mine.length) {
-          const allFiles = listAllowedFiles(mine);
+          const allFiles = listAllowedFiles(mine, '', { registry: connectorRegistry });
           const csvFiles = allFiles.filter(f => f.ext === '.csv').slice(0, 8);
           if (csvFiles.length && /\b(csv|seat|reconcil|mismatch|variance|count|billing|inventory|compare|total)\b/i.test(text)) {
-            const loaded = csvFiles.map(f => readAllowedFile(mine, f.sourceId, f.rel));
+            const loaded = csvFiles.map(f => readAllowedFile(mine, f.sourceId, f.rel, { registry: connectorRegistry }));
             const summary = summarizeCsvFiles(loaded);
             const pair = loaded.length >= 2 ? reconcileCsvPair(loaded[0], loaded[1]) : null;
             const recon = { ...summary, pair };

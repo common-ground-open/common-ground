@@ -5938,7 +5938,7 @@ export function createWorkspaceStore(dataDir, localDir) {
   // Machine-local read-only source connectors (NEVER trusted from writable shared CG_DATA_DIR)
   function getConnectors() {
     const list = readJson(path.join(localDir, 'connectors.json'), []);
-    return Array.isArray(list) ? list.map(c => ({ ...c, _localDir: localDir, _dataDir: dataDir })) : [];
+    return Array.isArray(list) ? list.map(c => normalizeConnectorRecord({ ...c, _localDir: localDir, _dataDir: dataDir })) : [];
   }
   const saveConnectors = list => {
     const clean = (Array.isArray(list) ? list : []).map(({ _localDir, _dataDir, ...rest }) => rest);
@@ -7028,29 +7028,9 @@ export function classifyConnectorPath(rawPath) {
   return 'local';
 }
 
-export function inspectConnectorStatus(connectors) {
-  const out = [];
-  for (const c of connectors || []) {
-    if (!c || !c.id) continue;
-    const mountType = classifyConnectorPath(c.path);
-    let online = false;
-    try {
-      const real = fs.realpathSync(c.path);
-      online = fs.statSync(real).isDirectory();
-    } catch { online = false; }
-    let hint = '';
-    if (!online) {
-      if (mountType === 'smb-volume') {
-        hint = 'Network share appears unmounted — press Cmd+K in Finder (or reconnect your mapped drive), then click Re-scan.';
-      } else if (mountType === 'cloud-sync') {
-        hint = 'Synced folder is unreachable — check that OneDrive/SharePoint sync is running, then click Re-scan.';
-      } else {
-        hint = 'Folder is currently unreachable or moved — verify it exists on disk, then click Re-scan.';
-      }
-    }
-    out.push({ id: c.id, label: c.label || c.id, mountType, online, hint });
-  }
-  return out;
+export function inspectConnectorStatus(connectors, opts = {}) {
+  const registry = (opts && opts.registry) || DEFAULT_CONNECTOR_REGISTRY;
+  return registry.inspectStatus(connectors, opts);
 }
 
 export function revokeSourceFolder(store, sourceId) {
@@ -7066,23 +7046,11 @@ export function revokeSourceFolder(store, sourceId) {
 }
 
 export function grantSourceFolder(store, rawPath, label = '') {
-  const real = validateConnectorRoot(rawPath, {
-    localDir: store && store.localDir,
-    dataDir: store && store.dataDir
-  });
-  const list = store.getConnectors();
-  let conn = list.find(c => c.path === real);
-  if (!conn) {
-    const cleanLabel = String(label || path.basename(real)).trim().slice(0, 60);
-    const baseId = safeSlug(cleanLabel);
-    let id = baseId;
-    let n = 2;
-    while (list.some(c => c.id === id)) { id = `${baseId}-${n++}`; }
-    conn = { id, label: cleanLabel, path: real, addedAt: nowISO() };
-    list.push(conn);
-    store.saveConnectors(list);
-  }
-  return { connector: conn, connectors: list, files: listAllowedFiles([conn]) };
+  return grantConnector(store, { kind: 'local-folder', path: rawPath, label }, DEFAULT_CONNECTOR_REGISTRY);
+}
+
+export function grantSnapshotBundle(store, rawPath, label = '') {
+  return grantConnector(store, { kind: 'snapshot-bundle', path: rawPath, label }, DEFAULT_CONNECTOR_REGISTRY);
 }
 
 export function allowedConnectorsForMember(store, memberId) {
@@ -7110,140 +7078,43 @@ export function allowedConnectorsForMember(store, memberId) {
 }
 
 export function listAllowedFiles(connectors, query = '', opts = {}) {
-  const results = [];
-  const q = query.trim().toLowerCase();
-  const maxPerSource = Number(opts.maxFilesPerSource) || 2000;
-  const maxDepth = Number(opts.maxDepth) || 10;
-
-  function walk(conn, rootReal, dir, depth, state) {
-    if (depth > maxDepth || state.count >= maxPerSource) return;
-    let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch { return; }
-    for (const ent of entries) {
-      if (state.count >= maxPerSource) break;
-      if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
-      if (typeof ent.isSymbolicLink === 'function' && ent.isSymbolicLink()) continue;
-      const full = path.join(dir, ent.name);
-      if (ent.isDirectory()) { walk(conn, rootReal, full, depth + 1, state); continue; }
-      if (!ent.isFile()) continue;
-      const ext = path.extname(ent.name).toLowerCase();
-      if (!TEXT_EXTS.has(ext) && !IMG_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) continue;
-      const rel = path.relative(rootReal, full);
-      if (q && !rel.toLowerCase().includes(q) && !ent.name.toLowerCase().includes(q)) continue;
-      let st;
-      try { st = fs.statSync(full); } catch { continue; }
-      results.push({ sourceId: conn.id, sourceLabel: conn.label, root: rootReal, rel, name: ent.name, ext, size: st.size, mtime: st.mtime.toISOString() });
-      state.count++;
-    }
-  }
-
-  for (const conn of connectors) {
-    try {
-      const rootReal = validateConnectorRoot(conn.path, {
-        localDir: conn._localDir || opts.localDir,
-        dataDir: conn._dataDir || opts.dataDir
-      });
-      if (fs.statSync(rootReal).isDirectory()) walk(conn, rootReal, rootReal, 0, { count: 0 });
-    } catch { /* skip missing or disallowed saved grant */ }
-  }
-  return results;
+  const registry = (opts && opts.registry) || DEFAULT_CONNECTOR_REGISTRY;
+  return registry.listItems(connectors, query, opts);
 }
 
 export function readAllowedFile(connectors, sourceId, relPath, opts = {}) {
-  const conn = connectors.find(c => c.id === sourceId);
-  if (!conn) throw Object.assign(new Error('Source not granted to this member'), { status: 403 });
-  if (hasUnsafeRelPathChars(relPath)) {
-    throw Object.assign(new Error('Refusing unsafe or extended path syntax'), { status: 403 });
-  }
-  if (hasHiddenOrTempSegment(relPath)) {
-    throw Object.assign(new Error('Refusing to read hidden or temporary path'), { status: 403 });
-  }
-  const rootReal = validateConnectorRoot(conn.path, {
-    localDir: conn._localDir || opts.localDir,
-    dataDir: conn._dataDir || opts.dataDir
-  });
-  const resolved = path.resolve(rootReal, relPath);
-  if (!isPathInsideDir(resolved, rootReal)) {
-    throw Object.assign(new Error('Path traversal blocked'), { status: 403 });
-  }
-  let realTarget;
-  try { realTarget = canonicalPath(resolved); }
-  catch { throw Object.assign(new Error('File not found'), { status: 404 }); }
-  if (!isPathInsideDir(realTarget, rootReal)) {
-    throw Object.assign(new Error('Path traversal blocked'), { status: 403 });
-  }
-  const relFromRoot = path.relative(rootReal, realTarget);
-  if (hasHiddenOrTempSegment(relFromRoot)) {
-    throw Object.assign(new Error('Refusing to read hidden or temporary path'), { status: 403 });
-  }
-  // Defense-in-depth: never allow reading inside machine-local secrets directory (path + device/inode identity)
-  const localDirsToBlock = new Set();
-  if (opts && opts.localDir) localDirsToBlock.add(opts.localDir);
-  if (conn._localDir) localDirsToBlock.add(conn._localDir);
-  try { localDirsToBlock.add(resolveDefaultDirs().localDir); } catch {}
-  for (const ld of localDirsToBlock) {
-    let locReal = path.resolve(stripWinExtendedPrefix(ld));
-    try { locReal = canonicalPath(ld); } catch { continue; }
-    if (isPathInsideDir(realTarget, locReal)) {
-      throw Object.assign(new Error('Refusing to read machine-local secrets directory'), { status: 403 });
-    }
-    for (const anc of listAncestorPaths(realTarget)) {
-      if (sameFileIdentity(anc, locReal)) {
-        throw Object.assign(new Error('Refusing to read machine-local secrets directory (alias matched)'), { status: 403 });
-      }
-    }
-  }
-  const st = fs.statSync(realTarget);
-  if (!st.isFile()) throw Object.assign(new Error('Not a regular file'), { status: 400 });
-  if (isCloudPlaceholderStat(st, realTarget)) {
-    throw Object.assign(new Error('Cloud-only placeholder file (not downloaded locally) — choose Always Keep on This Device'), { status: 409, code: 'E_CLOUD_PLACEHOLDER' });
-  }
-  if (st.size > 5 * 1024 * 1024) throw Object.assign(new Error('File exceeds 5 MB read cap'), { status: 413 });
-  const ext = path.extname(realTarget).toLowerCase();
-  if (SENSITIVE_KEY_EXTS.has(ext)) {
-    throw Object.assign(new Error('Refusing to read private key or certificate bundle'), { status: 403 });
-  }
-  const raw = fs.readFileSync(realTarget);
-  const hash = 'sha256:' + sha256(raw).toString('hex');
-
-  if (IMG_EXTS.has(ext)) {
-    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'image', hash, size: st.size, dataUrl: `data:${mime};base64,${raw.toString('base64')}` };
-  }
-  if (ext === '.docx') {
-    const tables = parseDocxTables(raw);
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'docx', hash, size: st.size, text: extractDocxText(raw).slice(0, 24000), tables, rawBuf: raw };
-  }
-  if (ext === '.xlsx') {
-    const sheets = parseXlsxSheets(raw);
-    const text = sheets.map(s => `### Sheet: ${s.name}\n${s.rawPreview}`).join('\n\n').slice(0, 24000);
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'xlsx', hash, size: st.size, text, sheets, rawBuf: raw };
-  }
-  if (ext === '.pptx') {
-    const slides = parsePptxSlides(raw);
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'pptx', hash, size: st.size, text: slides.text, slides, rawBuf: raw };
-  }
-  if (ext === '.pdf') {
-    const pdf = parsePdfRecords(raw);
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'pdf', hash, size: st.size, text: pdf.text, pdf, rawBuf: raw };
-  }
-  if (TEXT_EXTS.has(ext)) {
-    return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8'), ...(ext === '.eml' ? { rawBuf: raw } : {}) };
-  }
-  throw Object.assign(new Error('Unsupported file type'), { status: 415 });
+  const registry = (opts && opts.registry) || DEFAULT_CONNECTOR_REGISTRY;
+  return registry.readItem(connectors, sourceId, relPath, opts);
 }
 
 export function readGrantedFilesSafe(connectors, opts = {}) {
   const maxFiles = Math.max(1, Number(opts.maxFiles) || 2000);
   const maxTotalBytes = Math.max(1024, Number(opts.maxTotalBytes) || (120 * 1024 * 1024));
   const maxDepth = Math.max(1, Number(opts.maxDepth) || 10);
+  const registry = (opts && opts.registry) || DEFAULT_CONNECTOR_REGISTRY;
   const list = Array.isArray(connectors) ? connectors : [];
   const loaded = [];
   const skipped = [];
   if (!list.length) return { files: loaded, skipped };
   const multiSource = list.length > 1;
-  const listed = listAllowedFiles(list, '', { maxFilesPerSource: maxFiles, maxDepth })
-    .filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext));
+  const listed = [];
+  for (const conn of list) {
+    if (!conn || !conn.id) continue;
+    try {
+      const items = listAllowedFiles([conn], '', { maxFilesPerSource: maxFiles, maxDepth, registry, localDir: opts.localDir, dataDir: opts.dataDir })
+        .filter(f => !['.png', '.jpg', '.jpeg', '.webp'].includes(f.ext));
+      for (const it of items) listed.push(it);
+    } catch (err) {
+      if (err && err.code === 'E_CONNECTOR_HASH_MISMATCH') {
+        skipped.push({
+          name: sanitizeTerminalText(conn.label || conn.id, 80),
+          ext: '.json',
+          reason: 'connector-hash-mismatch',
+          hint: sanitizeTerminalText(err.message, 200)
+        });
+      }
+    }
+  }
   let totalBytes = 0;
   let capNoted = false;
   for (const f of listed) {
@@ -7255,7 +7126,7 @@ export function readGrantedFilesSafe(connectors, opts = {}) {
       break;
     }
     try {
-      const r = readAllowedFile(list, f.sourceId, f.rel);
+      const r = readAllowedFile(list, f.sourceId, f.rel, { registry, localDir: opts.localDir, dataDir: opts.dataDir });
       if (typeof r.text === 'string' || Array.isArray(r.sheets)) {
         const cleanRel = String(r.rel || f.rel || r.name).replace(/\\/g, '/');
         const scopedRel = multiSource ? `${f.sourceId}/${cleanRel}` : cleanRel;
@@ -7263,10 +7134,17 @@ export function readGrantedFilesSafe(connectors, opts = {}) {
         loaded.push({ ...r, rel: scopedRel });
       }
     } catch (err) {
-      const reason = err && err.code === 'E_CLOUD_PLACEHOLDER'
-        ? 'cloud-placeholder'
-        : (err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable'));
-      skipped.push({ name: f.rel || f.name, ext: f.ext, reason });
+      const reason = err && err.code === 'E_CONNECTOR_HASH_MISMATCH'
+        ? 'connector-hash-mismatch'
+        : (err && err.code === 'E_CLOUD_PLACEHOLDER'
+          ? 'cloud-placeholder'
+          : (err && err.status === 413 ? 'over-5mb' : (err && err.status === 403 ? 'sensitive-key' : 'unreadable')));
+      skipped.push({
+        name: f.rel || f.name,
+        ext: f.ext,
+        reason,
+        ...(reason === 'connector-hash-mismatch' ? { hint: sanitizeTerminalText(err.message, 200) } : {})
+      });
     }
   }
   return { files: loaded, skipped };
@@ -12486,4 +12364,1032 @@ export function annotateRoomEventsStaleness(events, model) {
       missingFiles
     };
   });
+}
+
+/* ===================== v0.7.0 Modular Read-Only Connector Contract (cg-connector.v1 / RFC-0003) ===================== */
+
+export const CONNECTOR_CONTRACT_VERSION = 'cg-connector.v1';
+export const SNAPSHOT_BUNDLE_CONTRACT_VERSION = 'cg-connector-snapshot.v1';
+export const VALID_CONNECTOR_CAPABILITIES = new Set(['list', 'read', 'status', 'fingerprint']);
+export const SNAPSHOT_ALLOWED_EXTS = new Set(['.csv', '.tsv', '.json', '.jsonl', '.ndjson', '.md', '.txt', '.yaml', '.yml', '.xml', '.ini', '.log', '.eml', '.html', '.htm', '.sql']);
+export const SNAPSHOT_MAX_BUNDLE_BYTES = 15 * 1024 * 1024;
+export const SNAPSHOT_MAX_ITEM_BYTES = 5 * 1024 * 1024;
+export const SNAPSHOT_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+export const SNAPSHOT_MAX_ITEMS = 500;
+export const SNAPSHOT_MAX_ITEMS_HARD_CAP = 2000;
+export const SNAPSHOT_MAX_ROWS_PER_ITEM = 25000;
+
+const CONNECTOR_KIND_RE = /^[a-z][a-z0-9-]{1,31}$/;
+const CONNECTOR_PROV_KEY_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+const CONNECTOR_SNAPSHOT_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+const CONNECTOR_UTC_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const CONNECTOR_SHA256_RE = /^sha256:[a-f0-9]{64}$/;
+const BUILTIN_CONNECTOR_KINDS = new Set(['local-folder', 'snapshot-bundle']);
+const UNSAFE_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function invalidManifest(msg) {
+  return Object.assign(new Error(msg), { status: 400, code: 'E_INVALID_CONNECTOR_MANIFEST' });
+}
+
+export function validateConnectorManifest(manifest) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw invalidManifest('Connector manifest must be a plain object.');
+  }
+  if (manifest.contractVersion !== CONNECTOR_CONTRACT_VERSION) {
+    throw invalidManifest(`Connector manifest contractVersion must be "${CONNECTOR_CONTRACT_VERSION}".`);
+  }
+  const kind = String(manifest.kind ?? '');
+  if (!CONNECTOR_KIND_RE.test(kind)) {
+    throw invalidManifest('Connector manifest kind must match /^[a-z][a-z0-9-]{1,31}$/.');
+  }
+  if (manifest.readOnly !== true) {
+    throw invalidManifest('Connector manifest must declare readOnly: true.');
+  }
+  const label = sanitizeTerminalText(manifest.label, 64);
+  if (!label) {
+    throw invalidManifest('Connector manifest label is required.');
+  }
+  const description = sanitizeTerminalText(manifest.description ?? '', 240);
+  if (!Array.isArray(manifest.capabilities) || manifest.capabilities.length === 0) {
+    throw invalidManifest('Connector manifest capabilities must be a non-empty array.');
+  }
+  const seenCap = new Set();
+  const capabilities = [];
+  for (const rawCap of manifest.capabilities) {
+    if (typeof rawCap !== 'string' || !VALID_CONNECTOR_CAPABILITIES.has(rawCap)) {
+      throw invalidManifest(`Connector manifest declares unsupported or mutating capability: ${sanitizeTerminalText(rawCap, 32)}`);
+    }
+    if (!seenCap.has(rawCap)) {
+      seenCap.add(rawCap);
+      capabilities.push(rawCap);
+    }
+  }
+  const network = manifest.network === undefined ? 'none' : manifest.network;
+  if (network !== 'none' && network !== 'https-readonly') {
+    throw invalidManifest('Connector manifest network must be "none" or "https-readonly".');
+  }
+  return {
+    contractVersion: CONNECTOR_CONTRACT_VERSION,
+    kind,
+    label,
+    description,
+    readOnly: true,
+    capabilities,
+    network
+  };
+}
+
+export function sanitizeConnectorProvenance(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 8) break;
+    if (!CONNECTOR_PROV_KEY_RE.test(k) || UNSAFE_PROTO_KEYS.has(k)) continue;
+    if (typeof v === 'string') {
+      out[k] = sanitizeTerminalText(v, 160);
+      count++;
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v;
+      count++;
+    } else if (typeof v === 'boolean') {
+      out[k] = v;
+      count++;
+    }
+  }
+  return count ? out : null;
+}
+
+export function normalizeConnectorRecord(c) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  const rawKind = typeof c.kind === 'string' && c.kind.trim() ? c.kind.trim().toLowerCase() : 'local-folder';
+  const kind = CONNECTOR_KIND_RE.test(rawKind) ? rawKind : 'unknown';
+  const out = {
+    ...c,
+    kind,
+    contractVersion: CONNECTOR_CONTRACT_VERSION,
+    readOnly: true
+  };
+  if (out.provider !== undefined) {
+    out.provider = sanitizeTerminalText(out.provider, 64);
+  }
+  return out;
+}
+
+export function validateSnapshotBundlePath(rawPath, opts = {}) {
+  const rawClean = String(rawPath || '').trim();
+  if (!rawClean) throw Object.assign(new Error('Snapshot bundle path is required'), { status: 400 });
+  if (/[\x00-\x1f]/.test(rawClean)) {
+    throw Object.assign(new Error('Refusing snapshot bundle path with control characters'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+  }
+  if (hasExtendedOrDevicePrefix(rawClean) || isLoopbackAdminShareUnc(rawClean)) {
+    throw Object.assign(new Error('Refusing a Windows extended-length, device, or loopback admin-share path'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+  }
+  const clean = (rawClean.startsWith('~/') || rawClean.startsWith('~\\'))
+    ? path.join(os.homedir(), rawClean.slice(2))
+    : rawClean;
+  if (hasExtendedOrDevicePrefix(clean) || isLoopbackAdminShareUnc(clean)) {
+    throw Object.assign(new Error('Refusing a Windows extended-length, device, or loopback admin-share path'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+  }
+  let lst;
+  try { lst = fs.lstatSync(clean); }
+  catch { throw Object.assign(new Error(`Snapshot bundle not found: ${sanitizeTerminalText(path.basename(clean), 80)}`), { status: 400 }); }
+  if (lst.isSymbolicLink()) {
+    throw Object.assign(new Error('Refusing symlinked snapshot bundle file'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+  }
+  let real;
+  try { real = canonicalPath(clean); }
+  catch { throw Object.assign(new Error('Snapshot bundle path could not be resolved'), { status: 400 }); }
+  const st = fs.statSync(real);
+  if (!st.isFile()) {
+    throw Object.assign(new Error('Snapshot bundle path must be a regular file'), { status: 400 });
+  }
+  const ext = path.extname(real).toLowerCase();
+  if (SENSITIVE_KEY_EXTS.has(ext) || ext !== '.json') {
+    throw Object.assign(new Error('Snapshot bundle must be a regular .json file'), { status: 400 });
+  }
+  if (st.size > SNAPSHOT_MAX_BUNDLE_BYTES) {
+    throw Object.assign(new Error('Snapshot bundle exceeds 15 MB size limit'), { status: 413, code: 'E_CONNECTOR_LIMIT' });
+  }
+  if (path.dirname(real) === real) {
+    throw Object.assign(new Error('Refusing filesystem root path'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+  }
+  try {
+    const homeReal = canonicalPath(os.homedir());
+    if (isPathInsideDir(homeReal, real)) {
+      throw Object.assign(new Error('Refusing home directory or parent path'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+    }
+    for (const anc of listAncestorPaths(homeReal)) {
+      if (sameFileIdentity(real, anc)) {
+        throw Object.assign(new Error('Refusing home directory or parent path (alias matched)'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+      }
+    }
+  } catch (e) { if (e && e.status === 403) throw e; }
+
+  const localDirs = new Set();
+  if (opts && opts.localDir) localDirs.add(opts.localDir);
+  try { localDirs.add(resolveDefaultDirs().localDir); } catch {}
+  for (const ld of localDirs) {
+    let locReal;
+    try { locReal = canonicalPath(ld); } catch { continue; }
+    if (isPathInsideDir(locReal, real) || isPathInsideDir(real, locReal)) {
+      throw Object.assign(new Error('Refusing snapshot bundle inside machine-local secrets directory'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+    }
+    for (const rAnc of listAncestorPaths(real)) {
+      if (sameFileIdentity(rAnc, locReal)) {
+        throw Object.assign(new Error('Refusing snapshot bundle inside machine-local secrets directory (alias matched)'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+      }
+    }
+  }
+
+  const rawParts = clean.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (rawParts.some(seg => (seg.startsWith('.') && seg !== '.' && seg !== '..') || seg.startsWith('~$'))) {
+    throw Object.assign(new Error('Refusing hidden or temporary snapshot bundle path'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+  }
+  const realParts = real.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (realParts.some(seg => seg.startsWith('.') || seg.startsWith('~$'))) {
+    throw Object.assign(new Error('Refusing hidden or temporary snapshot bundle path'), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+  }
+  return { real, stat: st };
+}
+
+function escapeSnapshotCsvCell(raw) {
+  const s = raw === null || raw === undefined ? '' : String(raw);
+  if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+
+function materializeSnapshotRows(ext, rows, explicitCols) {
+  if (!Array.isArray(rows)) {
+    throw Object.assign(new Error('Snapshot item rows must be an array'), { status: 400 });
+  }
+  if (rows.length > SNAPSHOT_MAX_ROWS_PER_ITEM) {
+    throw Object.assign(new Error(`Snapshot item exceeds ${SNAPSHOT_MAX_ROWS_PER_ITEM} row limit`), { status: 413, code: 'E_CONNECTOR_LIMIT' });
+  }
+  const cleanRows = [];
+  const colSet = new Set();
+  const cols = [];
+  if (Array.isArray(explicitCols)) {
+    for (const c of explicitCols) {
+      if (typeof c !== 'string') continue;
+      if (!c || UNSAFE_PROTO_KEYS.has(c) || colSet.has(c)) continue;
+      colSet.add(c);
+      cols.push(c);
+    }
+  }
+  for (const r of rows) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) {
+      throw Object.assign(new Error('Each snapshot row must be a plain object'), { status: 400 });
+    }
+    const clean = Object.create(null);
+    for (const [k, v] of Object.entries(r)) {
+      if (UNSAFE_PROTO_KEYS.has(k)) continue;
+      if (!colSet.has(k)) { colSet.add(k); cols.push(k); }
+      if (v === null || v === undefined) clean[k] = '';
+      else if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') clean[k] = v;
+      else clean[k] = JSON.stringify(v);
+    }
+    cleanRows.push(clean);
+  }
+  if (ext === '.json') return JSON.stringify(cleanRows, null, 2);
+  if (ext === '.jsonl' || ext === '.ndjson') return cleanRows.map(r => JSON.stringify(r)).join('\n') + (cleanRows.length ? '\n' : '');
+  if (ext === '.tsv') {
+    const cleanTsv = v => String(v === null || v === undefined ? '' : v).replace(/[\t\r\n]+/g, ' ');
+    const lines = [cols.map(cleanTsv).join('\t')];
+    for (const r of cleanRows) lines.push(cols.map(c => cleanTsv(r[c])).join('\t'));
+    return lines.join('\n') + '\n';
+  }
+  if (ext === '.csv') {
+    const lines = [cols.map(escapeSnapshotCsvCell).join(',')];
+    for (const r of cleanRows) lines.push(cols.map(c => escapeSnapshotCsvCell(r[c])).join(','));
+    return lines.join('\n') + '\n';
+  }
+  throw Object.assign(new Error(`Snapshot rows payload is supported for .csv, .tsv, .json, .jsonl, and .ndjson only (got ${ext})`), { status: 400 });
+}
+
+export function parseAndValidateSnapshotBundle(rawBuf, opts = {}) {
+  const buf = Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(String(rawBuf || ''), 'utf8');
+  if (buf.byteLength > SNAPSHOT_MAX_BUNDLE_BYTES) {
+    throw Object.assign(new Error('Snapshot bundle exceeds 15 MB size limit'), { status: 413, code: 'E_CONNECTOR_LIMIT' });
+  }
+  let doc;
+  try { doc = JSON.parse(buf.toString('utf8')); }
+  catch (err) { throw Object.assign(new Error(`Snapshot bundle is not valid JSON: ${err.message}`), { status: 400 }); }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw Object.assign(new Error('Snapshot bundle must be a JSON object'), { status: 400 });
+  }
+  if (doc.contractVersion !== SNAPSHOT_BUNDLE_CONTRACT_VERSION) {
+    throw Object.assign(new Error(`Snapshot bundle contractVersion must be "${SNAPSHOT_BUNDLE_CONTRACT_VERSION}"`), { status: 400 });
+  }
+  if (doc.readOnly !== true) {
+    throw Object.assign(new Error('Snapshot bundle must declare readOnly: true'), { status: 400 });
+  }
+  const provider = sanitizeTerminalText(doc.provider, 64);
+  if (!provider) {
+    throw Object.assign(new Error('Snapshot bundle provider is required'), { status: 400 });
+  }
+  const capturedAt = String(doc.capturedAt || '').trim();
+  if (!CONNECTOR_UTC_ISO_RE.test(capturedAt) || !Number.isFinite(Date.parse(capturedAt))) {
+    throw Object.assign(new Error('Snapshot bundle capturedAt must be a valid UTC ISO-8601 timestamp ending in Z'), { status: 400 });
+  }
+  let snapshotId = '';
+  if (doc.snapshotId !== undefined && doc.snapshotId !== null && doc.snapshotId !== '') {
+    const sid = String(doc.snapshotId);
+    if (!CONNECTOR_SNAPSHOT_ID_RE.test(sid)) {
+      throw Object.assign(new Error('Snapshot bundle snapshotId must match /^[a-zA-Z0-9._-]{1,64}$/'), { status: 400 });
+    }
+    snapshotId = sid;
+  }
+  const bundleProv = sanitizeConnectorProvenance(doc.provenance);
+  if (!Array.isArray(doc.items)) {
+    throw Object.assign(new Error('Snapshot bundle items must be an array'), { status: 400 });
+  }
+  const maxItems = Math.min(Math.max(1, Number(opts.maxItems) || SNAPSHOT_MAX_ITEMS), SNAPSHOT_MAX_ITEMS_HARD_CAP);
+  if (doc.items.length > maxItems) {
+    throw Object.assign(new Error(`Snapshot bundle exceeds maximum item count (${maxItems})`), { status: 413, code: 'E_CONNECTOR_LIMIT' });
+  }
+
+  const seenRels = new Set();
+  const items = [];
+  let totalBytes = 0;
+
+  for (let i = 0; i < doc.items.length; i++) {
+    const rawItem = doc.items[i];
+    if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+      throw Object.assign(new Error(`Snapshot item #${i + 1} must be an object`), { status: 400 });
+    }
+    const rawRel = String(rawItem.rel || '').replace(/\\/g, '/').trim();
+    if (!rawRel || rawRel.length > 180) {
+      throw Object.assign(new Error(`Snapshot item #${i + 1} rel must be 1..180 characters`), { status: 400 });
+    }
+    if (/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/.test(rawRel)) {
+      throw Object.assign(new Error(`Snapshot item #${i + 1} rel contains forbidden control or bidi characters`), { status: 400 });
+    }
+    if (rawRel.startsWith('/') || rawRel.includes(':') || hasUnsafeRelPathChars(rawRel)) {
+      throw Object.assign(new Error(`Snapshot item #${i + 1} rel contains unsafe path syntax`), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+    }
+    const segs = rawRel.split('/');
+    if (segs.some(s => !s || s === '.' || s === '..' || s.startsWith('.') || s.startsWith('~$'))) {
+      throw Object.assign(new Error(`Snapshot item #${i + 1} rel contains traversal, empty, or hidden path segments`), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+    }
+    const normRel = segs.join('/');
+    const relKey = normRel.toLowerCase();
+    if (seenRels.has(relKey)) {
+      throw Object.assign(new Error(`Duplicate snapshot item path (case-insensitive): ${normRel}`), { status: 400 });
+    }
+    seenRels.add(relKey);
+
+    const ext = path.posix.extname(normRel).toLowerCase();
+    if (SENSITIVE_KEY_EXTS.has(ext) || !SNAPSHOT_ALLOWED_EXTS.has(ext)) {
+      throw Object.assign(new Error(`Snapshot item extension not allowed: ${ext || '(none)'}`), { status: 403, code: 'E_UNSAFE_CONNECTOR_PATH' });
+    }
+
+    const hasText = rawItem.text !== undefined;
+    const hasRows = rawItem.rows !== undefined;
+    if ((hasText && hasRows) || (!hasText && !hasRows)) {
+      throw Object.assign(new Error(`Snapshot item "${normRel}" must provide exactly one of text or rows`), { status: 400 });
+    }
+    let text;
+    if (hasText) {
+      if (typeof rawItem.text !== 'string') {
+        throw Object.assign(new Error(`Snapshot item "${normRel}" text must be a string`), { status: 400 });
+      }
+      text = rawItem.text;
+    } else {
+      text = materializeSnapshotRows(ext, rawItem.rows, rawItem.columns);
+    }
+
+    const itemBuf = Buffer.from(text, 'utf8');
+    if (itemBuf.byteLength > SNAPSHOT_MAX_ITEM_BYTES) {
+      throw Object.assign(new Error(`Snapshot item "${normRel}" exceeds 5 MB size limit`), { status: 413, code: 'E_CONNECTOR_LIMIT' });
+    }
+    totalBytes += itemBuf.byteLength;
+    if (totalBytes > SNAPSHOT_MAX_TOTAL_BYTES) {
+      throw Object.assign(new Error('Snapshot bundle materialized content exceeds 50 MB total limit'), { status: 413, code: 'E_CONNECTOR_LIMIT' });
+    }
+
+    const textHash = 'sha256:' + sha256(itemBuf).toString('hex');
+    if (rawItem.sha256 !== undefined && rawItem.sha256 !== null && rawItem.sha256 !== '') {
+      const declared = String(rawItem.sha256).trim().toLowerCase();
+      if (!CONNECTOR_SHA256_RE.test(declared)) {
+        throw Object.assign(new Error(`Snapshot item "${normRel}" sha256 must match sha256:<64 hex chars>`), { status: 400 });
+      }
+      let okHash = declared === textHash;
+      if (!okHash && hasRows) {
+        const rowsCanonHash = 'sha256:' + sha256(Buffer.from(jcs(rawItem.rows), 'utf8')).toString('hex');
+        okHash = declared === rowsCanonHash;
+      }
+      if (!okHash) {
+        throw Object.assign(new Error(`Hash mismatch in snapshot item "${normRel}" (expected ${declared}, got ${textHash})`), { status: 422, code: 'E_CONNECTOR_HASH_MISMATCH' });
+      }
+    }
+
+    const mtimeRaw = rawItem.mtime !== undefined && rawItem.mtime !== null ? String(rawItem.mtime).trim() : '';
+    const mtime = (mtimeRaw && CONNECTOR_UTC_ISO_RE.test(mtimeRaw) && Number.isFinite(Date.parse(mtimeRaw))) ? mtimeRaw : capturedAt;
+    const itemProv = sanitizeConnectorProvenance(rawItem.provenance);
+    const mergedProv = bundleProv || itemProv ? { ...(bundleProv || {}), ...(itemProv || {}) } : null;
+    items.push({
+      rel: normRel,
+      name: path.posix.basename(normRel),
+      ext,
+      size: itemBuf.byteLength,
+      mtime,
+      hash: textHash,
+      text,
+      provenance: mergedProv ? sanitizeConnectorProvenance({ provider, ...(snapshotId ? { snapshotId } : {}), ...mergedProv }) : { provider, ...(snapshotId ? { snapshotId } : {}) }
+    });
+  }
+
+  return {
+    contractVersion: SNAPSHOT_BUNDLE_CONTRACT_VERSION,
+    readOnly: true,
+    provider,
+    capturedAt,
+    snapshotId: snapshotId || null,
+    provenance: bundleProv,
+    itemCount: items.length,
+    totalBytes,
+    items
+  };
+}
+
+function statFolderFingerprintSync(rootDir, prefixLabel, outLines, maxFiles = 2000, maxDepth = 10) {
+  if (!rootDir) return;
+  let rootReal;
+  try { rootReal = fs.realpathSync(rootDir); } catch { return; }
+  let seen = 0;
+  function walk(cur, depth) {
+    if (depth > maxDepth || seen >= maxFiles) return;
+    let ents;
+    try { ents = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch { return; }
+    for (const ent of ents) {
+      if (seen >= maxFiles) break;
+      if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) { walk(full, depth + 1); continue; }
+      if (!ent.isFile()) continue;
+      try {
+        const st = fs.statSync(full);
+        const rel = path.relative(rootReal, full).replace(/\\/g, '/');
+        outLines.push(`${prefixLabel}:${rel}:${st.size}:${Math.round(st.mtimeMs)}`);
+        seen++;
+      } catch { /* skip unreadable */ }
+    }
+  }
+  walk(rootReal, 0);
+}
+
+async function statFolderFingerprintAsync(rootDir, prefixLabel, outLines, maxFiles = 2000, maxDepth = 10) {
+  if (!rootDir) return;
+  let rootReal;
+  try { rootReal = await fs.promises.realpath(rootDir); } catch { return; }
+  let seen = 0;
+  async function walk(cur, depth) {
+    if (depth > maxDepth || seen >= maxFiles) return;
+    let ents;
+    try {
+      ents = (await fs.promises.readdir(cur, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+    } catch { return; }
+    const filesToStat = [];
+    for (const ent of ents) {
+      if (seen >= maxFiles) break;
+      if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) { await walk(full, depth + 1); continue; }
+      if (!ent.isFile()) continue;
+      filesToStat.push(full);
+      seen++;
+    }
+    const BATCH = 32;
+    for (let i = 0; i < filesToStat.length; i += BATCH) {
+      const slice = filesToStat.slice(i, i + BATCH);
+      const stats = await Promise.all(slice.map(async full => {
+        try {
+          const st = await fs.promises.stat(full);
+          const rel = path.relative(rootReal, full).replace(/\\/g, '/');
+          return `${prefixLabel}:${rel}:${st.size}:${Math.round(st.mtimeMs)}`;
+        } catch { return null; }
+      }));
+      for (const ln of stats) if (ln) outLines.push(ln);
+    }
+  }
+  await walk(rootReal, 0);
+}
+
+function createLocalFolderAdapter() {
+  return {
+    manifest: validateConnectorManifest({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      kind: 'local-folder',
+      label: 'Local Folder / Share',
+      description: 'Read-only local folder, mounted SMB/NAS share, or synced cloud-drive directory.',
+      readOnly: true,
+      capabilities: ['list', 'read', 'status', 'fingerprint'],
+      network: 'none'
+    }),
+    validateConfig(input, opts = {}) {
+      const real = validateConnectorRoot(input && input.path, {
+        localDir: opts.localDir,
+        dataDir: opts.dataDir
+      });
+      return { path: real, defaultLabel: path.basename(real) || 'folder' };
+    },
+    inspectStatus(conn) {
+      const mountType = classifyConnectorPath(conn.path);
+      let online = false;
+      try {
+        const real = fs.realpathSync(conn.path);
+        online = fs.statSync(real).isDirectory();
+      } catch { online = false; }
+      let hint = '';
+      if (!online) {
+        if (mountType === 'smb-volume') {
+          hint = 'Network share appears unmounted — press Cmd+K in Finder (or reconnect your mapped drive), then click Re-scan.';
+        } else if (mountType === 'cloud-sync') {
+          hint = 'Synced folder is unreachable — check that OneDrive/SharePoint sync is running, then click Re-scan.';
+        } else {
+          hint = 'Folder is currently unreachable or moved — verify it exists on disk, then click Re-scan.';
+        }
+      }
+      return { id: conn.id, label: conn.label || conn.id, kind: 'local-folder', contractVersion: CONNECTOR_CONTRACT_VERSION, readOnly: true, mountType, online, hint };
+    },
+    listItems(conn, query = '', opts = {}) {
+      const results = [];
+      const q = String(query || '').trim().toLowerCase();
+      const maxPerSource = Number(opts.maxFilesPerSource) || 2000;
+      const maxDepth = Number(opts.maxDepth) || 10;
+      let rootReal;
+      try {
+        rootReal = validateConnectorRoot(conn.path, {
+          localDir: conn._localDir || opts.localDir,
+          dataDir: conn._dataDir || opts.dataDir
+        });
+        if (!fs.statSync(rootReal).isDirectory()) return results;
+      } catch { return results; }
+
+      function walk(dir, depth, state) {
+        if (depth > maxDepth || state.count >= maxPerSource) return;
+        let entries;
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)); } catch { return; }
+        for (const ent of entries) {
+          if (state.count >= maxPerSource) break;
+          if (ent.name.startsWith('.') || ent.name.startsWith('~$') || SKIP_DIRS.has(ent.name)) continue;
+          if (typeof ent.isSymbolicLink === 'function' && ent.isSymbolicLink()) continue;
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory()) { walk(full, depth + 1, state); continue; }
+          if (!ent.isFile()) continue;
+          const ext = path.extname(ent.name).toLowerCase();
+          if (!TEXT_EXTS.has(ext) && !IMG_EXTS.has(ext) && !OFFICE_EXTS.has(ext)) continue;
+          const rel = path.relative(rootReal, full);
+          if (q && !rel.toLowerCase().includes(q) && !ent.name.toLowerCase().includes(q)) continue;
+          let st;
+          try { st = fs.statSync(full); } catch { continue; }
+          results.push({ sourceId: conn.id, sourceLabel: conn.label, connectorKind: 'local-folder', root: rootReal, rel, name: ent.name, ext, size: st.size, mtime: st.mtime.toISOString() });
+          state.count++;
+        }
+      }
+      walk(rootReal, 0, { count: 0 });
+      return results;
+    },
+    readItem(conn, relPath, opts = {}) {
+      if (hasUnsafeRelPathChars(relPath)) {
+        throw Object.assign(new Error('Refusing unsafe or extended path syntax'), { status: 403 });
+      }
+      if (hasHiddenOrTempSegment(relPath)) {
+        throw Object.assign(new Error('Refusing to read hidden or temporary path'), { status: 403 });
+      }
+      const rootReal = validateConnectorRoot(conn.path, {
+        localDir: conn._localDir || opts.localDir,
+        dataDir: conn._dataDir || opts.dataDir
+      });
+      const resolved = path.resolve(rootReal, relPath);
+      if (!isPathInsideDir(resolved, rootReal)) {
+        throw Object.assign(new Error('Path traversal blocked'), { status: 403 });
+      }
+      let realTarget;
+      try { realTarget = canonicalPath(resolved); }
+      catch { throw Object.assign(new Error('File not found'), { status: 404 }); }
+      if (!isPathInsideDir(realTarget, rootReal)) {
+        throw Object.assign(new Error('Path traversal blocked'), { status: 403 });
+      }
+      const relFromRoot = path.relative(rootReal, realTarget);
+      if (hasHiddenOrTempSegment(relFromRoot)) {
+        throw Object.assign(new Error('Refusing to read hidden or temporary path'), { status: 403 });
+      }
+      const localDirsToBlock = new Set();
+      if (opts && opts.localDir) localDirsToBlock.add(opts.localDir);
+      if (conn._localDir) localDirsToBlock.add(conn._localDir);
+      try { localDirsToBlock.add(resolveDefaultDirs().localDir); } catch {}
+      for (const ld of localDirsToBlock) {
+        let locReal = path.resolve(stripWinExtendedPrefix(ld));
+        try { locReal = canonicalPath(ld); } catch { continue; }
+        if (isPathInsideDir(realTarget, locReal)) {
+          throw Object.assign(new Error('Refusing to read machine-local secrets directory'), { status: 403 });
+        }
+        for (const anc of listAncestorPaths(realTarget)) {
+          if (sameFileIdentity(anc, locReal)) {
+            throw Object.assign(new Error('Refusing to read machine-local secrets directory (alias matched)'), { status: 403 });
+          }
+        }
+      }
+      const st = fs.statSync(realTarget);
+      if (!st.isFile()) throw Object.assign(new Error('Not a regular file'), { status: 400 });
+      if (isCloudPlaceholderStat(st, realTarget)) {
+        throw Object.assign(new Error('Cloud-only placeholder file (not downloaded locally) — choose Always Keep on This Device'), { status: 409, code: 'E_CLOUD_PLACEHOLDER' });
+      }
+      if (st.size > 5 * 1024 * 1024) throw Object.assign(new Error('File exceeds 5 MB read cap'), { status: 413 });
+      const ext = path.extname(realTarget).toLowerCase();
+      if (SENSITIVE_KEY_EXTS.has(ext)) {
+        throw Object.assign(new Error('Refusing to read private key or certificate bundle'), { status: 403 });
+      }
+      const raw = fs.readFileSync(realTarget);
+      const hash = 'sha256:' + sha256(raw).toString('hex');
+
+      if (IMG_EXTS.has(ext)) {
+        const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'image', hash, size: st.size, dataUrl: `data:${mime};base64,${raw.toString('base64')}` };
+      }
+      if (ext === '.docx') {
+        const tables = parseDocxTables(raw);
+        return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'docx', hash, size: st.size, text: extractDocxText(raw).slice(0, 24000), tables, rawBuf: raw };
+      }
+      if (ext === '.xlsx') {
+        const sheets = parseXlsxSheets(raw);
+        const text = sheets.map(s => `### Sheet: ${s.name}\n${s.rawPreview}`).join('\n\n').slice(0, 24000);
+        return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'xlsx', hash, size: st.size, text, sheets, rawBuf: raw };
+      }
+      if (ext === '.pptx') {
+        const slides = parsePptxSlides(raw);
+        return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'pptx', hash, size: st.size, text: slides.text, slides, rawBuf: raw };
+      }
+      if (ext === '.pdf') {
+        const pdf = parsePdfRecords(raw);
+        return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'pdf', hash, size: st.size, text: pdf.text, pdf, rawBuf: raw };
+      }
+      if (TEXT_EXTS.has(ext)) {
+        return { sourceId: conn.id, name: path.basename(realTarget), rel: path.relative(rootReal, realTarget), kind: 'text', hash, size: st.size, text: raw.toString('utf8'), ...(ext === '.eml' ? { rawBuf: raw } : {}) };
+      }
+      throw Object.assign(new Error('Unsupported file type'), { status: 415 });
+    },
+    fingerprint(conn) {
+      const lines = [];
+      statFolderFingerprintSync(conn.path, `src:${conn.id}`, lines);
+      return lines;
+    },
+    async fingerprintAsync(conn) {
+      const lines = [];
+      await statFolderFingerprintAsync(conn.path, `src:${conn.id}`, lines);
+      return lines;
+    }
+  };
+}
+
+function createSnapshotBundleAdapter() {
+  const bundleCache = new Map();
+  const MAX_CACHE = 8;
+
+  function loadBundle(conn, opts = {}) {
+    const { real, stat } = validateSnapshotBundlePath(conn.path, {
+      localDir: conn._localDir || opts.localDir,
+      dataDir: conn._dataDir || opts.dataDir
+    });
+    const cacheKey = `${real}:${stat.size}:${Math.round(stat.mtimeMs)}`;
+    const hit = bundleCache.get(cacheKey);
+    if (hit) return { real, stat, bundle: hit };
+    const rawBuf = fs.readFileSync(real);
+    const bundle = parseAndValidateSnapshotBundle(rawBuf, opts);
+    if (bundleCache.size >= MAX_CACHE) {
+      const oldest = bundleCache.keys().next().value;
+      if (oldest !== undefined) bundleCache.delete(oldest);
+    }
+    bundleCache.set(cacheKey, bundle);
+    return { real, stat, bundle };
+  }
+
+  return {
+    manifest: validateConnectorManifest({
+      contractVersion: CONNECTOR_CONTRACT_VERSION,
+      kind: 'snapshot-bundle',
+      label: 'Snapshot Bundle (.json)',
+      description: 'Read-only, hash-verified cg-connector-snapshot.v1 JSON bundle exported by an external connector.',
+      readOnly: true,
+      capabilities: ['list', 'read', 'status', 'fingerprint'],
+      network: 'none'
+    }),
+    validateConfig(input, opts = {}) {
+      const { real } = validateSnapshotBundlePath(input && input.path, {
+        localDir: opts.localDir,
+        dataDir: opts.dataDir
+      });
+      const rawBuf = fs.readFileSync(real);
+      const bundle = parseAndValidateSnapshotBundle(rawBuf, opts);
+      const base = path.basename(real).replace(/\.cg-snapshot\.json$/i, '').replace(/\.json$/i, '');
+      return {
+        path: real,
+        defaultLabel: bundle.provider || base || 'snapshot',
+        provider: bundle.provider
+      };
+    },
+    inspectStatus(conn, opts = {}) {
+      try {
+        const { bundle } = loadBundle(conn, opts);
+        return {
+          id: conn.id,
+          label: conn.label || conn.id,
+          kind: 'snapshot-bundle',
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          readOnly: true,
+          mountType: 'snapshot-bundle',
+          online: true,
+          hint: '',
+          provider: bundle.provider,
+          capturedAt: bundle.capturedAt,
+          itemCount: bundle.itemCount
+        };
+      } catch (err) {
+        return {
+          id: conn.id,
+          label: conn.label || conn.id,
+          kind: 'snapshot-bundle',
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          readOnly: true,
+          mountType: 'snapshot-bundle',
+          online: false,
+          ...(err && err.code ? { code: String(err.code) } : {}),
+          hint: sanitizeTerminalText(err && err.message ? err.message : 'Snapshot bundle could not be loaded.', 220)
+        };
+      }
+    },
+    listItems(conn, query = '', opts = {}) {
+      const { bundle } = loadBundle(conn, opts);
+      const q = String(query || '').trim().toLowerCase();
+      const maxPerSource = Number(opts.maxFilesPerSource) || SNAPSHOT_MAX_ITEMS;
+      const out = [];
+      for (const it of bundle.items) {
+        if (out.length >= maxPerSource) break;
+        if (q && !it.rel.toLowerCase().includes(q) && !it.name.toLowerCase().includes(q)) continue;
+        out.push({
+          sourceId: conn.id,
+          sourceLabel: conn.label,
+          connectorKind: 'snapshot-bundle',
+          rel: it.rel,
+          name: it.name,
+          ext: it.ext,
+          size: it.size,
+          mtime: it.mtime,
+          provenance: it.provenance
+        });
+      }
+      return out;
+    },
+    readItem(conn, relPath, opts = {}) {
+      const { bundle } = loadBundle(conn, opts);
+      const normReq = String(relPath || '').replace(/\\/g, '/').trim();
+      const item = bundle.items.find(it => it.rel === normReq);
+      if (!item) throw Object.assign(new Error('File not found in snapshot bundle'), { status: 404 });
+      return {
+        sourceId: conn.id,
+        name: item.name,
+        rel: item.rel,
+        kind: 'text',
+        connectorKind: 'snapshot-bundle',
+        readOnly: true,
+        hash: item.hash,
+        size: item.size,
+        text: item.text,
+        provenance: item.provenance
+      };
+    },
+    fingerprint(conn, opts = {}) {
+      try {
+        const { stat } = validateSnapshotBundlePath(conn.path, {
+          localDir: conn._localDir || opts.localDir,
+          dataDir: conn._dataDir || opts.dataDir
+        });
+        return [`src:${conn.id}:bundle:${stat.size}:${Math.round(stat.mtimeMs)}`];
+      } catch {
+        return [`src:${conn.id}:bundle:offline`];
+      }
+    },
+    async fingerprintAsync(conn, opts = {}) {
+      return this.fingerprint(conn, opts);
+    }
+  };
+}
+
+export function createConnectorRegistry({ includeBuiltins = true } = {}) {
+  const adapters = new Map();
+
+  function registerInternal(adapter, allowBuiltin) {
+    if (!adapter || typeof adapter !== 'object') {
+      throw invalidManifest('Connector adapter must be an object.');
+    }
+    const manifest = validateConnectorManifest(adapter.manifest);
+    if (!allowBuiltin && BUILTIN_CONNECTOR_KINDS.has(manifest.kind)) {
+      throw Object.assign(new Error(`Cannot override built-in connector kind: ${manifest.kind}`), { status: 400, code: 'E_INVALID_CONNECTOR_MANIFEST' });
+    }
+    for (const fnName of ['validateConfig', 'inspectStatus', 'listItems', 'readItem']) {
+      if (typeof adapter[fnName] !== 'function') {
+        throw invalidManifest(`Connector adapter "${manifest.kind}" must implement ${fnName}().`);
+      }
+    }
+    adapters.set(manifest.kind, { ...adapter, manifest });
+    return manifest;
+  }
+
+  if (includeBuiltins) {
+    registerInternal(createLocalFolderAdapter(), true);
+    registerInternal(createSnapshotBundleAdapter(), true);
+  }
+
+  function register(adapter) {
+    return registerInternal(adapter, false);
+  }
+  function get(kind) {
+    return adapters.get(String(kind || 'local-folder')) || null;
+  }
+  function has(kind) {
+    return adapters.has(String(kind || 'local-folder'));
+  }
+  function isBuiltinKind(kind) {
+    return BUILTIN_CONNECTOR_KINDS.has(String(kind || 'local-folder'));
+  }
+  function listManifests() {
+    return [...adapters.values()].map(a => ({ ...a.manifest, capabilities: [...a.manifest.capabilities] }));
+  }
+
+  function inspectStatus(connectors, opts = {}) {
+    const out = [];
+    for (const rawC of connectors || []) {
+      const c = normalizeConnectorRecord(rawC);
+      if (!c || !c.id) continue;
+      const adapter = get(c.kind);
+      if (!adapter) {
+        out.push({
+          id: sanitizeTerminalText(c.id, 64),
+          label: sanitizeTerminalText(c.label || c.id, 64),
+          kind: c.kind,
+          contractVersion: CONNECTOR_CONTRACT_VERSION,
+          readOnly: true,
+          mountType: 'unknown',
+          online: false,
+          code: 'E_UNKNOWN_CONNECTOR_KIND',
+          hint: 'Connector kind is not registered on this device.'
+        });
+        continue;
+      }
+      let res;
+      try {
+        res = adapter.inspectStatus(c, opts) || {};
+      } catch (err) {
+        res = {
+          online: false,
+          ...(err && err.code ? { code: String(err.code) } : {}),
+          hint: sanitizeTerminalText(err && err.message ? err.message : 'Connector unavailable.', 220)
+        };
+      }
+      const clean = {
+        id: sanitizeTerminalText(c.id, 64),
+        label: sanitizeTerminalText(res.label || c.label || c.id, 64),
+        kind: adapter.manifest.kind,
+        contractVersion: CONNECTOR_CONTRACT_VERSION,
+        readOnly: true,
+        mountType: sanitizeTerminalText(res.mountType || adapter.manifest.kind, 32),
+        online: Boolean(res.online),
+        hint: sanitizeTerminalText(res.hint || '', 240)
+      };
+      if (res.code) clean.code = sanitizeTerminalText(res.code, 48);
+      if (res.provider) clean.provider = sanitizeTerminalText(res.provider, 64);
+      if (res.capturedAt && CONNECTOR_UTC_ISO_RE.test(String(res.capturedAt))) clean.capturedAt = String(res.capturedAt);
+      if (typeof res.itemCount === 'number' && Number.isFinite(res.itemCount)) clean.itemCount = Math.max(0, Math.floor(res.itemCount));
+      out.push(clean);
+    }
+    return out;
+  }
+
+  function listItems(connectors, query = '', opts = {}) {
+    const out = [];
+    const maxPerSource = Number(opts.maxFilesPerSource) || 2000;
+    for (const rawC of connectors || []) {
+      const c = normalizeConnectorRecord(rawC);
+      if (!c || !c.id) continue;
+      const adapter = get(c.kind);
+      if (!adapter) continue;
+      let items;
+      try {
+        items = adapter.listItems(c, query, opts);
+      } catch (err) {
+        if (err && err.code === 'E_CONNECTOR_HASH_MISMATCH') throw err;
+        continue;
+      }
+      let added = 0;
+      const hasTraversalSeg = rel => String(rel || '').replace(/\\/g, '/').split('/').some(seg => seg === '..');
+      for (const it of Array.isArray(items) ? items : []) {
+        if (added >= maxPerSource) break;
+        if (!it || typeof it.rel !== 'string') continue;
+        if (hasUnsafeRelPathChars(it.rel) || hasHiddenOrTempSegment(it.rel) || hasTraversalSeg(it.rel)) continue;
+        const ext = String(it.ext || path.extname(it.rel)).toLowerCase();
+        if (SENSITIVE_KEY_EXTS.has(ext)) continue;
+        const cleanItem = {
+          ...it,
+          sourceId: c.id,
+          sourceLabel: c.label || c.id,
+          connectorKind: adapter.manifest.kind,
+          ext
+        };
+        if (it.provenance) {
+          const sp = sanitizeConnectorProvenance(it.provenance);
+          if (sp) cleanItem.provenance = sp;
+          else delete cleanItem.provenance;
+        }
+        out.push(cleanItem);
+        added++;
+      }
+    }
+    return out;
+  }
+
+  function readItem(connectors, sourceId, relPath, opts = {}) {
+    const rawC = (connectors || []).find(c => c && c.id === sourceId);
+    const conn = normalizeConnectorRecord(rawC);
+    if (!conn) throw Object.assign(new Error('Source not granted to this member'), { status: 403 });
+    if (hasUnsafeRelPathChars(relPath)) {
+      throw Object.assign(new Error('Refusing unsafe or extended path syntax'), { status: 403 });
+    }
+    if (String(relPath || '').replace(/\\/g, '/').split('/').some(seg => seg === '..')) {
+      throw Object.assign(new Error('Path traversal blocked'), { status: 403 });
+    }
+    if (hasHiddenOrTempSegment(relPath)) {
+      throw Object.assign(new Error('Refusing to read hidden or temporary path'), { status: 403 });
+    }
+    const extReq = path.extname(String(relPath || '')).toLowerCase();
+    if (SENSITIVE_KEY_EXTS.has(extReq)) {
+      throw Object.assign(new Error('Refusing to read private key or certificate bundle'), { status: 403 });
+    }
+    const adapter = get(conn.kind);
+    if (!adapter) {
+      throw Object.assign(new Error(`Connector kind not registered: ${conn.kind}`), { status: 400, code: 'E_UNKNOWN_CONNECTOR_KIND' });
+    }
+    const item = adapter.readItem(conn, relPath, opts);
+    if (!item || typeof item !== 'object') {
+      throw Object.assign(new Error('Connector returned invalid item payload'), { status: 502 });
+    }
+    const hasValidDeclaredHash = CONNECTOR_SHA256_RE.test(String(item.hash || ''));
+    let computedHash;
+    let finalSize;
+    if (conn.kind === 'local-folder' && hasValidDeclaredHash) {
+      finalSize = Number(item.size || 0);
+      if (finalSize > SNAPSHOT_MAX_ITEM_BYTES) {
+        throw Object.assign(new Error('File exceeds 5 MB read cap'), { status: 413 });
+      }
+      computedHash = String(item.hash);
+    } else {
+      const byteBuf = Buffer.isBuffer(item.rawBuf)
+        ? item.rawBuf
+        : (typeof item.text === 'string' ? Buffer.from(item.text, 'utf8') : null);
+      if (byteBuf && byteBuf.byteLength > SNAPSHOT_MAX_ITEM_BYTES) {
+        throw Object.assign(new Error('File exceeds 5 MB read cap'), { status: 413 });
+      }
+      computedHash = byteBuf ? ('sha256:' + sha256(byteBuf).toString('hex')) : (hasValidDeclaredHash ? String(item.hash) : '');
+      if (byteBuf && hasValidDeclaredHash && String(item.hash) !== computedHash) {
+        throw Object.assign(new Error('Connector item hash mismatch'), { status: 422, code: 'E_CONNECTOR_HASH_MISMATCH' });
+      }
+      finalSize = byteBuf ? byteBuf.byteLength : Number(item.size || 0);
+    }
+    const out = {
+      ...item,
+      sourceId: conn.id,
+      connectorKind: adapter.manifest.kind,
+      readOnly: true,
+      hash: computedHash,
+      size: finalSize
+    };
+    if (item.provenance !== undefined) {
+      const sp = sanitizeConnectorProvenance(item.provenance);
+      if (sp) out.provenance = sp;
+      else delete out.provenance;
+    }
+    return out;
+  }
+
+  function fingerprintConnector(rawConn, opts = {}) {
+    const conn = normalizeConnectorRecord(rawConn);
+    if (!conn || !conn.id) return [];
+    const adapter = get(conn.kind);
+    if (!adapter || typeof adapter.fingerprint !== 'function') return [`src:${conn.id}:${conn.kind}`];
+    const lines = adapter.fingerprint(conn, opts);
+    return Array.isArray(lines) ? lines.map(String) : [];
+  }
+
+  async function fingerprintConnectorAsync(rawConn, opts = {}) {
+    const conn = normalizeConnectorRecord(rawConn);
+    if (!conn || !conn.id) return [];
+    const adapter = get(conn.kind);
+    if (!adapter) return [`src:${conn.id}:${conn.kind}`];
+    if (typeof adapter.fingerprintAsync === 'function') {
+      const lines = await adapter.fingerprintAsync(conn, opts);
+      return Array.isArray(lines) ? lines.map(String) : [];
+    }
+    if (typeof adapter.fingerprint === 'function') {
+      const lines = adapter.fingerprint(conn, opts);
+      return Array.isArray(lines) ? lines.map(String) : [];
+    }
+    return [`src:${conn.id}:${conn.kind}`];
+  }
+
+  return {
+    register,
+    get,
+    has,
+    isBuiltinKind,
+    listManifests,
+    inspectStatus,
+    listItems,
+    readItem,
+    fingerprintConnector,
+    fingerprintConnectorAsync
+  };
+}
+
+export const DEFAULT_CONNECTOR_REGISTRY = createConnectorRegistry({ includeBuiltins: true });
+
+export function grantConnector(store, input = {}, registry = DEFAULT_CONNECTOR_REGISTRY) {
+  const rawKind = typeof input.kind === 'string' && input.kind.trim() ? input.kind.trim().toLowerCase() : 'local-folder';
+  if (!CONNECTOR_KIND_RE.test(rawKind)) {
+    throw Object.assign(new Error('Invalid connector kind'), { status: 400, code: 'E_INVALID_CONNECTOR_MANIFEST' });
+  }
+  const adapter = registry.get(rawKind);
+  if (!adapter) {
+    throw Object.assign(new Error(`Unknown connector kind: ${rawKind}`), { status: 400, code: 'E_UNKNOWN_CONNECTOR_KIND' });
+  }
+  const validated = adapter.validateConfig(input, {
+    localDir: store && store.localDir,
+    dataDir: store && store.dataDir
+  }) || {};
+  const list = store.getConnectors();
+  const targetPath = validated.path;
+  let conn = targetPath ? list.find(c => (c.kind || 'local-folder') === rawKind && c.path === targetPath) : null;
+  if (!conn) {
+    const cleanLabel = sanitizeTerminalText(input.label || validated.defaultLabel || rawKind, 60) || rawKind;
+    const baseId = safeSlug(cleanLabel);
+    let id = baseId;
+    let n = 2;
+    while (list.some(c => c.id === id)) { id = `${baseId}-${n++}`; }
+    conn = normalizeConnectorRecord({
+      id,
+      label: cleanLabel,
+      kind: rawKind,
+      ...(targetPath ? { path: targetPath } : {}),
+      ...(validated.provider ? { provider: validated.provider } : {}),
+      ...(validated.config ? { config: validated.config } : {}),
+      addedAt: nowISO()
+    });
+    list.push(conn);
+    store.saveConnectors(list);
+  }
+  return {
+    connector: conn,
+    connectors: list,
+    files: listAllowedFiles([conn], '', { registry, localDir: store && store.localDir, dataDir: store && store.dataDir })
+  };
 }
