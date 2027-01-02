@@ -130,7 +130,7 @@ function fenceUntrustedMcpData(label, raw) {
 }
 import { renderReconcileViewHtml, renderDeconstructionViewHtml } from './view.mjs';
 
-const SERVER_INFO = { name: 'common-ground-mcp', version: '0.4.0' };
+const SERVER_INFO = { name: 'common-ground-mcp', version: '0.5.5' };
 const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 
 const TOOLS = [

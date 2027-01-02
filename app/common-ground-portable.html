@@ -4769,6 +4769,38 @@ function msgModelToEntries(model) {
   return { entries, entities: Array.isArray(model.entities) ? model.entities : [] };
 }
 
+function msgClassifyTableCols(headers, dims) {
+  const d = dims || {};
+  const normHdrs = headers.map(h => msgNormHeader(h));
+  const hasStrictPersonCol = headers.some((h, idx) => MSG_STRICT_PERSON_COL_RE.test(normHdrs[idx]) || (d[h] === 'person' && !MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]) && !/email|mail/i.test(normHdrs[idx])));
+  const hasAmbiguousPersonCol = headers.some((h, idx) => d[h] === 'person' || MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]));
+  const hasStrictProductCol = normHdrs.some(nh => MSG_STRICT_PRODUCT_COL_RE.test(nh));
+  const kinds = new Array(headers.length);
+  for (let hi = 0; hi < headers.length; hi++) {
+    const hd = headers[hi];
+    const dm = d[hd];
+    const nh = normHdrs[hi];
+    let nameKind = '';
+    if (nh === 'name') {
+      if (hasStrictPersonCol && !hasStrictProductCol) { kinds[hi] = ''; continue; }
+      if (hasStrictProductCol && !hasStrictPersonCol && !hasAmbiguousPersonCol) nameKind = 'term';
+      else nameKind = 'partialTerm';
+    }
+    const isPersonCol = dm === 'person' || /^(?:full_?name|first_?name|last_?name|employee_?name|user_?name|person|owner|contact|email)$/i.test(nh);
+    kinds[hi] = nameKind
+      ? nameKind
+      : isPersonCol ? 'email'
+      : (dm === 'asset' || dm === 'cost_center' || /(?:^|_)(?:asset_tag|serial|serial_number)(?:$|_)/.test(nh)) ? 'id'
+      : (MSG_PRODUCT_COL_RE.test(nh) && dm !== 'money' && dm !== 'status' && dm !== 'date') ? 'term'
+      : '';
+  }
+  return { normHdrs, kinds };
+}
+
+function msgCanonTermKey(term) {
+  return String(term || '').toLowerCase().replace(/[-\s]+/g, '').trim();
+}
+
 function msgBuildWorkspaceIndex(entries, extraEntities) {
   const list = Array.isArray(entries) ? entries : [];
   const exactIdx = new Map();
@@ -4867,27 +4899,10 @@ function msgBuildWorkspaceIndex(entries, extraEntities) {
     tabularFileCount++;
     if (e.truncated) hasTruncatedTable = true;
     const dims = e.fieldDims || {};
-    const normHdrs = e.headers.map(h => msgNormHeader(h));
-    const hasStrictPersonCol = e.headers.some((h, idx) => MSG_STRICT_PERSON_COL_RE.test(normHdrs[idx]) || (dims[h] === 'person' && !MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]) && !/email|mail/i.test(normHdrs[idx])));
-    const hasAmbiguousPersonCol = e.headers.some((h, idx) => dims[h] === 'person' || MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]));
-    const hasStrictProductCol = normHdrs.some(nh => MSG_STRICT_PRODUCT_COL_RE.test(nh));
+    const { kinds } = msgClassifyTableCols(e.headers, dims);
     for (let hi = 0; hi < e.headers.length; hi++) {
       const hd = e.headers[hi];
-      const dm = dims[hd];
-      const nh = normHdrs[hi];
-      let nameKind = '';
-      if (nh === 'name') {
-        if (hasStrictPersonCol && !hasStrictProductCol) continue;
-        if (hasStrictProductCol && !hasStrictPersonCol && !hasAmbiguousPersonCol) nameKind = 'term';
-        else nameKind = 'partialTerm';
-      }
-      const isPersonCol = dm === 'person' || /^(?:full_?name|first_?name|last_?name|employee_?name|user_?name|person|owner|contact|email)$/i.test(nh);
-      const kind = nameKind
-        ? nameKind
-        : isPersonCol ? 'email'
-        : (dm === 'asset' || dm === 'cost_center' || /(?:^|_)(?:asset_tag|serial|serial_number)(?:$|_)/.test(nh)) ? 'id'
-        : (MSG_PRODUCT_COL_RE.test(nh) && dm !== 'money' && dm !== 'status' && dm !== 'date') ? 'term'
-        : '';
+      const kind = kinds[hi];
       if (!kind) continue;
       const seen = new Set();
       const rawKeyMap = trackCounts ? new Map() : null;
@@ -4960,6 +4975,14 @@ function msgBuildWorkspaceIndex(entries, extraEntities) {
             if (splitParts && splitParts.length >= 2) {
               addPhrase(splitParts, { ...rec, term: raw });
               if (regKeys) regKeys.push('ph:' + splitParts.join(' '));
+              if (trackCounts) {
+                const joinedSplit = splitParts.join('');
+                if (joinedSplit.length >= 6 && !MSG_TRIAGE_STOP.has(joinedSplit)) {
+                  const jk = 't:' + joinedSplit;
+                  addExact(jk, { ...rec, term: raw });
+                  if (regKeys) regKeys.push(jk);
+                }
+              }
               indexPartialPairs(splitParts, { ...rec, term: raw }, false);
               for (const pw of splitParts) {
                 if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
@@ -5015,6 +5038,474 @@ function msgBuildWorkspaceIndex(entries, extraEntities) {
 }
 
 const MSG_DRAFT_INDEX_CACHE = new WeakMap();
+const MSG_DRAFT_PLAN_CACHE = new WeakMap();
+
+function msgGetDraftModelPlan(model) {
+  const isArr = Array.isArray(model);
+  if (!isArr && model && typeof model === 'object') {
+    const filesRef = Array.isArray(model.files) ? model.files : null;
+    const filesLen = filesRef ? filesRef.length : 0;
+    const entLen = Array.isArray(model.entities) ? model.entities.length : 0;
+    const fp = String(model.workspaceFingerprint || '');
+    const rootName = String(model.rootName || '');
+    const cached = MSG_DRAFT_PLAN_CACHE.get(model);
+    if (cached && cached.filesRef === filesRef && cached.filesLen === filesLen && cached.entLen === entLen && cached.fp === fp && cached.rootName === rootName) {
+      return cached.plan;
+    }
+    const plan = msgBuildDraftModelPlan(model);
+    MSG_DRAFT_PLAN_CACHE.set(model, { filesRef, filesLen, entLen, fp, rootName, plan });
+    return plan;
+  }
+  return msgBuildDraftModelPlan(model);
+}
+
+function msgBuildDraftModelPlan(model) {
+  const files = [];
+  let tabularFileCount = 0;
+  let totalRows = 0;
+  let hasTruncatedTable = false;
+  const rawList = Array.isArray(model) ? model : (model && Array.isArray(model.files) ? model.files : []);
+  for (const fl of rawList) {
+    if (!fl || fl.messageMeta) continue;
+    const headers = Array.isArray(fl.headers) ? fl.headers : [];
+    const totalRecs = Number(fl.recordCount) || 0;
+    let mode = 'records';
+    let rowArr = null;
+    let cap = 0;
+    let truncated = Boolean(fl.truncated);
+    let colNames = headers;
+    if (Array.isArray(fl.rows)) {
+      mode = 'rows';
+      rowArr = fl.rows;
+      cap = Math.min(rowArr.length, 100000);
+      truncated = Boolean(fl.truncated || (totalRecs > 0 && rowArr.length < totalRecs) || rowArr.length > cap);
+    } else if (fl.biData && Array.isArray(fl.biData.cols) && Array.isArray(fl.biData.rows) && fl.biData.rows.length > (Array.isArray(fl.records) ? fl.records.length : 0)) {
+      mode = 'bi';
+      rowArr = fl.biData.rows;
+      colNames = fl.biData.cols;
+      cap = Math.min(rowArr.length, 20000);
+      truncated = Boolean(fl.biData.truncatedBi || rowArr.length > 20000 || (totalRecs > 0 && cap < totalRecs) || headers.length > colNames.length);
+    } else {
+      mode = 'records';
+      rowArr = Array.isArray(fl.records) ? fl.records : [];
+      cap = Math.min(rowArr.length, 100000);
+      truncated = Boolean(fl.truncated || (totalRecs > 0 && rowArr.length < totalRecs) || rowArr.length > cap);
+    }
+    tabularFileCount++;
+    totalRows += cap;
+    if (truncated) hasTruncatedTable = true;
+    const { kinds } = msgClassifyTableCols(colNames, fl.fieldDims || {});
+    const idCols = [];
+    const emailCols = [];
+    const termCols = [];
+    for (let ci = 0; ci < colNames.length; ci++) {
+      const k = kinds[ci];
+      if (!k) continue;
+      const spec = { col: colNames[ci], key: mode === 'bi' ? (ci + 1) : colNames[ci], kind: k };
+      if (k === 'id') idCols.push(spec);
+      else if (k === 'email') emailCols.push(spec);
+      else termCols.push(spec);
+    }
+    files.push({ id: fl.id, rel: fl.rel, mode, rowArr, cap, truncated, idCols, emailCols, termCols });
+  }
+  const plan = { tabularFileCount, totalRows, hasTruncatedTable, files, knownIdPrefixes: null };
+  plan.ensureKnownIdPrefixes = () => {
+    if (plan.knownIdPrefixes) return plan.knownIdPrefixes;
+    const pset = new Set();
+    const prefixRe = /^[A-Z]{2,6}-\d+$/i;
+    for (const f of files) {
+      if (!f.idCols.length) continue;
+      const isBi = f.mode === 'bi';
+      const rows = f.rowArr;
+      const cap = f.cap;
+      for (let c = 0; c < f.idCols.length; c++) {
+        const key = f.idCols[c].key;
+        for (let ri = 0; ri < cap; ri++) {
+          const raw = isBi ? rows[ri][key] : (rows[ri].fields && rows[ri].fields[key]);
+          if (raw == null) continue;
+          const s = typeof raw === 'string' ? raw.trim() : String(raw).trim();
+          if (!s || s.length > 200) continue;
+          const dash = s.indexOf('-');
+          if (dash < 2 || dash > 6) continue;
+          const pref = s.slice(0, dash).toUpperCase();
+          if (!pset.has(pref) && prefixRe.test(s)) pset.add(pref);
+        }
+      }
+    }
+    const ents = (!Array.isArray(model) && model && Array.isArray(model.entities)) ? model.entities : [];
+    for (const ent of ents) {
+      if (!ent || !ent.key) continue;
+      const src = Array.isArray(ent.sources) && ent.sources[0] ? ent.sources[0] : null;
+      if (!src || !src.fileRel) continue;
+      const rawKey = String(ent.key).trim();
+      if (ent.dimension === 'cost_center' || ent.dimension === 'asset' || /^CC-\d+$/i.test(rawKey) || /^(?!CC-|OFF-)[A-Z]{2,6}-\d{2,7}$/i.test(rawKey)) {
+        const pm = /^([A-Z]{2,6})-\d+$/i.exec(rawKey);
+        if (pm) pset.add(pm[1].toUpperCase());
+      }
+    }
+    plan.knownIdPrefixes = pset;
+    return pset;
+  };
+  return plan;
+}
+
+function msgScanModelDirectForDraft(plan, model, draftSegments) {
+  const idMap = new Map();
+  const ipMap = new Map();
+  const emMap = new Map();
+  const exactTermMap = new Map();
+  const partialWordMap = new Map();
+  const pairParaMap = new Map();
+  const pairSeqsByKey = new Map();
+  const joinedHints = new Set();
+  let scanCapped = false;
+  const maxExact = 12;
+  const maxPartial = 6;
+  const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const recordPairs = (wList, para) => {
+    for (let k = 0; k + 1 < wList.length; k++) {
+      const pk = wList[k] + ' ' + wList[k + 1];
+      if (!pairParaMap.has(pk)) pairParaMap.set(pk, para);
+      let seqs = pairSeqsByKey.get(pk);
+      if (!seqs) { seqs = []; pairSeqsByKey.set(pk, seqs); }
+      if (seqs.length < 16) seqs.push({ words: wList.slice(k, Math.min(wList.length, k + 32)), para });
+    }
+  };
+
+  for (const seg of draftSegments) {
+    const text = seg.text;
+    const para = seg.para;
+    const words = msgTokenizeWords(text);
+    if (words._capped) scanCapped = true;
+    for (const idKey of msgIdTerms(text, true)) {
+      if (idKey.startsWith('id:')) { const k = idKey.slice(3); if (!idMap.has(k)) idMap.set(k, para); }
+      else if (idKey.startsWith('ip:')) { const k = idKey.slice(3); if (!ipMap.has(k)) ipMap.set(k, para); }
+      else if (idKey.startsWith('em:')) { const k = idKey.slice(3); if (!emMap.has(k)) emMap.set(k, para); }
+    }
+    recordPairs(words, para);
+    if (words.some(w => w.indexOf('-') >= 0)) {
+      const splitWords = [];
+      for (let wi = 0; wi < words.length && splitWords.length < 20000; wi++) {
+        const w = words[wi];
+        if (w.indexOf('-') >= 0) {
+          for (const part of w.split('-')) if (part && splitWords.length < 20000) splitWords.push(part);
+        } else splitWords.push(w);
+      }
+      recordPairs(splitWords, para);
+    }
+    for (const w of words) {
+      if (w.length >= 6 && /^[a-z0-9]+$/.test(w) && !MSG_TRIAGE_STOP.has(w)) joinedHints.add(w);
+    }
+    for (const t of msgCandidateTerms(text, words)) {
+      if (!exactTermMap.has(t)) exactTermMap.set(t, para);
+      if (t.indexOf(' ') < 0 && !partialWordMap.has(t)) partialWordMap.set(t, para);
+    }
+  }
+
+  const singleTokens = new Set();
+  const branchSet = new Set();
+  const multiBranchSet = new Set();
+  for (const t of exactTermMap.keys()) {
+    if (t.indexOf(' ') < 0) { singleTokens.add(t); branchSet.add(escRe(t)); }
+  }
+  for (const w of partialWordMap.keys()) {
+    singleTokens.add(w);
+    branchSet.add(escRe(w));
+  }
+  for (const pk of pairParaMap.keys()) {
+    const sp = pk.indexOf(' ');
+    const w1 = pk.slice(0, sp);
+    const w2 = pk.slice(sp + 1);
+    const pairPat = escRe(w1) + '[^a-z0-9]{1,6}' + escRe(w2);
+    multiBranchSet.add(pairPat);
+    if (!singleTokens.has(w1) && !singleTokens.has(w2)) branchSet.add(pairPat);
+  }
+  for (const jt of joinedHints) {
+    const pLen = Math.min(jt.length, 6);
+    let pat = escRe(jt[0]);
+    for (let j = 1; j < pLen; j++) pat += '[\\s._-]{0,2}' + escRe(jt[j]);
+    branchSet.add(pat);
+    multiBranchSet.add(pat);
+  }
+  if (branchSet.size > 600) return null;
+  const branches = [...branchSet];
+  const preRes = [];
+  for (let i = 0; i < branches.length; i += 120) {
+    preRes.push(new RegExp('(?:' + branches.slice(i, i + 120).join('|') + ')', 'i'));
+  }
+  const multiPairsAndHints = [...multiBranchSet];
+  let multiPreRes = [];
+  const activePartialWords = new Set(partialWordMap.keys());
+  const rebuildMultiPre = (includePartials) => {
+    const list = includePartials ? [...multiPairsAndHints] : multiPairsAndHints;
+    if (includePartials) {
+      for (const pw of activePartialWords) list.push(escRe(pw));
+    }
+    const next = [];
+    for (let i = 0; i < list.length; i += 120) {
+      next.push(new RegExp('(?:' + list.slice(i, i + 120).join('|') + ')', 'i'));
+    }
+    multiPreRes = next;
+  };
+  rebuildMultiPre(true);
+  const ipRe = ipMap.size ? /^(?:\d{1,3}\.){3}\d{1,3}$/ : null;
+  const testTermPre = (s) => {
+    for (let i = 0; i < preRes.length; i++) if (preRes[i].test(s)) return true;
+    return false;
+  };
+  const testMultiPre = (s) => {
+    for (let i = 0; i < multiPreRes.length; i++) if (multiPreRes[i].test(s)) return true;
+    return false;
+  };
+
+  const matches = [];
+  const partialMatches = [];
+  const exactByCanon = new Map();
+  const seenExactKey = new Set();
+  const partialByKey = new Map();
+  const matchedIdSet = new Set();
+  const matchedExactTermSet = new Set();
+
+  const recordExact = (fileId, fileRel, rowLine, col, term, para, capped, delta, exactKey) => {
+    const ck = fileRel + '\x00' + col + '\x00' + msgCanonTermKey(term);
+    const existing = exactByCanon.get(ck);
+    if (existing) {
+      existing.rowCount = (existing.rowCount || 0) + delta;
+      if (capped) existing.rowCountCapped = true;
+      return;
+    }
+    if (exactKey && seenExactKey.has(exactKey)) return;
+    if (matches.length >= maxExact) return;
+    if (exactKey) seenExactKey.add(exactKey);
+    const item = { fileId, fileRel, rowLine, col, term, para, rowCount: delta, rowCountCapped: Boolean(capped) };
+    exactByCanon.set(ck, item);
+    matches.push(item);
+  };
+  const recordPartial = (fileId, fileRel, rowLine, col, term, matchedWord, para, pKey) => {
+    if (partialByKey.has(pKey) || partialMatches.length >= maxPartial) return;
+    const item = { fileId, fileRel, rowLine, col, term, matchedWord, para };
+    partialByKey.set(pKey, item);
+    partialMatches.push(item);
+    if (pKey.startsWith('p:')) {
+      activePartialWords.delete(pKey.slice(2));
+      rebuildMultiPre(partialMatches.length < maxPartial);
+    } else if (partialMatches.length >= maxPartial) {
+      rebuildMultiPre(false);
+    }
+  };
+
+  const evalTermCell = (raw, kind, needPartial) => {
+    if (ipRe && ipRe.test(raw)) {
+      const p = ipMap.get(raw);
+      if (p !== undefined) {
+        if (kind === 'term') return { exact: [{ term: raw, para: p, eKey: 'ip:' + raw }], partial: [] };
+        return { exact: [], partial: [] };
+      }
+    }
+    if (kind === 'partialTerm') {
+      if (!needPartial || !preRes.length || !testTermPre(raw)) return null;
+    } else if (raw.indexOf(' ') >= 0 || raw.indexOf('-') >= 0) {
+      if (!multiPreRes.length || !testMultiPre(raw)) return null;
+    } else if (!preRes.length || !testTermPre(raw)) return null;
+    const parts = msgTokenizeWords(raw, 32);
+    if (!parts.length || (parts.length === 1 && /^\d+$/.test(parts[0]))) return null;
+    const hasHyphen = parts.some(p => p.indexOf('-') >= 0);
+    const splitParts = hasHyphen ? parts.flatMap(p => p.split('-').filter(Boolean)).slice(0, 32) : null;
+    const exact = [];
+    const partial = [];
+    const checkPartialPairs = (wList, allowExactTwoWord) => {
+      if (!needPartial) return;
+      for (let pi = 0; pi + 1 < wList.length; pi++) {
+        if (!allowExactTwoWord && wList.length === 2) continue;
+        const w1 = wList[pi];
+        const w2 = wList[pi + 1];
+        if (w1.length < 2 || w2.length < 2 || /^\d+$/.test(w1) || /^\d+$/.test(w2)) continue;
+        if (!/[a-z]/.test(w1) || !/[a-z]/.test(w2)) continue;
+        if (MSG_SHORT_STOP.has(w1) || MSG_SHORT_STOP.has(w2)) continue;
+        const pair = w1 + ' ' + w2;
+        if (pair.length >= 6) {
+          const pp = pairParaMap.get(pair);
+          if (pp !== undefined) partial.push({ term: raw, matchedWord: pair, para: pp, key: 'pp:' + pair });
+        }
+      }
+    };
+    const checkPhraseSeq = (wList) => {
+      if (wList.length < 2) return null;
+      const pk = wList[0] + ' ' + wList[1];
+      const seqs = pairSeqsByKey.get(pk);
+      if (!seqs) return null;
+      for (let si = 0; si < seqs.length; si++) {
+        const sw = seqs[si].words;
+        if (sw.length < wList.length) continue;
+        let ok = true;
+        for (let j = 2; j < wList.length; j++) if (sw[j] !== wList[j]) { ok = false; break; }
+        if (ok) return seqs[si].para;
+      }
+      return null;
+    };
+    if (kind === 'partialTerm') {
+      if (parts.length === 1 && (!splitParts || splitParts.length === 1)) {
+        const w = parts[0];
+        if (w.length >= 2 && !/^\d+$/.test(w) && /[a-z]/.test(w) && !MSG_TRIAGE_STOP.has(w) && (w.length >= 4 || !MSG_SHORT_STOP.has(w))) {
+          const pp = partialWordMap.get(w);
+          if (pp !== undefined) partial.push({ term: raw, matchedWord: w, para: pp, key: 'p:' + w });
+        }
+      } else {
+        if (parts.length >= 2) checkPartialPairs(parts, true);
+        if (splitParts && splitParts.length >= 2) checkPartialPairs(splitParts, true);
+        const idxWords = splitParts ? [...parts, ...splitParts] : parts;
+        for (const pw of idxWords) {
+          if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
+            const pp = partialWordMap.get(pw);
+            if (pp !== undefined) partial.push({ term: raw, matchedWord: pw, para: pp, key: 'p:' + pw });
+          }
+        }
+      }
+    } else if (parts.length === 1) {
+      const w = parts[0];
+      if (w.length >= 2 && !MSG_TRIAGE_STOP.has(w) && (w.length >= 4 || !MSG_SHORT_STOP.has(w))) {
+        const ep = exactTermMap.get(w);
+        if (ep !== undefined) exact.push({ term: raw, para: ep, tKey: w });
+      }
+      if (splitParts && splitParts.length >= 2) {
+        const phPara = checkPhraseSeq(splitParts);
+        if (phPara !== null) exact.push({ term: raw, para: phPara });
+        const joinedSplit = splitParts.join('');
+        if (joinedSplit.length >= 6 && !MSG_TRIAGE_STOP.has(joinedSplit)) {
+          const ep2 = exactTermMap.get(joinedSplit);
+          if (ep2 !== undefined) exact.push({ term: raw, para: ep2, tKey: joinedSplit });
+        }
+        checkPartialPairs(splitParts, false);
+        if (needPartial) {
+          for (const pw of splitParts) {
+            if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
+              const pp = partialWordMap.get(pw);
+              if (pp !== undefined) partial.push({ term: raw, matchedWord: pw, para: pp, key: 'p:' + pw });
+            }
+          }
+        }
+      }
+    } else {
+      const phPara = checkPhraseSeq(parts);
+      if (phPara !== null) exact.push({ term: raw, para: phPara });
+      checkPartialPairs(parts, false);
+      if (splitParts && splitParts.length >= 2) {
+        const phPara2 = checkPhraseSeq(splitParts);
+        if (phPara2 !== null) exact.push({ term: raw, para: phPara2 });
+        checkPartialPairs(splitParts, false);
+      }
+      const joined = parts.join('');
+      if (joined.length >= 6 && !MSG_TRIAGE_STOP.has(joined)) {
+        const ep = exactTermMap.get(joined);
+        if (ep !== undefined) exact.push({ term: raw, para: ep, tKey: joined });
+      }
+      if (needPartial) {
+        const idxWords = splitParts ? [...parts, ...splitParts] : parts;
+        for (const pw of idxWords) {
+          if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
+            const pp = partialWordMap.get(pw);
+            if (pp !== undefined) partial.push({ term: raw, matchedWord: pw, para: pp, key: 'p:' + pw });
+          }
+        }
+      }
+    }
+    return (exact.length || partial.length) ? { exact, partial } : null;
+  };
+
+  for (const f of plan.files) {
+    const isBi = f.mode === 'bi';
+    const rows = f.rowArr;
+    const cap = f.cap;
+    const rowCapped = f.truncated;
+    if (idMap.size > 0 && f.idCols.length > 0) {
+      for (let c = 0; c < f.idCols.length; c++) {
+        const spec = f.idCols[c];
+        const key = spec.key;
+        for (let ri = 0; ri < cap; ri++) {
+          const rawVal = isBi ? rows[ri][key] : (rows[ri].fields && rows[ri].fields[key]);
+          if (!rawVal) continue;
+          const up = (typeof rawVal === 'string' ? rawVal.trim() : String(rawVal).trim()).toUpperCase();
+          const p = idMap.get(up);
+          if (p !== undefined) {
+            matchedIdSet.add(up);
+            const rLine = isBi ? (rows[ri][0] || (ri + 1)) : (rows[ri].line || 0);
+            recordExact(f.id, f.rel, rLine, spec.col, up, p, rowCapped, 1, 'id:' + up);
+          }
+        }
+      }
+    }
+    if (emMap.size > 0 && f.emailCols.length > 0) {
+      for (let c = 0; c < f.emailCols.length; c++) {
+        const spec = f.emailCols[c];
+        const key = spec.key;
+        for (let ri = 0; ri < cap; ri++) {
+          const rawVal = isBi ? rows[ri][key] : (rows[ri].fields && rows[ri].fields[key]);
+          if (!rawVal) continue;
+          const s = typeof rawVal === 'string' ? rawVal : String(rawVal);
+          if (s.indexOf('@') < 0) continue;
+          for (const em of findEmails(s, 2)) {
+            const low = em.toLowerCase();
+            const p = emMap.get(low);
+            if (p !== undefined) {
+              const rLine = isBi ? (rows[ri][0] || (ri + 1)) : (rows[ri].line || 0);
+              recordExact(f.id, f.rel, rLine, spec.col, low, p, rowCapped, 1, 'em:' + low);
+            }
+          }
+        }
+      }
+    }
+    if ((preRes.length > 0 || ipRe) && f.termCols.length > 0) {
+      for (let c = 0; c < f.termCols.length; c++) {
+        const spec = f.termCols[c];
+        const key = spec.key;
+        const hitCache = new Map();
+        for (let ri = 0; ri < cap; ri++) {
+          const rawVal = isBi ? rows[ri][key] : (rows[ri].fields && rows[ri].fields[key]);
+          if (!rawVal) continue;
+          const raw = typeof rawVal === 'string' ? rawVal.trim() : String(rawVal).trim();
+          if (!raw || raw.length > 200) continue;
+          let res = hitCache.get(raw);
+          if (res === undefined) {
+            res = evalTermCell(raw, spec.kind, partialMatches.length < maxPartial);
+            if (res && hitCache.size < 4096) hitCache.set(raw, res);
+          }
+          if (!res) continue;
+          const rLine = isBi ? (rows[ri][0] || (ri + 1)) : (rows[ri].line || 0);
+          if (res.exact.length) {
+            const ex = res.exact[0];
+            for (const x of res.exact) if (x.tKey) matchedExactTermSet.add(x.tKey);
+            recordExact(f.id, f.rel, rLine, spec.col, ex.term, ex.para, rowCapped, 1, ex.eKey || '');
+          }
+          for (let pi = 0; pi < res.partial.length; pi++) {
+            const pr = res.partial[pi];
+            recordPartial(f.id, f.rel, rLine, spec.col, pr.term, pr.matchedWord, pr.para, pr.key);
+          }
+        }
+      }
+    }
+  }
+  const ents = (!Array.isArray(model) && model && Array.isArray(model.entities)) ? model.entities : [];
+  for (const ent of ents) {
+    if (!ent || !ent.key) continue;
+    const src = Array.isArray(ent.sources) && ent.sources[0] ? ent.sources[0] : null;
+    if (!src || !src.fileRel) continue;
+    const rawKey = String(ent.key).trim();
+    if (ent.dimension === 'person' && rawKey.indexOf('@') > 0) {
+      const low = rawKey.toLowerCase();
+      const p = emMap.get(low);
+      if (p !== undefined) recordExact(src.fileId || '', src.fileRel, src.line || 1, src.field || ent.dimension || 'entity', low, p, false, 1, 'em:' + low);
+    } else if (ent.dimension === 'cost_center' || ent.dimension === 'asset' || /^CC-\d+$/i.test(rawKey) || /^(?!CC-|OFF-)[A-Z]{2,6}-\d{2,7}$/i.test(rawKey)) {
+      const up = rawKey.toUpperCase();
+      const p = idMap.get(up);
+      if (p !== undefined) {
+        matchedIdSet.add(up);
+        recordExact(src.fileId || '', src.fileRel, src.line || 1, src.field || ent.dimension || 'entity', up, p, false, 1, 'id:' + up);
+      }
+    }
+  }
+  return { matches, partialMatches, scanCapped, matchedIdSet, matchedExactTermSet, knownIdPrefixes: plan.ensureKnownIdPrefixes() };
+}
 
 function msgGetDraftWorkspaceIndex(model) {
   if (!model || typeof model !== 'object' || Array.isArray(model)) {
@@ -5036,13 +5527,22 @@ function msgGetDraftWorkspaceIndex(model) {
   return idx;
 }
 
+function msgUnwrapHdrEmphasis(line) {
+  const tr = String(line || '').trim();
+  if (!tr || (tr[0] !== '*' && tr[0] !== '_')) return tr;
+  const m = /^([*_]{1,2})\s*([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F -]{0,20}?)\s*(:)?\s*\1\s*(:)?(?=\s|$)/.exec(tr);
+  if (!m || (!m[3] && !m[4])) return tr;
+  return m[2].trim() + ':' + tr.slice(m[0].length);
+}
+
 function msgStripLeadingEmailHeaders(rawText, existingSubject) {
   const src = String(rawText == null ? '' : rawText).replace(/\r\n?/g, '\n');
   const lines = src.split('\n');
   let i = 0;
   while (i < lines.length && !lines[i].trim()) i++;
   const startIdx = i;
-  const hdrRe = /^(from|sent|date|to|cc|bcc|subject|reply-to|sender|delivered-to|message-id|importance|priority)\s*:\s*(.*)$/i;
+  const hdrRe = /^(from|sent|date|to|cc|bcc|subject|reply-to|sender|delivered-to|message-id|importance|priority|von|gesendet|datum|an|betreff|de|envoy[eé]|[aà]|objet|enviado|fecha|para|asunto|van|verzonden|onderwerp|da|inviato|oggetto)\s*:\s*(.*)$/i;
+  const subjKeyRe = /^(?:subject|betreff|objet|asunto|onderwerp|oggetto)$/i;
   let headerCount = 0;
   let sawSubject = false;
   let extractedSubject = '';
@@ -5050,11 +5550,11 @@ function msgStripLeadingEmailHeaders(rawText, existingSubject) {
   while (i < lines.length) {
     const rawLn = lines[i];
     if (!rawLn.trim()) break;
-    const hm = hdrRe.exec(rawLn);
+    const hm = /^[ \t]/.test(rawLn) ? null : hdrRe.exec(msgUnwrapHdrEmphasis(rawLn));
     if (hm) {
       headerCount++;
       prevHeaderText = hm[2] || '';
-      if (hm[1].toLowerCase() === 'subject') {
+      if (subjKeyRe.test(hm[1])) {
         sawSubject = true;
         if (!extractedSubject && prevHeaderText.trim()) extractedSubject = prevHeaderText.trim();
       }
@@ -5135,13 +5635,26 @@ function msgScanTextAgainstIndex(idx, text, para, isBody, state) {
   const words = msgTokenizeWords(text);
   if (words._capped) state.scanCapped = true;
   const pushMatch = (targetArr, seenSet, key, r, pNum, maxN) => {
-    if (seenSet.has(key) || targetArr.length >= maxN) return;
+    if (seenSet.has(key)) return;
+    const cnt = idx.termRowCounts ? idx.termRowCounts.get(key + '\x00' + r.fileRel + '\x00' + r.col) : null;
+    if (state.dedupByCanon) {
+      const ck = r.fileRel + '\x00' + r.col + '\x00' + msgCanonTermKey(r.term);
+      for (let ei = 0; ei < targetArr.length; ei++) {
+        const ex = targetArr[ei];
+        if (ex.fileRel + '\x00' + ex.col + '\x00' + msgCanonTermKey(ex.term) === ck) {
+          if (cnt) {
+            ex.rowCount = Math.max(ex.rowCount || 0, cnt.count);
+            ex.rowCountCapped = Boolean(ex.rowCountCapped || cnt.capped);
+          }
+          seenSet.add(key);
+          return;
+        }
+      }
+    }
+    if (targetArr.length >= maxN) return;
     seenSet.add(key);
     const item = { fileId: r.fileId, fileRel: r.fileRel, rowLine: r.rowLine, col: r.col, term: r.term, ...(r.matchedWord ? { matchedWord: r.matchedWord } : {}), para: pNum };
-    if (idx.termRowCounts) {
-      const cnt = idx.termRowCounts.get(key + '\x00' + r.fileRel + '\x00' + r.col);
-      if (cnt) { item.rowCount = cnt.count; item.rowCountCapped = Boolean(cnt.capped); }
-    }
+    if (cnt) { item.rowCount = cnt.count; item.rowCountCapped = Boolean(cnt.capped); }
     targetArr.push(item);
   };
   for (const idKey of msgIdTerms(text, isBody)) {
@@ -5317,20 +5830,48 @@ function buildMessageTriage(entries) {
 function msgIdsPresentInModel(model, ids) {
   const found = new Set();
   if (!model || !ids.length) return found;
-  const pats = ids.map(id => ({ id, re: new RegExp('(?:^|[^A-Za-z0-9])' + id + '(?![A-Za-z0-9])', 'i') }));
+  const escId = id => String(id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pats = ids.map(id => ({ id, re: new RegExp('(?:^|[^A-Za-z0-9])' + escId(id) + '(?![A-Za-z0-9])', 'i') }));
+  const anyPat = pats.length === 1
+    ? pats[0].re
+    : new RegExp('(?:^|[^A-Za-z0-9])(?:' + ids.map(escId).join('|') + ')(?![A-Za-z0-9])', 'i');
   const scan = val => {
-    const s = String(val ?? '');
-    if (s.indexOf('-') < 0) return;
+    if (!val) return;
+    const s = typeof val === 'string' ? val : String(val);
+    if (s.indexOf('-') < 0 || !anyPat.test(s)) return;
     for (const p of pats) if (!found.has(p.id) && p.re.test(s)) found.add(p.id);
   };
-  for (const e of msgModelToEntries(model).entries) {
-    for (const r of (e && e.rows) || []) {
-      const f = (r && r.fields) || {};
-      for (const k in f) scan(f[k]);
-      if (found.size === pats.length) return found;
+  const files = Array.isArray(model) ? model : (Array.isArray(model.files) ? model.files : []);
+  for (const fl of files) {
+    if (!fl || fl.messageMeta) continue;
+    if (Array.isArray(fl.rows)) {
+      const rows = fl.rows;
+      for (let ri = 0; ri < rows.length; ri++) {
+        const f = rows[ri] && rows[ri].fields;
+        if (!f) continue;
+        for (const k in f) scan(f[k]);
+        if (found.size === pats.length) return found;
+      }
+    } else if (fl.biData && Array.isArray(fl.biData.cols) && Array.isArray(fl.biData.rows) && fl.biData.rows.length > (Array.isArray(fl.records) ? fl.records.length : 0)) {
+      const rows = fl.biData.rows;
+      const nCols = fl.biData.cols.length;
+      const cap = Math.min(rows.length, 20000);
+      for (let ri = 0; ri < cap; ri++) {
+        const row = rows[ri];
+        for (let ci = 1; ci <= nCols; ci++) scan(row[ci]);
+        if (found.size === pats.length) return found;
+      }
+    } else {
+      const rows = Array.isArray(fl.records) ? fl.records : [];
+      for (let ri = 0; ri < rows.length; ri++) {
+        const f = rows[ri] && rows[ri].fields;
+        if (!f) continue;
+        for (const k in f) scan(f[k]);
+        if (found.size === pats.length) return found;
+      }
     }
   }
-  for (const fl of (Array.isArray(model.files) ? model.files : [])) {
+  for (const fl of files) {
     const mm = fl && fl.messageMeta;
     if (!mm) continue;
     scan(mm.subject);
@@ -5395,35 +5936,65 @@ function analyzeDraftMessage(draftText, model, opts = {}) {
   const contentParaCount = Math.max(0, bodyParas.length - contentStartIdx);
   const missingAudienceGate = Boolean(wordCount >= 40 && !hasAudienceGate && (signals.ctaCount > 0 || signals.deadlineCount > 0 || contentParaCount >= 2));
 
-  const idx = msgGetDraftWorkspaceIndex(model);
-  const workspaceLoaded = idx.tabularFileCount > 0;
-  const scanState = {
-    matches: [],
-    partialMatches: [],
-    nonBodyMatches: null,
-    seenTerm: new Set(),
-    seenPartial: new Set(),
-    seenNbMatch: new Set(),
-    scanCapped: false,
-    maxExact: 12,
-    maxPartial: 6
-  };
+  const plan = msgGetDraftModelPlan(model);
+  const workspaceLoaded = plan.tabularFileCount > 0;
+  let matches = [];
+  let rawPartials = [];
+  let scanCapped = false;
+  let idxCapped = false;
+  let hasTruncated = plan.hasTruncatedTable;
+  let knownIdPrefixes = null;
+  let hasExactId = null;
+  let hasExactTerm = null;
   if (workspaceLoaded) {
-    if (subject) msgScanTextAgainstIndex(idx, subject, 0, true, scanState);
+    const draftSegments = [];
+    if (subject) draftSegments.push({ text: subject, para: 0 });
     for (let pi = 0; pi < built.paragraphs.length; pi++) {
       const p = built.paragraphs[pi];
       if (p.zone !== 'body') continue;
-      msgScanTextAgainstIndex(idx, p.text, p.para, true, scanState);
+      draftSegments.push({ text: p.text, para: p.para });
       if (p._splitCont && pi > 0 && built.paragraphs[pi - 1].zone === 'body') {
-        msgScanTextAgainstIndex(idx, built.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140), p.para, true, scanState);
+        draftSegments.push({ text: built.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140), para: p.para });
       }
     }
+    const directRes = plan.totalRows > 2000 ? msgScanModelDirectForDraft(plan, model, draftSegments) : null;
+    if (directRes) {
+      matches = directRes.matches;
+      rawPartials = directRes.partialMatches;
+      scanCapped = directRes.scanCapped;
+      knownIdPrefixes = directRes.knownIdPrefixes;
+      hasExactId = up => directRes.matchedIdSet.has(up);
+      hasExactTerm = low => directRes.matchedExactTermSet.has(low);
+    } else {
+      const idx = msgGetDraftWorkspaceIndex(model);
+      idxCapped = Boolean(idx.indexCapped);
+      hasTruncated = Boolean(idx.hasTruncatedTable);
+      knownIdPrefixes = idx.knownIdPrefixes;
+      hasExactId = up => idx.exactIdx.has('id:' + up);
+      hasExactTerm = low => idx.exactIdx.has('t:' + low);
+      const scanState = {
+        matches: [],
+        partialMatches: [],
+        nonBodyMatches: null,
+        seenTerm: new Set(),
+        seenPartial: new Set(),
+        seenNbMatch: new Set(),
+        scanCapped: false,
+        dedupByCanon: true,
+        maxExact: 12,
+        maxPartial: 6
+      };
+      for (const seg of draftSegments) msgScanTextAgainstIndex(idx, seg.text, seg.para, true, scanState);
+      matches = scanState.matches;
+      rawPartials = scanState.partialMatches;
+      scanCapped = scanState.scanCapped;
+    }
   }
-  const exactDisplaySet = new Set(scanState.matches.map(m => m.fileRel + '\x00' + m.col + '\x00' + String(m.term || '').toLowerCase()));
-  const filteredPartials = scanState.partialMatches.filter(m => !exactDisplaySet.has(m.fileRel + '\x00' + m.col + '\x00' + String(m.term || '').toLowerCase()));
+  const exactDisplaySet = new Set(matches.map(m => m.fileRel + '\x00' + m.col + '\x00' + msgCanonTermKey(m.term)));
+  const filteredPartials = rawPartials.filter(m => !exactDisplaySet.has(m.fileRel + '\x00' + m.col + '\x00' + msgCanonTermKey(m.term)));
   const unmatchedIds = [];
   const seenUnmatched = new Set();
-  if (workspaceLoaded && !idx.indexCapped && !idx.hasTruncatedTable && idx.knownIdPrefixes && idx.knownIdPrefixes.size > 0) {
+  if (workspaceLoaded && !idxCapped && !hasTruncated && knownIdPrefixes && knownIdPrefixes.size > 0) {
     const checkIds = (txt, para) => {
       const s = String(txt || '');
       const idMatches = s.match(/\b(?:CC-\d+|(?!CC-|OFF-|CVE-)[A-Z]{2,6}-\d{2,7})\b/gi) || [];
@@ -5433,8 +6004,8 @@ function analyzeDraftMessage(draftText, model, opts = {}) {
         if (/^CVE-\d{4}-\d{4,7}$/.test(up) || seenUnmatched.has(up) || unmatchedIds.length >= 8) continue;
         const dashAt = up.indexOf('-');
         const prefix = dashAt > 0 ? up.slice(0, dashAt) : '';
-        if (!prefix || !idx.knownIdPrefixes.has(prefix)) continue;
-        if (!idx.exactIdx.has('id:' + up) && !idx.exactIdx.has('t:' + up.toLowerCase())) {
+        if (!prefix || !knownIdPrefixes.has(prefix)) continue;
+        if (!hasExactId(up) && !hasExactTerm(up.toLowerCase())) {
           seenUnmatched.add(up);
           unmatchedIds.push({ id: up, kind: /^CC-/.test(up) ? 'cost_center' : 'asset_or_ticket', para });
         }
@@ -5461,7 +6032,7 @@ function analyzeDraftMessage(draftText, model, opts = {}) {
   if (unmatchedIds.length > 0) {
     warnings.push({ code: 'unmatched_workspace_id', severity: 'warn', message: 'ID(s) not found in loaded workspace tables: ' + unmatchedIds.map(u => u.id).join(', ') + '. Verify spelling or confirm whether those systems live outside this folder.' });
   }
-  if (workspaceLoaded && (idx.indexCapped || idx.hasTruncatedTable || scanState.scanCapped)) {
+  if (workspaceLoaded && (idxCapped || hasTruncated || scanCapped)) {
     warnings.push({ code: 'workspace_check_partial', severity: 'info', message: 'Large folder: only part of the loaded data was cross-checked, so missing IDs are not flagged and some real IDs may not show as matched. Verify IDs by eye.' });
   }
   if (emlLooksNonEnglish(built.paragraphs)) {
@@ -5507,9 +6078,9 @@ function analyzeDraftMessage(draftText, model, opts = {}) {
     },
     workspaceCheck: {
       workspaceLoaded,
-      tabularFileCount: idx.tabularFileCount,
-      indexCapped: Boolean(idx.indexCapped || idx.hasTruncatedTable || scanState.scanCapped),
-      matchedItems: scanState.matches,
+      tabularFileCount: plan.tabularFileCount,
+      indexCapped: Boolean(idxCapped || hasTruncated || scanCapped),
+      matchedItems: matches,
       partialMatches: filteredPartials,
       unmatchedIds,
       note: workspaceLoaded ? '' : 'No workspace tables loaded — drop a folder or pick a Role Sample to cross-check IDs and systems.'
@@ -5610,11 +6181,16 @@ function msgExtractReplyBody(repSrc) {
   const keptLines = [];
   let extraIgnored = 0;
   let sawGtLine = false;
-  const onLineRe = /^on\s+.{3,200}\bwrote\s*:\s*$/i;
-  const onStartRe = /^on\s+(?:mon|tue|wed|thu|fri|sat|sun|\d{1,4}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b.{3,160}$/i;
-  const onEndRe = /^.{0,140}\bwrote\s*:\s*$/i;
-  const outlookDivRe = /^-{2,}\s*(?:original message|forwarded message|reply message)\s*-{2,}$/i;
-  const outlookHdrRe = /^(?:sent|date|to|subject)\s*:/i;
+  const isQuoteAttrLine = (s) => {
+    if (s.length < 10 || s.length > 320 || !/:\s*$/.test(s)) return false;
+    if (/^on\s+.{3,200}\bwrote\s*:\s*$/i.test(s)) return true;
+    if (!/(?:\d|<[^>\s]+@[^>\s]+>)/.test(s)) return false;
+    return /^(?:am\s+.{3,180}\bschrieb\s+.{1,120}|le\s+.{3,220}\ba\s+[eé]crit|el\s+.{3,220}\bescribi[oó]|il(?:\s+giorno)?\s+.{3,220}\bha\s+scritto|op\s+.{3,180}\bschreef\s+.{1,120}|em\s+.{3,220}\bescreveu|(?:dnia|w\s+dniu)\s+.{3,220}\bnapisa[lł](?:a|\(a\))?|den\s+.{3,180}\bskrev\s+.{1,120})\s*:\s*$/i.test(s);
+  };
+  const attrLeadRe = /^(?:on|am|le|el|il|op|em|dnia|w\s+dniu|den)\s+/i;
+  const outlookDivRe = /^-{2,}\s*(?:original message|forwarded message|reply message|urspr[uü]ngliche nachricht|message d['’]origine|mensaje original|messaggio originale|oorspronkelijk bericht)\s*-{2,}$/i;
+  const fromHdrRe = /^(?:from|von|de|van|da)\s*:\s*.+/i;
+  const outlookHdrRe = /^(?:sent|date|to|cc|subject|gesendet|datum|an|betreff|envoy[eé]|[aà]|objet|enviado|fecha|para|asunto|verzonden|onderwerp|inviato|oggetto)\s*:/i;
 
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i];
@@ -5623,14 +6199,14 @@ function msgExtractReplyBody(repSrc) {
       extraIgnored++;
       break;
     }
-    if (/^from\s*:\s*.+/i.test(tr)) {
+    if (fromHdrRe.test(msgUnwrapHdrEmphasis(tr))) {
       let nonEmptyChecked = 0;
       let looksLikeBlock = false;
       for (let k = i + 1; k < lines.length && nonEmptyChecked < 6; k++) {
         const nt = lines[k].trim();
         if (!nt) continue;
         nonEmptyChecked++;
-        if (outlookHdrRe.test(nt)) { looksLikeBlock = true; break; }
+        if (outlookHdrRe.test(msgUnwrapHdrEmphasis(nt))) { looksLikeBlock = true; break; }
       }
       if (looksLikeBlock) {
         extraIgnored++;
@@ -5638,8 +6214,8 @@ function msgExtractReplyBody(repSrc) {
       }
     }
     let onEndIdx = -1;
-    if (onLineRe.test(tr)) onEndIdx = i;
-    else if (i + 1 < lines.length && onStartRe.test(tr) && onEndRe.test(lines[i + 1].trim())) onEndIdx = i + 1;
+    if (isQuoteAttrLine(tr)) onEndIdx = i;
+    else if (i + 1 < lines.length && attrLeadRe.test(tr) && tr.length <= 200 && lines[i + 1].trim() && !/^\s*>/.test(lines[i + 1]) && isQuoteAttrLine(tr + ' ' + lines[i + 1].trim())) onEndIdx = i + 1;
     if (onEndIdx >= 0) {
       let hasGtBelow = false;
       for (let k = onEndIdx + 1; k < lines.length; k++) {
