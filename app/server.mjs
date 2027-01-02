@@ -3111,7 +3111,8 @@ export function createCommonGroundServer(options = {}) {
 
           const inFlightKey = clientRequestId ? `${roomId}\0${actor.id}\0${clientRequestId}` : '';
           const questionHash = clientRequestId
-            ? ('sha256:' + crypto.createHash('sha256').update(question, 'utf8').digest('hex'))
+            // Keyed with this device's private key: a plain hash would let any member confirm a guess at a redacted or unposted question.
+            ? ('sha256:' + crypto.createHmac('sha256', localKey.privPem).update(`cg-room-ask.v1\0${roomId}\0${clientRequestId}\0${question}`, 'utf8').digest('hex'))
             : '';
           if (inFlightKey && roomAskInFlight.has(inFlightKey)) {
             const inFlight = roomAskInFlight.get(inFlightKey);
