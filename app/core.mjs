@@ -2845,14 +2845,12 @@ function pickKeyColumn(leftHeaders, rightHeaders, requestedKey) {
   return preferred || shared[0];
 }
 
-const ISO_CURRENCY_RE_STR = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF';
-const ISO_LEAD_RE = new RegExp(`^(${ISO_CURRENCY_RE_STR})(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))`, 'i');
-const ISO_TRAIL_RE = new RegExp(`(?:^|[\\s\\d.)])(${ISO_CURRENCY_RE_STR})$`, 'i');
-const ISO_STRIP_LEAD_RE = new RegExp(`^(?:${ISO_CURRENCY_RE_STR})(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))`, 'i');
-const ISO_CODE_ONLY_RE = new RegExp(`^(?:${ISO_CURRENCY_RE_STR})$`, 'i');
-const ISO_HDR_TOKEN_RE = new RegExp(`(?:^|_)(?:${ISO_CURRENCY_RE_STR.toLowerCase()})(?:$|_)`);
-const ISO_HDR_SAFE_RE = /(?:^|_)(?:usd|eur|gbp|jpy|chf)(?:$|_)/;
-const ISO_HDR_PAREN_RE = new RegExp(`\\(\\s*(${ISO_CURRENCY_RE_STR})\\s*\\)`, 'i');
+const ISO_4217_CODE_STR = 'AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL';
+const ISO_4217_CODES = new Set(ISO_4217_CODE_STR.split(' '));
+const ISO_HDR_SAFE_SET = new Set(['USD', 'EUR', 'GBP', 'JPY', 'CHF']);
+const ISO_LEAD_3_RE = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/;
+const ISO_TRAIL_3_RE = /(?:^|[\s\d.)])([A-Za-z]{3})$/;
+const ISO_HDR_PAREN_3_RE = /\(\s*([A-Za-z]{3})\s*\)/g;
 const DECIMAL_COMMA_CURRENCIES = new Set(['EUR', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'BRL', 'TRY', 'IDR', 'VND', 'ARS', 'CLP', 'COP']);
 const EMPTY_CELL_PLACEHOLDER_RE = /^(?:n\/a|-|\u2014|\u2013)$/i;
 const CURRENCY_SYM_MAP = {
@@ -2907,44 +2905,39 @@ function isAsciiLetter(code) {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
+function stripIsoLead(s) {
+  const str = String(s || '');
+  if (str.length < 3 || !isAsciiLetter(str.charCodeAt(0))) return str;
+  const m = ISO_LEAD_3_RE.exec(str);
+  if (!m || !ISO_4217_CODES.has(m[1].toUpperCase())) return str;
+  return str.slice(m[0].length).trim();
+}
+
 function stripIsoTrail(s) {
   const str = String(s || '');
-  if (!str.length || !isAsciiLetter(str.charCodeAt(str.length - 1))) return str;
-  const m = str.match(ISO_TRAIL_RE);
-  if (!m) return str;
+  if (str.length < 3 || !isAsciiLetter(str.charCodeAt(str.length - 1))) return str;
+  const m = ISO_TRAIL_3_RE.exec(str);
+  if (!m || !ISO_4217_CODES.has(m[1].toUpperCase())) return str;
   return str.slice(0, -m[1].length).trim();
 }
 
-const CURRENCY_COL_REJECT_WORD_RE = /(?:^|_)(?:rate|exchange|fx|factor|multiplier|conversion|pair|amount|amounts|amt|cost|costs|price|prices|total|totals|subtotal|value|values|val|spend|spending|fee|fees|budget|budgets|balance|salary|revenue|expense|expenses|charge|charges|payment|payments|net|gross|tax|discount|margin|profit|loss|cap|actual|actuals|forecast|variance)(?:$|_)/;
-const NUMERIC_CELL_LIKE_RE = /^[(\s+\-\u2212\u2013]*[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]?\s*(?:\d[\d,.'\s\u00a0\u202f]*|\.\d+)(?:%|\s*[)\-])?$/;
+const CURRENCY_COL_NON_MONEY_REJECT_RE = /(?:^|_)(?:rate|exchange|fx|factor|multiplier|conversion|pair)(?:$|_)/;
+const CURRENCY_COL_MONEY_WORD_RE = /(?:^|_)(?:amount|amounts|amt|cost|costs|price|prices|total|totals|subtotal|value|values|val|spend|spending|fee|fees|budget|budgets|balance|salary|revenue|expense|expenses|charge|charges|payment|payments|net|gross|tax|discount|margin|profit|loss|cap|actual|actuals|forecast|variance)(?:$|_)/;
+const CURRENCY_COL_MONEY_IN_CUR_RE = /(?:^|_)(?:amount|amounts|amt|cost|costs|price|prices|total|totals|subtotal|value|values|val|spend|spending|fee|fees|budget|budgets|balance|salary|revenue|expense|expenses|charge|charges|payment|payments|net|gross|tax|discount|margin|profit|loss|actual|actuals|forecast|variance)_in_(?:[a-z0-9]+_)*(?:currency|ccy|cur)(?:_code|_iso)?(?:_\d+)?$/;
+const CURRENCY_COL_END_RE = /(?:^|_)(?:currency|ccy)(?:_code|_iso)?(?:_\d+)?$/;
+const NUMERIC_CELL_LIKE_RE = /^[(\s+\-\u2212\u2013]*(?:[A-Za-z]{3}\s+)?[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]?\s*(?:\d[\d,.'\s\u00a0\u202f]*|\.\d+)(?:%|\s+[A-Za-z]{3})?[)\-]*$/;
 const DOLLAR_SYM_CURRENCIES = new Set(['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN']);
 const YEN_SYM_CURRENCIES = new Set(['JPY', 'CNY']);
-const NON_CURRENCY_3LETTER_CODES = new Set([
-  'QTY', 'PCT', 'AVG', 'MIN', 'MAX', 'SUM', 'YTD', 'MTD', 'QTD', 'NET', 'EST', 'ACT', 'VAR',
-  'INC', 'EXC', 'TAX', 'VAT', 'FEE', 'LOC', 'DOC', 'ISO', 'NUM', 'CNT', 'HRS', 'DAY', 'MON',
-  'YRS', 'STD', 'ALL', 'RAW', 'NEW', 'OLD', 'PRE', 'POS', 'NEG', 'REV', 'EXP', 'CAP', 'OPX',
-  'CPX', 'SKU', 'UID', 'URL', 'API', 'CSV', 'PDF', 'XLS', 'SQL', 'SLA', 'FTE', 'PER', 'THE',
-  'FOR', 'AND', 'NOT', 'TBD', 'TBA', 'ETC', 'ARR', 'MRR', 'ACV', 'TCV', 'LTV', 'CAC', 'ROI',
-  'BPS', 'UOM', 'PCS', 'LBS', 'KGS', 'OZS', 'KWH'
+const CUR_STRIP_WORDS = new Set(['currency', 'currencies', 'ccy', 'cur', 'curr', 'iso', 'code', 'in', 'of', 'the', 'by', 'for']);
+const AMT_GENERIC_WORDS = new Set(['amount', 'amounts', 'amt', 'value', 'values', 'val']);
+const MONEY_GENERIC_WORDS = new Set([
+  'amount', 'amounts', 'amt', 'value', 'values', 'val', 'cost', 'costs', 'price', 'prices',
+  'total', 'totals', 'subtotal', 'spend', 'spending', 'fee', 'fees', 'budget', 'budgets',
+  'balance', 'salary', 'revenue', 'expense', 'expenses', 'charge', 'charges', 'payment',
+  'payments', 'net', 'gross', 'tax', 'discount', 'actual', 'actuals', 'forecast', 'monthly',
+  'annual', 'unit'
 ]);
-const NON_CURRENCY_3LETTER_WORDS = new Set([
-  'per', 'try', 'net', 'tax', 'vat', 'fee', 'cap', 'max', 'min', 'avg', 'sum', 'qty', 'pct',
-  'ytd', 'mtd', 'qtd', 'est', 'act', 'var', 'rev', 'exp', 'new', 'old', 'all', 'raw', 'day',
-  'hrs', 'num', 'cnt', 'ref', 'key', 'tag', 'url', 'api', 'sku', 'fte', 'sla', 'ops', 'dev',
-  'end', 'run', 'use', 'for', 'and', 'the', 'not', 'off', 'out', 'due', 'pay', 'now', 'one',
-  'two', 'six', 'ten', 'sub', 'pre', 'pro', 'inc', 'exc', 'opt', 'req', 'rec', 'log', 'job',
-  'row', 'col', 'map', 'set', 'box', 'bit', 'pkg', 'app', 'web', 'vpn', 'sso', 'idp', 'mdm',
-  'iam', 'csv', 'pdf', 'xls', 'sql', 'xml', 'doc', 'txt', 'msg', 'eml', 'dir', 'usr', 'org',
-  'loc', 'pos', 'neg', 'low', 'mid', 'top', 'add', 'del', 'mod', 'fix', 'buy', 'own', 'age',
-  'zip', 'tel', 'fax', 'ext', 'sec', 'via', 'bin', 'bag', 'car', 'hit', 'win', 'get', 'put',
-  'cut', 'fit', 'gas', 'oil', 'kwh', 'wat', 'amp', 'lbs', 'kgs', 'ozs', 'pcs', 'uom', 'tot',
-  'bal', 'amt', 'val', 'cur', 'ccy', 'iso', 'str', 'int', 'flt', 'arr', 'obj', 'err', 'nil',
-  'nan', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
-  'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'qtr', 'fyr', 'ann', 'mth', 'std', 'med',
-  'dif', 'chg', 'bps', 'roi', 'mrr', 'acv', 'tcv', 'ltv', 'cac', 'etc', 'tbd', 'tba'
-]);
-const UNLISTED_HDR_PAREN_RE = /\(\s*([A-Z]{3})\s*\)/;
-const UNLISTED_HDR_TRAIL_RE = /^(?:cost|costs|price|prices|amount|amounts|spend|spending|budget|budgets|fee|fees|total|subtotal|balance|salary|revenue|expense|expenses|charge|charges|actual|actuals|forecast|monthly|annual|unit)_(?:[a-z]+_)?([a-z]{3})$/;
+const PAIRING_EXTRA_MONEY_HDR_RE = /(?:^|_)(?:total|totals|subtotal|payment|payments|charge|charges|salary|net|gross|tax|discount|value|values|amt)(?:$|_)/;
 const CUR_QUALIFIER_GROUPS = {
   lc: 'local', loc: 'local', local: 'local', company: 'local', comp: 'local', co: 'local',
   func: 'local', functional: 'local', home: 'local', dom: 'local', domestic: 'local', base: 'local', lcy: 'local',
@@ -3006,7 +2999,7 @@ export function normalizeCurrencyCode(raw, opts = {}) {
       if (up === tok.toUpperCase()) return iso;
     }
   }
-  if (ISO_CODE_ONLY_RE.test(up)) return canonicalIso(up);
+  if (up.length === 3 && ISO_4217_CODES.has(up)) return canonicalIso(up);
   if (opts && opts.allowUnknown) {
     if (/\d/.test(trimmed) || !/[A-Za-z\p{Sc}]/u.test(trimmed)) return null;
     return up.slice(0, 24);
@@ -3032,9 +3025,10 @@ export function detectCurrencyColumns(headers, rows = null) {
   const out = [];
   for (const h of headers || []) {
     const w = splitHeaderWords(h);
-    const isMatch = w === 'cur' || w === 'curr' || w === 'ccy' || w === 'currency'
-      || (/(?:^|_)(?:currency|ccy)(?:$|_)/.test(w) && !CURRENCY_COL_REJECT_WORD_RE.test(w));
-    if (!isMatch) continue;
+    const isExact = w === 'cur' || w === 'curr' || w === 'ccy' || w === 'currency';
+    const isEnding = CURRENCY_COL_END_RE.test(w) && !CURRENCY_COL_NON_MONEY_REJECT_RE.test(w) && !CURRENCY_COL_MONEY_IN_CUR_RE.test(w);
+    const isOther = /(?:^|_)(?:currency|ccy)(?:$|_)/.test(w) && !CURRENCY_COL_NON_MONEY_REJECT_RE.test(w) && !CURRENCY_COL_MONEY_WORD_RE.test(w);
+    if (!(isExact || isEnding || isOther)) continue;
     if (isCurrencyColumnMostlyNumeric(h, rows)) continue;
     out.push(h);
   }
@@ -3063,7 +3057,7 @@ function collectDistinctCurrenciesForCols(curCols, rows) {
 function isCandidateAmountColForPairing(h, rows) {
   const w = splitHeaderWords(h);
   if (FREE_TEXT_OR_ID_COL_RE.test(w) || NON_MONEY_HINT_RE.test(w)) return false;
-  if (MONEY_HEADER_RE.test(w) || detectHeaderCurrency(h)) return true;
+  if (MONEY_HEADER_RE.test(w) || PAIRING_EXTRA_MONEY_HDR_RE.test(w) || detectHeaderCurrency(h)) return true;
   if (!Array.isArray(rows) || !rows.length) return false;
   let nonEmpty = 0, numCount = 0;
   for (let i = 0; i < rows.length && nonEmpty < 25; i++) {
@@ -3077,7 +3071,25 @@ function isCandidateAmountColForPairing(h, rows) {
   return nonEmpty > 0 && numCount * 2 >= nonEmpty;
 }
 
-function buildCurrencyColumnPairing(headers, curCols, rows = null) {
+function getPairingHeaderTokenSets(header) {
+  const w = splitHeaderWords(header);
+  const all = new Set();
+  const spec = new Set();
+  const nonMoney = new Set();
+  if (!w) return { all, spec, nonMoney };
+  const parts = w.split('_');
+  for (let i = 0; i < parts.length; i++) {
+    const raw = parts[i];
+    if (!raw || CUR_STRIP_WORDS.has(raw)) continue;
+    const norm = CUR_QUALIFIER_GROUPS[raw] || raw;
+    all.add(norm);
+    if (!AMT_GENERIC_WORDS.has(raw)) spec.add(norm);
+    if (!MONEY_GENERIC_WORDS.has(raw)) nonMoney.add(norm);
+  }
+  return { all, spec, nonMoney };
+}
+
+export function buildCurrencyColumnPairing(headers, curCols, rows = null) {
   const map = new Map();
   const hdrs = Array.isArray(headers) ? headers : [];
   const cCols = Array.isArray(curCols) ? curCols : [];
@@ -3092,61 +3104,96 @@ function buildCurrencyColumnPairing(headers, curCols, rows = null) {
     }
     return map;
   }
-  const curQuals = new Map(cCols.map(c => [c, getHeaderQualifierGroups(c)]));
+  const curTokMap = new Map(cCols.map(c => [c, getPairingHeaderTokenSets(c)]));
   const amtCols = [];
   for (let i = 0; i < hdrs.length; i++) {
     const h = hdrs[i];
     if (cSet.has(h)) continue;
-    if (isCandidateAmountColForPairing(h, rows)) amtCols.push({ h, idx: i, quals: getHeaderQualifierGroups(h) });
+    if (isCandidateAmountColForPairing(h, rows)) {
+      amtCols.push({ h, idx: i, toks: getPairingHeaderTokenSets(h) });
+    }
   }
   const claimedCur = new Set();
   const pass1Paired = new Map();
-  // Pass 1: unique qualifier match
+  // Pass 1: shared leftover words (e.g. Buy Currency <-> Buy Amount, Currency.1 <-> Amount.1, Document <-> doc/amount)
   for (const ac of amtCols) {
-    if (!ac.quals.size) continue;
-    const matches = [];
+    let bestScore = 0;
+    let bestMatches = [];
     for (const cc of cCols) {
-      const cq = curQuals.get(cc);
-      let hit = false;
-      for (const q of ac.quals) { if (cq.has(q)) { hit = true; break; } }
-      if (hit) matches.push(cc);
+      if (claimedCur.has(cc)) continue;
+      const ct = curTokMap.get(cc).all;
+      if (!ct.size) continue;
+      let score = 0;
+      for (const t of ct) {
+        if (ac.toks.spec.has(t)) score += 10;
+        else if (ac.toks.all.has(t)) score += 1;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatches = [cc];
+      } else if (score > 0 && score === bestScore) {
+        bestMatches.push(cc);
+      }
     }
-    if (matches.length === 1 && !claimedCur.has(matches[0])) {
-      pass1Paired.set(ac.h, matches[0]);
-      claimedCur.add(matches[0]);
+    if (bestScore > 0 && bestMatches.length === 1) {
+      pass1Paired.set(ac.h, bestMatches[0]);
+      claimedCur.add(bestMatches[0]);
     }
   }
-  // Pass 2: adjacency & 1:1 remainder for remaining amount cols with no qualifier conflict
+  // Pass 2: consistent-direction adjacency ONLY — never guess when mixed, sandwiched, or non-adjacent
   const pass2Paired = new Map();
-  const remainingAmt = amtCols.filter(ac => !pass1Paired.has(ac.h));
   const hdrIdxMap = new Map(hdrs.map((h, i) => [h, i]));
-  for (const ac of remainingAmt) {
-    if (ac.quals.size > 0) continue; // has qualifier that didn't uniquely match
-    const right = hdrs[ac.idx + 1];
-    const left = hdrs[ac.idx - 1];
-    if (right && cSet.has(right) && !claimedCur.has(right)) {
-      pass2Paired.set(ac.h, right);
-      claimedCur.add(right);
-    } else if (left && cSet.has(left) && !claimedCur.has(left)) {
-      pass2Paired.set(ac.h, left);
-      claimedCur.add(left);
+  const unpairedAmt = amtCols.filter(ac => !pass1Paired.has(ac.h));
+  const unclaimedCur = cCols.filter(cc => !claimedCur.has(cc));
+  if (unpairedAmt.length > 0 && unclaimedCur.length > 0) {
+    const p1Dirs = new Set();
+    for (const [ah, ch] of pass1Paired.entries()) {
+      const d = hdrIdxMap.get(ch) - hdrIdxMap.get(ah);
+      if (d === 1 || d === -1) p1Dirs.add(d);
+    }
+    const hasQualifierConflict = (ac, cc) => {
+      const aNm = ac.toks.nonMoney;
+      const cNm = curTokMap.get(cc).nonMoney;
+      if (!aNm.size || !cNm.size) return false;
+      for (const t of aNm) { if (cNm.has(t)) return false; }
+      return true;
+    };
+    const canMatchDir = dir => {
+      if (p1Dirs.size > 0 && (p1Dirs.size !== 1 || !p1Dirs.has(dir))) return false;
+      if (unpairedAmt.length !== unclaimedCur.length) return false;
+      const seenCur = new Set();
+      for (const ac of unpairedAmt) {
+        const cand = hdrs[ac.idx + dir];
+        if (!cand || !cSet.has(cand) || claimedCur.has(cand) || seenCur.has(cand)) return false;
+        if (hasQualifierConflict(ac, cand)) return false;
+        seenCur.add(cand);
+      }
+      return true;
+    };
+    const canRight = canMatchDir(1);
+    const canLeft = canMatchDir(-1);
+    if (canRight && !canLeft) {
+      for (const ac of unpairedAmt) {
+        const cand = hdrs[ac.idx + 1];
+        pass2Paired.set(ac.h, cand);
+        claimedCur.add(cand);
+      }
+    } else if (canLeft && !canRight) {
+      for (const ac of unpairedAmt) {
+        const cand = hdrs[ac.idx - 1];
+        pass2Paired.set(ac.h, cand);
+        claimedCur.add(cand);
+      }
     }
   }
-  const stillUnpairedAmt = remainingAmt.filter(ac => !pass2Paired.has(ac.h) && ac.quals.size === 0);
-  const stillUnclaimedCur = cCols.filter(cc => !claimedCur.has(cc));
-  if (stillUnpairedAmt.length === 1 && stillUnclaimedCur.length === 1) {
-    pass2Paired.set(stillUnpairedAmt[0].h, stillUnclaimedCur[0]);
-    claimedCur.add(stillUnclaimedCur[0]);
-  }
-  const allCurClaimed = claimedCur.size === cCols.length;
-  const ambigCurs = allCurClaimed ? [] : collectDistinctCurrenciesForCols(cCols, rows);
+  const ambigCurs = unpairedAmt.length > pass2Paired.size ? collectDistinctCurrenciesForCols(cCols, rows) : [];
   for (const h of hdrs) {
     if (cSet.has(h)) continue;
     if (pass1Paired.has(h)) {
       map.set(h, { curCol: pass1Paired.get(h), ambiguous: false });
-    } else if (pass2Paired.has(h) && allCurClaimed) {
+    } else if (pass2Paired.has(h)) {
       map.set(h, { curCol: pass2Paired.get(h), ambiguous: false });
-    } else if (hdrIdxMap.has(h) && amtCols.some(ac => ac.h === h)) {
+    } else if (amtCols.some(ac => ac.h === h)) {
       map.set(h, { curCol: null, ambiguous: true, ambiguousCurrencies: ambigCurs });
     } else {
       map.set(h, { curCol: null, ambiguous: false });
@@ -3163,31 +3210,29 @@ export function detectHeaderCurrency(header) {
     if (ch !== '$' && CURRENCY_SYM_MAP[ch]) return CURRENCY_SYM_MAP[ch];
   }
   if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
-  const parenM = raw.match(ISO_HDR_PAREN_RE);
-  if (parenM) return canonicalIso(parenM[1]);
-  const unlistedParenM = raw.match(UNLISTED_HDR_PAREN_RE);
-  if (unlistedParenM && !NON_CURRENCY_3LETTER_CODES.has(unlistedParenM[1])) {
-    return unlistedParenM[1];
+  ISO_HDR_PAREN_3_RE.lastIndex = 0;
+  let pm;
+  while ((pm = ISO_HDR_PAREN_3_RE.exec(raw)) !== null) {
+    const up = pm[1].toUpperCase();
+    if (ISO_4217_CODES.has(up)) return canonicalIso(up);
   }
   const w = splitHeaderWords(raw);
-  const m = w.match(ISO_HDR_TOKEN_RE);
-  if (m) {
-    const tok = m[0].replace(/^_|_$/g, '');
-    const matchStart = m.index + (m[0].startsWith('_') ? 1 : 0);
-    const precededByPer = matchStart >= 4 && w.slice(matchStart - 4, matchStart) === 'per_' && (matchStart === 4 || w[matchStart - 5] === '_');
-    if (!precededByPer && (ISO_HDR_SAFE_RE.test(w) || (MONEY_HEADER_RE.test(w) && !NON_MONEY_HINT_RE.test(w)))) {
-      return canonicalIso(tok);
-    }
+  if (!w) return null;
+  const tokens = w.split('_');
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const tok = tokens[i];
+    if (tok.length !== 3) continue;
+    if (i > 0 && tokens[i - 1] === 'per') continue;
+    const up = tok.toUpperCase();
+    if (ISO_HDR_SAFE_SET.has(up)) return up;
   }
   if (MONEY_HEADER_RE.test(w) && !NON_MONEY_HINT_RE.test(w)) {
-    const tm = w.match(UNLISTED_HDR_TRAIL_RE);
-    if (tm) {
-      const tok = tm[1];
-      const tokIdx = w.length - tok.length;
-      const precededByPer = tokIdx >= 4 && w.slice(tokIdx - 4, tokIdx) === 'per_' && (tokIdx === 4 || w[tokIdx - 5] === '_');
-      if (!precededByPer && !NON_CURRENCY_3LETTER_WORDS.has(tok)) {
-        return tok.toUpperCase();
-      }
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const tok = tokens[i];
+      if (tok.length !== 3) continue;
+      if (i > 0 && tokens[i - 1] === 'per') continue;
+      const up = tok.toUpperCase();
+      if (ISO_4217_CODES.has(up)) return canonicalIso(up);
     }
   }
   return null;
@@ -3218,13 +3263,13 @@ export function detectCellCurrency(raw) {
   if (lastSym) return lastSym;
   const firstCode = s.charCodeAt(0);
   if (isAsciiLetter(firstCode)) {
-    const isoLead = s.match(ISO_LEAD_RE);
-    if (isoLead) return canonicalIso(isoLead[1]);
+    const isoLead = ISO_LEAD_3_RE.exec(s);
+    if (isoLead && ISO_4217_CODES.has(isoLead[1].toUpperCase())) return canonicalIso(isoLead[1]);
   }
   const lastCode = s.charCodeAt(s.length - 1);
   if (isAsciiLetter(lastCode)) {
-    const isoTrail = s.match(ISO_TRAIL_RE);
-    if (isoTrail) return canonicalIso(isoTrail[1]);
+    const isoTrail = ISO_TRAIL_3_RE.exec(s);
+    if (isoTrail && ISO_4217_CODES.has(isoTrail[1].toUpperCase())) return canonicalIso(isoTrail[1]);
   }
   if (firstCode > 127 && /^\p{Sc}/u.test(s)) return s[0];
   if (lastCode > 127 && /\p{Sc}$/u.test(s)) return s[s.length - 1];
@@ -3293,7 +3338,7 @@ export function analyzeColumnNumberFormat(values, opts = {}) {
       if (s.startsWith('(') && s.endsWith(')')) s = s.slice(1, -1).trim();
       if (s.endsWith('-')) s = s.slice(0, -1).trim();
       if (s.length && (s[0] === '-' || s[0] === '+')) s = s.slice(1).trim();
-      if (s.length && isAsciiLetter(s.charCodeAt(0))) s = s.replace(ISO_STRIP_LEAD_RE, '').trim();
+      if (s.length && isAsciiLetter(s.charCodeAt(0))) s = stripIsoLead(s);
       if (s.length && isAsciiLetter(s.charCodeAt(s.length - 1))) s = stripIsoTrail(s);
       if (s.indexOf('$') >= 0) {
         for (const [tok] of MULTI_DOLLAR_PREFIXES) {
@@ -3426,7 +3471,7 @@ export function parseMoneyCents(val, opts = {}) {
     if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
     if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
     if (s.length && (s[0] === '-' || s[0] === '+')) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
-    if (s.length && isAsciiLetter(s.charCodeAt(0))) s = s.replace(ISO_STRIP_LEAD_RE, '').trim();
+    if (s.length && isAsciiLetter(s.charCodeAt(0))) s = stripIsoLead(s);
     if (s.length && isAsciiLetter(s.charCodeAt(s.length - 1))) s = stripIsoTrail(s);
     if (s.indexOf('$') >= 0) {
       for (const [tok] of MULTI_DOLLAR_PREFIXES) {
@@ -4489,18 +4534,30 @@ export function createWorkspaceStore(dataDir, localDir) {
   // Immutable per-member receipt log (RFC-0001 grove-packet.v1 envelopes)
   function listMemberReceipts(memberId) {
     if (typeof memberId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(memberId)) return [];
-    const rDir = path.join(dataDir, 'members', memberId, 'receipts');
+    let safePaths;
+    try { safePaths = assertSafeMemberReceiptPaths(dataDir, memberId, { checkQuarantine: false }); }
+    catch { return []; }
+    const rDir = safePaths.receiptsDir;
     let files = [];
     try { files = fs.readdirSync(rDir).filter(f => /^seq-\d+\.json$/.test(f)).sort(); } catch { return []; }
-    return files.map(f => ({ file: f, record: readJson(path.join(rDir, f), null) }));
+    return files.map(f => {
+      const fp = path.join(rDir, f);
+      let st;
+      try { st = fs.lstatSync(fp); } catch { return { file: f, record: null, entryType: 'missing' }; }
+      if (st.isSymbolicLink()) return { file: f, record: null, entryType: 'symlink' };
+      if (st.isDirectory()) return { file: f, record: null, entryType: 'directory' };
+      if (!st.isFile()) return { file: f, record: null, entryType: 'other' };
+      return { file: f, record: readJson(fp, null) };
+    });
   }
 
   function writeMemberReceipt(memberId, seq, record) {
     if (typeof memberId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(memberId)) {
       throw new Error('Invalid member ID');
     }
+    const safePaths = assertSafeMemberReceiptPaths(dataDir, memberId, { checkQuarantine: false });
     const fname = `seq-${String(seq).padStart(6, '0')}.json`;
-    const rPath = path.join(dataDir, 'members', memberId, 'receipts', fname);
+    const rPath = path.join(safePaths.receiptsDir, fname);
     if (fs.existsSync(rPath)) throw new Error(`Immutable receipt already exists: ${fname}`);
     writeJsonAtomic(rPath, record, 0o644);
     return fname;
@@ -4564,7 +4621,58 @@ export function createWorkspaceStore(dataDir, localDir) {
 }
 
 const ANSI_ESC_RE = /(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x9b[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|\x1b[@-Z\\-_]|\x1b)/g;
-const CTRL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const CTRL_OR_BIDI_RE = /[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+
+function assertSafeMemberReceiptPaths(dataDir, memberId, { checkQuarantine = true } = {}) {
+  if (typeof memberId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(memberId)) {
+    throw Object.assign(new Error('Refusing receipt operation: invalid member ID.'), { status: 400, code: 'E_UNSAFE_RECEIPT_PATH' });
+  }
+  let realDataDir;
+  try {
+    const dst = fs.lstatSync(dataDir);
+    if (dst.isSymbolicLink() || !dst.isDirectory()) {
+      throw new Error('dataDir is not a real directory');
+    }
+    realDataDir = canonicalPath(dataDir);
+  } catch (err) {
+    throw Object.assign(new Error(`Refusing receipt operation: dataDir is unsafe or unreadable (${err.message}).`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
+  }
+  const checks = [
+    ['members/', path.join(dataDir, 'members'), path.join(realDataDir, 'members')],
+    [`members/${memberId}/`, path.join(dataDir, 'members', memberId), path.join(realDataDir, 'members', memberId)],
+    [`members/${memberId}/receipts/`, path.join(dataDir, 'members', memberId, 'receipts'), path.join(realDataDir, 'members', memberId, 'receipts')]
+  ];
+  if (checkQuarantine) {
+    checks.push([`members/${memberId}/quarantine/`, path.join(dataDir, 'members', memberId, 'quarantine'), path.join(realDataDir, 'members', memberId, 'quarantine')]);
+  }
+  for (const [label, rawP, expectedReal] of checks) {
+    let st;
+    try { st = fs.lstatSync(rawP); }
+    catch (err) {
+      if (err && err.code === 'ENOENT') continue;
+      throw Object.assign(new Error(`Refusing receipt operation: cannot inspect ${label} (${err.message}).`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
+    }
+    if (st.isSymbolicLink()) {
+      throw Object.assign(new Error(`Refusing receipt operation: ${label} is a symlink or junction.`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
+    }
+    if (!st.isDirectory()) {
+      throw Object.assign(new Error(`Refusing receipt operation: ${label} exists as a non-directory file; remove or rename it before proceeding.`), { status: 409, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
+    }
+    let realP;
+    try { realP = canonicalPath(rawP); }
+    catch (err) {
+      throw Object.assign(new Error(`Refusing receipt operation: cannot resolve ${label} (${err.message}).`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
+    }
+    if (normFsPath(realP) !== normFsPath(expectedReal) || !isPathInsideDir(realP, realDataDir)) {
+      throw Object.assign(new Error(`Refusing receipt operation: ${label} resolves outside the expected path inside dataDir.`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
+    }
+  }
+  return {
+    realDataDir,
+    receiptsDir: path.join(realDataDir, 'members', memberId, 'receipts'),
+    quarantineDir: path.join(realDataDir, 'members', memberId, 'quarantine')
+  };
+}
 
 export function sanitizeTerminalText(raw, maxLen = 400) {
   return String(raw ?? '')
@@ -4644,11 +4752,31 @@ export function approveAndSignProposal(store, localKey, { proposalId, chosen, ra
 }
 
 export function signDecisionReceipt(store, localKey, { question, options, chosen, rationale, withholdRationale, aiAssist }) {
+  const safePaths = assertSafeMemberReceiptPaths(store.dataDir, localKey.memberId, { checkQuarantine: true });
   const ws = store.getWorkspace();
   const existing = store.listMemberReceipts(localKey.memberId);
   const pins = typeof store.getTrustPins === 'function' ? store.getTrustPins() : null;
   const prevTip = pins && pins.receiptTips ? pins.receiptTips[localKey.memberId] : null;
   const localPub = 'ed25519:' + localKey.pubB64u;
+  let hasUnexpectedEntry = false;
+  try {
+    for (const fname of fs.readdirSync(safePaths.receiptsDir)) {
+      let st;
+      try { st = fs.lstatSync(path.join(safePaths.receiptsDir, fname)); } catch { hasUnexpectedEntry = true; break; }
+      if (st.isSymbolicLink() || st.isDirectory() || !st.isFile() || !/^seq-\d+\.json$/.test(fname)) {
+        hasUnexpectedEntry = true;
+        break;
+      }
+    }
+  } catch (err) {
+    if (!(err && err.code === 'ENOENT')) hasUnexpectedEntry = true;
+  }
+  if (hasUnexpectedEntry) {
+    throw Object.assign(
+      new Error('Refusing to sign: invalid, junk, directory, symlink, or foreign entry found in receipts folder. Run explicit owner recovery to clear it before signing.'),
+      { status: 409, code: 'E_RECEIPT_GAP', memberId: localKey.memberId }
+    );
+  }
   // Detect missing/altered tip, unparseable/junk/foreign files, or broken middle/pre-recovery sequences not covered by a recovery packet.
   if (existing.length > 0 || (prevTip && prevTip.count > 0)) {
     const validBySeq = new Map();
@@ -4810,24 +4938,71 @@ export function recoverReceiptLogGap(store, localKey, { reason } = {}) {
   if (!cleanReason) {
     throw Object.assign(new Error('A written reason is required to record a receipt log gap recovery.'), { status: 400 });
   }
+  const safePaths = assertSafeMemberReceiptPaths(store.dataDir, localKey.memberId, { checkQuarantine: true });
   const ws = store.getWorkspace();
   const pins = typeof store.getTrustPins === 'function' ? store.getTrustPins() : null;
   const prevTip = pins && pins.receiptTips ? pins.receiptTips[localKey.memberId] : null;
-  const existing = store.listMemberReceipts(localKey.memberId);
   const localPub = 'ed25519:' + localKey.pubB64u;
-  const rDir = path.join(store.dataDir, 'members', localKey.memberId, 'receipts');
-  const qDir = path.join(store.dataDir, 'members', localKey.memberId, 'quarantine');
+  const rDir = safePaths.receiptsDir;
+  const qDir = safePaths.quarantineDir;
   const ts = nowISO();
   const safeTs = ts.replace(/[:.]/g, '-');
   const presentValid = [];
   const quarantinedFiles = [];
+  const ensureQuarantineDir = () => {
+    try {
+      const qst = fs.lstatSync(qDir);
+      if (qst.isSymbolicLink()) {
+        throw Object.assign(new Error(`Refusing receipt operation: members/${localKey.memberId}/quarantine/ is a symlink or junction.`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId: localKey.memberId });
+      }
+      if (!qst.isDirectory()) {
+        throw Object.assign(new Error(`Refusing receipt operation: members/${localKey.memberId}/quarantine/ exists as a non-directory file; remove or rename it before proceeding.`), { status: 409, code: 'E_UNSAFE_RECEIPT_PATH', memberId: localKey.memberId });
+      }
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        fs.mkdirSync(qDir, { recursive: false });
+      } else {
+        throw err;
+      }
+    }
+    assertSafeMemberReceiptPaths(store.dataDir, localKey.memberId, { checkQuarantine: true });
+  };
   let rawFiles = [];
-  try { rawFiles = fs.readdirSync(rDir).sort(); } catch { rawFiles = []; }
+  try { rawFiles = fs.readdirSync(rDir).sort(); }
+  catch (err) {
+    if (err && err.code === 'ENOENT') rawFiles = [];
+    else throw err;
+  }
   for (const fname of rawFiles) {
     const fPath = path.join(rDir, fname);
     let st;
     try { st = fs.lstatSync(fPath); } catch { continue; }
-    if (!st.isFile()) continue;
+    if (st.isSymbolicLink()) {
+      try { fs.unlinkSync(fPath); }
+      catch (err) {
+        if (err && (err.code === 'EPERM' || err.code === 'EISDIR')) fs.rmdirSync(fPath);
+        else throw err;
+      }
+      quarantinedFiles.push({ file: fname, quarantinedAs: null, action: 'unlinked', sha256: '', reason: 'symlink_or_junction' });
+      continue;
+    }
+    if (st.isDirectory()) {
+      ensureQuarantineDir();
+      const safeName = fname.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+      const qName = `${safeTs}-${crypto.randomBytes(3).toString('hex')}-${safeName}`;
+      const qPath = path.join(qDir, qName);
+      try { fs.renameSync(fPath, qPath); }
+      catch (err) {
+        throw Object.assign(new Error(`Failed to move unexpected directory entry to quarantine (copy+unlink across devices is forbidden): ${err.message}`), { status: 409, code: 'E_UNSAFE_RECEIPT_PATH', memberId: localKey.memberId });
+      }
+      quarantinedFiles.push({ file: fname, quarantinedAs: qName, action: 'moved_directory', sha256: '', reason: 'unexpected_directory' });
+      continue;
+    }
+    if (!st.isFile()) {
+      fs.unlinkSync(fPath);
+      quarantinedFiles.push({ file: fname, quarantinedAs: null, action: 'unlinked', sha256: '', reason: 'unexpected_entry_type' });
+      continue;
+    }
     let invalidReason = null;
     let parsed = null;
     if (!/^seq-\d+\.json$/.test(fname)) {
@@ -4855,14 +5030,13 @@ export function recoverReceiptLogGap(store, localKey, { reason } = {}) {
     if (invalidReason) {
       let fileHash = '';
       try { fileHash = 'sha256:' + sha256(fs.readFileSync(fPath)).toString('hex'); } catch {}
-      fs.mkdirSync(qDir, { recursive: true });
+      ensureQuarantineDir();
       const safeName = fname.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
       const qName = `${safeTs}-${crypto.randomBytes(3).toString('hex')}-${safeName}`;
       const qPath = path.join(qDir, qName);
       try { fs.renameSync(fPath, qPath); }
-      catch {
-        fs.copyFileSync(fPath, qPath);
-        fs.unlinkSync(fPath);
+      catch (err) {
+        throw Object.assign(new Error(`Failed to move invalid receipt entry to quarantine (copy+unlink across devices is forbidden): ${err.message}`), { status: 409, code: 'E_UNSAFE_RECEIPT_PATH', memberId: localKey.memberId });
       }
       quarantinedFiles.push({ file: fname, quarantinedAs: qName, sha256: fileHash, reason: invalidReason });
     }
@@ -4930,6 +5104,7 @@ export function recoverReceiptLogGap(store, localKey, { reason } = {}) {
 
   const packet = { ...unsigned, id, sig: { alg: 'Ed25519', value: b64u(sigBytes) } };
   const sharedRecord = { packet, memberId: localKey.memberId };
+  assertSafeMemberReceiptPaths(store.dataDir, localKey.memberId, { checkQuarantine: true });
   store.writeMemberReceipt(localKey.memberId, nextSeq, sharedRecord);
   if (pins && typeof store.saveTrustPins === 'function') {
     pins.receiptTips[localKey.memberId] = { seq: nextSeq, id, count: presentValid.length + 1 };
@@ -5155,6 +5330,23 @@ export function verifyAllMemberReceipts(store) {
 
   for (const memberId of [...allMemberIds].sort()) {
     const m = memberById.get(memberId) || null;
+    try {
+      assertSafeMemberReceiptPaths(store.dataDir, memberId, { checkQuarantine: false });
+    } catch (err) {
+      alerts.push({ code: 'E_UNSAFE_RECEIPT_PATH', memberId, message: err.message });
+      continue;
+    }
+    const junkFiles = [];
+    const rDirCheck = path.join(store.dataDir, 'members', memberId, 'receipts');
+    try {
+      for (const fname of fs.readdirSync(rDirCheck).sort()) {
+        let st;
+        try { st = fs.lstatSync(path.join(rDirCheck, fname)); } catch { junkFiles.push(fname); continue; }
+        if (st.isSymbolicLink() || st.isDirectory() || !st.isFile() || !/^seq-\d+\.json$/.test(fname)) {
+          junkFiles.push(fname);
+        }
+      }
+    } catch {}
     const pkts = store.listMemberReceipts(memberId);
     const pinnedKey = (pins.members && pins.members[memberId]) || null;
     const rosterEntry = roster ? (roster.get(memberId) || null) : null;
@@ -5222,6 +5414,7 @@ export function verifyAllMemberReceipts(store) {
       } else {
         const v = verifySinglePacket(p, trustedKey);
         ok = v.ok; code = v.code;
+        if (ok && item.file !== `seq-${String(p.chain.seq).padStart(6, '0')}.json`) { ok = false; code = 'E_SCHEMA'; }
         if (ok && expectedWsId && (!p.audience || p.audience.grove !== expectedWsId)) { ok = false; code = 'E_WORKSPACE'; }
         if (ok) {
           const hasValidChain = p.chain && typeof p.chain.seq === 'number' && Number.isInteger(p.chain.seq);
@@ -5265,6 +5458,11 @@ export function verifyAllMemberReceipts(store) {
         }
       } else {
         badCount++;
+        if (!legacyMismatch && !founderMismatch && !rosterUnversioned && !rosterReplayed && roster) {
+          if (['E_SCHEMA', 'E_ID', 'E_SIG', 'E_SIG_ALG', 'E_WORKSPACE', 'E_CHAIN'].includes(code) || (code === 'E_KEY_UNENROLLED' && Boolean(rosterEntry))) {
+            junkFiles.push(item.file);
+          }
+        }
       }
       results.push({
         memberId,
@@ -5283,6 +5481,15 @@ export function verifyAllMemberReceipts(store) {
     }
 
     const tip = pins.receiptTips[memberId];
+    if (junkFiles.length > 0) {
+      const uniqJunk = [...new Set(junkFiles)];
+      alerts.push({
+        code: 'E_RECEIPT_JUNK',
+        memberId,
+        files: uniqJunk,
+        message: `Invalid, junk, or unexpected entry found in receipts/ for ${verifiedName}: ${uniqJunk.join(', ')}. Run owner recovery to quarantine it.`
+      });
+    }
     let gapAcknowledgesTip = false;
     if (tip && tip.count > 0) {
       const tipIdMatches = validIdsBySeq.get(tip.seq) === tip.id;

@@ -4115,10 +4115,10 @@ try {
     assert.equal(v8.ok, true, '#8: second recovery resolves pre-recovery deletion');
     assert.equal(v8.gaps.length, 2, '#8: both gaps remain permanently visible');
 
-    // #9: unlisted codes in money headers (cost (RSD), cost_lbp, cost (ZZZ)) & price_per_try
+    // #9: ISO 4217 codes in money headers (cost (RSD), cost_lbp), reject non-ISO (cost (ZZZ)), & price_per_try
     assert.equal(detectHeaderCurrency('cost (RSD)'), 'RSD', '#9: cost (RSD) -> RSD');
     assert.equal(detectHeaderCurrency('cost_lbp'), 'LBP', '#9: cost_lbp -> LBP');
-    assert.equal(detectHeaderCurrency('cost (ZZZ)'), 'ZZZ', '#9: cost (ZZZ) -> ZZZ');
+    assert.equal(detectHeaderCurrency('cost (ZZZ)'), null, '#9/ISO4217: non-ISO ZZZ must not match');
     assert.equal(detectHeaderCurrency('price_per_try'), null, '#9: price_per_try must not match TRY');
     assert.equal(clientDecon([F44('a.csv', 'vendor,cost (RSD)\nA,100.00\nB,200.00\n')], 'x').files[0].numericSummary.cols[0].currency, 'RSD', '#9 client: cost (RSD) -> RSD');
     assert.equal(clientDecon([F44('a.csv', 'vendor,cost_lbp\nA,100.00\nB,200.00\n')], 'x').files[0].numericSummary.cols[0].currency, 'LBP', '#9 client: cost_lbp -> LBP');
@@ -4130,7 +4130,188 @@ try {
     assert.ok(fs.readFileSync(path.join(repoRoot, 'docs/TEAM_DEPLOY.md'), 'utf8').toLowerCase().includes('the founder must upgrade first'), '#11: TEAM_DEPLOY.md upgrade order');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (44/44 review hardening of fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 45. Review hardening of 7039ec9 (Items #1-#7, including server/browser parity for #2-#4)
+  {
+    const mkTmp45 = p => fs.mkdtempSync(path.join(tmpBase, p));
+    const F45 = (n, text) => ({ name: n, rel: n, ext: '.csv', text });
+    const coreSrc45 = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'core.mjs'), 'utf8');
+    const dvSrc45 = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'deconstruct_view.mjs'), 'utf8');
+    const uiSrc45 = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui.html'), 'utf8');
+    const s0 = dvSrc45.indexOf('function dedupHeadersClient');
+    const s2 = dvSrc45.indexOf('function parsePptxBrowserEntries');
+    const h1 = dvSrc45.indexOf('function addCurrencyCentsClient');
+    const h2 = dvSrc45.indexOf('function fmtFindingCostClient');
+    const client45 = new Function(
+      'const fmtUsd = c => "$" + (Math.abs(c)/100).toFixed(2);\n' +
+      dvSrc45.slice(h1, h2) + '\n' +
+      dvSrc45.slice(s0, s2) +
+      '; return { deconstructClientFiles, detectCurrencyColsClient, detectHeaderCurrencyClient, buildCurrencyColPairingClient };'
+    )();
+
+    // #1: No copy+unlink fallback in recoverReceiptLogGap; refuse symlink/junction at members/, members/<id>/, receipts/, quarantine/
+    {
+      const rStart = coreSrc45.indexOf('export function recoverReceiptLogGap(');
+      const rEnd = coreSrc45.indexOf('export function verifySinglePacket(');
+      const rBody = coreSrc45.slice(rStart, rEnd);
+      assert.equal(/copyFileSync/.test(rBody), false, '#1: recoverReceiptLogGap must never fall back to copy+unlink');
+      assert.ok(/assertSafeMemberReceiptPaths/.test(rBody), '#1: recoverReceiptLogGap must call assertSafeMemberReceiptPaths');
+      const sStart = coreSrc45.indexOf('export function signDecisionReceipt(');
+      const sEnd = coreSrc45.indexOf('export function recoverReceiptLogGap(');
+      assert.ok(/assertSafeMemberReceiptPaths/.test(coreSrc45.slice(sStart, sEnd)), '#1: signDecisionReceipt must call assertSafeMemberReceiptPaths');
+
+      let junctionsSupported = true;
+      for (const spot of ['members', 'memberDir', 'receipts', 'quarantine']) {
+        const sh = mkTmp45(`f45-j-${spot}-sh-`), la = mkTmp45(`f45-j-${spot}-la-`), ext = mkTmp45(`f45-j-${spot}-ext-`);
+        const sentinel = path.join(ext, 'seq-999999.json');
+        fs.writeFileSync(sentinel, '{"packet":"outside"}', 'utf8');
+        const st45 = createWorkspaceStore(sh, la);
+        const k45 = st45.ensureDeviceKey();
+        st45.ensureWorkspace(k45);
+        signDecisionReceipt(st45, k45, { question: 'q0', options: { a: '1', b: '2' }, chosen: 'a' });
+        const mDir = path.join(sh, 'members', k45.memberId);
+        const rDir = path.join(mDir, 'receipts');
+        let target = ext;
+        let linkPath = path.join(mDir, 'quarantine');
+        if (spot === 'members') {
+          target = path.join(ext, 'members-real');
+          fs.cpSync(path.join(sh, 'members'), target, { recursive: true });
+          fs.rmSync(path.join(sh, 'members'), { recursive: true, force: true });
+          linkPath = path.join(sh, 'members');
+        } else if (spot === 'memberDir') {
+          target = path.join(ext, 'member-real');
+          fs.cpSync(mDir, target, { recursive: true });
+          fs.rmSync(mDir, { recursive: true, force: true });
+          linkPath = mDir;
+        } else if (spot === 'receipts') {
+          target = path.join(ext, 'receipts-real');
+          fs.cpSync(rDir, target, { recursive: true });
+          fs.rmSync(rDir, { recursive: true, force: true });
+          linkPath = rDir;
+        } else {
+          fs.writeFileSync(path.join(rDir, 'seq-999999.json'), '{"bad":true}', 'utf8');
+        }
+        try {
+          fs.symlinkSync(target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+        } catch (err) {
+          if (err && err.code === 'EPERM') { junctionsSupported = false; break; }
+          throw err;
+        }
+        assert.throws(() => recoverReceiptLogGap(st45, k45, { reason: 'refuse' }), e => e.code === 'E_UNSAFE_RECEIPT_PATH', `#1 recover must refuse ${spot} link`);
+        assert.throws(() => signDecisionReceipt(st45, k45, { question: 'q1', options: { a: '1', b: '2' }, chosen: 'a' }), e => e.code === 'E_UNSAFE_RECEIPT_PATH', `#1 sign must refuse ${spot} link`);
+        assert.ok(fs.existsSync(sentinel), `#1 ${spot}: outside sentinel untouched`);
+        if (spot === 'quarantine') {
+          assert.ok(fs.existsSync(path.join(rDir, 'seq-999999.json')), '#1 quarantine: junk must not be moved');
+        }
+      }
+      assert.ok(junctionsSupported || process.platform === 'win32', '#1: symlink creation must work on POSIX');
+    }
+
+    // #2: detectCurrencyColumns / detectCurrencyColsClient parity for headers ending in currency/ccy
+    for (const h of ['Cost Currency', 'price_currency', 'priceCurrency', 'Payment Currency', 'Cost Currency Code', 'Payment CCY']) {
+      const codeRows = [{ [h]: 'USD' }, { [h]: 'EUR' }];
+      const numRows = [{ [h]: '100.00' }, { [h]: '200.00' }];
+      assert.deepEqual(detectCurrencyColumns(['vendor', 'amount', h], codeRows), [h], `#2 server code: ${h}`);
+      assert.deepEqual(client45.detectCurrencyColsClient(['vendor', 'amount', h], codeRows), [h], `#2 client code: ${h}`);
+      assert.deepEqual(detectCurrencyColumns(['vendor', 'amount', h], numRows), [], `#2 server numeric reject: ${h}`);
+      assert.deepEqual(client45.detectCurrencyColsClient(['vendor', 'amount', h], numRows), [], `#2 client numeric reject: ${h}`);
+    }
+    for (const h of ['Amount in Local Currency', 'Currency Amount']) {
+      assert.deepEqual(detectCurrencyColumns(['vendor', h], null), [], `#2 server stays amount: ${h}`);
+      assert.deepEqual(client45.detectCurrencyColsClient(['vendor', h], null), [], `#2 client stays amount: ${h}`);
+      const csv = `vendor,${h}\nA,120.00\nB,80.00\n`;
+      assert.equal(deconstructFolder([F45('a.csv', csv)], { rootName: 'x' }).files[0].numericSummary.cols[0].sumCents, 20000);
+      assert.equal(client45.deconstructClientFiles([F45('a.csv', csv)], 'x').files[0].numericSummary.cols[0].sumCents, 20000);
+    }
+
+    // #3: buildCurrencyColumnPairing / buildCurrencyColPairingClient parity
+    const pairCases45 = [
+      ['buy-sell-nonadj', 'vendor,Buy Amount,Sell Amount,Sell Currency,Buy Currency\nA,100.00,50.00,EUR,USD\nB,200.00,100.00,EUR,USD\n', { 'Buy Amount': 'USD', 'Sell Amount': 'EUR' }],
+      ['dot-suffix', 'vendor,Amount.1,Currency.1,Amount.2,Currency.2\nA,100.00,USD,50.00,EUR\nB,200.00,USD,100.00,EUR\n', { 'Amount.1': 'USD', 'Amount.2': 'EUR' }],
+      ['consistent-right', 'vendor,Amount,Currency_A,Fee,Currency_B\nA,100.00,USD,10.00,EUR\nB,200.00,USD,20.00,EUR\n', { 'Amount': 'USD', 'Fee': 'EUR' }],
+      ['consistent-left', 'vendor,Currency_A,Amount,Currency_B,Fee\nA,USD,100.00,EUR,10.00\nB,USD,200.00,EUR,20.00\n', { 'Amount': 'USD', 'Fee': 'EUR' }],
+      ['mixed-outward', 'vendor,Amount,Currency_A,Currency_B,Fee\nA,100.00,USD,EUR,10.00\nB,200.00,USD,EUR,20.00\n', { 'Amount': null, 'Fee': null }],
+      ['mixed-inward', 'vendor,Currency_A,Amount,Fee,Currency_B\nA,USD,100.00,10.00,EUR\nB,USD,200.00,20.00,EUR\n', { 'Amount': null, 'Fee': null }],
+      ['sandwiched', 'vendor,Currency_A,Amount,Currency_B\nA,USD,100.00,EUR\nB,USD,200.00,EUR\n', { 'Amount': null }],
+      ['no-nonadj-guess', 'vendor,Buy Amount,Buy Currency,Fee,Notes,Other Currency\nA,100.00,USD,10.00,ok,EUR\nB,200.00,USD,20.00,ok,EUR\n', { 'Buy Amount': 'USD', 'Fee': null }]
+    ];
+    for (const [label, csv, exp] of pairCases45) {
+      const sCols = deconstructFolder([F45('a.csv', csv)], { rootName: 'x' }).files[0].numericSummary.cols;
+      const cCols = client45.deconstructClientFiles([F45('a.csv', csv)], 'x').files[0].numericSummary.cols;
+      for (const [colName, wantCur] of Object.entries(exp)) {
+        const sc = sCols.find(c => c.header === colName);
+        const cc = cCols.find(c => c.header === colName);
+        assert.ok(sc && cc, `#3 ${label}: missing ${colName}`);
+        if (wantCur === null) {
+          assert.equal(sc.sumCents, null, `#3 ${label} server ${colName} withheld`);
+          assert.equal(cc.sumCents, null, `#3 ${label} client ${colName} withheld`);
+        } else {
+          assert.equal(sc.currency, wantCur, `#3 ${label} server ${colName} cur`);
+          assert.equal(cc.currency, wantCur, `#3 ${label} client ${colName} cur`);
+          assert.notEqual(sc.sumCents, null, `#3 ${label} server ${colName} sum`);
+          assert.notEqual(cc.sumCents, null, `#3 ${label} client ${colName} sum`);
+        }
+      }
+    }
+
+    // #4: Full ISO 4217 code list server/browser parity
+    for (const [h, want] of [
+      ['cost (RSD)', 'RSD'], ['cost_lbp', 'LBP'], ['cost_bwp', 'BWP'], ['cost (GEL)', 'GEL'],
+      ['cost (ZZZ)', null], ['cost_zzz', null], ['cost (FOO)', null], ['cost_foo', null],
+      ['cost_abc', null], ['cost (NET)', null], ['cost_tax', null], ['cost_ytd', null], ['price_per_try', null]
+    ]) {
+      assert.equal(detectHeaderCurrency(h), want, `#4 server: ${h}`);
+      assert.equal(client45.detectHeaderCurrencyClient(h), want, `#4 client: ${h}`);
+    }
+
+    // #5: Directory inside receipts/ moved without traversing + plain file quarantine gives clear error
+    {
+      const sh5 = mkTmp45('f45-i5-sh-'), la5 = mkTmp45('f45-i5-la-');
+      const s5 = createWorkspaceStore(sh5, la5); const k5 = s5.ensureDeviceKey(); s5.ensureWorkspace(k5);
+      ['q0', 'q1'].forEach(q => signDecisionReceipt(s5, k5, { question: q, options: { a: '1', b: '2' }, chosen: 'a' }));
+      const mDir5 = path.join(sh5, 'members', k5.memberId);
+      const rDir5 = path.join(mDir5, 'receipts');
+      fs.mkdirSync(path.join(rDir5, 'seq-000002.json'), { recursive: true });
+      fs.writeFileSync(path.join(rDir5, 'seq-000002.json', 'nested.txt'), 'keep', 'utf8');
+      assert.equal(verifyAllMemberReceipts(s5).ok, false, '#5: dir in receipts must fail verify');
+      const rec5 = recoverReceiptLogGap(s5, k5, { reason: 'quarantine bad dir' });
+      assert.ok(rec5.packet.body.quarantinedFiles.some(q => q.file === 'seq-000002.json' && q.action === 'moved_directory'), '#5: dir recorded in quarantinedFiles');
+      const qDir5 = path.join(mDir5, 'quarantine');
+      assert.ok(fs.readdirSync(qDir5).some(n => fs.existsSync(path.join(qDir5, n, 'nested.txt'))), '#5: dir moved intact');
+      assert.equal(verifyAllMemberReceipts(s5).ok, true, '#5: verify passes after dir recovery');
+
+      const sh5b = mkTmp45('f45-i5b-sh-'), la5b = mkTmp45('f45-i5b-la-');
+      const s5b = createWorkspaceStore(sh5b, la5b); const k5b = s5b.ensureDeviceKey(); s5b.ensureWorkspace(k5b);
+      signDecisionReceipt(s5b, k5b, { question: 'q0', options: { a: '1', b: '2' }, chosen: 'a' });
+      const mDir5b = path.join(sh5b, 'members', k5b.memberId);
+      fs.writeFileSync(path.join(mDir5b, 'quarantine'), 'plain-file', 'utf8');
+      fs.writeFileSync(path.join(mDir5b, 'receipts', 'seq-999999.json'), '{"bad":true}', 'utf8');
+      assert.throws(() => recoverReceiptLogGap(s5b, k5b, { reason: 'blocked' }), e => e.code === 'E_UNSAFE_RECEIPT_PATH' && /quarantine/i.test(e.message), '#5: plain file quarantine gives clear error');
+      assert.ok(fs.existsSync(path.join(mDir5b, 'receipts', 'seq-999999.json')), '#5: junk untouched when quarantine is a file');
+    }
+
+    // #6: Junk-only receipt log with tip intact raises E_RECEIPT_JUNK and UI surfaces Recover button
+    {
+      const sh6 = mkTmp45('f45-i6-sh-'), la6 = mkTmp45('f45-i6-la-');
+      const s6 = createWorkspaceStore(sh6, la6); const k6 = s6.ensureDeviceKey(); s6.ensureWorkspace(k6);
+      signDecisionReceipt(s6, k6, { question: 'q0', options: { a: '1', b: '2' }, chosen: 'a' });
+      signDecisionReceipt(s6, k6, { question: 'q1', options: { a: '1', b: '2' }, chosen: 'a' });
+      fs.writeFileSync(path.join(sh6, 'members', k6.memberId, 'receipts', 'junk.txt'), 'nope', 'utf8');
+      const v6 = verifyAllMemberReceipts(s6);
+      assert.equal(v6.ok, false, '#6: junk-only tip-intact log must fail verify');
+      assert.ok(v6.alerts.some(a => a.code === 'E_RECEIPT_JUNK'), '#6: must emit E_RECEIPT_JUNK alert');
+      assert.ok(uiSrc45.includes('E_RECEIPT_JUNK'), '#6: ui.html checks E_RECEIPT_JUNK');
+      assert.ok(dvSrc45.includes('E_RECEIPT_JUNK'), '#6: deconstruct_view.mjs checks E_RECEIPT_JUNK');
+      const html6 = renderDeconstructionViewHtml(deconstructFolder([], { rootName: 'e' }), {
+        initialStage: 'import', isDemo: true, liveToken: 't', verification: v6
+      });
+      assert.ok(html6.includes('E_RECEIPT_JUNK') && html6.includes('btnToggleRecoverForm'), '#6: /deconstruct renders E_RECEIPT_JUNK and Recover button');
+    }
+
+    // #7: sanitizeTerminalText strips zero-width characters U+200B-U+200D, U+2060, U+FEFF
+    assert.equal(sanitizeTerminalText('A\u200bB\u200cC\u200dD\u2060E\ufeffF', 100), 'ABCDEF', '#7: zero-width chars stripped');
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (45/45 review hardening of 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

@@ -2357,14 +2357,12 @@ function splitWordsClient(h) {
   return String(h || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 }
 
-const CLIENT_ISO_CUR_STR = 'USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF';
-const CLIENT_ISO_LEAD_RE = new RegExp('^(' + CLIENT_ISO_CUR_STR + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
-const CLIENT_ISO_TRAIL_RE = new RegExp('(?:^|[\\s\\d.)])(' + CLIENT_ISO_CUR_STR + ')$', 'i');
-const CLIENT_ISO_STRIP_LEAD_RE = new RegExp('^(?:' + CLIENT_ISO_CUR_STR + ')(?:\\s+|(?=[(\\-+\\u2212\\u2013.\\d]))', 'i');
-const CLIENT_ISO_CODE_ONLY_RE = new RegExp('^(?:' + CLIENT_ISO_CUR_STR + ')$', 'i');
-const CLIENT_ISO_HDR_TOKEN_RE = new RegExp('(?:^|_)(?:' + CLIENT_ISO_CUR_STR.toLowerCase() + ')(?:$|_)');
-const CLIENT_ISO_HDR_SAFE_RE = /(?:^|_)(?:usd|eur|gbp|jpy|chf)(?:$|_)/;
-const CLIENT_ISO_HDR_PAREN_RE = new RegExp('\\(\\s*(' + CLIENT_ISO_CUR_STR + ')\\s*\\)', 'i');
+const CLIENT_ISO_4217_CODE_STR = 'AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL';
+const CLIENT_ISO_4217_CODES = new Set(CLIENT_ISO_4217_CODE_STR.split(' '));
+const CLIENT_ISO_HDR_SAFE_SET = new Set(['USD', 'EUR', 'GBP', 'JPY', 'CHF']);
+const CLIENT_ISO_LEAD_3_RE = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/;
+const CLIENT_ISO_TRAIL_3_RE = /(?:^|[\s\d.)])([A-Za-z]{3})$/;
+const CLIENT_ISO_HDR_PAREN_3_RE = /\(\s*([A-Za-z]{3})\s*\)/g;
 const CLIENT_DEC_COMMA_CURS = new Set(['EUR', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'BRL', 'TRY', 'IDR', 'VND', 'ARS', 'CLP', 'COP']);
 const CLIENT_SYM_MAP = {
   '$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR', '₩': 'KRW',
@@ -2408,42 +2406,43 @@ function sortCurrencyCodesClient(codes) {
   return [...new Set((codes || []).filter(Boolean))].sort((a, b) => (a === 'USD' ? -1 : b === 'USD' ? 1 : String(a).localeCompare(String(b))));
 }
 
-function stripIsoTrailClient(s) {
-  const m = String(s || '').match(CLIENT_ISO_TRAIL_RE);
-  if (!m) return String(s || '');
-  return String(s || '').slice(0, -m[1].length).trim();
+function stripIsoLeadClient(s) {
+  const str = String(s || '');
+  if (str.length < 3) return str;
+  const c0 = str.charCodeAt(0);
+  if (!((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122))) return str;
+  const m = CLIENT_ISO_LEAD_3_RE.exec(str);
+  if (!m || !CLIENT_ISO_4217_CODES.has(m[1].toUpperCase())) return str;
+  return str.slice(m[0].length).trim();
 }
 
-const CLIENT_CUR_COL_REJECT_RE = /(?:^|_)(?:rate|exchange|fx|factor|multiplier|conversion|pair|amount|amounts|amt|cost|costs|price|prices|total|totals|subtotal|value|values|val|spend|spending|fee|fees|budget|budgets|balance|salary|revenue|expense|expenses|charge|charges|payment|payments|net|gross|tax|discount|margin|profit|loss|cap|actual|actuals|forecast|variance)(?:$|_)/;
-const CLIENT_NUMERIC_LIKE_RE = /^[(\s+\-\u2212\u2013]*[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]?\s*(?:\d[\d,.'\s\u00a0\u202f]*|\.\d+)(?:%|\s*[)\-])?$/;
+function stripIsoTrailClient(s) {
+  const str = String(s || '');
+  if (str.length < 3) return str;
+  const cl = str.charCodeAt(str.length - 1);
+  if (!((cl >= 65 && cl <= 90) || (cl >= 97 && cl <= 122))) return str;
+  const m = CLIENT_ISO_TRAIL_3_RE.exec(str);
+  if (!m || !CLIENT_ISO_4217_CODES.has(m[1].toUpperCase())) return str;
+  return str.slice(0, -m[1].length).trim();
+}
+
+const CLIENT_CUR_COL_NON_MONEY_REJECT_RE = /(?:^|_)(?:rate|exchange|fx|factor|multiplier|conversion|pair)(?:$|_)/;
+const CLIENT_CUR_COL_MONEY_WORD_RE = /(?:^|_)(?:amount|amounts|amt|cost|costs|price|prices|total|totals|subtotal|value|values|val|spend|spending|fee|fees|budget|budgets|balance|salary|revenue|expense|expenses|charge|charges|payment|payments|net|gross|tax|discount|margin|profit|loss|cap|actual|actuals|forecast|variance)(?:$|_)/;
+const CLIENT_CUR_COL_MONEY_IN_CUR_RE = /(?:^|_)(?:amount|amounts|amt|cost|costs|price|prices|total|totals|subtotal|value|values|val|spend|spending|fee|fees|budget|budgets|balance|salary|revenue|expense|expenses|charge|charges|payment|payments|net|gross|tax|discount|margin|profit|loss|actual|actuals|forecast|variance)_in_(?:[a-z0-9]+_)*(?:currency|ccy|cur)(?:_code|_iso)?(?:_\d+)?$/;
+const CLIENT_CUR_COL_END_RE = /(?:^|_)(?:currency|ccy)(?:_code|_iso)?(?:_\d+)?$/;
+const CLIENT_NUMERIC_LIKE_RE = /^[(\s+\-\u2212\u2013]*(?:[A-Za-z]{3}\s+)?[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]?\s*(?:\d[\d,.'\s\u00a0\u202f]*|\.\d+)(?:%|\s+[A-Za-z]{3})?[)\-]*$/;
 const CLIENT_DOLLAR_SYM_CURS = { USD: 1, CAD: 1, AUD: 1, NZD: 1, SGD: 1, HKD: 1, MXN: 1 };
 const CLIENT_YEN_SYM_CURS = { JPY: 1, CNY: 1 };
-const CLIENT_NON_CUR_3CODE = new Set([
-  'QTY', 'PCT', 'AVG', 'MIN', 'MAX', 'SUM', 'YTD', 'MTD', 'QTD', 'NET', 'EST', 'ACT', 'VAR',
-  'INC', 'EXC', 'TAX', 'VAT', 'FEE', 'LOC', 'DOC', 'ISO', 'NUM', 'CNT', 'HRS', 'DAY', 'MON',
-  'YRS', 'STD', 'ALL', 'RAW', 'NEW', 'OLD', 'PRE', 'POS', 'NEG', 'REV', 'EXP', 'CAP', 'OPX',
-  'CPX', 'SKU', 'UID', 'URL', 'API', 'CSV', 'PDF', 'XLS', 'SQL', 'SLA', 'FTE', 'PER', 'THE',
-  'FOR', 'AND', 'NOT', 'TBD', 'TBA', 'ETC', 'ARR', 'MRR', 'ACV', 'TCV', 'LTV', 'CAC', 'ROI',
-  'BPS', 'UOM', 'PCS', 'LBS', 'KGS', 'OZS', 'KWH'
+const CLIENT_CUR_STRIP_WORDS = new Set(['currency', 'currencies', 'ccy', 'cur', 'curr', 'iso', 'code', 'in', 'of', 'the', 'by', 'for']);
+const CLIENT_AMT_GENERIC_WORDS = new Set(['amount', 'amounts', 'amt', 'value', 'values', 'val']);
+const CLIENT_MONEY_GENERIC_WORDS = new Set([
+  'amount', 'amounts', 'amt', 'value', 'values', 'val', 'cost', 'costs', 'price', 'prices',
+  'total', 'totals', 'subtotal', 'spend', 'spending', 'fee', 'fees', 'budget', 'budgets',
+  'balance', 'salary', 'revenue', 'expense', 'expenses', 'charge', 'charges', 'payment',
+  'payments', 'net', 'gross', 'tax', 'discount', 'actual', 'actuals', 'forecast', 'monthly',
+  'annual', 'unit'
 ]);
-const CLIENT_NON_CUR_3WORD = new Set([
-  'per', 'try', 'net', 'tax', 'vat', 'fee', 'cap', 'max', 'min', 'avg', 'sum', 'qty', 'pct',
-  'ytd', 'mtd', 'qtd', 'est', 'act', 'var', 'rev', 'exp', 'new', 'old', 'all', 'raw', 'day',
-  'hrs', 'num', 'cnt', 'ref', 'key', 'tag', 'url', 'api', 'sku', 'fte', 'sla', 'ops', 'dev',
-  'end', 'run', 'use', 'for', 'and', 'the', 'not', 'off', 'out', 'due', 'pay', 'now', 'one',
-  'two', 'six', 'ten', 'sub', 'pre', 'pro', 'inc', 'exc', 'opt', 'req', 'rec', 'log', 'job',
-  'row', 'col', 'map', 'set', 'box', 'bit', 'pkg', 'app', 'web', 'vpn', 'sso', 'idp', 'mdm',
-  'iam', 'csv', 'pdf', 'xls', 'sql', 'xml', 'doc', 'txt', 'msg', 'eml', 'dir', 'usr', 'org',
-  'loc', 'pos', 'neg', 'low', 'mid', 'top', 'add', 'del', 'mod', 'fix', 'buy', 'own', 'age',
-  'zip', 'tel', 'fax', 'ext', 'sec', 'via', 'bin', 'bag', 'car', 'hit', 'win', 'get', 'put',
-  'cut', 'fit', 'gas', 'oil', 'kwh', 'wat', 'amp', 'lbs', 'kgs', 'ozs', 'pcs', 'uom', 'tot',
-  'bal', 'amt', 'val', 'cur', 'ccy', 'iso', 'str', 'int', 'flt', 'arr', 'obj', 'err', 'nil',
-  'nan', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
-  'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'qtr', 'fyr', 'ann', 'mth', 'std', 'med',
-  'dif', 'chg', 'bps', 'roi', 'mrr', 'acv', 'tcv', 'ltv', 'cac', 'etc', 'tbd', 'tba'
-]);
-const CLIENT_UNLISTED_PAREN_RE = /\(\s*([A-Z]{3})\s*\)/;
-const CLIENT_UNLISTED_TRAIL_RE = /^(?:cost|costs|price|prices|amount|amounts|spend|spending|budget|budgets|fee|fees|total|subtotal|balance|salary|revenue|expense|expenses|charge|charges|actual|actuals|forecast|monthly|annual|unit)_(?:[a-z]+_)?([a-z]{3})$/;
+const CLIENT_PAIRING_EXTRA_MONEY_HDR_RE = /(?:^|_)(?:total|totals|subtotal|payment|payments|charge|charges|salary|net|gross|tax|discount|value|values|amt)(?:$|_)/;
 const CLIENT_CUR_QUAL_GROUPS = {
   lc: 'local', loc: 'local', local: 'local', company: 'local', comp: 'local', co: 'local',
   func: 'local', functional: 'local', home: 'local', dom: 'local', domestic: 'local', base: 'local', lcy: 'local',
@@ -2495,7 +2494,7 @@ function normalizeCurrencyCodeClient(raw, opts) {
       if (up === tok.toUpperCase()) return iso;
     }
   }
-  if (CLIENT_ISO_CODE_ONLY_RE.test(up)) return up === 'RMB' ? 'CNY' : up;
+  if (up.length === 3 && CLIENT_ISO_4217_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
   if (opts && opts.allowUnknown) {
     if (/\d/.test(trimmed) || !/[A-Za-z\p{Sc}]/u.test(trimmed)) return null;
     return up.slice(0, 24);
@@ -2521,9 +2520,10 @@ function detectCurrencyColsClient(headers, rows) {
   const out = [];
   for (const hd of headers || []) {
     const w = splitWordsClient(hd);
-    const isMatch = w === 'cur' || w === 'curr' || w === 'ccy' || w === 'currency'
-      || (/(?:^|_)(?:currency|ccy)(?:$|_)/.test(w) && !CLIENT_CUR_COL_REJECT_RE.test(w));
-    if (!isMatch) continue;
+    const isExact = w === 'cur' || w === 'curr' || w === 'ccy' || w === 'currency';
+    const isEnding = CLIENT_CUR_COL_END_RE.test(w) && !CLIENT_CUR_COL_NON_MONEY_REJECT_RE.test(w) && !CLIENT_CUR_COL_MONEY_IN_CUR_RE.test(w);
+    const isOther = /(?:^|_)(?:currency|ccy)(?:$|_)/.test(w) && !CLIENT_CUR_COL_NON_MONEY_REJECT_RE.test(w) && !CLIENT_CUR_COL_MONEY_WORD_RE.test(w);
+    if (!(isExact || isEnding || isOther)) continue;
     if (isCurColMostlyNumericClient(hd, rows)) continue;
     out.push(hd);
   }
@@ -2533,6 +2533,24 @@ function detectCurrencyColsClient(headers, rows) {
 function detectCurrencyColClient(headers, rows) {
   const cols = detectCurrencyColsClient(headers, rows);
   return cols.length ? cols[0] : null;
+}
+
+function getPairingHeaderTokenSetsClient(hd) {
+  const w = splitWordsClient(hd);
+  const all = new Set();
+  const spec = new Set();
+  const nonMoney = new Set();
+  if (!w) return { all, spec, nonMoney };
+  const parts = w.split('_');
+  for (let i = 0; i < parts.length; i++) {
+    const raw = parts[i];
+    if (!raw || CLIENT_CUR_STRIP_WORDS.has(raw)) continue;
+    const norm = CLIENT_CUR_QUAL_GROUPS[raw] || raw;
+    all.add(norm);
+    if (!CLIENT_AMT_GENERIC_WORDS.has(raw)) spec.add(norm);
+    if (!CLIENT_MONEY_GENERIC_WORDS.has(raw)) nonMoney.add(norm);
+  }
+  return { all, spec, nonMoney };
 }
 
 function buildCurrencyColPairingClient(headers, curCols, rows) {
@@ -2553,7 +2571,7 @@ function buildCurrencyColPairingClient(headers, curCols, rows) {
   const isCandAmt = h => {
     const w = splitWordsClient(h);
     if (CLIENT_FREE_TEXT_COL_RE.test(w) || CLIENT_NON_MONEY_HDR_RE.test(w)) return false;
-    if (CLIENT_MONEY_HDR_RE.test(w) || detectHeaderCurrencyClient(h)) return true;
+    if (CLIENT_MONEY_HDR_RE.test(w) || CLIENT_PAIRING_EXTRA_MONEY_HDR_RE.test(w) || detectHeaderCurrencyClient(h)) return true;
     if (!Array.isArray(rows) || !rows.length) return false;
     let nonEmpty = 0, numCount = 0;
     for (let i = 0; i < rows.length && nonEmpty < 25; i++) {
@@ -2566,52 +2584,86 @@ function buildCurrencyColPairingClient(headers, curCols, rows) {
     }
     return nonEmpty > 0 && numCount * 2 >= nonEmpty;
   };
-  const curQuals = new Map(cCols.map(c => [c, getHeaderQualGroupsClient(c)]));
+  const curTokMap = new Map(cCols.map(c => [c, getPairingHeaderTokenSetsClient(c)]));
   const amtCols = [];
   for (let i = 0; i < hdrs.length; i++) {
     const h = hdrs[i];
     if (cSet.has(h)) continue;
-    if (isCandAmt(h)) amtCols.push({ h, idx: i, quals: getHeaderQualGroupsClient(h) });
+    if (isCandAmt(h)) amtCols.push({ h, idx: i, toks: getPairingHeaderTokenSetsClient(h) });
   }
   const claimedCur = new Set();
   const pass1Paired = new Map();
   for (const ac of amtCols) {
-    if (!ac.quals.size) continue;
-    const matches = [];
+    let bestScore = 0;
+    let bestMatches = [];
     for (const cc of cCols) {
-      const cq = curQuals.get(cc);
-      let hit = false;
-      for (const q of ac.quals) { if (cq.has(q)) { hit = true; break; } }
-      if (hit) matches.push(cc);
+      if (claimedCur.has(cc)) continue;
+      const ct = curTokMap.get(cc).all;
+      if (!ct.size) continue;
+      let score = 0;
+      for (const t of ct) {
+        if (ac.toks.spec.has(t)) score += 10;
+        else if (ac.toks.all.has(t)) score += 1;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatches = [cc];
+      } else if (score > 0 && score === bestScore) {
+        bestMatches.push(cc);
+      }
     }
-    if (matches.length === 1 && !claimedCur.has(matches[0])) {
-      pass1Paired.set(ac.h, matches[0]);
-      claimedCur.add(matches[0]);
+    if (bestScore > 0 && bestMatches.length === 1) {
+      pass1Paired.set(ac.h, bestMatches[0]);
+      claimedCur.add(bestMatches[0]);
     }
   }
   const pass2Paired = new Map();
-  const remainingAmt = amtCols.filter(ac => !pass1Paired.has(ac.h));
-  for (const ac of remainingAmt) {
-    if (ac.quals.size > 0) continue;
-    const right = hdrs[ac.idx + 1];
-    const left = hdrs[ac.idx - 1];
-    if (right && cSet.has(right) && !claimedCur.has(right)) {
-      pass2Paired.set(ac.h, right);
-      claimedCur.add(right);
-    } else if (left && cSet.has(left) && !claimedCur.has(left)) {
-      pass2Paired.set(ac.h, left);
-      claimedCur.add(left);
+  const hdrIdxMap = new Map(hdrs.map((h, i) => [h, i]));
+  const unpairedAmt = amtCols.filter(ac => !pass1Paired.has(ac.h));
+  const unclaimedCur = cCols.filter(cc => !claimedCur.has(cc));
+  if (unpairedAmt.length > 0 && unclaimedCur.length > 0) {
+    const p1Dirs = new Set();
+    for (const [ah, ch] of pass1Paired.entries()) {
+      const d = hdrIdxMap.get(ch) - hdrIdxMap.get(ah);
+      if (d === 1 || d === -1) p1Dirs.add(d);
+    }
+    const hasQualifierConflict = (ac, cc) => {
+      const aNm = ac.toks.nonMoney;
+      const cNm = curTokMap.get(cc).nonMoney;
+      if (!aNm.size || !cNm.size) return false;
+      for (const t of aNm) { if (cNm.has(t)) return false; }
+      return true;
+    };
+    const canMatchDir = dir => {
+      if (p1Dirs.size > 0 && (p1Dirs.size !== 1 || !p1Dirs.has(dir))) return false;
+      if (unpairedAmt.length !== unclaimedCur.length) return false;
+      const seenCur = new Set();
+      for (const ac of unpairedAmt) {
+        const cand = hdrs[ac.idx + dir];
+        if (!cand || !cSet.has(cand) || claimedCur.has(cand) || seenCur.has(cand)) return false;
+        if (hasQualifierConflict(ac, cand)) return false;
+        seenCur.add(cand);
+      }
+      return true;
+    };
+    const canRight = canMatchDir(1);
+    const canLeft = canMatchDir(-1);
+    if (canRight && !canLeft) {
+      for (const ac of unpairedAmt) {
+        const cand = hdrs[ac.idx + 1];
+        pass2Paired.set(ac.h, cand);
+        claimedCur.add(cand);
+      }
+    } else if (canLeft && !canRight) {
+      for (const ac of unpairedAmt) {
+        const cand = hdrs[ac.idx - 1];
+        pass2Paired.set(ac.h, cand);
+        claimedCur.add(cand);
+      }
     }
   }
-  const stillUnpairedAmt = remainingAmt.filter(ac => !pass2Paired.has(ac.h) && ac.quals.size === 0);
-  const stillUnclaimedCur = cCols.filter(cc => !claimedCur.has(cc));
-  if (stillUnpairedAmt.length === 1 && stillUnclaimedCur.length === 1) {
-    pass2Paired.set(stillUnpairedAmt[0].h, stillUnclaimedCur[0]);
-    claimedCur.add(stillUnclaimedCur[0]);
-  }
-  const allCurClaimed = claimedCur.size === cCols.length;
   const ambigCurs = [];
-  if (!allCurClaimed && Array.isArray(rows) && rows.length) {
+  if (unpairedAmt.length > pass2Paired.size && Array.isArray(rows) && rows.length) {
     const s = new Set();
     for (const col of cCols) {
       for (let i = 0; i < rows.length; i++) {
@@ -2626,7 +2678,7 @@ function buildCurrencyColPairingClient(headers, curCols, rows) {
   for (const h of hdrs) {
     if (cSet.has(h)) continue;
     if (pass1Paired.has(h)) map.set(h, { curCol: pass1Paired.get(h), ambiguous: false });
-    else if (pass2Paired.has(h) && allCurClaimed) map.set(h, { curCol: pass2Paired.get(h), ambiguous: false });
+    else if (pass2Paired.has(h)) map.set(h, { curCol: pass2Paired.get(h), ambiguous: false });
     else if (amtCols.some(ac => ac.h === h)) map.set(h, { curCol: null, ambiguous: true, ambiguousCurrencies: ambigCurs });
     else map.set(h, { curCol: null, ambiguous: false });
   }
@@ -2641,44 +2693,47 @@ function detectHeaderCurrencyClient(header) {
     if (ch !== '$' && CLIENT_SYM_MAP[ch]) return CLIENT_SYM_MAP[ch];
   }
   if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
-  const parenM = raw.match(CLIENT_ISO_HDR_PAREN_RE);
-  if (parenM) { const p = parenM[1].toUpperCase(); return p === 'RMB' ? 'CNY' : p; }
-  const unlistedParenM = raw.match(CLIENT_UNLISTED_PAREN_RE);
-  if (unlistedParenM && !CLIENT_NON_CUR_3CODE.has(unlistedParenM[1])) return unlistedParenM[1];
+  CLIENT_ISO_HDR_PAREN_3_RE.lastIndex = 0;
+  let pm;
+  while ((pm = CLIENT_ISO_HDR_PAREN_3_RE.exec(raw)) !== null) {
+    const up = pm[1].toUpperCase();
+    if (CLIENT_ISO_4217_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
+  }
   const w = splitWordsClient(raw);
-  const m = w.match(CLIENT_ISO_HDR_TOKEN_RE);
-  if (m) {
-    const tok = m[0].replace(/^_|_$/g, '').toUpperCase();
-    const matchStart = m.index + (m[0].startsWith('_') ? 1 : 0);
-    const precededByPer = matchStart >= 4 && w.slice(matchStart - 4, matchStart) === 'per_' && (matchStart === 4 || w[matchStart - 5] === '_');
-    if (!precededByPer && (CLIENT_ISO_HDR_SAFE_RE.test(w) || (CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w)))) {
-      return tok === 'RMB' ? 'CNY' : tok;
-    }
+  if (!w) return null;
+  const tokens = w.split('_');
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const tok = tokens[i];
+    if (tok.length !== 3) continue;
+    if (i > 0 && tokens[i - 1] === 'per') continue;
+    const up = tok.toUpperCase();
+    if (CLIENT_ISO_HDR_SAFE_SET.has(up)) return up;
   }
   if (CLIENT_MONEY_HDR_RE.test(w) && !CLIENT_NON_MONEY_HDR_RE.test(w)) {
-    const tm = w.match(CLIENT_UNLISTED_TRAIL_RE);
-    if (tm) {
-      const tok = tm[1];
-      const tokIdx = w.length - tok.length;
-      const precededByPer = tokIdx >= 4 && w.slice(tokIdx - 4, tokIdx) === 'per_' && (tokIdx === 4 || w[tokIdx - 5] === '_');
-      if (!precededByPer && !CLIENT_NON_CUR_3WORD.has(tok)) return tok.toUpperCase();
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const tok = tokens[i];
+      if (tok.length !== 3) continue;
+      if (i > 0 && tokens[i - 1] === 'per') continue;
+      const up = tok.toUpperCase();
+      if (CLIENT_ISO_4217_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
     }
   }
   return null;
 }
 
 function detectCellCurrencyClient(raw) {
-  const SYM = {
+  const SYM = (typeof CLIENT_SYM_MAP !== 'undefined') ? CLIENT_SYM_MAP : (detectCellCurrencyClient._sym || (detectCellCurrencyClient._sym = {
     '$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR', '₩': 'KRW',
     '₺': 'TRY', '฿': 'THB', '₽': 'RUB', '₱': 'PHP', '₫': 'VND', '₪': 'ILS',
     '₴': 'UAH', '₦': 'NGN', '₵': 'GHS', '₸': 'KZT', '₼': 'AZN', '₾': 'GEL'
-  };
-  const MULTI = [
+  }));
+  const MULTI = (typeof CLIENT_MULTI_DOLLAR !== 'undefined') ? CLIENT_MULTI_DOLLAR : (detectCellCurrencyClient._multi || (detectCellCurrencyClient._multi = [
     ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
     ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
-  ];
-  const ISO_LEAD = /^(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)(?:\s+|(?=[(\-+\u2212\u2013.\d]))/i;
-  const ISO_TRAIL = /(?:^|[\s\d.)])(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)$/i;
+  ]));
+  const ISO_CODES = (typeof CLIENT_ISO_4217_CODES !== 'undefined') ? CLIENT_ISO_4217_CODES : (detectCellCurrencyClient._iso || (detectCellCurrencyClient._iso = new Set('AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL'.split(' '))));
+  const ISO_LEAD_3 = (typeof CLIENT_ISO_LEAD_3_RE !== 'undefined') ? CLIENT_ISO_LEAD_3_RE : (detectCellCurrencyClient._lead || (detectCellCurrencyClient._lead = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/));
+  const ISO_TRAIL_3 = (typeof CLIENT_ISO_TRAIL_3_RE !== 'undefined') ? CLIENT_ISO_TRAIL_3_RE : (detectCellCurrencyClient._trail || (detectCellCurrencyClient._trail = /(?:^|[\s\d.)])([A-Za-z]{3})$/));
   const rawStr = String(raw ?? '').trim();
   if (!rawStr) return null;
   if (SYM[rawStr[0]] && rawStr.length >= 2) {
@@ -2698,13 +2753,17 @@ function detectCellCurrencyClient(raw) {
   if (SYM[s[s.length - 1]]) return SYM[s[s.length - 1]];
   const c0 = s.charCodeAt(0);
   if ((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122)) {
-    const isoLead = s.match(ISO_LEAD);
-    if (isoLead) { const c = isoLead[1].toUpperCase(); return c === 'RMB' ? 'CNY' : c; }
+    const isoLead = ISO_LEAD_3.exec(s);
+    if (isoLead && ISO_CODES.has(isoLead[1].toUpperCase())) {
+      const c = isoLead[1].toUpperCase(); return c === 'RMB' ? 'CNY' : c;
+    }
   }
   const cl = s.charCodeAt(s.length - 1);
   if ((cl >= 65 && cl <= 90) || (cl >= 97 && cl <= 122)) {
-    const isoTrail = s.match(ISO_TRAIL);
-    if (isoTrail) { const c = isoTrail[1].toUpperCase(); return c === 'RMB' ? 'CNY' : c; }
+    const isoTrail = ISO_TRAIL_3.exec(s);
+    if (isoTrail && ISO_CODES.has(isoTrail[1].toUpperCase())) {
+      const c = isoTrail[1].toUpperCase(); return c === 'RMB' ? 'CNY' : c;
+    }
   }
   if (c0 > 127 && /^\p{Sc}/u.test(s)) return s[0];
   if (cl > 127 && /\p{Sc}$/u.test(s)) return s[s.length - 1];
@@ -2736,15 +2795,14 @@ function analyzeColNumFmtClient(values, opts) {
     'philippine peso': 'PHP', 'philippine pesos': 'PHP', 'indonesian rupiah': 'IDR', 'malaysian ringgit': 'MYR',
     'vietnamese dong': 'VND', 'israeli shekel': 'ILS', 'israeli shekels': 'ILS', 'uae dirham': 'AED', 'uae dirhams': 'AED', 'saudi riyal': 'SAR', 'saudi riyals': 'SAR'
   };
-  const EMPTY_PH = /^(?:n\/a|-|\u2014|\u2013)$/i;
-  const ISO_STRIP_LEAD = /^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)(?:\s+|(?=[(\-+\u2212\u2013.\d]))/i;
-  const ISO_TRAIL = /(?:^|[\s\d.)])(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)$/i;
-  const ISO_ONLY = /^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)$/i;
-  const ISO_HDR = /(?:^|_)(?:usd|eur|gbp|jpy|chf|cad|aud|nzd|hkd|brl|mxn|inr|sek|nok|dkk|pln|sgd|krw|zar|cny|rmb|thb|try|twd|idr|myr|php|vnd|ils|aed|sar|qar|kwd|bhd|omr|jod|egp|ngn|kes|ghs|mad|czk|huf|ron|bgn|hrk|isk|uah|rub|kzt|ars|clp|cop|pen|uyu|pkr|bdt|lkr|npr|crc|dop|gtq|hnl|nio|pab|pyg|bob|xof|xaf|xcd|xpf)(?:$|_)/;
-  const ISO_HDR_SAFE = /(?:^|_)(?:usd|eur|gbp|jpy|chf)(?:$|_)/;
-  const ISO_HDR_PAREN = /\(\s*(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)\s*\)/i;
+  const ISO_CODES = (typeof CLIENT_ISO_4217_CODES !== 'undefined') ? CLIENT_ISO_4217_CODES : (analyzeColNumFmtClient._iso || (analyzeColNumFmtClient._iso = new Set('AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL'.split(' '))));
+  const ISO_HDR_SAFE = (typeof CLIENT_ISO_HDR_SAFE_SET !== 'undefined') ? CLIENT_ISO_HDR_SAFE_SET : (analyzeColNumFmtClient._safe || (analyzeColNumFmtClient._safe = new Set(['USD', 'EUR', 'GBP', 'JPY', 'CHF'])));
+  const ISO_LEAD_3 = (typeof CLIENT_ISO_LEAD_3_RE !== 'undefined') ? CLIENT_ISO_LEAD_3_RE : (analyzeColNumFmtClient._lead || (analyzeColNumFmtClient._lead = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/));
+  const ISO_TRAIL_3 = (typeof CLIENT_ISO_TRAIL_3_RE !== 'undefined') ? CLIENT_ISO_TRAIL_3_RE : (analyzeColNumFmtClient._trail || (analyzeColNumFmtClient._trail = /(?:^|[\s\d.)])([A-Za-z]{3})$/));
+  const ISO_PAREN_3 = (typeof CLIENT_ISO_HDR_PAREN_3_RE !== 'undefined') ? CLIENT_ISO_HDR_PAREN_3_RE : (analyzeColNumFmtClient._paren || (analyzeColNumFmtClient._paren = /\(\s*([A-Za-z]{3})\s*\)/g));
   const MONEY_HDR = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
   const NON_MONEY_HDR = /(^|_)(date|year|id|ids|code|num|number|no|ref|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
+  const EMPTY_PH = /^(?:n\/a|-|\u2014|\u2013)$/i;
   const SYM_LEAD = /^[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]/;
   const SYM_TRAIL = /[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]$/;
   const FAST_FMT = /^([+-]?)([$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾])?(\d+)(?:\.(\d{1,2}))?$/;
@@ -2760,7 +2818,7 @@ function analyzeColNumFmtClient(values, opts) {
     if (u.indexOf('$') >= 0) {
       for (let i = 0; i < MULTI.length; i++) if (u === MULTI[i][0].toUpperCase()) return MULTI[i][1];
     }
-    if (ISO_ONLY.test(u)) return u === 'RMB' ? 'CNY' : u;
+    if (u.length === 3 && ISO_CODES.has(u)) return u === 'RMB' ? 'CNY' : u;
     if (/\d/.test(t) || !/[A-Za-z\p{Sc}]/u.test(t)) return null;
     return u.slice(0, 24);
   };
@@ -2772,29 +2830,29 @@ function analyzeColNumFmtClient(values, opts) {
       if (ch !== '$' && SYM[ch]) return SYM[ch];
     }
     if (/\(\s*\$\s*\)/.test(raw)) return 'USD';
-    const pm = raw.match(ISO_HDR_PAREN);
-    if (pm) { const p = pm[1].toUpperCase(); return p === 'RMB' ? 'CNY' : p; }
-    const upm = raw.match(/\(\s*([A-Z]{3})\s*\)/);
-    if (upm && !/^(QTY|PCT|AVG|MIN|MAX|SUM|YTD|MTD|QTD|NET|EST|ACT|VAR|INC|EXC|TAX|VAT|FEE|LOC|DOC|ISO|NUM|CNT|HRS|DAY|MON|YRS|STD|ALL|RAW|NEW|OLD|PRE|POS|NEG|REV|EXP|CAP|OPX|CPX|SKU|UID|URL|API|CSV|PDF|XLS|SQL|SLA|FTE|PER|THE|FOR|AND|NOT|TBD|TBA|ETC|ARR|MRR|ACV|TCV|LTV|CAC|ROI|BPS|UOM|PCS|LBS|KGS|OZS|KWH)$/.test(upm[1])) return upm[1];
+    ISO_PAREN_3.lastIndex = 0;
+    let pm;
+    while ((pm = ISO_PAREN_3.exec(raw)) !== null) {
+      const up = pm[1].toUpperCase();
+      if (ISO_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
+    }
     const w = raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-    const m = w.match(ISO_HDR);
-    if (m) {
-      const matchStart = m.index + (m[0].startsWith('_') ? 1 : 0);
-      const precededByPer = matchStart >= 4 && w.slice(matchStart - 4, matchStart) === 'per_' && (matchStart === 4 || w[matchStart - 5] === '_');
-      if (!precededByPer && (ISO_HDR_SAFE.test(w) || (MONEY_HDR.test(w) && !NON_MONEY_HDR.test(w)))) {
-        const tok = m[0].replace(/^_|_$/g, '').toUpperCase();
-        return tok === 'RMB' ? 'CNY' : tok;
-      }
+    if (!w) return null;
+    const tokens = w.split('_');
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const tok = tokens[i];
+      if (tok.length !== 3) continue;
+      if (i > 0 && tokens[i - 1] === 'per') continue;
+      const up = tok.toUpperCase();
+      if (ISO_HDR_SAFE.has(up)) return up;
     }
     if (MONEY_HDR.test(w) && !NON_MONEY_HDR.test(w)) {
-      const tm = w.match(/^(?:cost|costs|price|prices|amount|amounts|spend|spending|budget|budgets|fee|fees|total|subtotal|balance|salary|revenue|expense|expenses|charge|charges|actual|actuals|forecast|monthly|annual|unit)_(?:[a-z]+_)?([a-z]{3})$/);
-      if (tm) {
-        const tok = tm[1];
-        const tokIdx = w.length - tok.length;
-        const precededByPer = tokIdx >= 4 && w.slice(tokIdx - 4, tokIdx) === 'per_' && (tokIdx === 4 || w[tokIdx - 5] === '_');
-        if (!precededByPer && !/^(per|try|net|tax|vat|fee|cap|max|min|avg|sum|qty|pct|ytd|mtd|qtd|est|act|var|rev|exp|new|old|all|raw|day|hrs|num|cnt|ref|key|tag|url|api|sku|fte|sla|ops|dev|end|run|use|for|and|the|not|off|out|due|pay|now|one|two|six|ten|sub|pre|pro|inc|exc|opt|req|rec|log|job|row|col|map|set|box|bit|pkg|app|web|vpn|sso|idp|mdm|iam|csv|pdf|xls|sql|xml|doc|txt|msg|eml|dir|usr|org|loc|pos|neg|low|mid|top|add|del|mod|fix|buy|own|age|zip|tel|fax|ext|sec|via|bin|bag|car|hit|win|get|put|cut|fit|gas|oil|kwh|wat|amp|lbs|kgs|ozs|pcs|uom|tot|bal|amt|val|cur|ccy|iso|str|int|flt|arr|obj|err|nil|nan|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun|qtr|fyr|ann|mth|std|med|dif|chg|bps|roi|mrr|acv|tcv|ltv|cac|etc|tbd|tba)$/.test(tok)) {
-          return tok.toUpperCase();
-        }
+      for (let i = tokens.length - 1; i >= 0; i--) {
+        const tok = tokens[i];
+        if (tok.length !== 3) continue;
+        if (i > 0 && tokens[i - 1] === 'per') continue;
+        const up = tok.toUpperCase();
+        if (ISO_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
       }
     }
     return null;
@@ -2866,10 +2924,13 @@ function analyzeColNumFmtClient(values, opts) {
       if (s.startsWith('(') && s.endsWith(')')) s = s.slice(1, -1).trim();
       if (s.endsWith('-')) s = s.slice(0, -1).trim();
       if (s.length && (s[0] === '-' || s[0] === '+')) s = s.slice(1).trim();
-      if (s.length && isLet(s.charCodeAt(0))) s = s.replace(ISO_STRIP_LEAD, '').trim();
-      if (s.length && isLet(s.charCodeAt(s.length - 1))) {
-        const tm = s.match(ISO_TRAIL);
-        if (tm) s = s.slice(0, -tm[1].length).trim();
+      if (s.length >= 3 && isLet(s.charCodeAt(0))) {
+        const lm = ISO_LEAD_3.exec(s);
+        if (lm && ISO_CODES.has(lm[1].toUpperCase())) s = s.slice(lm[0].length).trim();
+      }
+      if (s.length >= 3 && isLet(s.charCodeAt(s.length - 1))) {
+        const tm = ISO_TRAIL_3.exec(s);
+        if (tm && ISO_CODES.has(tm[1].toUpperCase())) s = s.slice(0, -tm[1].length).trim();
       }
       if (s.indexOf('$') >= 0) {
         for (let j = 0; j < MULTI.length; j++) {
@@ -2970,12 +3031,13 @@ function parseMoneyClient(v, opts) {
     return fm[1] === '-' ? -c : c;
   }
   if (s0.length > 64 || s0.indexOf('@') >= 0 || !/\d/.test(s0)) return null;
-  const MULTI = [
+  const MULTI = (typeof CLIENT_MULTI_DOLLAR !== 'undefined') ? CLIENT_MULTI_DOLLAR : (parseMoneyClient._multi || (parseMoneyClient._multi = [
     ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
     ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
-  ];
-  const ISO_STRIP_LEAD = /^(?:USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)(?:\s+|(?=[(\-+\u2212\u2013.\d]))/i;
-  const ISO_TRAIL = /(?:^|[\s\d.)])(USD|EUR|GBP|JPY|CHF|CAD|AUD|NZD|HKD|BRL|MXN|INR|SEK|NOK|DKK|PLN|SGD|KRW|ZAR|CNY|RMB|THB|TRY|TWD|IDR|MYR|PHP|VND|ILS|AED|SAR|QAR|KWD|BHD|OMR|JOD|EGP|NGN|KES|GHS|MAD|CZK|HUF|RON|BGN|HRK|ISK|UAH|RUB|KZT|ARS|CLP|COP|PEN|UYU|PKR|BDT|LKR|NPR|CRC|DOP|GTQ|HNL|NIO|PAB|PYG|BOB|XOF|XAF|XCD|XPF)$/i;
+  ]));
+  const ISO_CODES = (typeof CLIENT_ISO_4217_CODES !== 'undefined') ? CLIENT_ISO_4217_CODES : (parseMoneyClient._iso || (parseMoneyClient._iso = new Set('AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL'.split(' '))));
+  const ISO_LEAD_3 = (typeof CLIENT_ISO_LEAD_3_RE !== 'undefined') ? CLIENT_ISO_LEAD_3_RE : (parseMoneyClient._lead || (parseMoneyClient._lead = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/));
+  const ISO_TRAIL_3 = (typeof CLIENT_ISO_TRAIL_3_RE !== 'undefined') ? CLIENT_ISO_TRAIL_3_RE : (parseMoneyClient._trail || (parseMoneyClient._trail = /(?:^|[\s\d.)])([A-Za-z]{3})$/));
   const SYM_LEAD = /^[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]/;
   const SYM_TRAIL = /[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]$/;
   const isLet = c => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
@@ -2987,10 +3049,13 @@ function parseMoneyClient(v, opts) {
     if (s.startsWith('(') && s.endsWith(')')) { neg = !neg; s = s.slice(1, -1).trim(); }
     if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1).trim(); }
     if (s.length && (s[0] === '-' || s[0] === '+')) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
-    if (s.length && isLet(s.charCodeAt(0))) s = s.replace(ISO_STRIP_LEAD, '').trim();
-    if (s.length && isLet(s.charCodeAt(s.length - 1))) {
-      const tm = s.match(ISO_TRAIL);
-      if (tm) s = s.slice(0, -tm[1].length).trim();
+    if (s.length >= 3 && isLet(s.charCodeAt(0))) {
+      const lm = ISO_LEAD_3.exec(s);
+      if (lm && ISO_CODES.has(lm[1].toUpperCase())) s = s.slice(lm[0].length).trim();
+    }
+    if (s.length >= 3 && isLet(s.charCodeAt(s.length - 1))) {
+      const tm = ISO_TRAIL_3.exec(s);
+      if (tm && ISO_CODES.has(tm[1].toUpperCase())) s = s.slice(0, -tm[1].length).trim();
     }
     if (s.indexOf('$') >= 0) {
       for (let j = 0; j < MULTI.length; j++) {
@@ -8357,7 +8422,7 @@ function buildUniversalNumericRollup() {
     if (!fl.records || !fl.records.length) continue;
     const cols = [];
     const isDocPseudo = fl.format === 'PDF' || fl.format === 'RTF' || fl.format === 'PPTX' || /^(pdf|rtf|pptx)\./i.test(String(fl.structurePath || ''));
-    const fbCurCol = isDocPseudo ? null : detectCurrencyColClient(fl.headers);
+    const fbCurCol = isDocPseudo ? null : detectCurrencyColClient(fl.headers, fl.records);
     const fbRowCurs = fbCurCol ? fl.records.map(r => r.fields[fbCurCol]) : null;
     const fbIsTabular = !isDocPseudo && fl.format !== 'EML' && fl.format !== 'TEXT' && fl.format !== 'LOG' && fl.format !== 'INI' && fl.format !== 'TOML';
     for (const hd of fl.headers || []) {
@@ -11414,11 +11479,11 @@ function renderWorkspaceTrustBanner() {
   const alerts = Array.isArray(v.alerts) ? v.alerts : [];
   const gaps = Array.isArray(v.gaps) ? v.gaps : [];
   const pending = Array.isArray(v.pendingMembers) ? v.pendingMembers : [];
-  if (!alerts.length && !gaps.length && !pending.length) return '';
+  const hasMissing = alerts.some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_RECEIPT_JUNK' || a.code === 'E_CHAIN'))
+    || (Array.isArray(v.receipts) && v.receipts.some(r => r && !r.ok && ['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE'].includes(r.code)));
+  if (!alerts.length && !gaps.length && !pending.length && !hasMissing) return '';
   const owner = isLocalOwnerSession();
   const mismatch = alerts.find(a => a && (a.code === 'E_LEGACY_PIN_MISMATCH' || a.code === 'E_FOUNDER_MISMATCH'));
-  const hasMissing = alerts.some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_CHAIN'))
-    || (Array.isArray(v.receipts) && v.receipts.some(r => r && !r.ok && ['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE'].includes(r.code)));
   const phrase = (mismatch && mismatch.confirmationPhrase) || 'RESET workspace';
   let out = '<section class="panel" id="trustAlertBanner" style="margin:0 0 .85rem;border-color:rgba(217,98,98,.5);background:rgba(217,98,98,.08)">';
   if (alerts.length) {
@@ -11438,14 +11503,14 @@ function renderWorkspaceTrustBanner() {
         }
       }
     }
-    if (hasMissing && owner) {
-      out += '<div class="row" style="margin-top:.4rem"><button class="btn" id="btnToggleRecoverForm">' + (showRecoverForm ? 'Hide Recovery Form' : 'Recover Receipt Gap…') + '</button></div>';
-      if (showRecoverForm) {
-        out += '<div id="recoverGapForm" style="margin-top:.5rem;padding:.55rem;border:1px solid var(--border-strong);border-radius:8px;background:var(--card)">' +
-          '<input class="ai-in" id="recoverReasonIn" placeholder="Explain the missing, junk, or altered receipt (invalid files are quarantined; gap stays visible)">' +
-          '<div class="row" style="margin-top:.45rem"><button class="btn primary" id="btnSubmitRecoverGap" data-endpoint="/api/receipts/recover-gap" ' + (trustActionBusy ? 'disabled' : '') + '>Record Gap Recovery</button></div>' +
-          '</div>';
-      }
+  }
+  if (hasMissing && owner) {
+    out += '<div class="row" style="margin-top:.4rem"><button class="btn" id="btnToggleRecoverForm">' + (showRecoverForm ? 'Hide Recovery Form' : 'Recover Receipt Gap…') + '</button></div>';
+    if (showRecoverForm) {
+      out += '<div id="recoverGapForm" style="margin-top:.5rem;padding:.55rem;border:1px solid var(--border-strong);border-radius:8px;background:var(--card)">' +
+        '<input class="ai-in" id="recoverReasonIn" placeholder="Explain the missing, junk, or altered receipt (invalid files are quarantined; gap stays visible)">' +
+        '<div class="row" style="margin-top:.45rem"><button class="btn primary" id="btnSubmitRecoverGap" data-endpoint="/api/receipts/recover-gap" ' + (trustActionBusy ? 'disabled' : '') + '>Record Gap Recovery</button></div>' +
+        '</div>';
     }
   }
   if (pending.length) {
