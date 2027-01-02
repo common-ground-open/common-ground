@@ -116,9 +116,9 @@ function sanitizeMcpRoomEvent(ev) {
     kind: cleanUntrustedMcpField(ev.kind, 32),
     createdAt: cleanUntrustedMcpField(ev.createdAt, 48),
     redacted: Boolean(ev.redacted),
-    signatureStatus: ['verified', 'unsigned', 'invalid'].includes(ev.signatureStatus) ? ev.signatureStatus : 'unsigned'
+    signatureStatus: ['verified', 'unverified', 'unsigned', 'invalid'].includes(ev.signatureStatus) ? ev.signatureStatus : 'unsigned'
   };
-  if (safeEvent.signatureStatus === 'invalid' && ev.signatureReason !== undefined) {
+  if ((safeEvent.signatureStatus === 'invalid' || safeEvent.signatureStatus === 'unverified') && ev.signatureReason !== undefined) {
     safeEvent.signatureReason = cleanUntrustedMcpField(ev.signatureReason, 80);
   }
   if (safeEvent.signatureStatus === 'verified') {
@@ -940,9 +940,11 @@ export function createCommonGroundMcpHandler(options = {}) {
       for (const ev of safeEvents) {
         const sigTag = ev.signatureStatus === 'verified'
           ? ' [signed]'
-          : (ev.signatureStatus === 'invalid'
-            ? ` [INVALID SIGNATURE: ${ev.signatureReason || 'invalid'}]`
-            : ' [unsigned]');
+          : (ev.signatureStatus === 'unverified'
+            ? ` [signer not verified: ${ev.signatureReason || 'untrusted_signer'}]`
+            : (ev.signatureStatus === 'invalid'
+              ? ` [INVALID SIGNATURE: ${ev.signatureReason || 'invalid'}]`
+              : ' [unsigned]'));
         if (ev.redacted) {
           lines.push(`- [${ev.createdAt}]${sigTag} (redacted by ${ev.redactedBy})`);
         } else if (ev.kind === 'message') {
