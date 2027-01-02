@@ -1620,26 +1620,81 @@ function triageHandledKey(rel, hash) {
   return cleanRel + '::' + cleanHash;
 }
 
-function buildMessageTriage(entries) {
+const DRAFT_CHECK_MAX_CHARS = 128 * 1024;
+const REPLY_COVERAGE_MAX_POINTS = 30;
+const DRAFT_AUDIENCE_GATE_RE = /\b(?:applies\s+to|only\s+applies\s+to|this\s+(?:applies|notice\s+applies|message\s+applies|affects|impacts)|(?:affected|impacted|target)\s+(?:users|teams|groups|systems|hosts|departments|owners|staff|faculty|students)|who\s+(?:is\s+affected|needs\s+to\s+act|this\s+affects)|if\s+you\s+(?:run|use|manage|own|administer|are|still|have\s+(?!(?:any\s+)?(?:questions?|concerns?|feedback|trouble|issues?|problems?|comments?|thoughts?)\b|a\s+(?:question|concern|moment|minute|second)\b))|all\s+[a-z0-9_-]{2,24}(?:\s+[a-z0-9_-]{2,24}){0,2}\s+(?:owners|admins|administrators|users|teams|managers|maintainers|operators|leads|staff)|action\s+required\s+(?:for|by|from)\b|no\s+action\s+(?:is\s+)?(?:required|needed)|for\s+(?:your\s+)?(?:info|information|awareness)\s+only|\bfyi\s+only\b|scope\s*:|audience\s*:|who\s+must\s+act\s*:)|(?:^|\n)\s*(?:attention|attn)\s*:?\s*[a-z0-9][^\n:]{1,64}:|(?:^|\n)\s*for\s+[a-z0-9][^\n:.!?]{1,64}\s+only\b|(?:^|\n)\s*(?:to|for)\s*:\s*[a-z0-9]|(?:^|\n)\s*[a-z0-9][a-z0-9/._ -]{1,48}\s+(?:users|owners|admins|administrators|managers|maintainers|operators|leads|staff|faculty|students|teams|holders|coordinators)\s*:/i;
+const REPLY_ASK_RE = /\b(?:please|kindly)\s+[a-z]{3,}|\b(?:let\s+(?:me|us)\s+know|keep\s+(?:me|us)\s+posted|get\s+back\s+to\s+(?:me|us)|i\s+(?:still\s+|also\s+|really\s+)?need\b|we\s+(?:still\s+|also\s+)?need\b|(?:looking|waiting)\s+for\s+(?:your|the|an?|confirmation|approval|sign-?off|feedback|numbers?|figures?|counts?|totals?|updates?)|(?:would|we'd|i'd)\s+appreciate\s+(?:your|the|an?|if\s+you))|(?:^|[;:]\s+)(?:(?:could|would|can|will)\s+you\s+(?:please\s+|kindly\s+)?[a-z]{3,}|(?:send|share|provide|confirm|verify|forward|supply|submit|upload|attach|include|specify|clarify|outline|list|report|check|review|approve|update|complete|fill\s+out|tell|give|drop)\s+(?:me\b|us\b|over\b|along\b|back\b|the\b|your\b|our\b|a\b|an\b|any\b|all\b|each\b|these\b|those\b|this\b|that\b|updated\b|current\b|final\b|latest\b|revised\b|whether\b|if\b|what\b|when\b|where\b|who\b|which\b|how\b|[a-z0-9_-]+\s+(?:count|counts|number|numbers|figure|figures|total|totals|budget|status|list|report|file|sheet|table|plan|date|dates|window|schedule)))/i;
+const REPLY_CONTENT_EXTRA_STOP = new Set(['please', 'thanks', 'thank', 'hello', 'hi', 'dear', 'regards', 'best', 'team', 'everyone', 'let', 'know', 'sure', 'need', 'needs', 'want', 'question', 'questions', 'email', 'message', 'attached', 'below', 'above', 'could', 'would', 'should', 'will', 'also', 'just', 'still', 'back', 'make', 'take', 'give', 'tell', 'send', 'confirm', 'check', 'review', 'reply', 'respond', 'share', 'provide']);
+
+function msgModelToEntries(model) {
+  if (!model) return { entries: [], entities: [] };
+  if (Array.isArray(model)) return { entries: model, entities: [] };
+  const files = Array.isArray(model.files) ? model.files : [];
+  const entries = [];
+  for (const fl of files) {
+    if (!fl || fl.messageMeta) continue;
+    const headers = Array.isArray(fl.headers) ? fl.headers : [];
+    const totalRecs = Number(fl.recordCount) || 0;
+    let rows = null;
+    let truncated = Boolean(fl.truncated);
+    if (Array.isArray(fl.rows)) {
+      rows = fl.rows;
+      truncated = Boolean(fl.truncated || (totalRecs > 0 && rows.length < totalRecs));
+    } else if (fl.biData && Array.isArray(fl.biData.cols) && Array.isArray(fl.biData.rows) && fl.biData.rows.length > (Array.isArray(fl.records) ? fl.records.length : 0)) {
+      const cols = fl.biData.cols;
+      const cap = Math.min(fl.biData.rows.length, 20000);
+      rows = new Array(cap);
+      for (let i = 0; i < cap; i++) {
+        const arr = fl.biData.rows[i];
+        const fields = {};
+        for (let ci = 0; ci < cols.length; ci++) fields[cols[ci]] = arr[ci + 1] ?? '';
+        rows[i] = { line: arr[0] || (i + 1), fields };
+      }
+      truncated = Boolean(fl.biData.truncatedBi || fl.biData.rows.length > 20000 || (totalRecs > 0 && cap < totalRecs) || headers.length > cols.length);
+    } else {
+      rows = Array.isArray(fl.records) ? fl.records : [];
+      truncated = Boolean(fl.truncated || (totalRecs > 0 && rows.length < totalRecs));
+    }
+    entries.push({ id: fl.id, rel: fl.rel, format: fl.format, hash: fl.hash, headers, fieldDims: fl.fieldDims, rows, truncated });
+  }
+  return { entries, entities: Array.isArray(model.entities) ? model.entities : [] };
+}
+
+function msgBuildWorkspaceIndex(entries, extraEntities) {
   const list = Array.isArray(entries) ? entries : [];
-  const emls = list.filter(e => e && e.messageMeta);
-  const out = { schema: 'cg-message-triage.v1', messageCount: emls.length, counts: { applies: 0, needsReview: 0, likelySkip: 0 }, indexCapped: false, items: [] };
-  if (!emls.length) return out;
   const exactIdx = new Map();
   const partialIdx = new Map();
   const partialPhraseIdx = new Map();
   const phraseIdx = new Map();
+  const termRowCounts = new Map();
+  const knownIdPrefixes = new Set();
   let exactSize = 0;
   let partialSize = 0;
   let partialPhraseSize = 0;
   let phraseSize = 0;
   let indexCapped = false;
+  let hasTruncatedTable = false;
+  let tabularFileCount = 0;
   const MAX_DISTINCT_PER_COL = 20000;
   const MAX_EXACT_KEYS = 120000;
   const MAX_PARTIAL_KEYS = 120000;
   const MAX_PARTIAL_PHRASES = 120000;
   const MAX_PHRASE_ENTRIES = 60000;
+  const bumpRowCount = (key, fileRel, col, capped, delta) => {
+    const k = key + '\x00' + fileRel + '\x00' + col;
+    const prev = termRowCounts.get(k);
+    if (prev) {
+      prev.count += delta;
+      if (capped) prev.capped = true;
+    } else if (termRowCounts.size < MAX_EXACT_KEYS) {
+      termRowCounts.set(k, { count: delta, capped: Boolean(capped) });
+    }
+  };
   const addExact = (key, rec) => {
+    if (key.startsWith('id:')) {
+      const pm = /^id:([A-Z]{2,6})-\d+$/.exec(key);
+      if (pm) knownIdPrefixes.add(pm[1]);
+    }
     let arr = exactIdx.get(key);
     if (!arr) {
       if (exactSize >= MAX_EXACT_KEYS) { indexCapped = true; return; }
@@ -1697,8 +1752,11 @@ function buildMessageTriage(entries) {
       if (pair.length >= 6) addPartialPhrase(pair, { ...rec, matchedWord: pair });
     }
   };
+  const trackCounts = Array.isArray(extraEntities);
   for (const e of list) {
     if (!e || e.messageMeta || !Array.isArray(e.rows) || !Array.isArray(e.headers)) continue;
+    tabularFileCount++;
+    if (e.truncated) hasTruncatedTable = true;
     const dims = e.fieldDims || {};
     const normHdrs = e.headers.map(h => msgNormHeader(h));
     const hasStrictPersonCol = e.headers.some((h, idx) => MSG_STRICT_PERSON_COL_RE.test(normHdrs[idx]) || (dims[h] === 'person' && !MSG_AMBIGUOUS_PERSON_COL_RE.test(normHdrs[idx]) && !/email|mail/i.test(normHdrs[idx])));
@@ -1723,23 +1781,45 @@ function buildMessageTriage(entries) {
         : '';
       if (!kind) continue;
       const seen = new Set();
+      const rawKeyMap = trackCounts ? new Map() : null;
       const maxRows = Math.min(e.rows.length, 100000);
+      const rowCapped = Boolean(e.truncated || e.rows.length > maxRows);
+      if (rowCapped) hasTruncatedTable = true;
       if (e.rows.length > maxRows) indexCapped = true;
       for (let ri = 0; ri < maxRows; ri++) {
         const r = e.rows[ri];
         const raw = String((r.fields && r.fields[hd]) ?? '').trim();
-        if (!raw || raw.length > 200 || seen.has(raw)) continue;
-        if (seen.size >= MAX_DISTINCT_PER_COL) { indexCapped = true; break; }
+        if (!raw || raw.length > 200) continue;
+        if (seen.has(raw)) {
+          if (trackCounts) {
+            const keys = rawKeyMap.get(raw);
+            if (keys) for (const k of keys) bumpRowCount(k, e.rel, hd, rowCapped, 1);
+          }
+          continue;
+        }
+        if (seen.size >= MAX_DISTINCT_PER_COL) { indexCapped = true; hasTruncatedTable = true; break; }
         seen.add(raw);
         const rec = { fileId: e.id, fileRel: e.rel, rowLine: r.line || 0, col: hd };
+        const regKeys = trackCounts ? [] : null;
         if ((kind === 'term' || kind === 'partialTerm') && /^(?:\d{1,3}\.){3}\d{1,3}$/.test(raw)) {
-          if (kind === 'term') addExact('ip:' + raw, { ...rec, term: raw });
+          if (kind === 'term') {
+            const k = 'ip:' + raw;
+            addExact(k, { ...rec, term: raw });
+            if (regKeys) regKeys.push(k);
+          }
+          if (rawKeyMap && regKeys.length) { rawKeyMap.set(raw, regKeys); for (const k of regKeys) bumpRowCount(k, e.rel, hd, rowCapped, 1); }
           continue;
         }
         if (kind === 'email') {
-          for (const em of findEmails(raw, 2)) addExact('em:' + em.toLowerCase(), { ...rec, term: em.toLowerCase() });
+          for (const em of findEmails(raw, 2)) {
+            const k = 'em:' + em.toLowerCase();
+            addExact(k, { ...rec, term: em.toLowerCase() });
+            if (regKeys) regKeys.push(k);
+          }
         } else if (kind === 'id') {
-          addExact('id:' + raw.toUpperCase(), { ...rec, term: raw.toUpperCase() });
+          const k = 'id:' + raw.toUpperCase();
+          addExact(k, { ...rec, term: raw.toUpperCase() });
+          if (regKeys) regKeys.push(k);
         } else {
           const parts = msgTokenizeWords(raw, 32);
           if (!parts.length || (parts.length === 1 && /^\d+$/.test(parts[0]))) continue;
@@ -1764,10 +1844,13 @@ function buildMessageTriage(entries) {
           } else if (parts.length === 1) {
             const w = parts[0];
             if (w.length >= 2 && !MSG_TRIAGE_STOP.has(w) && (w.length >= 4 || !MSG_SHORT_STOP.has(w))) {
-              addExact('t:' + w, { ...rec, term: raw });
+              const k = 't:' + w;
+              addExact(k, { ...rec, term: raw });
+              if (regKeys) regKeys.push(k);
             }
             if (splitParts && splitParts.length >= 2) {
               addPhrase(splitParts, { ...rec, term: raw });
+              if (regKeys) regKeys.push('ph:' + splitParts.join(' '));
               indexPartialPairs(splitParts, { ...rec, term: raw }, false);
               for (const pw of splitParts) {
                 if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
@@ -1777,13 +1860,19 @@ function buildMessageTriage(entries) {
             }
           } else {
             addPhrase(parts, { ...rec, term: raw });
+            if (regKeys) regKeys.push('ph:' + parts.join(' '));
             indexPartialPairs(parts, { ...rec, term: raw }, false);
             if (splitParts && splitParts.length >= 2) {
               addPhrase(splitParts, { ...rec, term: raw });
+              if (regKeys) regKeys.push('ph:' + splitParts.join(' '));
               indexPartialPairs(splitParts, { ...rec, term: raw }, false);
             }
             const joined = parts.join('');
-            if (joined.length >= 6 && !MSG_TRIAGE_STOP.has(joined)) addExact('t:' + joined, { ...rec, term: raw });
+            if (joined.length >= 6 && !MSG_TRIAGE_STOP.has(joined)) {
+              const k = 't:' + joined;
+              addExact(k, { ...rec, term: raw });
+              if (regKeys) regKeys.push(k);
+            }
             const idxWords = splitParts ? [...parts, ...splitParts] : parts;
             for (const pw of idxWords) {
               if (pw.length >= 2 && !/^\d+$/.test(pw) && /[a-z]/.test(pw) && !MSG_TRIAGE_STOP.has(pw) && !(pw.length <= 3 && MSG_SHORT_STOP.has(pw))) {
@@ -1792,107 +1881,263 @@ function buildMessageTriage(entries) {
             }
           }
         }
+        if (rawKeyMap && regKeys.length) {
+          rawKeyMap.set(raw, regKeys);
+          for (const k of regKeys) bumpRowCount(k, e.rel, hd, rowCapped, 1);
+        }
       }
     }
   }
+  if (Array.isArray(extraEntities)) {
+    for (const ent of extraEntities) {
+      if (!ent || !ent.key) continue;
+      const src = Array.isArray(ent.sources) && ent.sources[0] ? ent.sources[0] : null;
+      if (!src || !src.fileRel) continue;
+      const rawKey = String(ent.key).trim();
+      let idxKey = '';
+      if (ent.dimension === 'person' && rawKey.indexOf('@') > 0) idxKey = 'em:' + rawKey.toLowerCase();
+      else if (ent.dimension === 'cost_center' || ent.dimension === 'asset' || /^CC-\d+$/i.test(rawKey) || /^(?!CC-|OFF-)[A-Z]{2,6}-\d{2,7}$/i.test(rawKey)) idxKey = 'id:' + rawKey.toUpperCase();
+      if (idxKey && !exactIdx.has(idxKey)) {
+        addExact(idxKey, { fileId: src.fileId || '', fileRel: src.fileRel, rowLine: src.line || 1, col: src.field || ent.dimension || 'entity', term: idxKey.slice(3) });
+      }
+    }
+  }
+  return { exactIdx, partialIdx, partialPhraseIdx, phraseIdx, indexCapped, hasTruncatedTable, knownIdPrefixes, tabularFileCount, termRowCounts };
+}
+
+const MSG_DRAFT_INDEX_CACHE = new WeakMap();
+
+function msgGetDraftWorkspaceIndex(model) {
+  if (!model || typeof model !== 'object' || Array.isArray(model)) {
+    const { entries, entities } = msgModelToEntries(model);
+    return msgBuildWorkspaceIndex(entries, entities);
+  }
+  const filesRef = Array.isArray(model.files) ? model.files : null;
+  const filesLen = filesRef ? filesRef.length : 0;
+  const entLen = Array.isArray(model.entities) ? model.entities.length : 0;
+  const fp = String(model.workspaceFingerprint || '');
+  const rootName = String(model.rootName || '');
+  const cached = MSG_DRAFT_INDEX_CACHE.get(model);
+  if (cached && cached.filesRef === filesRef && cached.filesLen === filesLen && cached.entLen === entLen && cached.fp === fp && cached.rootName === rootName) {
+    return cached.idx;
+  }
+  const { entries, entities } = msgModelToEntries(model);
+  const idx = msgBuildWorkspaceIndex(entries, entities);
+  MSG_DRAFT_INDEX_CACHE.set(model, { filesRef, filesLen, entLen, fp, rootName, idx });
+  return idx;
+}
+
+function msgStripLeadingEmailHeaders(rawText, existingSubject) {
+  const src = String(rawText == null ? '' : rawText).replace(/\r\n?/g, '\n');
+  const lines = src.split('\n');
+  let i = 0;
+  while (i < lines.length && !lines[i].trim()) i++;
+  const startIdx = i;
+  const hdrRe = /^(from|sent|date|to|cc|bcc|subject|reply-to|sender|delivered-to|message-id|importance|priority)\s*:\s*(.*)$/i;
+  let headerCount = 0;
+  let sawSubject = false;
+  let extractedSubject = '';
+  let prevHeaderText = '';
+  while (i < lines.length) {
+    const rawLn = lines[i];
+    if (!rawLn.trim()) break;
+    const hm = hdrRe.exec(rawLn);
+    if (hm) {
+      headerCount++;
+      prevHeaderText = hm[2] || '';
+      if (hm[1].toLowerCase() === 'subject') {
+        sawSubject = true;
+        if (!extractedSubject && prevHeaderText.trim()) extractedSubject = prevHeaderText.trim();
+      }
+      i++;
+      continue;
+    }
+    if (headerCount > 0 && /^[ \t]+\S/.test(rawLn)) {
+      let allowFold = /[,;]\s*$/.test(prevHeaderText);
+      if (!allowFold) {
+        for (let k = i + 1; k < lines.length && k <= i + 12; k++) {
+          if (!lines[k].trim()) { allowFold = true; break; }
+          if (!/^[ \t]+\S/.test(lines[k]) && !hdrRe.test(lines[k])) break;
+        }
+      }
+      if (allowFold) {
+        prevHeaderText = rawLn.trim();
+        i++;
+        continue;
+      }
+    }
+    break;
+  }
+  if (headerCount >= 2 || (headerCount === 1 && sawSubject)) {
+    while (i < lines.length && !lines[i].trim()) i++;
+    return {
+      bodyText: lines.slice(i).join('\n'),
+      subject: String(existingSubject || '').trim() || extractedSubject
+    };
+  }
+  return {
+    bodyText: startIdx > 0 ? lines.slice(startIdx).join('\n') : src,
+    subject: String(existingSubject || '').trim()
+  };
+}
+
+function msgIsGreetingOnlyPara(text) {
+  const raw = String(text || '').trim();
+  if (!raw || raw.indexOf('?') >= 0) return false;
+  if (emlFindCta(raw) || MSG_DEADLINE_RE.test(raw) || DRAFT_AUDIENCE_GATE_RE.test(raw)) return false;
+  const cleaned = raw.replace(/[,:!.\-\u2013\u2014\s]+$/, '').trim();
+  if (!cleaned) return false;
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 9) return false;
+  return /^(?:hi|hello|hey|dear|good\s+(?:morning|afternoon|evening|day)|greetings|welcome|happy\s+(?:monday|tuesday|wednesday|thursday|friday|weekend|new\s+year|holidays?))(?:\s+[a-z0-9'._/-]+){0,6}$/i.test(cleaned);
+}
+
+function msgIsBulletListPara(text) {
+  const rawLines = String(text || '').split('\n');
+  const lines = [];
+  for (const ln of rawLines) {
+    const tr = ln.trim();
+    if (tr) lines.push(tr);
+  }
+  if (lines.length < 3) return false;
+  const listRe = /^(?:[-*\u2022]|\d+[.)]|[a-z][.)])\s+/i;
+  let bulletLines = 0;
+  let introWords = 0;
+  let inList = false;
+  let curItemWords = 0;
+  let maxItemWords = 0;
+  for (const ln of lines) {
+    if (listRe.test(ln)) {
+      if (inList && curItemWords > maxItemWords) maxItemWords = curItemWords;
+      inList = true;
+      bulletLines++;
+      curItemWords = ln.replace(listRe, '').split(/\s+/).filter(Boolean).length;
+    } else if (!inList) {
+      introWords += ln.split(/\s+/).filter(Boolean).length;
+    } else {
+      curItemWords += ln.split(/\s+/).filter(Boolean).length;
+    }
+  }
+  if (inList && curItemWords > maxItemWords) maxItemWords = curItemWords;
+  return Boolean(bulletLines >= 3 && bulletLines / lines.length >= 0.7 && maxItemWords <= 40 && introWords <= 45);
+}
+
+function msgScanTextAgainstIndex(idx, text, para, isBody, state) {
+  const words = msgTokenizeWords(text);
+  if (words._capped) state.scanCapped = true;
+  const pushMatch = (targetArr, seenSet, key, r, pNum, maxN) => {
+    if (seenSet.has(key) || targetArr.length >= maxN) return;
+    seenSet.add(key);
+    const item = { fileId: r.fileId, fileRel: r.fileRel, rowLine: r.rowLine, col: r.col, term: r.term, ...(r.matchedWord ? { matchedWord: r.matchedWord } : {}), para: pNum };
+    if (idx.termRowCounts) {
+      const cnt = idx.termRowCounts.get(key + '\x00' + r.fileRel + '\x00' + r.col);
+      if (cnt) { item.rowCount = cnt.count; item.rowCountCapped = Boolean(cnt.capped); }
+    }
+    targetArr.push(item);
+  };
+  for (const idKey of msgIdTerms(text, isBody)) {
+    const recs = idx.exactIdx.get(idKey);
+    if (recs) {
+      if (isBody) pushMatch(state.matches, state.seenTerm, idKey, recs[0], para, state.maxExact || 8);
+      else if (!state.seenTerm.has(idKey) && state.nonBodyMatches) pushMatch(state.nonBodyMatches, state.seenNbMatch, idKey, recs[0], para, 6);
+    }
+  }
+  const scanPhraseList = (wList) => {
+    for (let k = 0; k + 1 < wList.length; k++) {
+      const pairKey = wList[k] + ' ' + wList[k + 1];
+      const cands = idx.phraseIdx.get(pairKey);
+      if (cands) {
+        for (const c of cands) {
+          const pl = c.words.length;
+          if (k + pl > wList.length) continue;
+          let ok = true;
+          for (let j = 2; j < pl; j++) if (wList[k + j] !== c.words[j]) { ok = false; break; }
+          if (ok) {
+            const pKey = 'ph:' + c.sig;
+            if (isBody) pushMatch(state.matches, state.seenTerm, pKey, c.rec, para, state.maxExact || 8);
+            else if (!state.seenTerm.has(pKey) && state.nonBodyMatches) pushMatch(state.nonBodyMatches, state.seenNbMatch, pKey, c.rec, para, 6);
+          }
+        }
+      }
+      const pp = idx.partialPhraseIdx.get(pairKey);
+      if (pp) {
+        const ppKey = 'pp:' + pairKey;
+        if (isBody) pushMatch(state.partialMatches, state.seenPartial, ppKey, pp[0], para, state.maxPartial || 4);
+        else if (!state.seenTerm.has('ph:' + pairKey) && !state.seenPartial.has(ppKey) && state.nonBodyMatches) pushMatch(state.nonBodyMatches, state.seenNbMatch, ppKey, pp[0], para, 6);
+      }
+    }
+  };
+  scanPhraseList(words);
+  if (words.some(w => w.indexOf('-') >= 0)) {
+    const splitWords = [];
+    for (let wi = 0; wi < words.length && splitWords.length < 20000; wi++) {
+      const w = words[wi];
+      if (w.indexOf('-') >= 0) {
+        for (const part of w.split('-')) {
+          if (part && splitWords.length < 20000) splitWords.push(part);
+        }
+      } else {
+        splitWords.push(w);
+      }
+    }
+    scanPhraseList(splitWords);
+  }
+  for (const t of msgCandidateTerms(text, words)) {
+    const ex = idx.exactIdx.get('t:' + t);
+    if (ex) {
+      if (isBody) pushMatch(state.matches, state.seenTerm, 't:' + t, ex[0], para, state.maxExact || 8);
+      else if (!state.seenTerm.has('t:' + t) && state.nonBodyMatches) pushMatch(state.nonBodyMatches, state.seenNbMatch, 't:' + t, ex[0], para, 6);
+    }
+    if (t.indexOf(' ') < 0) {
+      const pr = idx.partialIdx.get('p:' + t);
+      if (pr) {
+        if (isBody) pushMatch(state.partialMatches, state.seenPartial, 'p:' + t, pr[0], para, state.maxPartial || 4);
+        else if (!state.seenTerm.has('t:' + t) && !state.seenPartial.has('p:' + t) && state.nonBodyMatches) pushMatch(state.nonBodyMatches, state.seenNbMatch, 'p:' + t, pr[0], para, 6);
+      }
+    }
+  }
+}
+
+function buildMessageTriage(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const emls = list.filter(e => e && e.messageMeta);
+  const out = { schema: 'cg-message-triage.v1', messageCount: emls.length, counts: { applies: 0, needsReview: 0, likelySkip: 0 }, indexCapped: false, items: [] };
+  if (!emls.length) return out;
+  const idx = msgBuildWorkspaceIndex(list, null);
+  const indexCapped = idx.indexCapped;
   out.indexCapped = indexCapped;
   const items = [];
   for (const e of emls) {
     const mm = e.messageMeta;
     const sg = mm.signals || { ctas: [], ctaCount: 0, deadlines: [], deadlineCount: 0, questions: [], questionCount: 0, cves: [], nonBodyActionCount: 0, nonBodyCtas: [], nonBodyDeadlines: [], nonBodyCves: [] };
-    const matches = [];
-    const partialMatches = [];
-    const nonBodyMatches = [];
-    const seenTerm = new Set();
-    const seenPartial = new Set();
-    const seenNbMatch = new Set();
-    let scanCapped = false;
-    const pushMatch = (targetArr, seenSet, key, r, para, maxN) => {
-      if (seenSet.has(key) || targetArr.length >= maxN) return;
-      seenSet.add(key);
-      targetArr.push({ fileId: r.fileId, fileRel: r.fileRel, rowLine: r.rowLine, col: r.col, term: r.term, ...(r.matchedWord ? { matchedWord: r.matchedWord } : {}), para });
+    const scanState = {
+      matches: [],
+      partialMatches: [],
+      nonBodyMatches: [],
+      seenTerm: new Set(),
+      seenPartial: new Set(),
+      seenNbMatch: new Set(),
+      scanCapped: false,
+      maxExact: 8,
+      maxPartial: 4
     };
-    const scanTextInto = (text, para, isBody) => {
-      const words = msgTokenizeWords(text);
-      if (words._capped) scanCapped = true;
-      for (const idKey of msgIdTerms(text, isBody)) {
-        const recs = exactIdx.get(idKey);
-        if (recs) {
-          if (isBody) pushMatch(matches, seenTerm, idKey, recs[0], para, 8);
-          else if (!seenTerm.has(idKey)) pushMatch(nonBodyMatches, seenNbMatch, idKey, recs[0], para, 6);
-        }
-      }
-      const scanPhraseList = (wList) => {
-        for (let k = 0; k + 1 < wList.length; k++) {
-          const pairKey = wList[k] + ' ' + wList[k + 1];
-          const cands = phraseIdx.get(pairKey);
-          if (cands) {
-            for (const c of cands) {
-              const pl = c.words.length;
-              if (k + pl > wList.length) continue;
-              let ok = true;
-              for (let j = 2; j < pl; j++) if (wList[k + j] !== c.words[j]) { ok = false; break; }
-              if (ok) {
-                const pKey = 'ph:' + c.sig;
-                if (isBody) pushMatch(matches, seenTerm, pKey, c.rec, para, 8);
-                else if (!seenTerm.has(pKey)) pushMatch(nonBodyMatches, seenNbMatch, pKey, c.rec, para, 6);
-              }
-            }
-          }
-          const pp = partialPhraseIdx.get(pairKey);
-          if (pp) {
-            const ppKey = 'pp:' + pairKey;
-            if (isBody) pushMatch(partialMatches, seenPartial, ppKey, pp[0], para, 4);
-            else if (!seenTerm.has('ph:' + pairKey) && !seenPartial.has(ppKey)) pushMatch(nonBodyMatches, seenNbMatch, ppKey, pp[0], para, 6);
-          }
-        }
-      };
-      scanPhraseList(words);
-      if (words.some(w => w.indexOf('-') >= 0)) {
-        const splitWords = [];
-        for (let wi = 0; wi < words.length && splitWords.length < 20000; wi++) {
-          const w = words[wi];
-          if (w.indexOf('-') >= 0) {
-            for (const part of w.split('-')) {
-              if (part && splitWords.length < 20000) splitWords.push(part);
-            }
-          } else {
-            splitWords.push(w);
-          }
-        }
-        scanPhraseList(splitWords);
-      }
-      for (const t of msgCandidateTerms(text, words)) {
-        const ex = exactIdx.get('t:' + t);
-        if (ex) {
-          if (isBody) pushMatch(matches, seenTerm, 't:' + t, ex[0], para, 8);
-          else if (!seenTerm.has('t:' + t)) pushMatch(nonBodyMatches, seenNbMatch, 't:' + t, ex[0], para, 6);
-        }
-        if (t.indexOf(' ') < 0) {
-          const pr = partialIdx.get('p:' + t);
-          if (pr) {
-            if (isBody) pushMatch(partialMatches, seenPartial, 'p:' + t, pr[0], para, 4);
-            else if (!seenTerm.has('t:' + t) && !seenPartial.has('p:' + t)) pushMatch(nonBodyMatches, seenNbMatch, 'p:' + t, pr[0], para, 6);
-          }
-        }
-      }
-    };
-    scanTextInto(mm.subject, 0, true);
+    msgScanTextAgainstIndex(idx, mm.subject, 0, true, scanState);
     for (let pi = 0; pi < mm.paragraphs.length; pi++) {
       const p = mm.paragraphs[pi];
       if (p.zone === 'body') {
-        scanTextInto(p.text, p.para, true);
+        msgScanTextAgainstIndex(idx, p.text, p.para, true, scanState);
         if (p._splitCont && pi > 0 && mm.paragraphs[pi - 1].zone === 'body') {
-          scanTextInto(mm.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140), p.para, true);
+          msgScanTextAgainstIndex(idx, mm.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140), p.para, true, scanState);
         }
       } else {
-        scanTextInto(p.text, p.para, false);
+        msgScanTextAgainstIndex(idx, p.text, p.para, false, scanState);
         if (p._splitCont && pi > 0 && mm.paragraphs[pi - 1].zone === p.zone) {
-          scanTextInto(mm.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140).replace(/^>+\s*/, ''), p.para, false);
+          msgScanTextAgainstIndex(idx, mm.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140).replace(/^>+\s*/, ''), p.para, false, scanState);
         }
       }
     }
-    if (mm._altScanText) scanTextInto(mm._altScanText, 0, true);
+    if (mm._altScanText) msgScanTextAgainstIndex(idx, mm._altScanText, 0, true, scanState);
+    const { matches, partialMatches, nonBodyMatches, scanCapped } = scanState;
     const attachments = mm.attachments || [];
     const hasAttach = (mm.attachmentCount || attachments.length) > 0;
     const hasAction = sg.ctaCount > 0 || sg.deadlineCount > 0;
@@ -1960,6 +2205,516 @@ function buildMessageTriage(entries) {
   return out;
 }
 
+function msgIdsPresentInModel(model, ids) {
+  const found = new Set();
+  if (!model || !ids.length) return found;
+  const pats = ids.map(id => ({ id, re: new RegExp('(?:^|[^A-Za-z0-9])' + id + '(?![A-Za-z0-9])', 'i') }));
+  const scan = val => {
+    const s = String(val ?? '');
+    if (s.indexOf('-') < 0) return;
+    for (const p of pats) if (!found.has(p.id) && p.re.test(s)) found.add(p.id);
+  };
+  for (const e of msgModelToEntries(model).entries) {
+    for (const r of (e && e.rows) || []) {
+      const f = (r && r.fields) || {};
+      for (const k in f) scan(f[k]);
+      if (found.size === pats.length) return found;
+    }
+  }
+  for (const fl of (Array.isArray(model.files) ? model.files : [])) {
+    const mm = fl && fl.messageMeta;
+    if (!mm) continue;
+    scan(mm.subject);
+    for (const p of mm.paragraphs || []) scan(p && p.text);
+  }
+  return found;
+}
+
+function analyzeDraftMessage(draftText, model, opts = {}) {
+  const raw = String(draftText == null ? '' : draftText);
+  const inputTruncated = raw.length > DRAFT_CHECK_MAX_CHARS;
+  const rawNorm = (inputTruncated ? raw.slice(0, DRAFT_CHECK_MAX_CHARS) : raw).replace(/\r\n?/g, '\n');
+  const hdrStrip = msgStripLeadingEmailHeaders(rawNorm, emlClean((opts && opts.subject) || '', 240));
+  const bodySrc = hdrStrip.bodyText;
+  const subject = emlClean(hdrStrip.subject || '', 240);
+  const built = emlBuildParagraphs(bodySrc, subject);
+  const signals = emlExtractSignals(built.paragraphs, built.bodyParaCount);
+  const bodyParas = built.paragraphs.filter(p => p.zone === 'body');
+  const paraToBodyOrd = new Map();
+  let wordCount = 0;
+  const wallOfTextParagraphs = [];
+  for (let i = 0; i < bodyParas.length; i++) {
+    const p = bodyParas[i];
+    paraToBodyOrd.set(p.para, i + 1);
+    const wc = p.text.split(/\s+/).filter(Boolean).length;
+    wordCount += wc;
+    if (wc > 90 && !msgIsBulletListPara(p.text) && wallOfTextParagraphs.length < 12) {
+      wallOfTextParagraphs.push({ para: p.para, wordCount: wc, snippet: emlClean(p.text, 160) });
+    }
+  }
+  const estimatedReadSeconds = wordCount === 0 ? 0 : Math.max(5, Math.round((wordCount / 200) * 60));
+  const estimatedReadLabel = estimatedReadSeconds === 0
+    ? '0 sec'
+    : (estimatedReadSeconds < 60 ? ('~' + estimatedReadSeconds + ' sec') : ('~' + Math.max(1, Math.round(estimatedReadSeconds / 60)) + ' min'));
+  const loadLevel = wordCount === 0
+    ? 'empty'
+    : (wordCount <= 120 && wallOfTextParagraphs.length === 0 ? 'light' : (wordCount <= 300 && wallOfTextParagraphs.length <= 1 ? 'moderate' : 'heavy'));
+
+  const contentStartIdx = (bodyParas.length > 1 && msgIsGreetingOnlyPara(bodyParas[0].text)) ? 1 : 0;
+  const firstCtaPara = signals.ctas.length ? signals.ctas[0].para : null;
+  const firstDeadlinePara = signals.deadlines.length ? signals.deadlines[0].para : null;
+  let firstActionPara = null;
+  if (firstCtaPara !== null && firstDeadlinePara !== null) firstActionPara = Math.min(firstCtaPara, firstDeadlinePara);
+  else if (firstCtaPara !== null) firstActionPara = firstCtaPara;
+  else if (firstDeadlinePara !== null) firstActionPara = firstDeadlinePara;
+  const firstActionBodyOrd = firstActionPara !== null ? (paraToBodyOrd.get(firstActionPara) || 0) : 0;
+  const effectiveActionOrd = firstActionBodyOrd > 0 ? Math.max(1, firstActionBodyOrd - contentStartIdx) : 0;
+  let wordsBeforeFirstAction = 0;
+  if (effectiveActionOrd > 1) {
+    for (let i = contentStartIdx; i < firstActionBodyOrd - 1 && i < bodyParas.length; i++) {
+      wordsBeforeFirstAction += bodyParas[i].text.split(/\s+/).filter(Boolean).length;
+    }
+  }
+  const buriedAction = Boolean(
+    (effectiveActionOrd >= 3 && wordsBeforeFirstAction >= 35) ||
+    (effectiveActionOrd === 2 && wordsBeforeFirstAction >= 60)
+  );
+  const hasLaterBuriedAction = Boolean(signals.ctas.some(c => c.buried) || signals.deadlines.some(d => d.buried));
+  const gatePara = bodyParas[contentStartIdx] || bodyParas[0] || null;
+  const firstBodyText = (subject ? subject + '\n' : '') + (gatePara ? gatePara.text : '');
+  const hasAudienceGate = DRAFT_AUDIENCE_GATE_RE.test(firstBodyText);
+  const contentParaCount = Math.max(0, bodyParas.length - contentStartIdx);
+  const missingAudienceGate = Boolean(wordCount >= 40 && !hasAudienceGate && (signals.ctaCount > 0 || signals.deadlineCount > 0 || contentParaCount >= 2));
+
+  const idx = msgGetDraftWorkspaceIndex(model);
+  const workspaceLoaded = idx.tabularFileCount > 0;
+  const scanState = {
+    matches: [],
+    partialMatches: [],
+    nonBodyMatches: null,
+    seenTerm: new Set(),
+    seenPartial: new Set(),
+    seenNbMatch: new Set(),
+    scanCapped: false,
+    maxExact: 12,
+    maxPartial: 6
+  };
+  if (workspaceLoaded) {
+    if (subject) msgScanTextAgainstIndex(idx, subject, 0, true, scanState);
+    for (let pi = 0; pi < built.paragraphs.length; pi++) {
+      const p = built.paragraphs[pi];
+      if (p.zone !== 'body') continue;
+      msgScanTextAgainstIndex(idx, p.text, p.para, true, scanState);
+      if (p._splitCont && pi > 0 && built.paragraphs[pi - 1].zone === 'body') {
+        msgScanTextAgainstIndex(idx, built.paragraphs[pi - 1].text.slice(-140) + ' ' + p.text.slice(0, 140), p.para, true, scanState);
+      }
+    }
+  }
+  const exactDisplaySet = new Set(scanState.matches.map(m => m.fileRel + '\x00' + m.col + '\x00' + String(m.term || '').toLowerCase()));
+  const filteredPartials = scanState.partialMatches.filter(m => !exactDisplaySet.has(m.fileRel + '\x00' + m.col + '\x00' + String(m.term || '').toLowerCase()));
+  const unmatchedIds = [];
+  const seenUnmatched = new Set();
+  if (workspaceLoaded && !idx.indexCapped && !idx.hasTruncatedTable && idx.knownIdPrefixes && idx.knownIdPrefixes.size > 0) {
+    const checkIds = (txt, para) => {
+      const s = String(txt || '');
+      const idMatches = s.match(/\b(?:CC-\d+|(?!CC-|OFF-|CVE-)[A-Z]{2,6}-\d{2,7})\b/gi) || [];
+      for (const rawId of idMatches.slice(0, 40)) {
+        if (!/^[A-Z]{2,6}-\d+$/.test(rawId) && /^(?:mid|late|early|pre|post|page|pages|line|lines|row|rows|step|steps|part|parts|item|items|sec|chap|fig|vol|ver|rev|room|bldg|floor|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)-/i.test(rawId)) continue;
+        const up = rawId.toUpperCase();
+        if (/^CVE-\d{4}-\d{4,7}$/.test(up) || seenUnmatched.has(up) || unmatchedIds.length >= 8) continue;
+        const dashAt = up.indexOf('-');
+        const prefix = dashAt > 0 ? up.slice(0, dashAt) : '';
+        if (!prefix || !idx.knownIdPrefixes.has(prefix)) continue;
+        if (!idx.exactIdx.has('id:' + up) && !idx.exactIdx.has('t:' + up.toLowerCase())) {
+          seenUnmatched.add(up);
+          unmatchedIds.push({ id: up, kind: /^CC-/.test(up) ? 'cost_center' : 'asset_or_ticket', para });
+        }
+      }
+    };
+    if (subject) checkIds(subject, 0);
+    for (const p of bodyParas) checkIds(p.text, p.para);
+    if (unmatchedIds.length) {
+      const present = msgIdsPresentInModel(model, unmatchedIds.map(u => u.id));
+      for (let i = unmatchedIds.length - 1; i >= 0; i--) if (present.has(unmatchedIds[i].id)) unmatchedIds.splice(i, 1);
+    }
+  }
+
+  const warnings = [];
+  if (buriedAction) {
+    warnings.push({ code: 'buried_action', severity: 'warn', message: 'First action or deadline appears in ¶' + firstActionPara + ' (' + firstActionBodyOrd + ' of ' + built.bodyParaCount + ' body paragraphs). Consider lifting it into ¶1 so skimmers do not miss it.' });
+  }
+  if (missingAudienceGate) {
+    warnings.push({ code: 'missing_audience_gate', severity: 'warn', message: '¶1 does not state who this applies to (e.g. "Applies to: ...", "If you manage ...", or "FYI only"). Adding a scope gate helps readers decide fast.' });
+  }
+  if (wallOfTextParagraphs.length > 0) {
+    warnings.push({ code: 'wall_of_text', severity: 'warn', message: wallOfTextParagraphs.length + ' paragraph(s) exceed 90 words (' + wallOfTextParagraphs.map(w => '¶' + w.para + ': ' + w.wordCount + 'w').join(', ') + '). Split into short bullets or 2-3 sentence blocks.' });
+  }
+  if (unmatchedIds.length > 0) {
+    warnings.push({ code: 'unmatched_workspace_id', severity: 'warn', message: 'ID(s) not found in loaded workspace tables: ' + unmatchedIds.map(u => u.id).join(', ') + '. Verify spelling or confirm whether those systems live outside this folder.' });
+  }
+  if (workspaceLoaded && (idx.indexCapped || idx.hasTruncatedTable || scanState.scanCapped)) {
+    warnings.push({ code: 'workspace_check_partial', severity: 'info', message: 'Large folder: only part of the loaded data was cross-checked, so missing IDs are not flagged and some real IDs may not show as matched. Verify IDs by eye.' });
+  }
+  if (emlLooksNonEnglish(built.paragraphs)) {
+    warnings.push({ code: 'non_english_draft', severity: 'info', message: 'Draft contains non-English text — keyword action and deadline checks are English-only.' });
+  }
+  if (inputTruncated) {
+    warnings.push({ code: 'input_truncated', severity: 'info', message: 'Draft exceeded 128 KB — only the first 128 KB was analyzed.' });
+  }
+  const status = wordCount === 0
+    ? 'empty'
+    : (warnings.some(w => w.severity === 'warn') ? 'needs-tightening' : 'looks-scannable');
+
+  return {
+    schema: 'cg-draft-audit.v1',
+    status,
+    subject,
+    inputTruncated,
+    readingLoad: {
+      wordCount,
+      paragraphCount: bodyParas.length,
+      totalParagraphCount: built.paragraphs.length,
+      quotedOrFooterCount: built.ignored,
+      estimatedReadSeconds,
+      estimatedReadLabel,
+      loadLevel,
+      wallOfTextParagraphs
+    },
+    structure: {
+      firstCtaPara,
+      firstDeadlinePara,
+      firstActionPara,
+      buriedAction,
+      hasLaterBuriedAction,
+      hasAudienceGate,
+      missingAudienceGate,
+      ctaCount: signals.ctaCount,
+      deadlineCount: signals.deadlineCount,
+      questionCount: signals.questionCount,
+      ctas: signals.ctas,
+      deadlines: signals.deadlines,
+      questions: signals.questions,
+      cves: signals.cves
+    },
+    workspaceCheck: {
+      workspaceLoaded,
+      tabularFileCount: idx.tabularFileCount,
+      indexCapped: Boolean(idx.indexCapped || idx.hasTruncatedTable || scanState.scanCapped),
+      matchedItems: scanState.matches,
+      partialMatches: filteredPartials,
+      unmatchedIds,
+      note: workspaceLoaded ? '' : 'No workspace tables loaded — drop a folder or pick a Role Sample to cross-check IDs and systems.'
+    },
+    warnings
+  };
+}
+
+function msgStemToken(w) {
+  let s = String(w || '').toLowerCase();
+  if (s.length >= 6) {
+    if (s.endsWith('ies') && s.length - 3 >= 4) s = s.slice(0, -3) + 'y';
+    else if (s.endsWith('ied') && s.length - 3 >= 4) s = s.slice(0, -3) + 'y';
+    else if (s.endsWith('ing') && s.length - 3 >= 4) s = s.slice(0, -3);
+    else if (s.endsWith('ed') && s.length - 2 >= 4) s = s.slice(0, -2);
+    else if (s.endsWith('es') && s.length - 2 >= 4) s = s.slice(0, -2);
+    else if (s.endsWith('s') && !s.endsWith('ss') && s.length - 1 >= 4) s = s.slice(0, -1);
+  } else if (s.length === 5 && s.endsWith('s') && !s.endsWith('ss') && !s.endsWith('is') && !s.endsWith('us')) {
+    s = s.slice(0, -1);
+  }
+  return s;
+}
+
+function msgReplyKeyTerms(str) {
+  const s = String(str || '');
+  const ids = new Set(msgIdTerms(s, true));
+  const cves = s.match(/\bCVE-\d{4}-\d{4,7}\b/gi) || [];
+  for (const c of cves.slice(0, 20)) ids.add('cve:' + c.toUpperCase());
+  const words = new Set();
+  const rawByStem = new Map();
+  for (const tok of msgTokenizeWords(s, 4000)) {
+    if (tok.length < 3 || /^\d+$/.test(tok)) continue;
+    const subToks = tok.indexOf('-') >= 0 ? [tok, ...tok.split('-')] : [tok];
+    for (const part of subToks) {
+      if (part.length < 3 || /^\d+$/.test(part)) continue;
+      if (MSG_EN_STOP.has(part) || MSG_SHORT_STOP.has(part) || REPLY_CONTENT_EXTRA_STOP.has(part)) continue;
+      const st = msgStemToken(part);
+      if (st.length < 3 || MSG_EN_STOP.has(st) || MSG_SHORT_STOP.has(st) || REPLY_CONTENT_EXTRA_STOP.has(st)) continue;
+      if (!words.has(st)) {
+        words.add(st);
+        rawByStem.set(st, part);
+      }
+    }
+  }
+  return { words, rawByStem, ids };
+}
+
+function msgSplitSentencesLinear(text) {
+  const s = String(text || '');
+  const out = [];
+  const abbrevRe = /\b(?:mr|mrs|ms|dr|prof|sr|jr|vs|etc|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|dept|approx|est|fig|no|e\.g|i\.e)$/i;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch !== '.' && ch !== '!' && ch !== '?') continue;
+    if (ch === '.') {
+      const prev = i > 0 ? s[i - 1] : '';
+      const next = i + 1 < s.length ? s[i + 1] : '';
+      if (/\d/.test(prev) && /\d/.test(next)) continue;
+      if (/[a-z0-9]/i.test(prev) && /[a-z0-9]/i.test(next)) continue;
+      const beforeSeg = s.slice(Math.max(start, i - 16), i);
+      if (abbrevRe.test(beforeSeg)) continue;
+    }
+    if (ch === '?') {
+      const nextAfterQ = i + 1 < s.length ? s[i + 1] : '';
+      if (nextAfterQ && !/[\s"'\u201d\u2019\u00bb)\]}*_`~]/.test(nextAfterQ)) continue;
+    }
+    const nextChar = i + 1 < s.length ? s[i + 1] : '';
+    if (nextChar && !/[\s"'\u201d\u2019\u00bb)\]}*_`~]/.test(nextChar)) continue;
+    let end = i + 1;
+    while (end < s.length && (s[end] === '.' || s[end] === '!' || s[end] === '?')) end++;
+    while (end < s.length && /["'\u201d\u2019\u00bb)\]}*_`~]/.test(s[end])) end++;
+    const seg = s.slice(start, end).trim();
+    if (seg) out.push(seg);
+    start = end;
+    i = end - 1;
+  }
+  const tail = s.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function msgIsQuestionSentence(rawSent) {
+  const full = String(rawSent || '').replace(/\s+/g, ' ').trim();
+  const core = full.replace(/[\s"'\u201d\u2019\u00bb)\]}*_`~]+$/, '');
+  if (!core.endsWith('?')) return false;
+  const toks = core.split(/\s+/);
+  const lastTok = toks[toks.length - 1] || '';
+  if (/^(?:https?:\/\/|www\.)\S*\?$/i.test(lastTok) && !/^(?:can|could|would|will|should|shall|may|might|do|does|did|is|are|was|were|have|has|had|who|what|when|where|why|how|which|whose|whom|any|anyone|anybody)\b/i.test(core)) {
+    return false;
+  }
+  return true;
+}
+
+function msgExtractReplyBody(repSrc) {
+  const stripped = msgStripLeadingEmailHeaders(repSrc, '').bodyText;
+  const lines = stripped.split('\n');
+  const keptLines = [];
+  let extraIgnored = 0;
+  let sawGtLine = false;
+  const onLineRe = /^on\s+.{3,200}\bwrote\s*:\s*$/i;
+  const onStartRe = /^on\s+(?:mon|tue|wed|thu|fri|sat|sun|\d{1,4}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b.{3,160}$/i;
+  const onEndRe = /^.{0,140}\bwrote\s*:\s*$/i;
+  const outlookDivRe = /^-{2,}\s*(?:original message|forwarded message|reply message)\s*-{2,}$/i;
+  const outlookHdrRe = /^(?:sent|date|to|subject)\s*:/i;
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const tr = ln.trim();
+    if (outlookDivRe.test(tr) || /^_{4,}\s*$/.test(tr)) {
+      extraIgnored++;
+      break;
+    }
+    if (/^from\s*:\s*.+/i.test(tr)) {
+      let nonEmptyChecked = 0;
+      let looksLikeBlock = false;
+      for (let k = i + 1; k < lines.length && nonEmptyChecked < 6; k++) {
+        const nt = lines[k].trim();
+        if (!nt) continue;
+        nonEmptyChecked++;
+        if (outlookHdrRe.test(nt)) { looksLikeBlock = true; break; }
+      }
+      if (looksLikeBlock) {
+        extraIgnored++;
+        break;
+      }
+    }
+    let onEndIdx = -1;
+    if (onLineRe.test(tr)) onEndIdx = i;
+    else if (i + 1 < lines.length && onStartRe.test(tr) && onEndRe.test(lines[i + 1].trim())) onEndIdx = i + 1;
+    if (onEndIdx >= 0) {
+      let hasGtBelow = false;
+      for (let k = onEndIdx + 1; k < lines.length; k++) {
+        if (/^\s*>/.test(lines[k])) { hasGtBelow = true; break; }
+      }
+      extraIgnored++;
+      if (!hasGtBelow) break;
+      keptLines.push('');
+      i = onEndIdx;
+      continue;
+    }
+    if (/^\s*>/.test(ln)) {
+      sawGtLine = true;
+      keptLines.push('');
+      continue;
+    }
+    keptLines.push(ln);
+  }
+  const built = emlBuildParagraphs(keptLines.join('\n'), '');
+  return {
+    paragraphs: built.paragraphs,
+    ignored: built.ignored + extraIgnored + (sawGtLine ? 1 : 0)
+  };
+}
+
+function checkReplyCoverage(incomingText, replyText, opts = {}) {
+  const rawInc = String(incomingText == null ? '' : incomingText);
+  const rawRep = String(replyText == null ? '' : replyText);
+  const incTrunc = rawInc.length > DRAFT_CHECK_MAX_CHARS;
+  const repTrunc = rawRep.length > DRAFT_CHECK_MAX_CHARS;
+  const incNorm = (incTrunc ? rawInc.slice(0, DRAFT_CHECK_MAX_CHARS) : rawInc).replace(/\r\n?/g, '\n');
+  const repSrc = (repTrunc ? rawRep.slice(0, DRAFT_CHECK_MAX_CHARS) : rawRep).replace(/\r\n?/g, '\n');
+
+  const incHdr = msgStripLeadingEmailHeaders(incNorm, '');
+  let incBuilt = emlBuildParagraphs(incHdr.bodyText, incHdr.subject);
+  if (incBuilt.bodyParaCount === 0 && /^\s*>/m.test(incHdr.bodyText)) {
+    const unquoted = incHdr.bodyText.split('\n').map(l => l.replace(/^\s*>\s?/, '')).join('\n');
+    const incHdr2 = msgStripLeadingEmailHeaders(unquoted, incHdr.subject);
+    incBuilt = emlBuildParagraphs(incHdr2.bodyText, incHdr2.subject);
+  }
+  const repBuilt = msgExtractReplyBody(repSrc);
+  const allPoints = [];
+  const seenPoint = new Set();
+  const listMarkerRe = /^\s*(?:[-*\u2022]|\d+[.)]|[a-z][.)])\s+/i;
+
+  const pushCandidate = (para, text, isList) => {
+    const fullClean = emlClean(text, 2400);
+    if (fullClean.length < 8) return;
+    if (fullClean.split(/\s+/).filter(Boolean).length < 2) return;
+    const isQuestion = msgIsQuestionSentence(fullClean);
+    const isAction = Boolean(emlFindCta(fullClean) || MSG_DEADLINE_RE.test(fullClean) || REPLY_ASK_RE.test(fullClean));
+    let kind = '';
+    if (isQuestion) kind = 'question';
+    else if (isList) {
+      if (isAction || /\b(?:tbd|todo|to-do|action|pending|needed|missing|blocker|follow[- ]?up|owner\s*:)\b/i.test(fullClean)) kind = 'list-item';
+    } else if (isAction) kind = 'action';
+    if (!kind) return;
+    const normKey = fullClean.toLowerCase();
+    if (seenPoint.has(normKey)) return;
+    seenPoint.add(normKey);
+    const dispText = fullClean.length <= 260 ? fullClean : (fullClean.slice(0, 150).trimEnd() + ' \u2026 ' + fullClean.slice(-105).trimStart());
+    allPoints.push({ para, kind, text: dispText, fullText: fullClean });
+  };
+
+  for (const p of incBuilt.paragraphs) {
+    if (p.zone !== 'body') continue;
+    const stripped = emlStripBoilerplateSpans(p.text);
+    if (!stripped) continue;
+    const lines = stripped.split('\n');
+    let buf = [];
+    const flushBuf = () => {
+      if (!buf.length) return;
+      const joined = buf.join(' ');
+      buf = [];
+      for (const sent of msgSplitSentencesLinear(joined)) pushCandidate(p.para, sent, false);
+    };
+    for (const rawLn of lines) {
+      const ln = rawLn.trim();
+      if (!ln) { flushBuf(); continue; }
+      if (listMarkerRe.test(ln)) {
+        flushBuf();
+        const itemTxt = ln.replace(listMarkerRe, '').trim();
+        const sents = msgSplitSentencesLinear(itemTxt);
+        if (sents.length > 1) {
+          for (let si = 0; si < sents.length; si++) pushCandidate(p.para, sents[si], si === 0);
+        } else {
+          pushCandidate(p.para, itemTxt, true);
+        }
+      } else {
+        buf.push(ln);
+        if (/[?][\s"'\u201d\u2019\u00bb)\]}*_`~]*$/.test(ln)) flushBuf();
+      }
+    }
+    flushBuf();
+  }
+
+  const totalDetectedPoints = allPoints.length;
+  const maxPoints = (opts && Number(opts.maxPoints) > 0) ? Math.min(Number(opts.maxPoints), REPLY_COVERAGE_MAX_POINTS) : REPLY_COVERAGE_MAX_POINTS;
+  const pointsTruncated = totalDetectedPoints > maxPoints;
+  const keptPoints = allPoints.slice(0, maxPoints);
+
+  const replyBodyText = repBuilt.paragraphs.filter(p => p.zone === 'body').map(p => p.text).join('\n');
+  const hasReply = Boolean(replyBodyText.trim());
+  const replyTerms = hasReply ? msgReplyKeyTerms(replyBodyText) : { words: new Set(), rawByStem: new Map(), ids: new Set() };
+
+  let matchedCount = 0;
+  let partialCount = 0;
+  let unaddressedCount = 0;
+  const points = keptPoints.map((pt, i) => {
+    const ptTerms = msgReplyKeyTerms(pt.fullText || pt.text);
+    if (!hasReply) {
+      unaddressedCount++;
+      return {
+        index: i + 1,
+        para: pt.para,
+        kind: pt.kind,
+        text: pt.text,
+        status: 'unaddressed-in-draft',
+        matchedTerms: [],
+        missingIds: [...ptTerms.ids].map(x => x.replace(/^[a-z]+:/, '')).slice(0, 6)
+      };
+    }
+    const matchedIds = [];
+    const missingIds = [];
+    for (const id of ptTerms.ids) {
+      if (replyTerms.ids.has(id)) matchedIds.push(id);
+      else missingIds.push(id);
+    }
+    const matchedWords = [];
+    for (const st of ptTerms.words) {
+      if (replyTerms.words.has(st)) matchedWords.push(st);
+    }
+    const matchedTerms = [];
+    const seenTerm = new Set();
+    for (const id of matchedIds) {
+      const disp = id.replace(/^[a-z]+:/, '');
+      if (!seenTerm.has(disp.toLowerCase())) { seenTerm.add(disp.toLowerCase()); matchedTerms.push(disp); }
+    }
+    for (const st of matchedWords) {
+      const disp = ptTerms.rawByStem.get(st) || st;
+      if (!seenTerm.has(disp.toLowerCase()) && matchedTerms.length < 8) { seenTerm.add(disp.toLowerCase()); matchedTerms.push(disp); }
+    }
+    const totalTerms = ptTerms.ids.size + ptTerms.words.size;
+    const hitCount = matchedIds.length + matchedWords.length;
+    let status = 'unaddressed-in-draft';
+    if (ptTerms.ids.size > 0) {
+      if (matchedIds.length === 0) status = 'unaddressed-in-draft';
+      else if (missingIds.length > 0) status = 'partial-terms';
+      else status = 'matched-terms';
+    } else if (hitCount >= 2 || (totalTerms <= 3 && hitCount >= 1) || (totalTerms > 0 && hitCount / totalTerms >= 0.35)) {
+      status = 'matched-terms';
+    }
+    if (status === 'matched-terms') matchedCount++;
+    else if (status === 'partial-terms') partialCount++;
+    else unaddressedCount++;
+    return {
+      index: i + 1,
+      para: pt.para,
+      kind: pt.kind,
+      text: pt.text,
+      status,
+      matchedTerms: matchedTerms.slice(0, 8),
+      missingIds: missingIds.map(x => x.replace(/^[a-z]+:/, '')).slice(0, 6)
+    };
+  });
+
+  return {
+    schema: 'cg-reply-coverage.v1',
+    method: 'lexical-baseline',
+    disclaimer: 'Plain-code keyword and ID overlap only (not semantic proof). Paraphrases or synonyms may appear unaddressed — use "Verify Reply Coverage in Chat" for meaning-level review.',
+    incomingPointCount: points.length,
+    totalDetectedPoints,
+    pointsTruncated,
+    noPointsDetected: Boolean(incNorm.trim() && points.length === 0),
+    matchedCount,
+    partialCount,
+    unaddressedCount,
+    ignoredIncomingZones: incBuilt.ignored,
+    ignoredReplyQuotedZones: repBuilt.ignored,
+    inputTruncated: Boolean(incTrunc || repTrunc),
+    points
+  };
+}
+
 function applyTriageHandled(triage, handledMap, skippedFiles) {
   const t = triage && Array.isArray(triage.items) ? triage : { schema: 'cg-message-triage.v1', messageCount: 0, counts: { applies: 0, needsReview: 0, likelySkip: 0 }, items: [] };
   const hm = handledMap && typeof handledMap === 'object' ? handledMap : {};
@@ -1979,7 +2734,7 @@ function applyTriageHandled(triage, handledMap, skippedFiles) {
   return { ...t, items, open, skippedEmlCount: skipped.length, skippedEml: skipped.slice(0, 10).map(f => ({ name: emlClean(f.name || '', 120), reason: String(f.reason || '') })) };
 }
 
-export { buildMessageTriage, applyTriageHandled, triageHandledKey, emlParseMessage, emlFindCta, MSG_CTA_RE, MSG_DEADLINE_RE, EML_SLIM_FILE_THRESHOLD };
+export { buildMessageTriage, applyTriageHandled, triageHandledKey, emlParseMessage, emlFindCta, MSG_CTA_RE, MSG_DEADLINE_RE, EML_SLIM_FILE_THRESHOLD, analyzeDraftMessage, checkReplyCoverage, DRAFT_CHECK_MAX_CHARS };
 
 /* ===================== Deterministic Secret-Lint Text Guard ===================== */
 export function secretLint(text) {
