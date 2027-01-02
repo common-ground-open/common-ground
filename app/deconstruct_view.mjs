@@ -52,6 +52,7 @@ export function renderDeconstructionViewHtml(model, options = {}) {
     sourceStatuses: Array.isArray(options.sourceStatuses) ? options.sourceStatuses : [],
     workspaceFingerprint: String(options.workspaceFingerprint || ''),
     currentUser: options.currentUser || null,
+    localMemberId: options.localMemberId ? String(options.localMemberId) : '',
     teamDecisions: options.teamDecisions || { overlays: [], byFindingId: {} },
     messageTriage: options.messageTriage || model.messageTriage || null,
     isTeamMode: Boolean(options.isTeamMode),
@@ -766,6 +767,7 @@ let chatMode = 'explore';
 let chatDraftText = '';
 let dynamicFollowUps = [];
 let currentUser = INITIAL.currentUser || null;
+let localMemberId = String(INITIAL.localMemberId || '');
 let teamDecisions = (INITIAL.teamDecisions && typeof INITIAL.teamDecisions === 'object') ? INITIAL.teamDecisions : { overlays: [], byFindingId: {}, allByFindingId: {} };
 let messageTriage = (INITIAL.messageTriage && typeof INITIAL.messageTriage === 'object') ? INITIAL.messageTriage : null;
 let showTriagePanel = false;
@@ -1328,6 +1330,7 @@ async function fetchLiveModels() {
     if (sr.ok) {
       const sj = await sr.json();
       if (sj.currentUser && typeof sj.currentUser === 'object') currentUser = sj.currentUser;
+      if (typeof sj.localMemberId === 'string') localMemberId = sj.localMemberId;
       liveState.proxyUrl = sj.proxyUrl || '';
       liveState.proxyKeyMasked = (sj.keysMasked && sj.keysMasked.proxy) || '';
     }
@@ -2359,6 +2362,9 @@ function splitWordsClient(h) {
 
 const CLIENT_ISO_4217_CODE_STR = 'AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL';
 const CLIENT_ISO_4217_CODES = new Set(CLIENT_ISO_4217_CODE_STR.split(' '));
+const CLIENT_ISO_4217_AMBIGUOUS_STR = 'ALL AMD ANG BAM CHE CHW CLF COU CUP ERN GEL GIP MOP SCR SOS SSP STN SVC TOP USN XDR XSU XUA';
+const CLIENT_ISO_4217_AMBIGUOUS_CODES = new Set(CLIENT_ISO_4217_AMBIGUOUS_STR.split(' '));
+const CLIENT_ISO_4217_INFER_CODES = new Set([...CLIENT_ISO_4217_CODES].filter(c => !CLIENT_ISO_4217_AMBIGUOUS_CODES.has(c)));
 const CLIENT_ISO_HDR_SAFE_SET = new Set(['USD', 'EUR', 'GBP', 'JPY', 'CHF']);
 const CLIENT_ISO_LEAD_3_RE = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/;
 const CLIENT_ISO_TRAIL_3_RE = /(?:^|[\s\d.)])([A-Za-z]{3})$/;
@@ -2412,7 +2418,7 @@ function stripIsoLeadClient(s) {
   const c0 = str.charCodeAt(0);
   if (!((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122))) return str;
   const m = CLIENT_ISO_LEAD_3_RE.exec(str);
-  if (!m || !CLIENT_ISO_4217_CODES.has(m[1].toUpperCase())) return str;
+  if (!m || !CLIENT_ISO_4217_INFER_CODES.has(m[1].toUpperCase())) return str;
   return str.slice(m[0].length).trim();
 }
 
@@ -2422,7 +2428,7 @@ function stripIsoTrailClient(s) {
   const cl = str.charCodeAt(str.length - 1);
   if (!((cl >= 65 && cl <= 90) || (cl >= 97 && cl <= 122))) return str;
   const m = CLIENT_ISO_TRAIL_3_RE.exec(str);
-  if (!m || !CLIENT_ISO_4217_CODES.has(m[1].toUpperCase())) return str;
+  if (!m || !CLIENT_ISO_4217_INFER_CODES.has(m[1].toUpperCase())) return str;
   return str.slice(0, -m[1].length).trim();
 }
 
@@ -2697,7 +2703,7 @@ function detectHeaderCurrencyClient(header) {
   let pm;
   while ((pm = CLIENT_ISO_HDR_PAREN_3_RE.exec(raw)) !== null) {
     const up = pm[1].toUpperCase();
-    if (CLIENT_ISO_4217_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
+    if (CLIENT_ISO_4217_INFER_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
   }
   const w = splitWordsClient(raw);
   if (!w) return null;
@@ -2715,7 +2721,7 @@ function detectHeaderCurrencyClient(header) {
       if (tok.length !== 3) continue;
       if (i > 0 && tokens[i - 1] === 'per') continue;
       const up = tok.toUpperCase();
-      if (CLIENT_ISO_4217_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
+      if (CLIENT_ISO_4217_INFER_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
     }
   }
   return null;
@@ -2731,7 +2737,11 @@ function detectCellCurrencyClient(raw) {
     ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
     ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
   ]));
-  const ISO_CODES = (typeof CLIENT_ISO_4217_CODES !== 'undefined') ? CLIENT_ISO_4217_CODES : (detectCellCurrencyClient._iso || (detectCellCurrencyClient._iso = new Set('AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL'.split(' '))));
+  const ISO_INFER = (typeof CLIENT_ISO_4217_INFER_CODES !== 'undefined') ? CLIENT_ISO_4217_INFER_CODES : (detectCellCurrencyClient._infer || (detectCellCurrencyClient._infer = (() => {
+    const all = new Set('AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL'.split(' '));
+    for (const c of 'ALL AMD ANG BAM CHE CHW CLF COU CUP ERN GEL GIP MOP SCR SOS SSP STN SVC TOP USN XDR XSU XUA'.split(' ')) all.delete(c);
+    return all;
+  })()));
   const ISO_LEAD_3 = (typeof CLIENT_ISO_LEAD_3_RE !== 'undefined') ? CLIENT_ISO_LEAD_3_RE : (detectCellCurrencyClient._lead || (detectCellCurrencyClient._lead = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/));
   const ISO_TRAIL_3 = (typeof CLIENT_ISO_TRAIL_3_RE !== 'undefined') ? CLIENT_ISO_TRAIL_3_RE : (detectCellCurrencyClient._trail || (detectCellCurrencyClient._trail = /(?:^|[\s\d.)])([A-Za-z]{3})$/));
   const rawStr = String(raw ?? '').trim();
@@ -2754,14 +2764,14 @@ function detectCellCurrencyClient(raw) {
   const c0 = s.charCodeAt(0);
   if ((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122)) {
     const isoLead = ISO_LEAD_3.exec(s);
-    if (isoLead && ISO_CODES.has(isoLead[1].toUpperCase())) {
+    if (isoLead && ISO_INFER.has(isoLead[1].toUpperCase())) {
       const c = isoLead[1].toUpperCase(); return c === 'RMB' ? 'CNY' : c;
     }
   }
   const cl = s.charCodeAt(s.length - 1);
   if ((cl >= 65 && cl <= 90) || (cl >= 97 && cl <= 122)) {
     const isoTrail = ISO_TRAIL_3.exec(s);
-    if (isoTrail && ISO_CODES.has(isoTrail[1].toUpperCase())) {
+    if (isoTrail && ISO_INFER.has(isoTrail[1].toUpperCase())) {
       const c = isoTrail[1].toUpperCase(); return c === 'RMB' ? 'CNY' : c;
     }
   }
@@ -2796,6 +2806,11 @@ function analyzeColNumFmtClient(values, opts) {
     'vietnamese dong': 'VND', 'israeli shekel': 'ILS', 'israeli shekels': 'ILS', 'uae dirham': 'AED', 'uae dirhams': 'AED', 'saudi riyal': 'SAR', 'saudi riyals': 'SAR'
   };
   const ISO_CODES = (typeof CLIENT_ISO_4217_CODES !== 'undefined') ? CLIENT_ISO_4217_CODES : (analyzeColNumFmtClient._iso || (analyzeColNumFmtClient._iso = new Set('AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL'.split(' '))));
+  const ISO_INFER = (typeof CLIENT_ISO_4217_INFER_CODES !== 'undefined') ? CLIENT_ISO_4217_INFER_CODES : (analyzeColNumFmtClient._infer || (analyzeColNumFmtClient._infer = (() => {
+    const all = new Set(ISO_CODES);
+    for (const c of 'ALL AMD ANG BAM CHE CHW CLF COU CUP ERN GEL GIP MOP SCR SOS SSP STN SVC TOP USN XDR XSU XUA'.split(' ')) all.delete(c);
+    return all;
+  })()));
   const ISO_HDR_SAFE = (typeof CLIENT_ISO_HDR_SAFE_SET !== 'undefined') ? CLIENT_ISO_HDR_SAFE_SET : (analyzeColNumFmtClient._safe || (analyzeColNumFmtClient._safe = new Set(['USD', 'EUR', 'GBP', 'JPY', 'CHF'])));
   const ISO_LEAD_3 = (typeof CLIENT_ISO_LEAD_3_RE !== 'undefined') ? CLIENT_ISO_LEAD_3_RE : (analyzeColNumFmtClient._lead || (analyzeColNumFmtClient._lead = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/));
   const ISO_TRAIL_3 = (typeof CLIENT_ISO_TRAIL_3_RE !== 'undefined') ? CLIENT_ISO_TRAIL_3_RE : (analyzeColNumFmtClient._trail || (analyzeColNumFmtClient._trail = /(?:^|[\s\d.)])([A-Za-z]{3})$/));
@@ -2834,7 +2849,7 @@ function analyzeColNumFmtClient(values, opts) {
     let pm;
     while ((pm = ISO_PAREN_3.exec(raw)) !== null) {
       const up = pm[1].toUpperCase();
-      if (ISO_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
+      if (ISO_INFER.has(up)) return up === 'RMB' ? 'CNY' : up;
     }
     const w = raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     if (!w) return null;
@@ -2852,7 +2867,7 @@ function analyzeColNumFmtClient(values, opts) {
         if (tok.length !== 3) continue;
         if (i > 0 && tokens[i - 1] === 'per') continue;
         const up = tok.toUpperCase();
-        if (ISO_CODES.has(up)) return up === 'RMB' ? 'CNY' : up;
+        if (ISO_INFER.has(up)) return up === 'RMB' ? 'CNY' : up;
       }
     }
     return null;
@@ -2926,11 +2941,11 @@ function analyzeColNumFmtClient(values, opts) {
       if (s.length && (s[0] === '-' || s[0] === '+')) s = s.slice(1).trim();
       if (s.length >= 3 && isLet(s.charCodeAt(0))) {
         const lm = ISO_LEAD_3.exec(s);
-        if (lm && ISO_CODES.has(lm[1].toUpperCase())) s = s.slice(lm[0].length).trim();
+        if (lm && ISO_INFER.has(lm[1].toUpperCase())) s = s.slice(lm[0].length).trim();
       }
       if (s.length >= 3 && isLet(s.charCodeAt(s.length - 1))) {
         const tm = ISO_TRAIL_3.exec(s);
-        if (tm && ISO_CODES.has(tm[1].toUpperCase())) s = s.slice(0, -tm[1].length).trim();
+        if (tm && ISO_INFER.has(tm[1].toUpperCase())) s = s.slice(0, -tm[1].length).trim();
       }
       if (s.indexOf('$') >= 0) {
         for (let j = 0; j < MULTI.length; j++) {
@@ -3035,7 +3050,11 @@ function parseMoneyClient(v, opts) {
     ['NZ$', 'NZD'], ['HK$', 'HKD'], ['MX$', 'MXN'], ['CA$', 'CAD'], ['AU$', 'AUD'],
     ['US$', 'USD'], ['R$', 'BRL'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD']
   ]));
-  const ISO_CODES = (typeof CLIENT_ISO_4217_CODES !== 'undefined') ? CLIENT_ISO_4217_CODES : (parseMoneyClient._iso || (parseMoneyClient._iso = new Set('AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL'.split(' '))));
+  const ISO_INFER = (typeof CLIENT_ISO_4217_INFER_CODES !== 'undefined') ? CLIENT_ISO_4217_INFER_CODES : (parseMoneyClient._infer || (parseMoneyClient._infer = (() => {
+    const all = new Set('AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL'.split(' '));
+    for (const c of 'ALL AMD ANG BAM CHE CHW CLF COU CUP ERN GEL GIP MOP SCR SOS SSP STN SVC TOP USN XDR XSU XUA'.split(' ')) all.delete(c);
+    return all;
+  })()));
   const ISO_LEAD_3 = (typeof CLIENT_ISO_LEAD_3_RE !== 'undefined') ? CLIENT_ISO_LEAD_3_RE : (parseMoneyClient._lead || (parseMoneyClient._lead = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/));
   const ISO_TRAIL_3 = (typeof CLIENT_ISO_TRAIL_3_RE !== 'undefined') ? CLIENT_ISO_TRAIL_3_RE : (parseMoneyClient._trail || (parseMoneyClient._trail = /(?:^|[\s\d.)])([A-Za-z]{3})$/));
   const SYM_LEAD = /^[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]/;
@@ -3051,11 +3070,11 @@ function parseMoneyClient(v, opts) {
     if (s.length && (s[0] === '-' || s[0] === '+')) { if (s[0] === '-') neg = !neg; s = s.slice(1).trim(); }
     if (s.length >= 3 && isLet(s.charCodeAt(0))) {
       const lm = ISO_LEAD_3.exec(s);
-      if (lm && ISO_CODES.has(lm[1].toUpperCase())) s = s.slice(lm[0].length).trim();
+      if (lm && ISO_INFER.has(lm[1].toUpperCase())) s = s.slice(lm[0].length).trim();
     }
     if (s.length >= 3 && isLet(s.charCodeAt(s.length - 1))) {
       const tm = ISO_TRAIL_3.exec(s);
-      if (tm && ISO_CODES.has(tm[1].toUpperCase())) s = s.slice(0, -tm[1].length).trim();
+      if (tm && ISO_INFER.has(tm[1].toUpperCase())) s = s.slice(0, -tm[1].length).trim();
     }
     if (s.indexOf('$') >= 0) {
       for (let j = 0; j < MULTI.length; j++) {
@@ -11479,10 +11498,23 @@ function renderWorkspaceTrustBanner() {
   const alerts = Array.isArray(v.alerts) ? v.alerts : [];
   const gaps = Array.isArray(v.gaps) ? v.gaps : [];
   const pending = Array.isArray(v.pendingMembers) ? v.pendingMembers : [];
-  const hasMissing = alerts.some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_RECEIPT_JUNK' || a.code === 'E_CHAIN'))
-    || (Array.isArray(v.receipts) && v.receipts.some(r => r && !r.ok && ['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE'].includes(r.code)));
-  if (!alerts.length && !gaps.length && !pending.length && !hasMissing) return '';
   const owner = isLocalOwnerSession();
+  const ownMemberId = localMemberId || (currentUser && currentUser.authMode === 'local-token' && currentUser.id) || '';
+  const recoverableCodes = new Set(['E_RECEIPT_MISSING', 'E_RECEIPT_JUNK', 'E_CHAIN']);
+  const badReceiptCodes = new Set(['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE']);
+  const affectedIds = new Set();
+  const memberNameById = new Map();
+  for (const r of (Array.isArray(v.receipts) ? v.receipts : [])) {
+    if (r && r.memberId && r.memberName) memberNameById.set(r.memberId, r.memberName);
+    if (r && !r.ok && badReceiptCodes.has(r.code) && r.memberId) affectedIds.add(r.memberId);
+  }
+  for (const a of alerts) {
+    if (a && recoverableCodes.has(a.code) && a.memberId) affectedIds.add(a.memberId);
+  }
+  const hasMissing = affectedIds.size > 0;
+  const ownAffected = Boolean(owner && ownMemberId && affectedIds.has(ownMemberId));
+  const otherAffectedIds = [...affectedIds].filter(id => !ownMemberId || id !== ownMemberId);
+  if (!alerts.length && !gaps.length && !pending.length && !hasMissing) return '';
   const mismatch = alerts.find(a => a && (a.code === 'E_LEGACY_PIN_MISMATCH' || a.code === 'E_FOUNDER_MISMATCH'));
   const phrase = (mismatch && mismatch.confirmationPhrase) || 'RESET workspace';
   let out = '<section class="panel" id="trustAlertBanner" style="margin:0 0 .85rem;border-color:rgba(217,98,98,.5);background:rgba(217,98,98,.08)">';
@@ -11504,7 +11536,7 @@ function renderWorkspaceTrustBanner() {
       }
     }
   }
-  if (hasMissing && owner) {
+  if (ownAffected) {
     out += '<div class="row" style="margin-top:.4rem"><button class="btn" id="btnToggleRecoverForm">' + (showRecoverForm ? 'Hide Recovery Form' : 'Recover Receipt Gap…') + '</button></div>';
     if (showRecoverForm) {
       out += '<div id="recoverGapForm" style="margin-top:.5rem;padding:.55rem;border:1px solid var(--border-strong);border-radius:8px;background:var(--card)">' +
@@ -11512,6 +11544,13 @@ function renderWorkspaceTrustBanner() {
         '<div class="row" style="margin-top:.45rem"><button class="btn primary" id="btnSubmitRecoverGap" data-endpoint="/api/receipts/recover-gap" ' + (trustActionBusy ? 'disabled' : '') + '>Record Gap Recovery</button></div>' +
         '</div>';
     }
+  }
+  if (otherAffectedIds.length) {
+    const names = otherAffectedIds.map(id => {
+      const nm = memberNameById.get(id);
+      return nm && nm !== id ? (nm + ' (' + id + ')') : id;
+    }).join(', ');
+    out += '<div class="tiny muted" id="otherMemberRecoverNote" style="margin-top:.35rem">Affected receipts belong to another member (' + h(names) + '); that member must run recovery on their device.</div>';
   }
   if (pending.length) {
     out += '<div style="font-weight:650;margin:' + (alerts.length ? '.55rem' : '0') + ' 0 .25rem">Members waiting for re-approval (' + pending.length + ')</div>';
@@ -11573,6 +11612,7 @@ function downloadOfflineCopy() {
     const parsed = JSON.parse(dataEl.textContent);
     parsed.liveToken = null;
     parsed.currentUser = null;
+    parsed.localMemberId = '';
     parsed.teamDecisions = { overlays: [], byFindingId: {}, allByFindingId: {} };
     parsed.isTeamMode = false;
     if (parsed.messageTriage && Array.isArray(parsed.messageTriage.items)) {

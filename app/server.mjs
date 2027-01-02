@@ -2109,6 +2109,7 @@ export function createCommonGroundServer(options = {}) {
           sourceStatuses,
           workspaceFingerprint,
           currentUser: pageActor ? { id: pageActor.id, displayName: pageActor.displayName, role: pageActor.role, isAdmin: pageActor.isAdmin, authMode: pageActor.authMode } : null,
+          localMemberId: (pageActor && pageActor.authMode === 'local-token') ? localKey.memberId : '',
           teamDecisions,
           messageTriage,
           isTeamMode: isTeamModeServer(),
@@ -2528,6 +2529,7 @@ export function createCommonGroundServer(options = {}) {
         out.playbooks = playbooks.listPlaybooks();
         out.verification = verifyAllMemberReceipts(store);
         out.currentUser = { id: actor.id, displayName: actor.displayName, role: actor.role, isAdmin: actor.isAdmin, authMode: actor.authMode };
+        out.localMemberId = actor.authMode === 'local-token' ? localKey.memberId : '';
         out.cacheHit = snap.cacheHit;
         return sendJson(res, 200, out);
       }

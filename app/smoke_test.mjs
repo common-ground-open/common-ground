@@ -4253,9 +4253,9 @@ try {
       }
     }
 
-    // #4: Full ISO 4217 code list server/browser parity
+    // #4: Full ISO 4217 code list server/browser parity (with ambiguous words excluded from header inference)
     for (const [h, want] of [
-      ['cost (RSD)', 'RSD'], ['cost_lbp', 'LBP'], ['cost_bwp', 'BWP'], ['cost (GEL)', 'GEL'],
+      ['cost (RSD)', 'RSD'], ['cost_lbp', 'LBP'], ['cost_bwp', 'BWP'], ['cost_pln', 'PLN'], ['cost (GEL)', null],
       ['cost (ZZZ)', null], ['cost_zzz', null], ['cost (FOO)', null], ['cost_foo', null],
       ['cost_abc', null], ['cost (NET)', null], ['cost_tax', null], ['cost_ytd', null], ['price_per_try', null]
     ]) {
@@ -4289,20 +4289,21 @@ try {
       assert.ok(fs.existsSync(path.join(mDir5b, 'receipts', 'seq-999999.json')), '#5: junk untouched when quarantine is a file');
     }
 
-    // #6: Junk-only receipt log with tip intact raises E_RECEIPT_JUNK and UI surfaces Recover button
+    // #6: Junk-only seq-*.json receipt log with tip intact raises E_RECEIPT_JUNK and UI surfaces Recover button
     {
       const sh6 = mkTmp45('f45-i6-sh-'), la6 = mkTmp45('f45-i6-la-');
       const s6 = createWorkspaceStore(sh6, la6); const k6 = s6.ensureDeviceKey(); s6.ensureWorkspace(k6);
       signDecisionReceipt(s6, k6, { question: 'q0', options: { a: '1', b: '2' }, chosen: 'a' });
       signDecisionReceipt(s6, k6, { question: 'q1', options: { a: '1', b: '2' }, chosen: 'a' });
-      fs.writeFileSync(path.join(sh6, 'members', k6.memberId, 'receipts', 'junk.txt'), 'nope', 'utf8');
+      fs.writeFileSync(path.join(sh6, 'members', k6.memberId, 'receipts', 'seq-999999.json'), 'nope', 'utf8');
       const v6 = verifyAllMemberReceipts(s6);
       assert.equal(v6.ok, false, '#6: junk-only tip-intact log must fail verify');
       assert.ok(v6.alerts.some(a => a.code === 'E_RECEIPT_JUNK'), '#6: must emit E_RECEIPT_JUNK alert');
       assert.ok(uiSrc45.includes('E_RECEIPT_JUNK'), '#6: ui.html checks E_RECEIPT_JUNK');
       assert.ok(dvSrc45.includes('E_RECEIPT_JUNK'), '#6: deconstruct_view.mjs checks E_RECEIPT_JUNK');
       const html6 = renderDeconstructionViewHtml(deconstructFolder([], { rootName: 'e' }), {
-        initialStage: 'import', isDemo: true, liveToken: 't', verification: v6
+        initialStage: 'import', isDemo: true, liveToken: 't', verification: v6,
+        localMemberId: k6.memberId, currentUser: { id: k6.memberId, role: 'founder', isAdmin: true, authMode: 'local-token' }
       });
       assert.ok(html6.includes('E_RECEIPT_JUNK') && html6.includes('btnToggleRecoverForm'), '#6: /deconstruct renders E_RECEIPT_JUNK and Recover button');
     }
@@ -4311,7 +4312,136 @@ try {
     assert.equal(sanitizeTerminalText('A\u200bB\u200cC\u200dD\u2060E\ufeffF', 100), 'ABCDEF', '#7: zero-width chars stripped');
   }
 
-  console.log('OK: app/smoke_test.mjs passed (45/45 review hardening of 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 46. Review hardening of f0c10e3 (Items #1-#5, including server/browser parity for #3)
+  {
+    const mkTmp46 = p => fs.mkdtempSync(path.join(tmpBase, p));
+    const F46 = (n, text) => ({ name: n, rel: n, ext: '.csv', text });
+    const dvSrc46 = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'deconstruct_view.mjs'), 'utf8');
+    const uiSrc46 = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'ui.html'), 'utf8');
+    const s0 = dvSrc46.indexOf('function dedupHeadersClient');
+    const s2 = dvSrc46.indexOf('function parsePptxBrowserEntries');
+    const h1 = dvSrc46.indexOf('function addCurrencyCentsClient');
+    const h2 = dvSrc46.indexOf('function fmtFindingCostClient');
+    const client46 = new Function(
+      'const fmtUsd = c => "$" + (Math.abs(c)/100).toFixed(2);\n' +
+      dvSrc46.slice(h1, h2) + '\n' +
+      dvSrc46.slice(s0, s2) +
+      '; return { deconstructClientFiles, detectHeaderCurrencyClient, detectCellCurrencyClient, parseMoneyClient };'
+    )();
+
+    // #1: Non-^seq-\d+\.json$ entries ignored by verify, sign, and recover; bad seq-*.json still handled
+    {
+      const sh = mkTmp46('f46-i1-sh-'), la = mkTmp46('f46-i1-la-');
+      const st46 = createWorkspaceStore(sh, la);
+      const k46 = st46.ensureDeviceKey();
+      st46.ensureWorkspace(k46);
+      signDecisionReceipt(st46, k46, { question: 'q0', options: { a: '1', b: '2' }, chosen: 'a' });
+      const rDir = path.join(sh, 'members', k46.memberId, 'receipts');
+      const dkKeep = path.join(rDir, 'device-key.json');
+      const txtKeep = path.join(rDir, 'junk.txt');
+      const notesKeep = path.join(rDir, 'notes');
+      fs.writeFileSync(dkKeep, '{"keep":true}', 'utf8');
+      fs.writeFileSync(txtKeep, 'ignore', 'utf8');
+      fs.mkdirSync(notesKeep, { recursive: true });
+      fs.writeFileSync(path.join(notesKeep, 'readme.txt'), 'note', 'utf8');
+      assert.equal(verifyAllMemberReceipts(st46).ok, true, '#1: non-seq entries must not trigger alert');
+      const r1 = signDecisionReceipt(st46, k46, { question: 'q1', options: { a: '1', b: '2' }, chosen: 'a' });
+      assert.equal(r1.packet.chain.seq, 1, '#1: non-seq entries must not block signing');
+      fs.writeFileSync(path.join(rDir, 'seq-999999.json'), '{bad', 'utf8');
+      assert.equal(verifyAllMemberReceipts(st46).alerts.some(a => a.code === 'E_RECEIPT_JUNK'), true, '#1: bad seq-*.json must raise E_RECEIPT_JUNK');
+      const rec = recoverReceiptLogGap(st46, k46, { reason: 'bad seq only' });
+      assert.deepEqual(rec.packet.body.quarantinedFiles.map(q => q.file), ['seq-999999.json'], '#1: recover must quarantine only bad seq-*.json');
+      assert.ok(fs.existsSync(dkKeep) && fs.existsSync(txtKeep) && fs.existsSync(path.join(notesKeep, 'readme.txt')), '#1: non-seq entries untouched by recovery');
+      assert.equal(verifyAllMemberReceipts(st46).ok, true, '#1: verify passes after bad seq recovery');
+    }
+
+    // #2: dataDir symlink/junction allowed; interior symlink/junction and file dataDir still refused
+    {
+      const realData = mkTmp46('f46-i2-real-'), la = mkTmp46('f46-i2-la-'), ext = mkTmp46('f46-i2-ext-');
+      const linkData = path.join(tmpBase, 'f46-i2-link');
+      let linked = false;
+      try {
+        fs.symlinkSync(realData, linkData, process.platform === 'win32' ? 'junction' : 'dir');
+        linked = true;
+      } catch (err) {
+        if (!(err && err.code === 'EPERM' && process.platform === 'win32')) throw err;
+      }
+      if (linked) {
+        const st46 = createWorkspaceStore(linkData, la);
+        const k46 = st46.ensureDeviceKey();
+        st46.ensureWorkspace(k46);
+        signDecisionReceipt(st46, k46, { question: 'q0', options: { a: '1', b: '2' }, chosen: 'a' });
+        assert.equal(verifyAllMemberReceipts(st46).ok, true, '#2: linked dataDir verifies cleanly');
+        fs.writeFileSync(path.join(realData, 'members', k46.memberId, 'receipts', 'seq-999999.json'), 'bad', 'utf8');
+        assert.equal(recoverReceiptLogGap(st46, k46, { reason: 'via linked dataDir' }).packet.body.quarantinedFiles.length, 1, '#2: recover works via linked dataDir');
+        const qPath = path.join(realData, 'members', k46.memberId, 'quarantine');
+        fs.rmSync(qPath, { recursive: true, force: true });
+        fs.symlinkSync(ext, qPath, process.platform === 'win32' ? 'junction' : 'dir');
+        assert.throws(() => signDecisionReceipt(st46, k46, { question: 'q2', options: { a: '1', b: '2' }, chosen: 'a' }), e => e.code === 'E_UNSAFE_RECEIPT_PATH', '#2: interior link still refused');
+      }
+    }
+
+    // #3: Ambiguous ISO codes excluded from header/cell inference, accepted in currency column (server & client parity)
+    const ambigIso46 = 'ALL AMD ANG BAM CHE CHW CLF COU CUP ERN GEL GIP MOP SCR SOS SSP STN SVC TOP USN XDR XSU XUA'.split(' ');
+    for (const code of ambigIso46) {
+      for (const h of [`cost_${code.toLowerCase()}`, `Cost (${code})`]) {
+        assert.equal(detectHeaderCurrency(h), null, `#3 server hdr: ${h}`);
+        assert.equal(client46.detectHeaderCurrencyClient(h), null, `#3 client hdr: ${h}`);
+      }
+      for (const v of [`${code} 5600`, `${code[0] + code.slice(1).toLowerCase()} 10`, `100 ${code}`]) {
+        assert.equal(detectCellCurrency(v), null, `#3 server cell: ${v}`);
+        assert.equal(client46.detectCellCurrencyClient(v), null, `#3 client cell: ${v}`);
+        assert.equal(parseMoneyCents(v), null, `#3 server parse: ${v}`);
+        assert.equal(client46.parseMoneyClient(v), null, `#3 client parse: ${v}`);
+      }
+      const csv = `vendor,Amount,Currency\nA,100.00,${code}\nB,200.00,${code}\n`;
+      const sCol = deconstructFolder([F46('a.csv', csv)], { rootName: 'x' }).files[0].numericSummary.cols[0];
+      const cCol = client46.deconstructClientFiles([F46('a.csv', csv)], 'x').files[0].numericSummary.cols[0];
+      assert.equal(sCol.currency, code, `#3 server real col: ${code}`);
+      assert.equal(cCol.currency, code, `#3 client real col: ${code}`);
+      assert.equal(sCol.sumCents, 30000);
+      assert.equal(cCol.sumCents, 30000);
+    }
+    assert.equal(detectHeaderCurrency('cost_rsd'), 'RSD', '#3 non-ambiguous RSD header preserved');
+    assert.equal(client46.detectHeaderCurrencyClient('cost_rsd'), 'RSD', '#3 non-ambiguous RSD header client preserved');
+    assert.equal(parseMoneyCents('RSD 500'), 50000, '#3 non-ambiguous RSD cell preserved');
+    assert.equal(client46.parseMoneyClient('RSD 500'), 50000, '#3 non-ambiguous RSD cell client preserved');
+
+    // #5: UI Recover shown only when own member is affected; other member gets device-recovery note
+    {
+      const sh = mkTmp46('f46-i5-sh-'), la = mkTmp46('f46-i5-la-'), lm = mkTmp46('f46-i5-lm-');
+      const sF = createWorkspaceStore(sh, la); const kF = sF.ensureDeviceKey(); sF.ensureWorkspace(kF);
+      const sM = createWorkspaceStore(sh, lm); const kM = sM.ensureDeviceKey(); sM.ensureWorkspace(kM);
+      sF.enrollMember({ id: kM.memberId, name: 'Bob Peer', role: 'member', pubKey: 'ed25519:' + kM.pubB64u });
+      signDecisionReceipt(sM, kM, { question: 'Bob q0', options: { a: '1', b: '2' }, chosen: 'a' });
+      fs.writeFileSync(path.join(sh, 'members', kM.memberId, 'receipts', 'seq-999999.json'), '{bad', 'utf8');
+      const vOther = verifyAllMemberReceipts(sF);
+      const fnStart = dvSrc46.indexOf('function renderWorkspaceTrustBanner()');
+      const fnEnd = dvSrc46.indexOf('\nfunction render()');
+      const runBanner = (verificationState, ownId) => new Function(
+        'INITIAL', 'verificationState', 'currentUser', 'localMemberId',
+        'showResetForm', 'resetConfirmDraft', 'resetReasonDraft', 'showRecoverForm', 'trustActionBusy',
+        'isLocalOwnerSession', 'h',
+        dvSrc46.slice(fnStart, fnEnd) + '; return renderWorkspaceTrustBanner();'
+      )(
+        { liveToken: 't' }, verificationState,
+        { id: ownId, role: 'founder', isAdmin: true, authMode: 'local-token' }, ownId,
+        false, '', '', false, false,
+        () => true, s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+      );
+      const otherHtml = runBanner(vOther, kF.memberId);
+      assert.equal(otherHtml.includes('btnToggleRecoverForm'), false, '#5 /deconstruct: Recover hidden for other member');
+      assert.ok(/must run recovery on their device/i.test(otherHtml), '#5 /deconstruct: explains other member must recover on their device');
+      signDecisionReceipt(sF, kF, { question: 'Own q0', options: { a: '1', b: '2' }, chosen: 'a' });
+      fs.writeFileSync(path.join(sh, 'members', kF.memberId, 'receipts', 'seq-999999.json'), '{bad', 'utf8');
+      const ownHtml = runBanner(verifyAllMemberReceipts(sF), kF.memberId);
+      assert.ok(ownHtml.includes('btnToggleRecoverForm'), '#5 /deconstruct: Recover shown when own member is affected');
+      assert.ok(/must run recovery on their device/i.test(ownHtml), '#5 /deconstruct: other-member note still shown when both affected');
+      assert.ok(uiSrc46.includes('ownAffected') && /must run recovery on their device/i.test(uiSrc46), '#5 ui.html: Recover gated on ownAffected with device note');
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (46/46 review hardening of f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

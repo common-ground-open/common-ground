@@ -623,9 +623,27 @@ function renderCtx() {
         <span class="badge ${(!v.ok || (v.alerts && v.alerts.length) || v.invalid) ? 'bad' : 'ok'}">${(v.alerts && v.alerts.length) ? `${v.alerts.length} alert(s)` : (v.invalid ? `${v.invalid} invalid` : `${v.valid} verified ✓`)}</span>
       </div>
       ${(() => {
-        const hasRecoverable = ((v.alerts || []).some(a => a && (a.code === 'E_RECEIPT_MISSING' || a.code === 'E_RECEIPT_JUNK' || a.code === 'E_CHAIN'))
-          || (v.receipts || []).some(r => r && !r.ok && ['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE'].includes(r.code)));
+        const isLocalOwner = Boolean(S.currentUser && S.currentUser.authMode === 'local-token');
+        const ownMemberId = S.localMemberId || (isLocalOwner && S.currentUser.id) || '';
+        const recoverableCodes = new Set(['E_RECEIPT_MISSING', 'E_RECEIPT_JUNK', 'E_CHAIN']);
+        const badReceiptCodes = new Set(['E_SCHEMA', 'E_ID', 'E_SIG', 'E_CHAIN', 'E_WORKSPACE']);
+        const affectedIds = new Set();
+        const nameById = new Map((S.members || []).map(m => [m.id, m.name]));
+        for (const r of (v.receipts || [])) {
+          if (r && r.memberId && r.memberName && !nameById.has(r.memberId)) nameById.set(r.memberId, r.memberName);
+          if (r && !r.ok && badReceiptCodes.has(r.code) && r.memberId) affectedIds.add(r.memberId);
+        }
+        for (const a of (v.alerts || [])) {
+          if (a && recoverableCodes.has(a.code) && a.memberId) affectedIds.add(a.memberId);
+        }
+        const ownAffected = Boolean(isLocalOwner && ownMemberId && affectedIds.has(ownMemberId));
+        const otherAffectedIds = [...affectedIds].filter(id => !ownMemberId || id !== ownMemberId);
+        const hasRecoverable = affectedIds.size > 0;
         if (!((v.alerts && v.alerts.length) || hasRecoverable)) return '';
+        const otherNames = otherAffectedIds.map(id => {
+          const nm = nameById.get(id);
+          return nm && nm !== id ? `${nm} (${id})` : id;
+        }).join(', ');
         return `<div class="banner" style="background:rgba(217,98,98,.14);border:1px solid rgba(217,98,98,.45);border-radius:8px;padding:.5rem .65rem;margin-bottom:.55rem;font-size:.82rem">
         ${(v.alerts && v.alerts.length) ? `<strong>Verification alert${v.alerts.length === 1 ? '' : 's'} (${v.alerts.length}):</strong>
         ${v.alerts.map(a => `<div style="margin-top:.2rem"><span class="mono">${esc(a.code)}</span>${a.memberId ? ` (${esc(a.memberId)})` : ''}: ${esc(a.message || (a.expectedCount != null ? `expected ${a.expectedCount} receipt(s), found ${a.foundValidCount}` : 'integrity check failed'))}</div>`).join('')}` : ''}
@@ -634,9 +652,10 @@ function renderCtx() {
           if (!mm) return '';
           const phrase = mm.confirmationPhrase || ('RESET ' + (mm.newWorkspaceId || 'workspace'));
           return `<div class="tiny" style="margin-top:.4rem">Old: <span class="mono">${esc(mm.oldWorkspaceId || '(none)')}</span> · ${esc(mm.oldFounderName || mm.oldFounderMemberId || 'unknown')} (${esc(mm.oldFounderMemberId || 'none')})<br>New: <span class="mono">${esc(mm.newWorkspaceId || '(none)')}</span> · ${esc(mm.newFounderName || mm.newFounderMemberId || 'unknown')} (${esc(mm.newFounderMemberId || 'none')})</div>
-          ${(S.currentUser && S.currentUser.authMode === 'local-token') ? `<div style="margin-top:.4rem"><input id="uiResetConfirm" class="in mono" placeholder="Type ${esc(phrase)}" style="margin-bottom:.3rem"><input id="uiResetReason" class="in" placeholder="Reason for workspace reset" style="margin-bottom:.3rem"><button class="btn sm" data-act="confirm-reset">Confirm Workspace Reset</button></div>` : ''}`;
+          ${isLocalOwner ? `<div style="margin-top:.4rem"><input id="uiResetConfirm" class="in mono" placeholder="Type ${esc(phrase)}" style="margin-bottom:.3rem"><input id="uiResetReason" class="in" placeholder="Reason for workspace reset" style="margin-bottom:.3rem"><button class="btn sm" data-act="confirm-reset">Confirm Workspace Reset</button></div>` : ''}`;
         })()}
-        ${(hasRecoverable && S.currentUser && S.currentUser.authMode === 'local-token') ? `<div style="margin-top:.45rem"><input id="uiRecoverReason" class="in" placeholder="Explain missing, junk, or altered receipt to quarantine & record gap recovery" style="margin-bottom:.3rem"><button class="btn sm" data-act="recover-gap">Recover Receipt Gap</button></div>` : ''}
+        ${ownAffected ? `<div style="margin-top:.45rem"><input id="uiRecoverReason" class="in" placeholder="Explain missing, junk, or altered receipt to quarantine & record gap recovery" style="margin-bottom:.3rem"><button class="btn sm" data-act="recover-gap">Recover Receipt Gap</button></div>` : ''}
+        ${otherAffectedIds.length ? `<div class="tiny muted" id="uiOtherMemberRecoverNote" style="margin-top:.4rem">Affected receipts belong to another member (${esc(otherNames)}); that member must run recovery on their device.</div>` : ''}
       </div>`;
       })()}
       ${(v.pendingMembers && v.pendingMembers.length) ? `<div class="banner" style="background:rgba(216,162,74,.14);border:1px solid rgba(216,162,74,.45);border-radius:8px;padding:.5rem .65rem;margin-bottom:.55rem;font-size:.82rem">

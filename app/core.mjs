@@ -2847,6 +2847,9 @@ function pickKeyColumn(leftHeaders, rightHeaders, requestedKey) {
 
 const ISO_4217_CODE_STR = 'AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CLF CLP CNY COP COU CRC CUC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HRK HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RMB RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD USN UYI UYU UYW UZS VED VES VND VUV WST XAF XCD XCG XDR XOF XPF XSU XUA YER ZAR ZMW ZWG ZWL';
 const ISO_4217_CODES = new Set(ISO_4217_CODE_STR.split(' '));
+const ISO_4217_AMBIGUOUS_STR = 'ALL AMD ANG BAM CHE CHW CLF COU CUP ERN GEL GIP MOP SCR SOS SSP STN SVC TOP USN XDR XSU XUA';
+const ISO_4217_AMBIGUOUS_CODES = new Set(ISO_4217_AMBIGUOUS_STR.split(' '));
+const ISO_4217_INFER_CODES = new Set([...ISO_4217_CODES].filter(c => !ISO_4217_AMBIGUOUS_CODES.has(c)));
 const ISO_HDR_SAFE_SET = new Set(['USD', 'EUR', 'GBP', 'JPY', 'CHF']);
 const ISO_LEAD_3_RE = /^([A-Za-z]{3})(?:\s+|(?=[(\-+\u2212\u2013.\d]))/;
 const ISO_TRAIL_3_RE = /(?:^|[\s\d.)])([A-Za-z]{3})$/;
@@ -2909,7 +2912,7 @@ function stripIsoLead(s) {
   const str = String(s || '');
   if (str.length < 3 || !isAsciiLetter(str.charCodeAt(0))) return str;
   const m = ISO_LEAD_3_RE.exec(str);
-  if (!m || !ISO_4217_CODES.has(m[1].toUpperCase())) return str;
+  if (!m || !ISO_4217_INFER_CODES.has(m[1].toUpperCase())) return str;
   return str.slice(m[0].length).trim();
 }
 
@@ -2917,7 +2920,7 @@ function stripIsoTrail(s) {
   const str = String(s || '');
   if (str.length < 3 || !isAsciiLetter(str.charCodeAt(str.length - 1))) return str;
   const m = ISO_TRAIL_3_RE.exec(str);
-  if (!m || !ISO_4217_CODES.has(m[1].toUpperCase())) return str;
+  if (!m || !ISO_4217_INFER_CODES.has(m[1].toUpperCase())) return str;
   return str.slice(0, -m[1].length).trim();
 }
 
@@ -3214,7 +3217,7 @@ export function detectHeaderCurrency(header) {
   let pm;
   while ((pm = ISO_HDR_PAREN_3_RE.exec(raw)) !== null) {
     const up = pm[1].toUpperCase();
-    if (ISO_4217_CODES.has(up)) return canonicalIso(up);
+    if (ISO_4217_INFER_CODES.has(up)) return canonicalIso(up);
   }
   const w = splitHeaderWords(raw);
   if (!w) return null;
@@ -3232,7 +3235,7 @@ export function detectHeaderCurrency(header) {
       if (tok.length !== 3) continue;
       if (i > 0 && tokens[i - 1] === 'per') continue;
       const up = tok.toUpperCase();
-      if (ISO_4217_CODES.has(up)) return canonicalIso(up);
+      if (ISO_4217_INFER_CODES.has(up)) return canonicalIso(up);
     }
   }
   return null;
@@ -3264,12 +3267,12 @@ export function detectCellCurrency(raw) {
   const firstCode = s.charCodeAt(0);
   if (isAsciiLetter(firstCode)) {
     const isoLead = ISO_LEAD_3_RE.exec(s);
-    if (isoLead && ISO_4217_CODES.has(isoLead[1].toUpperCase())) return canonicalIso(isoLead[1]);
+    if (isoLead && ISO_4217_INFER_CODES.has(isoLead[1].toUpperCase())) return canonicalIso(isoLead[1]);
   }
   const lastCode = s.charCodeAt(s.length - 1);
   if (isAsciiLetter(lastCode)) {
     const isoTrail = ISO_TRAIL_3_RE.exec(s);
-    if (isoTrail && ISO_4217_CODES.has(isoTrail[1].toUpperCase())) return canonicalIso(isoTrail[1]);
+    if (isoTrail && ISO_4217_INFER_CODES.has(isoTrail[1].toUpperCase())) return canonicalIso(isoTrail[1]);
   }
   if (firstCode > 127 && /^\p{Sc}/u.test(s)) return s[0];
   if (lastCode > 127 && /\p{Sc}$/u.test(s)) return s[s.length - 1];
@@ -4629,25 +4632,25 @@ function assertSafeMemberReceiptPaths(dataDir, memberId, { checkQuarantine = tru
   }
   let realDataDir;
   try {
-    const dst = fs.lstatSync(dataDir);
-    if (dst.isSymbolicLink() || !dst.isDirectory()) {
-      throw new Error('dataDir is not a real directory');
-    }
     realDataDir = canonicalPath(dataDir);
+    const dst = fs.statSync(realDataDir);
+    if (!dst.isDirectory()) {
+      throw new Error('dataDir is not a directory');
+    }
   } catch (err) {
     throw Object.assign(new Error(`Refusing receipt operation: dataDir is unsafe or unreadable (${err.message}).`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
   }
   const checks = [
-    ['members/', path.join(dataDir, 'members'), path.join(realDataDir, 'members')],
-    [`members/${memberId}/`, path.join(dataDir, 'members', memberId), path.join(realDataDir, 'members', memberId)],
-    [`members/${memberId}/receipts/`, path.join(dataDir, 'members', memberId, 'receipts'), path.join(realDataDir, 'members', memberId, 'receipts')]
+    ['members/', path.join(realDataDir, 'members')],
+    [`members/${memberId}/`, path.join(realDataDir, 'members', memberId)],
+    [`members/${memberId}/receipts/`, path.join(realDataDir, 'members', memberId, 'receipts')]
   ];
   if (checkQuarantine) {
-    checks.push([`members/${memberId}/quarantine/`, path.join(dataDir, 'members', memberId, 'quarantine'), path.join(realDataDir, 'members', memberId, 'quarantine')]);
+    checks.push([`members/${memberId}/quarantine/`, path.join(realDataDir, 'members', memberId, 'quarantine')]);
   }
-  for (const [label, rawP, expectedReal] of checks) {
+  for (const [label, expectedReal] of checks) {
     let st;
-    try { st = fs.lstatSync(rawP); }
+    try { st = fs.lstatSync(expectedReal); }
     catch (err) {
       if (err && err.code === 'ENOENT') continue;
       throw Object.assign(new Error(`Refusing receipt operation: cannot inspect ${label} (${err.message}).`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
@@ -4659,7 +4662,7 @@ function assertSafeMemberReceiptPaths(dataDir, memberId, { checkQuarantine = tru
       throw Object.assign(new Error(`Refusing receipt operation: ${label} exists as a non-directory file; remove or rename it before proceeding.`), { status: 409, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
     }
     let realP;
-    try { realP = canonicalPath(rawP); }
+    try { realP = canonicalPath(expectedReal); }
     catch (err) {
       throw Object.assign(new Error(`Refusing receipt operation: cannot resolve ${label} (${err.message}).`), { status: 403, code: 'E_UNSAFE_RECEIPT_PATH', memberId });
     }
@@ -4761,9 +4764,10 @@ export function signDecisionReceipt(store, localKey, { question, options, chosen
   let hasUnexpectedEntry = false;
   try {
     for (const fname of fs.readdirSync(safePaths.receiptsDir)) {
+      if (!/^seq-\d+\.json$/.test(fname)) continue;
       let st;
       try { st = fs.lstatSync(path.join(safePaths.receiptsDir, fname)); } catch { hasUnexpectedEntry = true; break; }
-      if (st.isSymbolicLink() || st.isDirectory() || !st.isFile() || !/^seq-\d+\.json$/.test(fname)) {
+      if (st.isSymbolicLink() || st.isDirectory() || !st.isFile()) {
         hasUnexpectedEntry = true;
         break;
       }
@@ -4773,7 +4777,7 @@ export function signDecisionReceipt(store, localKey, { question, options, chosen
   }
   if (hasUnexpectedEntry) {
     throw Object.assign(
-      new Error('Refusing to sign: invalid, junk, directory, symlink, or foreign entry found in receipts folder. Run explicit owner recovery to clear it before signing.'),
+      new Error('Refusing to sign: invalid, junk, directory, symlink, or foreign seq-*.json entry found in receipts folder. Run explicit owner recovery to clear it before signing.'),
       { status: 409, code: 'E_RECEIPT_GAP', memberId: localKey.memberId }
     );
   }
@@ -4974,6 +4978,7 @@ export function recoverReceiptLogGap(store, localKey, { reason } = {}) {
     else throw err;
   }
   for (const fname of rawFiles) {
+    if (!/^seq-\d+\.json$/.test(fname)) continue;
     const fPath = path.join(rDir, fname);
     let st;
     try { st = fs.lstatSync(fPath); } catch { continue; }
@@ -5005,25 +5010,21 @@ export function recoverReceiptLogGap(store, localKey, { reason } = {}) {
     }
     let invalidReason = null;
     let parsed = null;
-    if (!/^seq-\d+\.json$/.test(fname)) {
-      invalidReason = 'unexpected_filename';
-    } else {
-      try { parsed = JSON.parse(fs.readFileSync(fPath, 'utf8')); }
-      catch { invalidReason = 'invalid_json'; }
-      if (!invalidReason) {
-        const p = parsed && parsed.packet;
-        if (!p || typeof p !== 'object' || Array.isArray(p) || !p.chain || !Number.isInteger(p.chain.seq)) {
-          invalidReason = 'invalid_schema';
+    try { parsed = JSON.parse(fs.readFileSync(fPath, 'utf8')); }
+    catch { invalidReason = 'invalid_json'; }
+    if (!invalidReason) {
+      const p = parsed && parsed.packet;
+      if (!p || typeof p !== 'object' || Array.isArray(p) || !p.chain || !Number.isInteger(p.chain.seq)) {
+        invalidReason = 'invalid_schema';
+      } else {
+        const expectedFname = `seq-${String(p.chain.seq).padStart(6, '0')}.json`;
+        if (fname !== expectedFname) {
+          invalidReason = 'seq_filename_mismatch';
         } else {
-          const expectedFname = `seq-${String(p.chain.seq).padStart(6, '0')}.json`;
-          if (fname !== expectedFname) {
-            invalidReason = 'seq_filename_mismatch';
-          } else {
-            const vp = verifySinglePacket(p, localPub);
-            if (!vp.ok) invalidReason = vp.code || 'invalid_signature';
-            else if (!p.audience || p.audience.grove !== ws.id) invalidReason = 'wrong_workspace';
-            else presentValid.push(p);
-          }
+          const vp = verifySinglePacket(p, localPub);
+          if (!vp.ok) invalidReason = vp.code || 'invalid_signature';
+          else if (!p.audience || p.audience.grove !== ws.id) invalidReason = 'wrong_workspace';
+          else presentValid.push(p);
         }
       }
     }
@@ -5330,19 +5331,21 @@ export function verifyAllMemberReceipts(store) {
 
   for (const memberId of [...allMemberIds].sort()) {
     const m = memberById.get(memberId) || null;
+    let safePaths;
     try {
-      assertSafeMemberReceiptPaths(store.dataDir, memberId, { checkQuarantine: false });
+      safePaths = assertSafeMemberReceiptPaths(store.dataDir, memberId, { checkQuarantine: false });
     } catch (err) {
       alerts.push({ code: 'E_UNSAFE_RECEIPT_PATH', memberId, message: err.message });
       continue;
     }
     const junkFiles = [];
-    const rDirCheck = path.join(store.dataDir, 'members', memberId, 'receipts');
+    const rDirCheck = safePaths.receiptsDir;
     try {
       for (const fname of fs.readdirSync(rDirCheck).sort()) {
+        if (!/^seq-\d+\.json$/.test(fname)) continue;
         let st;
         try { st = fs.lstatSync(path.join(rDirCheck, fname)); } catch { junkFiles.push(fname); continue; }
-        if (st.isSymbolicLink() || st.isDirectory() || !st.isFile() || !/^seq-\d+\.json$/.test(fname)) {
+        if (st.isSymbolicLink() || st.isDirectory() || !st.isFile()) {
           junkFiles.push(fname);
         }
       }
