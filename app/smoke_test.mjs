@@ -4441,7 +4441,38 @@ try {
     }
   }
 
-  console.log('OK: app/smoke_test.mjs passed (46/46 review hardening of f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
+  // 47. Review hardening of 889e765 (text columns before monthly_cost & no-cost inventory, server & browser parity)
+  {
+    const F47 = (n, text) => ({ name: n, rel: n, ext: '.csv', text });
+    const dvSrc47 = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'deconstruct_view.mjs'), 'utf8');
+    const s0 = dvSrc47.indexOf('function dedupHeadersClient');
+    const s2 = dvSrc47.indexOf('function parsePptxBrowserEntries');
+    const h1 = dvSrc47.indexOf('function addCurrencyCentsClient');
+    const h2 = dvSrc47.indexOf('function fmtFindingCostClient');
+    const client47 = new Function(
+      'const fmtUsd = c => "$" + (Math.abs(c)/100).toFixed(2);\n' +
+      dvSrc47.slice(h1, h2) + '\n' +
+      dvSrc47.slice(s0, s2) +
+      '; return { deconstructClientFiles };'
+    )();
+    const id47 = F47('identity-sso.csv', 'email,status\na@example.invalid,Suspended\nb@example.invalid,Suspended\n');
+    const sHead = body => (deconstructFolder([F47('billing-vendor.csv', body), id47], { rootName: 'x' }).summary.costImpact || {}).monthlyFormatted;
+    const cHead = body => (client47.deconstructClientFiles([F47('billing-vendor.csv', body), id47], 'x').summary.costImpact || {}).monthlyFormatted;
+
+    for (const [label, body, want] of [
+      ['os SLE 15 before monthly_cost', 'email,os,monthly_cost,status\na@example.invalid,SLE 15,$100.00,Active\nb@example.invalid,SLE 12,$100.00,Active\n', '$200.00'],
+      ['runtime PHP 8.1 before monthly_cost', 'email,runtime,monthly_cost,status\na@example.invalid,PHP 8.1,$100.00,Active\nb@example.invalid,PHP 8.2,$100.00,Active\n', '$200.00'],
+      ['no cost column inventory', 'email,hostname,os,status\na@example.invalid,pc1,SLE 15,Active\nb@example.invalid,pc2,BSD 14,Active\n', undefined],
+      ['$ in unnamed column', 'email,plan_x,status\na@example.invalid,$100.00,Active\nb@example.invalid,$100.00,Active\n', '$200.00'],
+      ['SEK prefix in monthly_cost', 'email,monthly_cost,status\na@example.invalid,SEK 100.00,Active\nb@example.invalid,SEK 100.00,Active\n', 'SEK 200.00'],
+      ['currency column PHP', 'email,monthly_cost,currency,status\na@example.invalid,100.00,PHP,Active\nb@example.invalid,100.00,PHP,Active\n', 'PHP 200.00']
+    ]) {
+      assert.equal(sHead(body), want, `#47 server: ${label}`);
+      assert.equal(cHead(body), want, `#47 client: ${label}`);
+    }
+  }
+
+  console.log('OK: app/smoke_test.mjs passed (47/47 review hardening of 889e765 + f0c10e3 #1-#5 + 7039ec9 #1-#7 + fe74915 #1-#11 + 2b6e2c4 #1-#10 + 0d078e8 B1-B4/Also-Fix #1-#8/Smaller #1/#4/#5/#6/F-11/F-15, v0.5.4 Adversarial Audit Part 1 + F-01..F-14, v0.5.3 Round-5 + Round-4 + Round-3 + Round-1/2 Adversarial Hardening R5-1/R5-2/R4-1/R4-2/FOOT/LEGAL/LANG/HYPH/S4/IMG/B1/B2/N1/S1-S6/M1/M3/SAF + Whole-Message .eml MIME/Charset Parser & Conservative Receiver Triage + Per-User Handled Isolation + Server/Browser Parity, v0.5.1/v0.5.2 Security/Math/Parity/Scale Hardening Audit Pins, v0.5.2 Team Playbooks declarative checklists & RBAC, v0.5.1 What Changed Since Last Review baseline snapshots & deterministic change digest, v0.5.0 Analyst Verify-in-1-Click + 2-Person/Small-Team Server Mode + 4-Lens Security/Math/Scale/UI Hardening, v0.4.28 standalone --app window mode, v0.4.27 G1-G3 evidence fidelity/audit + 7 synthetic Role Packs, v0.4.26 SMB/OneDrive mounts & cloud-stub guard, v0.4.25 H1-H4 Home provenance & chat visibility, v0.4.24 distill UI + chat thinking/scroll polish, Issues 1-5 first-run UX/tree/timeout, H4-L3 math/parity/scale/cache, C1-L1 security hardening, F1-F7 field-test trust & accuracy guards, >60-file full-folder retrieval & persistent session/compact, PDF/PPTX/RTF/RDP/JSONC + sensitive-key guard, outputs/ & open-folder sandbox, FinOps torture test, drop-folder auto-load, SSRF public-URL guard, SMB/VM key isolation, OpenAI-compatible proxy discovery, /deconstruct studio, CSV reconciliation, multi-member Ed25519 & tamper checks)');
 } finally {
   await app.stop();
   fs.rmSync(tmpBase, { recursive: true, force: true });

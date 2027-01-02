@@ -113,7 +113,10 @@ function sanitizeMcpReceiptReport(report) {
         role: cleanUntrustedMcpField(r.role, 40),
         file: cleanUntrustedMcpField(r.file, 160),
         question: cleanUntrustedMcpField(r.question, 400),
-        chosen: cleanUntrustedMcpField(r.chosen, 40)
+        chosen: cleanUntrustedMcpField(r.chosen, 40),
+        id: r.id == null ? r.id : cleanUntrustedMcpField(r.id, 120),
+        kind: r.kind == null ? r.kind : cleanUntrustedMcpField(r.kind, 60),
+        issued_at: r.issued_at == null ? r.issued_at : cleanUntrustedMcpField(r.issued_at, 60)
       };
     })
   };

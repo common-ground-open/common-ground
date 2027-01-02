@@ -6580,6 +6580,7 @@ const COST_CENTER_RE = /^CC-\d+/i;
 const ASSET_TAG_RE = /^[A-Z]{2,5}-\d{3,6}$/;
 const SUMMARY_ROW_RE = /\b(?:grand\s+|sub-?\s*)?totals?\b:?/i;
 const CURRENCY_SYM_RE = /[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]|\p{Sc}/u;
+function isMoneyEvidence(v) { return CURRENCY_SYM_RE.test(v) || ISO_HDR_SAFE_SET.has(detectCellCurrency(v)); }
 const FREE_TEXT_OR_ID_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key|id|ids|num|number|no|ref|code)($|_)/i;
 const MONEY_HEADER_RE = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
 const NON_MONEY_HINT_RE = /(^|_)(date|year|id|ids|code|num|number|no|ref|pct|percent|ratio|month_num|day|phone|zip|port|capability|capabilities|seats?|qty|quantity|count|hours?|units?|headcount)($|_)/i;
@@ -6675,7 +6676,7 @@ function computeFileNumericSummary(headers, fieldDims, joinFields, format, allRe
     let sumCents = 0, cnt = 0, dollarCount = 0;
     for (let i = 0; i < colVals.length; i++) {
       const raw = colVals[i];
-      if (detectCellCurrency(raw) !== null || CURRENCY_SYM_RE.test(raw)) dollarCount++;
+      if (isMoneyEvidence(raw)) dollarCount++;
       const c = parseMoneyCents(raw, { decimalComma: numFmt.decimalComma });
       if (c !== null) {
         sumCents += c;
@@ -6818,7 +6819,7 @@ function detectFieldDimension(header, values, opts = {}) {
     if (opts.onColFmt) opts.onColFmt(colFmt);
     const decComma = colFmt.decimalComma;
     const moneyHits = nonEmpty.filter(v => parseMoneyCents(v, { decimalComma: decComma }) !== null).length;
-    const dollarHits = nonEmpty.filter(v => (detectCellCurrency(v) !== null || CURRENCY_SYM_RE.test(v)) && parseMoneyCents(v, { decimalComma: decComma }) !== null).length;
+    const dollarHits = nonEmpty.filter(v => isMoneyEvidence(v) && parseMoneyCents(v, { decimalComma: decComma }) !== null).length;
     const ratioOk = moneyHits >= Math.ceil(nonEmpty.length * 0.6);
     if (isDocPseudo) {
       if (w === 'amount' && dollarHits > 0 && ratioOk) return 'money';

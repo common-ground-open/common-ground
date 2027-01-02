@@ -2350,6 +2350,7 @@ function flattenClient(obj, pre = '', out = {}, depth = 0) {
 }
 
 const CLIENT_CURRENCY_SYM_RE = /[$€£¥₹₩₺฿₽₱₫₪₴₦₵₸₼₾]|\p{Sc}/u;
+function isMoneyEvidenceClient(v) { return CLIENT_CURRENCY_SYM_RE.test(v) || CLIENT_ISO_HDR_SAFE_SET.has(detectCellCurrencyClient(v)); }
 const CLIENT_EMPTY_PLACEHOLDER_RE = /^(?:n\/a|-|\u2014|\u2013)$/i;
 const CLIENT_FREE_TEXT_COL_RE = /(^|_)(text|body|snippet|content|notes?|desc|description|comment|comments|summary|subject|message|title|name|line|section|slide|path|url|host|hostname|ip|port|capability|capabilities|flags?|bitmask|version|build|hash|sha|uuid|guid|phone|zip|postal|year|date|time|timestamp|ticket|uid|pid|key|id|ids|num|number|no|ref|code)($|_)/i;
 const CLIENT_MONEY_HDR_RE = /(^|_)(usd|cost|costs|price|prices|budget|budgets|actual|actuals|variance|amount|amounts|spend|spending|forecast|balance|fee|fees|rate_usd|monthly_cap|budget_cap|spend_cap|cost_cap|target_usd|threshold_usd|revenue|expense|expenses|subtotal|total_usd|unit_cost|annual_cost|monthly_cost)($|_)/i;
@@ -5586,7 +5587,7 @@ function deconstructClientFiles(fileObjs, rootName) {
           const v = vals[vi];
           if (parseMoneyClient(v, { decimalComma: dc }) !== null) {
             mHits++;
-            if (detectCellCurrencyClient(v) !== null || CLIENT_CURRENCY_SYM_RE.test(v)) dHits++;
+            if (isMoneyEvidenceClient(v)) dHits++;
           }
         }
         colCache.set(hd, { rawVals, colFmt });
@@ -5664,7 +5665,7 @@ function deconstructClientFiles(fileObjs, rootName) {
       let sumCents = 0, cnt = 0, dollarCount = 0;
       for (let ri = 0; ri < colVals.length; ri++) {
         const raw = colVals[ri];
-        if (detectCellCurrencyClient(raw) !== null || CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
+        if (isMoneyEvidenceClient(raw)) dollarCount++;
         const c = parseMoneyClient(raw, { decimalComma: numFmt.decimalComma });
         if (c !== null) {
           sumCents += c;
@@ -8466,7 +8467,7 @@ function buildUniversalNumericRollup() {
       let sumCents = 0, cnt = 0, dollarCount = 0;
       for (let ri = 0; ri < colVals.length; ri++) {
         const raw = colVals[ri];
-        if (detectCellCurrencyClient(raw) !== null || CLIENT_CURRENCY_SYM_RE.test(raw)) dollarCount++;
+        if (isMoneyEvidenceClient(raw)) dollarCount++;
         const c = parseMoneyClient(raw, { decimalComma: numFmt.decimalComma });
         if (c !== null) { sumCents += c; cnt++; }
       }
